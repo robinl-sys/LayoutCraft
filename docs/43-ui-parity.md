@@ -96,7 +96,7 @@ nice to have. Effort is an estimate in hours.
 | Zoom and pan | Zoom slider, Fit Page to Window, Pan & Zoom button (S11); Ctrl+wheel zooms, plain wheel scrolls, Ctrl+Shift magnifier (click zoom in, right-click out, drag a rectangle) (S11). | Desktop: Ctrl+wheel zooms at the pointer, the wheel scrolls (Shift: sideways), middle button / Space / Pan tool move; Ctrl+= / Ctrl+-; zoom slider and menu; Ctrl+Shift magnifier (click zooms in, right click out, a dragged box fills the view, right drag pans); a Mouse wheel zooms option in the Zoom menu. Browser: wheel option (`wheelZoom`), Pan & Zoom pane. | Pan & Zoom pane. | P1 | 8-14 |
 | Task pane: Size & Position | View > Show > Task Panes > Size & Position: Width, Height, X, Y (pin position), Pin Pos, Angle; units typed in text; formulas (S12). | Desktop inspector: editable pin X and Y, width, height and angle (shapes of the page, not locked), in the page unit (in or mm). Browser: `paneSizePos`. | Choice of the reference point; typed units; formulas (P3); a dockable window. | P0 | 8-14 |
 | Task pane: Shape Data | Data entered per shape and shown in a window (View > Task Panes, Data > Show/Hide; S5). | Browser: Data panel (`dataBtn`). Desktop: a window for one selected shape (values, add, remove); a field's type (text, yes or no, list) and prompt can be set and changed, and a field hidden or shown. | Number and date types; renaming a field; order editing; several shapes at once; docking. | P1 | 10-16 |
-| Task pane: Pan & Zoom | Thumbnail of the page with a blue frame; drag the frame to pan, resize to zoom, has a slider (S11). | Browser `panePanZoom` (frame drag, wheel). Desktop none. | Port to desktop. | P2 | 6-10 |
+| Task pane: Pan & Zoom | Thumbnail of the page with a blue frame; drag the frame to pan, resize to zoom, has a slider (S11). | Browser `panePanZoom` (frame drag, wheel). Desktop since 2026-12-13: Page Overview window from View > Show (click or drag moves the view there, wheel and slider zoom); the frame cannot be resized to zoom. | Resizing the frame. | P3 | 2-4 |
 | Task pane: Layers | Layer Properties dialog with Visible, Print, Active, Lock, Snap, Glue, Color columns; Assign to Layer (S22). | Desktop inspector: per layer Visible / Prints / Locked checkboxes, shape-on-layer checkbox, add and delete layer. Browser: layers panel. | Active, Snap, Glue, Color columns; Assign to Layer command in the Editing group. | P2 | 8-12 |
 | Task pane: Format Shape | Opened from the right-click menu or F3; tabs Fill & Line and Effects (Shadow, Reflection, Glow, 3-D Rotation) (S9, S1). | Desktop inspector "Style": fill, line colour, weight, pattern. Browser: Home > Shape Styles drop-down (fill, line, shadow). | Docked pane with tabs; text options; F3. | P1 | 14-22 |
 | Task pane: ShapeSheet | Developer > Shape Design > Show ShapeSheet for a shape, page or document (S14). | Browser `paneSheet` (read-only table from `shape_sheet_json`). Desktop: a read-only Shape Formulas window for one shape. | See naming: we call it a formula table; read-only first. | P3 | 10-16 |
@@ -107,9 +107,9 @@ nice to have. Effort is an estimate in hours.
 ## 3. Ribbon parity
 
 Desktop: the ribbon leaves out the commands of the web ribbon that the app does not have, instead of showing them greyed
-(`is_built` in `rust/layoutcraft-app/src/ribbon.rs`). On 2026-12-12 these web commands were not built: the Arrange menu button
+(`is_built` in `rust/layoutcraft-app/src/ribbon.rs`). On 2026-12-13 these web commands were not built: the Arrange menu button
 (its commands are), the picture file picker (Insert > Picture is built), a second "Compare File", View > Print (File > Print
-is built), fixed page, the pan and zoom pane, the separate wheel zoom button (it is in the zoom menu), refit, tip delay and new
+is built), fixed page, the separate wheel zoom button (it is in the zoom menu), refit, tip delay and new
 window. The test `the_native_commands_are_commands_of_the_web_ribbon` lists the built ones; when it changes, change this list.
 
 Reading the table:
@@ -277,7 +277,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Show: Grid | S21 | showGrid | present | present | Ruler & Grid dialog (fixed / variable spacing, origin) missing | P0 |
 | Show: Guides | S26 snippet | showGuides | present | present | Desktop: drag from a ruler, move, drop on a ruler or press Delete; mouse only for creating and moving; no turned guides | P0 |
 | Show: Page Breaks | unverified | showBreaks | present | present | Desktop: View > Show > Page Breaks, same measured rule as the web shell | P2 |
-| Show: Task Panes menu | S12, S11 | paneShapes paneSizePos paneSheet panePanZoom | partial | present | Desktop: Shapes pane, Size and Position (goes to the inspector's fields), Shape Formulas and an Inspector switch from the ribbon (the inspector is closed until asked for, also by F3 and F8); no Pan & Zoom, not grouped in one menu | P0 |
+| Show: Task Panes menu | S12, S11 | paneShapes paneSizePos paneSheet panePanZoom | partial | present | Desktop: Shapes pane, Size and Position (goes to the inspector's fields), Shape Formulas, Page Overview and an Inspector switch from the ribbon (the inspector is closed until asked for, also by F3 and F8); not grouped in one menu | P0 |
 | Zoom: Zoom (dialog) | S11 | zl | present | present | Desktop: the Zoom menu (fixed levels, fit, page width) and a Custom zoom window for a typed percentage | P1 |
 | Zoom: Fit Page to Window (Ctrl+Shift+W) | S11, S1 | fit | present | present | | P0 |
 | Zoom: 100%, Page Width | unverified | zoom100 zoomWidth | present | present | | P2 |
@@ -343,7 +343,7 @@ Compare File (`compareBtn`: present on both), AI assistant info (`mcpInfo`: pres
 | Text editing: select a shape and type starts editing; Esc or a click outside ends; F2 toggles text edit and selection; Ctrl+A in text selects all text | S5, S1 | F2, Ctrl+E or typing on one selected shape open a text window (typed characters are added after the text); Ctrl+Enter or F2 applies, Esc discards | F2, type-to-edit unverified | Type-to-edit: P0 |
 | Text Block tool moves the text block independently | S5 | none | none | P2 |
 | Zoom: Ctrl+wheel; plain wheel scrolls | S11 | Ctrl+wheel zooms, wheel scrolls | wheel scrolls; `wheelZoom` option | Desktop matches |
-| Pan: Pan & Zoom window; scroll; Ctrl+Shift right-drag | S11 | middle button, Space-drag, Pan tool, Ctrl+Shift right-drag | same plus pane | P2 |
+| Pan: Pan & Zoom window; scroll; Ctrl+Shift right-drag | S11 | middle button, Space-drag, Pan tool, Ctrl+Shift right-drag, Page Overview window | same plus pane | P3 |
 | Tab / Shift+Tab cycle focus through shapes; Enter selects the focused shape | S1 | Tab / Shift+Tab select the next / previous shape once a shape is selected on the canvas | `tabThroughShapes` | Desktop: no keyboard way in without a selection (Ctrl+A first) |
 | Page change: Page Up / Page Down in full screen; Ctrl+Page Down next page | S1 | both | none | Desktop matches |
 

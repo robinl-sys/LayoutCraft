@@ -113,6 +113,8 @@ pub(crate) fn aliases(name: &str) -> &'static [&'static str] {
         "calibri" => &["Carlito"],
         // Not a font of Windows: Visio's export draws it in Calibri.
         "segoe" => &["Calibri", "Carlito"],
+        // An Office theme font that Windows does not carry (it has Franklin Gothic Medium only): Visio exports Calibri too.
+        "franklin gothic book" => &["Calibri", "Carlito"],
         "cambria" => &["Caladea"],
         "arial" | "helvetica" | "segoe ui" | "tahoma" | "verdana" => &["Liberation Sans"],
         "times new roman" | "times" => &["Liberation Serif"],

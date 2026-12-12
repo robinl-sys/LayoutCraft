@@ -1445,6 +1445,66 @@ impl Engine {
         (root != id && !shapes.iter().any(|shape| shape.visio_id.as_deref() == Some(root))).then(|| root.to_string())
     }
 
+    /// Whether shape `inner` is `outer` or lies inside it (a member of the group `outer`, at any depth).
+    pub fn holds(&self, page: usize, outer: &str, inner: &str) -> bool {
+        let Some(shapes) = self.document.as_ref().and_then(|document| document.pages.get(page)).map(|page| &page.shapes) else { return false };
+        let mut at = inner.to_string();
+        for _ in 0..=shapes.len() {
+            if at == outer {
+                return true;
+            }
+            let parent = shapes
+                .iter()
+                .find(|shape| shape.visio_id.as_deref() == Some(at.as_str()))
+                .and_then(|shape| shape.group.as_ref()?.get("parentId")?.as_str().map(str::to_string));
+            match parent {
+                Some(parent) if parent != at => at = parent,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// The shape a click selects when it lands on `picked` (the topmost shape painted under the pointer) while `selected` is
+    /// the selection: the group comes first, and a click on a member of the selected group selects that member, one level
+    /// down at a time: the group-first mode of a group's `SelectMode` cell (value 1, the default of the style sheets; the
+    /// public ShapeSheet reference lists 0 group only, 1 group first, 2 members first). While a member is
+    /// selected, a click on another member of the same group selects that one, at the same depth. The answer may be a group
+    /// that is not a shape of its own on the page (no geometry, no text: see `group_of_part`); a host shows it by its parts.
+    /// A group's `SelectMode` cell (group only, members first) is not read yet: every group behaves as Visio's default,
+    /// group first.
+    pub fn click_target(&self, page: usize, picked: &str, selected: Option<&str>) -> Option<String> {
+        let shapes = &self.document.as_ref()?.pages.get(page)?.shapes;
+        let parent_of = |id: &str| -> Option<String> {
+            let shape = shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id))?;
+            let parent = shape.group.as_ref()?.get("parentId")?.as_str()?;
+            (parent != id).then(|| parent.to_string())
+        };
+        // `picked` and the groups around it, innermost first
+        let mut chain = vec![picked.to_string()];
+        let mut at = picked.to_string();
+        while let Some(parent) = parent_of(&at) {
+            if chain.contains(&parent) {
+                break;
+            }
+            chain.push(parent.clone());
+            at = parent;
+        }
+        let top = chain.last()?.clone();
+        let Some(selected) = selected else { return Some(top) };
+        // the innermost shape of the chain that is the selection or holds it
+        let mut around = Some(selected.to_string());
+        while let Some(one) = around {
+            if let Some(k) = chain.iter().position(|id| *id == one) {
+                // on the selection itself it stays; on the selected group it goes one level down; beside the selection,
+                // inside the same group, it takes the shape at the selection's depth
+                return Some(chain[k.saturating_sub(1)].clone());
+            }
+            around = parent_of(&one);
+        }
+        Some(top)
+    }
+
     /// `ids` followed by everything the containers and lists among them hold, nested ones included, each once.
     pub fn with_contents(&self, page: usize, ids: &[String]) -> Vec<String> {
         let mut all: Vec<String> = Vec::new();

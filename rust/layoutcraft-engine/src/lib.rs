@@ -1710,6 +1710,38 @@ pub fn pad_thumb(svg: &str) -> String {
 }
 
 impl Engine {
+    /// The masters that shapes on `page` are made from, as JSON `[{id, name, count}]` (count = shapes on the page itself made
+    /// from it), in the order the page first uses them. For Select > By master.
+    pub fn page_masters_json(&self, page: usize) -> Result<String, String> {
+        let package = self.package_ref()?;
+        let catalog = layoutcraft_vsdx::MasterCatalog::load(package).map_err(|e| e.to_string())?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        let mut list: Vec<(String, usize)> = Vec::new();
+        for (_, master, _) in editor.page_shapes_by_master_and_layer() {
+            let Some(master) = master else { continue };
+            match list.iter_mut().find(|(known, _)| *known == master) {
+                Some((_, count)) => *count += 1,
+                None => list.push((master, 1)),
+            }
+        }
+        let name = |id: &str| catalog.masters.values().find(|master| master.id == id).map_or_else(|| format!("Master {id}"), |master| master.display_name.clone());
+        Ok(serde_json::Value::Array(list.into_iter().map(|(id, count)| serde_json::json!({ "id": id, "name": name(&id), "count": count })).collect()).to_string())
+    }
+
+    /// The shapes on `page` itself (a group counts as one, through any shape inside it) that are made from master
+    /// `master` and on layer `layer` (each when given; a group is on a layer when it or a shape inside it is), in file order. For
+    /// Select > By master and By layer.
+    pub fn shapes_by(&self, page: usize, master: Option<&str>, layer: Option<u32>) -> Result<Vec<String>, String> {
+        let package = self.package_ref()?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        Ok(editor
+            .page_shapes_by_master_and_layer()
+            .into_iter()
+            .filter(|(_, of, layers)| master.is_none_or(|master| of.as_deref() == Some(master)) && layer.is_none_or(|layer| layers.contains(&layer)))
+            .map(|(id, ..)| id)
+            .collect())
+    }
+
     /// The masters of the open document as JSON `[{id, name (the name Visio shows), w, h}]` (size in inches of the master's top shape; 0 when unknown), in document order of their ids.
     pub fn masters_json(&self) -> Result<String, String> {
         let package = self.package_ref()?;

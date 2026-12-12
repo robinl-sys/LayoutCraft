@@ -87,6 +87,7 @@ commands exist; a new button changes those lists, so say so in the pull request.
 - Copy Format gives the format once and leaves out gradients, fill patterns, effects other than the shadow, and line ends.
 - Shape effects are one preset each, without settings.
 - Container style: one plain look.
+- The text window formats selected characters but shows plain text: the format of the text appears on the canvas only.
 
 ## Open decisions for the maintainer
 

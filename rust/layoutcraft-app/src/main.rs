@@ -589,6 +589,41 @@ mod shape_op_tests {
     }
 }
 
+#[cfg(test)]
+mod char_format_tests {
+    use super::{format_characters, CharFormat};
+    use layoutcraft_engine::Engine;
+
+    fn state(engine: &Engine, id: &str, start: usize, end: usize, cell: &str) -> String {
+        let json: serde_json::Value = serde_json::from_str(&engine.text_state_json(0, id, start, end).unwrap()).unwrap();
+        json["char"][cell].as_str().unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn selected_characters_are_formatted_alone_in_one_undo_step() {
+        let mut engine = Engine::default();
+        engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+        let id = engine.draw(0, 0, 1.0, 1.0, 4.0, 2.0).unwrap();
+        // the text typed in the editor goes in with the first format
+        let depth = engine.undo_depth();
+        format_characters(&mut engine, 0, &id, "Hello world", (5, 0), &CharFormat::Toggle(1)).unwrap();
+        assert_eq!(engine.undo_depth(), depth + 1, "text and format are one step");
+        let bold = |engine: &Engine, start, end| state(engine, &id, start, end, "Style").parse::<f64>().is_ok_and(|v| v as u64 & 1 != 0);
+        assert!(bold(&engine, 0, 5) && !bold(&engine, 6, 11), "only the chosen characters are bold");
+        // a second press takes it off again
+        format_characters(&mut engine, 0, &id, "Hello world", (0, 5), &CharFormat::Toggle(1)).unwrap();
+        assert!(!bold(&engine, 0, 5));
+        format_characters(&mut engine, 0, &id, "Hello world", (6, 11), &CharFormat::Size(30.0)).unwrap();
+        let size = |start, end| state(&engine, &id, start, end, "Size").parse::<f64>().unwrap_or(0.0);
+        assert!(size(6, 11) > size(0, 5), "the chosen word is larger: {} vs {}", size(6, 11), size(0, 5));
+        format_characters(&mut engine, 0, &id, "Hello world", (0, 1), &CharFormat::Colour("#00aa00".to_string())).unwrap();
+        assert_ne!(state(&engine, &id, 0, 1, "Color"), state(&engine, &id, 1, 2, "Color"));
+        let depth = engine.undo_depth();
+        assert!(format_characters(&mut engine, 0, &id, "Hello world", (3, 3), &CharFormat::Toggle(2)).is_err(), "nothing chosen");
+        assert_eq!(engine.undo_depth(), depth);
+    }
+}
+
 /// (owner id, length in characters) of the text each of the shapes shows; shapes without text are left out.
 fn text_targets(engine: &Engine, page: usize, ids: &[String]) -> Vec<(String, usize)> {
     ids.iter()
@@ -620,6 +655,54 @@ fn format_whole_text(engine: &mut Engine, page: usize, ids: &[String], spec: &se
         let _ = engine.undo();
     }
     result.map(|()| targets.len())
+}
+
+/// What a button of the text editor's "Selected characters" row does to the characters chosen in the text field.
+#[derive(Clone, Debug, PartialEq)]
+enum CharFormat {
+    /// Turn a bit of the `Style` cell (1 bold, 2 italic, 4 underline) on, or off when every chosen character has it.
+    Toggle(u64),
+    /// The size in points.
+    Size(f64),
+    /// The colour as `#rrggbb`.
+    Colour(String),
+    /// The font by its face name.
+    Font(String),
+}
+
+/// Format characters `range` (char offsets, either order) of the text field of the text editor for shape `id`, whose text
+/// is `text` now: the text goes in first (the offsets are those of the field), then the range is formatted (`Engine::edit`
+/// op 13), as ONE undo step, all or nothing.
+fn format_characters(engine: &mut Engine, page: usize, id: &str, text: &str, range: (usize, usize), format: &CharFormat) -> Result<(), String> {
+    let (start, end) = (range.0.min(range.1), range.0.max(range.1));
+    if start == end {
+        return Err("select the characters to format in the text first".to_string());
+    }
+    let depth = engine.undo_depth();
+    let result = (|| {
+        engine.edit(page, 8, &format!("{id}\n{text}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+        let info: serde_json::Value = serde_json::from_str(&engine.text_info_json(page, id)?).map_err(|e| e.to_string())?;
+        let owner = info["owner"].as_str().unwrap_or(id).to_string();
+        let mut spec = match format {
+            CharFormat::Toggle(bit) => {
+                let state: serde_json::Value = serde_json::from_str(&engine.text_state_json(page, &owner, start, end)?).map_err(|e| e.to_string())?;
+                let on = state["char"]["Style"].as_str().and_then(|v| v.parse::<f64>().ok()).is_some_and(|v| (v as u64) & bit != 0);
+                if on { serde_json::json!({ "clear": bit }) } else { serde_json::json!({ "set": bit }) }
+            }
+            // the file keeps the size in inches
+            CharFormat::Size(pt) => serde_json::json!({ "cells": { "Size": (pt / 72.0).to_string() } }),
+            CharFormat::Colour(colour) => serde_json::json!({ "cells": { "Color": colour } }),
+            CharFormat::Font(face) => serde_json::json!({ "cells": { "Font": face } }),
+        };
+        spec["start"] = serde_json::json!(start);
+        spec["end"] = serde_json::json!(end);
+        engine.edit(page, 13, &format!("{owner}\n{spec}"), 0.0, 0.0, 0.0, 0.0, 0)
+    })();
+    engine.collapse_history(depth);
+    if result.is_err() && engine.undo_depth() > depth {
+        let _ = engine.undo();
+    }
+    result
 }
 
 /// Whether the whole text of every one of the shapes that has text is struck through.
@@ -3487,6 +3570,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.selected = Some(ids[1].clone());
         driver.frames(3);
         assert!(driver.app.data_pane.as_ref().is_some_and(|pane| pane.changing.is_none() && pane.new_prompt.is_empty()));
+    }
+
+    #[test]
+    fn the_text_editor_formats_the_selected_characters() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.open_text_editor();
+        driver.frames(3);
+        driver.app.text_editor.as_mut().unwrap().text = "Hello world".to_string();
+        driver.frames(2);
+        // the caret goes to the end; Shift+Left five times chooses "world"
+        driver.key(Key::End, Modifiers::NONE);
+        for _ in 0..5 {
+            driver.key(Key::ArrowLeft, Modifiers::SHIFT);
+        }
+        assert_eq!(driver.app.text_editor.as_ref().unwrap().selection, Some((6, 11)));
+        let depth = driver.app.engine.undo_depth();
+        let label = *driver.texts("Selected characters (5):").first().expect("the row for the selected characters");
+        let bold = driver.texts("B").into_iter().find(|r| (r.center().y - label.center().y).abs() < 6.0 && r.left() > label.right()).expect("its B button");
+        driver.click(bold.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "{}", driver.app.status);
+        let state = |start, end| {
+            let json: serde_json::Value = serde_json::from_str(&driver.app.engine.text_state_json(0, &ids[0], start, end).unwrap()).unwrap();
+            json["char"]["Style"].as_str().and_then(|v| v.parse::<f64>().ok()).is_some_and(|v| v as u64 & 1 != 0)
+        };
+        assert!(state(6, 11) && !state(0, 5), "only \"world\" is bold");
+        assert!(driver.app.text_editor.is_some(), "the editor stays open");
     }
 
     #[test]
@@ -6683,6 +6794,12 @@ struct TextEditor {
     initial: (bool, bool, bool, f64),
     /// Give the text field the keyboard on the next frame (once, when the editor opens).
     focus: bool,
+    /// The characters last chosen in the text field (char offsets, sorted), kept while a button has the pointer.
+    selection: Option<(usize, usize)>,
+    /// The size, colour and font the "Selected characters" row gives.
+    range_pt: f64,
+    range_colour: egui::Color32,
+    range_font: String,
 }
 
 struct LayoutCraftApp {
@@ -9346,7 +9463,8 @@ impl LayoutCraftApp {
         let (bold, italic, underline) = (shape.bold.unwrap_or(false), shape.italic.unwrap_or(false), shape.underline.unwrap_or(false));
         // the model keeps the size in px (96 per inch); the editor shows points
         let font_pt = (shape.font_size.unwrap_or(12.0 * 96.0 / 72.0) * 72.0 / 96.0 * 10.0).round() / 10.0;
-        self.text_editor = Some(TextEditor { visio_id: id, text, bold, italic, underline, font_pt, initial: (bold, italic, underline, font_pt), focus: true });
+        let range_font = shape.font_family.as_deref().map(first_font_name).unwrap_or_default();
+        self.text_editor = Some(TextEditor { visio_id: id, text, bold, italic, underline, font_pt, initial: (bold, italic, underline, font_pt), focus: true, selection: None, range_pt: font_pt, range_colour: egui::Color32::from_rgb(0xc0, 0x00, 0x00), range_font });
     }
 
     /// Write the text (op 8) and, when given, the character format (op 10 style JSON) as ONE undo step.
@@ -13653,20 +13771,73 @@ impl eframe::App for LayoutCraftApp {
 
         let mut apply_text = None;
         let mut cancel_text = false;
+        let mut format_range: Option<(String, String, (usize, usize), CharFormat)> = None;
+        let families = if self.text_editor.is_some() { self.font_list.get_or_insert_with(installed_font_families).clone() } else { Vec::new() };
         if let Some(editor) = &mut self.text_editor {
             egui::Window::new("Edit text")
                 .collapsible(false)
                 .resizable(true)
                 .show(&ctx, |ui| {
-                    let field = ui.add(
-                        egui::TextEdit::multiline(&mut editor.text)
-                            .desired_width(360.0)
-                            .desired_rows(4),
-                    );
+                    let output = egui::TextEdit::multiline(&mut editor.text)
+                        .desired_width(360.0)
+                        .desired_rows(4)
+                        .show(ui);
+                    let field = output.response;
+                    // the field reports its selection only while it has the keyboard: keep the last one for the buttons
+                    if let Some(range) = output.cursor_range {
+                        let chars = range.as_sorted_char_range();
+                        editor.selection = (!chars.is_empty()).then_some((chars.start.into(), chars.end.into()));
+                    }
                     if std::mem::take(&mut editor.focus) {
                         field.request_focus();
                     }
                     ui.horizontal(|ui| {
+                        let chosen = editor.selection;
+                        let label = ui.label(match chosen {
+                            Some((start, end)) => format!("Selected characters ({}):", end - start),
+                            None => "Selected characters (select some text):".to_string(),
+                        });
+                        ui.add_enabled_ui(chosen.is_some(), |ui| {
+                            let mut pick = |format: CharFormat| {
+                                if let Some(range) = chosen {
+                                    format_range = Some((editor.visio_id.clone(), editor.text.clone(), range, format));
+                                }
+                            };
+                            if ui.button(fonts::bold("B")).on_hover_text("Bold on or off for the selected characters").labelled_by(label.id).clicked() {
+                                pick(CharFormat::Toggle(1));
+                            }
+                            if ui.button(egui::RichText::new("I").italics()).on_hover_text("Italic on or off for the selected characters").clicked() {
+                                pick(CharFormat::Toggle(2));
+                            }
+                            if ui.button(egui::RichText::new("U").underline()).on_hover_text("Underline on or off for the selected characters").clicked() {
+                                pick(CharFormat::Toggle(4));
+                            }
+                            ui.add(egui::DragValue::new(&mut editor.range_pt).range(1.0..=400.0).speed(0.5).suffix(" pt"));
+                            if ui.button("Size").on_hover_text("Give the selected characters this size").clicked() {
+                                pick(CharFormat::Size(editor.range_pt));
+                            }
+                            ui.color_edit_button_srgba(&mut editor.range_colour).on_hover_text("The colour the Colour button gives");
+                            if ui.button("Colour").on_hover_text("Give the selected characters this colour").clicked() {
+                                let [r, g, b, _] = editor.range_colour.to_array();
+                                pick(CharFormat::Colour(format!("#{r:02x}{g:02x}{b:02x}")));
+                            }
+                            egui::ComboBox::from_id_salt("text-range-font")
+                                .selected_text(if editor.range_font.is_empty() { "Font" } else { editor.range_font.as_str() })
+                                .width(120.0)
+                                .show_ui(ui, |ui| {
+                                    for family in &families {
+                                        if ui.selectable_label(*family == editor.range_font, family).clicked() {
+                                            editor.range_font = family.clone();
+                                            pick(CharFormat::Font(family.clone()));
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Give the selected characters this font");
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Whole text:");
                         ui.toggle_value(&mut editor.bold, fonts::bold("B"));
                         ui.toggle_value(&mut editor.italic, egui::RichText::new("I").italics());
                         ui.toggle_value(&mut editor.underline, egui::RichText::new("U").underline());
@@ -13707,6 +13878,15 @@ impl eframe::App for LayoutCraftApp {
                             .weak(),
                     );
                 });
+        }
+        if let Some((id, text, range, format)) = format_range {
+            let page = self.page_index;
+            let result = format_characters(&mut self.engine, page, &id, &text, range, &format);
+            // the editor stays open on the same text and selection; the canvas shows the change
+            self.finish_edit(&ctx, result, "Formatted the selected characters", Some(id));
+            if let Some(editor) = &mut self.text_editor {
+                editor.focus = true;
+            }
         }
         if let Some((id, text, format)) = apply_text {
             self.text_editor = None;

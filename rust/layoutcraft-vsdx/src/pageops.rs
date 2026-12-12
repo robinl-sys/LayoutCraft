@@ -487,9 +487,60 @@ pub fn add_layer(package: &Package, index: usize, name: &str) -> Result<(Vec<u8>
     Ok((write_package_edit(package, extras, &[])?, ix))
 }
 
-/// Change a layer of page `index`: its name and / or the flags visible, print, locked (the cells `Name` + `NameUniv`,
-/// `Visible`, `Print`, `Lock`). A shape on a layer that is not visible is not drawn.
-pub fn set_layer(package: &Package, index: usize, layer: u32, name: Option<&str>, visible: Option<bool>, print: Option<bool>, lock: Option<bool>) -> Result<Vec<u8>> {
+/// The switches of a layer that the model does not carry: whether new shapes go onto it, and whether shapes on it are
+/// snapped and glued to (the Layer section cells `Active`, `Snap`, `Glue`; the public layer properties: an active layer
+/// takes the shapes added to the page, Snap and Glue say whether others snap to and connectors glue to its shapes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayerSwitches {
+    pub index: u32,
+    pub active: bool,
+    pub snap: bool,
+    pub glue: bool,
+}
+
+/// The switches `set_layer` changes; `None` leaves one as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LayerChange {
+    pub visible: Option<bool>,
+    pub print: Option<bool>,
+    pub lock: Option<bool>,
+    pub active: Option<bool>,
+    pub snap: Option<bool>,
+    pub glue: Option<bool>,
+}
+
+/// The value of cell `name` of a layer row as a switch, `default` when the row has none.
+fn row_switch(row: &str, name: &str, default: bool) -> bool {
+    for quote in ['\'', '"'] {
+        if let Some(at) = row.find(&format!("<Cell N={quote}{name}{quote}")) {
+            let end = row[at..].find('>').map_or(row.len(), |n| at + n);
+            return attr(&row[at..end], "V").and_then(|v| v.parse::<f64>().ok()).map_or(default, |v| v != 0.0);
+        }
+    }
+    default
+}
+
+/// The `Active`, `Snap` and `Glue` switches of the layers of page `index` (a layer without the cells: not active, snap
+/// and glue on, as Visio writes a new layer).
+pub fn layer_switches(package: &Package, index: usize) -> Result<Vec<LayerSwitches>> {
+    let pages = Pages::load(package)?;
+    let page = pages.get(index)?;
+    let entry = &pages.xml[page.start..page.end];
+    let Some(start) = entry.find("<Section N='Layer'").or_else(|| entry.find("<Section N=\"Layer\"")) else { return Ok(Vec::new()) };
+    let end = entry[start..].find("</Section>").map_or(entry.len(), |n| start + n);
+    Ok(layer_rows(entry, start, end)
+        .into_iter()
+        .map(|(ix, rs, re)| {
+            let row = &entry[rs..re];
+            LayerSwitches { index: ix, active: row_switch(row, "Active", false), snap: row_switch(row, "Snap", true), glue: row_switch(row, "Glue", true) }
+        })
+        .collect())
+}
+
+/// Change a layer of page `index`: its name and / or the switches visible, print, locked, active, snap and glue (the cells
+/// `Name` + `NameUniv`, `Visible`, `Print`, `Lock`, `Active`, `Snap`, `Glue`; `None` leaves one). A shape on a layer that is
+/// not visible is not drawn.
+pub fn set_layer(package: &Package, index: usize, layer: u32, name: Option<&str>, change: &LayerChange) -> Result<Vec<u8>> {
     let pages = Pages::load(package)?;
     let (mut xml, start, end) = layer_section(&pages, index)?;
     let rows = layer_rows(&xml, start, end);
@@ -506,7 +557,7 @@ pub fn set_layer(package: &Package, index: usize, layer: u32, name: Option<&str>
         row = set_row_cell(&row, "Name", name);
         row = set_row_cell(&row, "NameUniv", name);
     }
-    for (cell, value) in [("Visible", visible), ("Print", print), ("Lock", lock)] {
+    for (cell, value) in [("Visible", change.visible), ("Print", change.print), ("Lock", change.lock), ("Active", change.active), ("Snap", change.snap), ("Glue", change.glue)] {
         if let Some(value) = value {
             row = set_row_cell(&row, cell, if value { "1" } else { "0" });
         }

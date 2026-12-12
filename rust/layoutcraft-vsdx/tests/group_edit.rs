@@ -3355,7 +3355,7 @@ fn the_size_of_a_page_is_set_in_its_page_sheet_and_only_for_that_page() {
 
 #[test]
 fn layers_are_added_renamed_hidden_locked_and_shapes_put_on_them() {
-    use layoutcraft_vsdx::pageops::{add_layer, set_layer};
+    use layoutcraft_vsdx::pageops::{add_layer, set_layer, LayerChange};
     // a blank drawing has no layer section: the first layer creates it
     let (bytes, ix) = add_layer(&blank_a4(), 0, "Notes").unwrap();
     assert_eq!(ix, 0);
@@ -3369,12 +3369,12 @@ fn layers_are_added_renamed_hidden_locked_and_shapes_put_on_them() {
     assert!(add_layer(&two, 0, "notes").is_err(), "names are unique, ignoring case");
     assert!(add_layer(&two, 0, "  ").is_err() && add_layer(&two, 0, "a<b").is_err());
     // rename, hide, stop printing, lock
-    let changed = Package::from_reader(Cursor::new(set_layer(&two, 0, 1, Some("Cables"), Some(false), Some(false), Some(true)).unwrap())).unwrap();
+    let changed = Package::from_reader(Cursor::new(set_layer(&two, 0, 1, Some("Cables"), &LayerChange { visible: Some(false), print: Some(false), lock: Some(true), ..Default::default() }).unwrap())).unwrap();
     let layers = import_document(&changed).unwrap().pages[0].layers.clone();
     assert_eq!((layers[1].name.as_str(), layers[1].visible, layers[1].print, layers[1].locked), ("Cables", false, false, true));
     assert!(layers[0].visible, "the other layer is untouched");
-    assert!(set_layer(&changed, 0, 1, Some("Notes"), None, None, None).is_err(), "a name that exists");
-    assert!(set_layer(&changed, 0, 9, None, Some(true), None, None).is_err(), "no such layer");
+    assert!(set_layer(&changed, 0, 1, Some("Notes"), &LayerChange::default()).is_err(), "a name that exists");
+    assert!(set_layer(&changed, 0, 9, None, &LayerChange { visible: Some(true), ..Default::default() }).is_err(), "no such layer");
     // shapes on layers: a hidden layer hides its shapes
     let (package, id) = draw_on_blank(layoutcraft_vsdx::draw::DrawKind::Rectangle, 1.0, 1.0, 3.0, 2.0);
     let (bytes, _) = add_layer(&package, 0, "Boxes").unwrap();
@@ -3384,7 +3384,7 @@ fn layers_are_added_renamed_hidden_locked_and_shapes_put_on_them() {
     assert!(shape_text(&on, &id).contains("N='LayerMember' V='0'"), "{}", shape_text(&on, &id));
     let shape_layers = |p: &Package| import_document(p).unwrap().pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id.as_str())).map(|s| s.layers.clone());
     assert_eq!(shape_layers(&on), Some(vec![0]));
-    let hidden = Package::from_reader(Cursor::new(set_layer(&on, 0, 0, None, Some(false), None, None).unwrap())).unwrap();
+    let hidden = Package::from_reader(Cursor::new(set_layer(&on, 0, 0, None, &LayerChange { visible: Some(false), ..Default::default() }).unwrap())).unwrap();
     let flagged = |p: &Package| import_document(p).unwrap().pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id.as_str())).map(|s| s.layer_hidden);
     assert_eq!(flagged(&on), Some(false));
     assert_eq!(flagged(&hidden), Some(true), "a shape on a hidden layer is not drawn");

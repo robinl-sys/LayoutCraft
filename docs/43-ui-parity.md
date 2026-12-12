@@ -273,7 +273,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Views: Full Screen (F5, Esc exits) | S1, S4 | fullScreen | present | present | Desktop keeps the status bar | P1 |
 | Views: Normal / slide-show style views | unverified | fixedPage | missing | present | | P3 |
 | Views: print preview | unverified | print; desktop: File > Print Preview | present | present | Desktop: one printed page at a time from the engine print scene; the Print dialog links to it | P2 |
-| Show: Ruler | S26 | showRulers | present | present | Desktop counts on the printed page; a drawing scale is not applied (the ruler says so) | P0 |
+| Show: Ruler | S26 | showRulers | present | present | Desktop counts in inches or millimetres; since 2026-12-13 a page drawn to a scale counts in its drawing unit (feet, yards, miles, cm, m, km; inches or mm for another unit), the unit named in the corner | P0 |
 | Show: Grid | S21 | showGrid | present | present | Ruler & Grid dialog (fixed / variable spacing, origin) missing | P0 |
 | Show: Guides | S26 snippet | showGuides | present | present | Desktop: drag from a ruler, move, drop on a ruler or press Delete; mouse only for creating and moving; no turned guides | P0 |
 | Show: Page Breaks | unverified | showBreaks | present | present | Desktop: View > Show > Page Breaks, same measured rule as the web shell | P2 |

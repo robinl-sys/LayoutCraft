@@ -1329,18 +1329,30 @@ struct DataPane {
     changing: Option<String>,
     /// Whether that field is to be hidden.
     new_hidden: bool,
+    /// The name shown for that field (its label); the row's own name, which formulas use, stays.
+    new_title: String,
 }
 
 /// The types a new field can be given, with the numbers the file stores (`Prop.Type`).
-const NEW_FIELD_TYPES: [(u32, &str); 3] = [(0, "Text"), (3, "Yes or no"), (1, "List")];
+const NEW_FIELD_TYPES: [(u32, &str); 5] = [(0, "Text"), (2, "Number"), (5, "Date"), (3, "Yes or no"), (1, "List")];
+
+/// Whether `value` is a date as a date field takes it (YYYY-MM-DD, maybe followed by a time, as the file stores it).
+fn is_date_value(value: &str) -> bool {
+    let day = value.get(..10).unwrap_or(value);
+    let parts: Vec<&str> = day.split('-').collect();
+    parts.len() == 3 && parts[0].len() == 4 && parts.iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+}
 
 /// A new row given its type and prompt: a yes-or-no field starts as no, a list at its first choice. `choices` are separated
 /// by ";"; a list without any is refused with what to type.
 fn typed_data_row(mut row: DataRow, kind: u32, choices: &str, prompt: &str) -> Result<DataRow, String> {
     row.r#type = kind;
     row.prompt = prompt.trim().to_string();
-    if kind == 3 {
+    if kind == 3 || kind == 2 {
         row.value = "0".to_string();
+    } else if kind == 5 {
+        // no date yet: the file then stores 0 as the date
+        row.value = String::new();
     } else if kind == 1 {
         let items: Vec<&str> = choices.split(';').map(str::trim).filter(|item| !item.is_empty()).collect();
         row.value = items.first().ok_or_else(|| "Type the choices of the list, separated by \";\".".to_string())?.to_string();
@@ -1394,6 +1406,10 @@ fn changed_data_row(row: &DataRow, kind: u32, choices: &str, prompt: &str) -> Re
         if kind == 3 {
             let yes = row.value == "1" || row.value.eq_ignore_ascii_case("true") || row.value.eq_ignore_ascii_case("yes");
             changed.value = if yes { "1" } else { "0" }.to_string();
+        } else if kind == 2 && row.value.trim().parse::<f64>().is_err() {
+            changed.value = "0".to_string();
+        } else if kind == 5 && !is_date_value(row.value.trim()) {
+            changed.value = String::new();
         }
     }
     Ok(changed)
@@ -3306,6 +3322,56 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let before = counts(&driver);
         drag_to(&mut driver, &|frame| pos2(frame.center().x, frame.bottom() + 120.0));
         assert_eq!(counts(&driver), (before.0 + 1, before.1), "{}", driver.app.status);
+    }
+
+    #[test]
+    fn number_and_date_fields_are_added_renamed_and_moved_up() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.data_pane = Some(DataPane::default());
+        driver.frames(4);
+        let press = |driver: &mut Driver, text: &str, nth: usize| {
+            let at = *driver.texts(text).get(nth).unwrap_or_else(|| panic!("no button {text:?} number {nth}"));
+            driver.click(at.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        let add = |driver: &mut Driver, label: &str, kind: u32| {
+            let pane = driver.app.data_pane.as_mut().unwrap();
+            (pane.new_label, pane.new_type) = (label.to_string(), kind);
+            driver.frames(3);
+            press(driver, "Add", 0);
+        };
+        let rows = |driver: &Driver| driver.app.doc_shape(&ids[0]).map(|shape| shape.data.clone()).unwrap_or_default();
+        add(&mut driver, "Weight", 2);
+        add(&mut driver, "Due", 5);
+        let weight = rows(&driver).into_iter().find(|row| row.label == "Weight").expect("the number field");
+        assert_eq!((weight.r#type, weight.value.as_str()), (2, "0"), "{}", driver.app.status);
+        assert_eq!(rows(&driver).iter().find(|row| row.label == "Due").expect("the date field").r#type, 5);
+        // a date is typed as YYYY-MM-DD and kept as that day
+        let due = rows(&driver).into_iter().find(|row| row.label == "Due").unwrap();
+        let mut typed = due.clone();
+        typed.value = "2026-12-13".to_string();
+        super::write_data_row(&mut driver.app.engine, 0, &ids[0], &typed).unwrap();
+        assert!(rows(&driver).iter().find(|row| row.name == due.name).unwrap().value.starts_with("2026-12-13"));
+        driver.app.data_pane.as_mut().unwrap().key = None;
+        driver.frames(3);
+
+        // the second field moves up; the order is the engine's and stays after the pane reads the rows again
+        let order = |driver: &Driver| driver.app.engine.data_rows_in_order(0, &ids[0]).unwrap();
+        assert_eq!(order(&driver), [weight.name.clone(), due.name.clone()]);
+        press(&mut driver, "\u{2191}", 1);
+        assert_eq!(order(&driver), [due.name.clone(), weight.name.clone()], "{}", driver.app.status);
+        let shown: Vec<String> = driver.app.data_pane.as_ref().unwrap().rows.iter().map(|row| row.name.clone()).collect();
+        assert_eq!(shown, order(&driver), "the pane lists them in that order");
+
+        // Change renames what the field is called; the name formulas use stays
+        let first = driver.app.data_pane.as_ref().unwrap().rows[0].name.clone();
+        press(&mut driver, "Change", 0);
+        driver.app.data_pane.as_mut().unwrap().new_title = "Deadline".to_string();
+        driver.frames(3);
+        press(&mut driver, "Save field", 0);
+        let renamed = rows(&driver).into_iter().find(|row| row.name == first).expect("same row");
+        assert_eq!(renamed.label, "Deadline", "{}", driver.app.status);
     }
 
     #[test]
@@ -11270,7 +11336,12 @@ impl LayoutCraftApp {
                 pane.new_prompt.clear();
                 pane.new_choices.clear();
             }
-            pane.rows = shape.as_deref().and_then(|id| self.doc_shape(id)).map(|shape| shape.data.clone()).unwrap_or_default();
+            let mut rows = shape.as_deref().and_then(|id| self.doc_shape(id)).map(|shape| shape.data.clone()).unwrap_or_default();
+            // in the order a Shape Data window lists them (their sort keys)
+            if let Some(order) = shape.as_deref().and_then(|id| self.engine.data_rows_in_order(page, id).ok()) {
+                rows.sort_by_key(|row| order.iter().position(|name| *name == row.name).unwrap_or(usize::MAX));
+            }
+            pane.rows = rows;
             pane.key = key;
         }
         let mut open = true;
@@ -11281,6 +11352,9 @@ impl LayoutCraftApp {
         let mut refused: Option<String> = None;
         // the row whose type and prompt are to be changed
         let mut change: Option<DataRow> = None;
+        // a row to move one place up (-1) or down (1)
+        let mut shift: Option<(String, i32)> = None;
+        let count = pane.rows.len();
         egui::Window::new("Shape Fields").open(&mut open).collapsible(true).default_width(360.0).show(ctx, |ui| {
             if shape.is_none() {
                 ui.label("Select one shape to see its fields.");
@@ -11290,8 +11364,8 @@ impl LayoutCraftApp {
                 ui.label("This shape has no fields.");
             }
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                egui::Grid::new("shape-data").num_columns(4).show(ui, |ui| {
-                    for row in &mut pane.rows {
+                egui::Grid::new("shape-data").num_columns(6).show(ui, |ui| {
+                    for (place, row) in pane.rows.iter_mut().enumerate() {
                         let title = if row.label.is_empty() { row.name.clone() } else { row.label.clone() };
                         let shown = if row.invisible != 0 { format!("{title} (hidden)") } else { title.clone() };
                         let label = ui.label(shown);
@@ -11317,7 +11391,12 @@ impl LayoutCraftApp {
                                 write = Some(row.clone());
                             }
                         } else {
-                            let field = ui.text_edit_singleline(&mut row.value).labelled_by(label.id);
+                            let mut field = ui.text_edit_singleline(&mut row.value).labelled_by(label.id);
+                            if row.r#type == 5 {
+                                field = field.on_hover_text("A date: YYYY-MM-DD");
+                            } else if row.r#type == 2 {
+                                field = field.on_hover_text("A number");
+                            }
                             match field_left(ui, &field) {
                                 Some(Left::Apply) => write = Some(row.clone()),
                                 Some(Left::Revert) => reread = true,
@@ -11329,6 +11408,12 @@ impl LayoutCraftApp {
                         }
                         if ui.button("Remove").on_hover_text(format!("Remove the field {title}")).clicked() {
                             remove = Some(row.name.clone());
+                        }
+                        if ui.add_enabled(place > 0, egui::Button::new("\u{2191}")).on_hover_text(format!("Move the field {title} up")).clicked() {
+                            shift = Some((row.name.clone(), -1));
+                        }
+                        if ui.add_enabled(place + 1 < count, egui::Button::new("\u{2193}")).on_hover_text(format!("Move the field {title} down")).clicked() {
+                            shift = Some((row.name.clone(), 1));
                         }
                         ui.end_row();
                     }
@@ -11358,7 +11443,7 @@ impl LayoutCraftApp {
                 });
             }
             ui.horizontal(|ui| {
-                // a field of a type that is not offered here (a number, a date) keeps it
+                // a field of a type that is not offered here (a free list, a duration, a currency) keeps it
                 if changing.as_ref().is_some_and(|row| NEW_FIELD_TYPES.iter().all(|kind| kind.0 != row.r#type)) {
                     ui.label("Its type is kept.");
                 } else {
@@ -11384,6 +11469,10 @@ impl LayoutCraftApp {
                 });
             }
             if let Some(row) = changing {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Name shown");
+                    ui.text_edit_singleline(&mut pane.new_title).labelled_by(label.id).on_hover_text("The field's label; the name formulas use stays");
+                });
                 ui.checkbox(&mut pane.new_hidden, "Hidden").on_hover_text("A hidden field is marked in the file for programs not to show it; it stays listed here, marked as hidden");
                 let mut done = false;
                 ui.horizontal(|ui| {
@@ -11393,6 +11482,10 @@ impl LayoutCraftApp {
                                 // a file may say "hidden" with any number but 0: keep it while the choice stays
                                 if (changed.invisible != 0) != pane.new_hidden {
                                     changed.invisible = u32::from(pane.new_hidden);
+                                }
+                                let title = pane.new_title.trim();
+                                if !title.is_empty() && title != changed.label {
+                                    changed.label = title.to_string();
                                 }
                                 write = Some(changed);
                                 done = true;
@@ -11414,6 +11507,7 @@ impl LayoutCraftApp {
             pane.new_type = row.r#type;
             pane.new_prompt = row.prompt.clone();
             pane.new_hidden = row.invisible != 0;
+            pane.new_title = if row.label.is_empty() { row.name.clone() } else { row.label.clone() };
             pane.new_choices = if row.r#type == 1 { row.format.clone() } else { String::new() };
             pane.changing = Some(row.name);
         }
@@ -11424,10 +11518,12 @@ impl LayoutCraftApp {
             // leaving a field without a change writes nothing
             let write = write.filter(|row| {
                 let before = self.doc_shape(&shape).and_then(|shape| shape.data.iter().find(|old| old.name == row.name));
-                before.is_none_or(|old| (&old.value, old.r#type, &old.prompt, &old.format, old.invisible) != (&row.value, row.r#type, &row.prompt, &row.format, row.invisible))
+                before.is_none_or(|old| (&old.value, old.r#type, &old.prompt, &old.format, old.invisible, &old.label) != (&row.value, row.r#type, &row.prompt, &row.format, row.invisible, &row.label))
             });
             let result = if let Some(name) = remove {
                 Some(self.engine.edit(page, 18, &format!("{shape}\n{name}"), 0.0, 0.0, 0.0, 0.0, 0))
+            } else if let Some((name, delta)) = shift {
+                Some(self.engine.move_data_row(page, &shape, &name, delta))
             } else {
                 write.map(|row| write_data_row(&mut self.engine, page, &shape, &row))
             };

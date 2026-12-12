@@ -82,7 +82,7 @@ commands exist; a new button changes those lists, so say so in the pull request.
 - Save: Ctrl+S saves a copy; saving in place is an open decision (below).
 - Drawing tools: no arc, freeform or pencil.
 - Dynamic grid and AutoConnect: simpler than described in 43.
-- Task panes menu, comments pane (no replies, not docked), Shape Data window, New (blank pages only, no templates), help
+- Task panes menu, comments pane (no replies, not docked), Shape Data window (one shape at a time, not docked), New (blank pages only, no templates), help
   pane, snap and glue settings (no glue settings).
 - Copy Format gives the format once and leaves out gradients, fill patterns, effects other than the shadow, and line ends.
 - Shape effects are one preset each, without settings.

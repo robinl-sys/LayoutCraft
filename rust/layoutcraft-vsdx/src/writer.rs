@@ -65,6 +65,10 @@ pub struct DataEdit {
     pub sort_key: String,
     /// With `remove`: the master supplies this row, so the instance gets a `Del='1'` row instead of losing its own.
     pub inherited: bool,
+    /// Only the row's `SortKey` cell is set (to `sort_key`); its other cells stay as they are. A row only the master has
+    /// gets a row of the shape's own holding just that cell, which overrides the master's cell ([MS-VSDX] inheritance:
+    /// a cell the instance does not write comes from the master).
+    pub sort_only: bool,
 }
 
 /// One row of a section of an instance with cells written as `(name, value, formula)`; the section and the row are
@@ -2795,6 +2799,44 @@ fn data_row_xml(edit: &DataEdit) -> Result<String> {
 fn apply_data_edit(shape: &str, edit: &DataEdit) -> Result<String> {
     let mut result = shape.to_string();
     let section = find_section_range(&result, "Property", "");
+    if edit.sort_only {
+        if !valid_data_name(&edit.name) {
+            return Err(Error(format!("'{}' is not a valid data row name", edit.name)));
+        }
+        let cell = format!("<Cell N='SortKey' V='{}'/>", escape_attr(&edit.sort_key));
+        let (start, end) = match section {
+            Some(range) => range,
+            None => {
+                let insert = result.rfind("</Shape>").unwrap_or(result.len());
+                result.insert_str(insert, "<Section N='Property'></Section>");
+                find_section_range(&result, "Property", "").ok_or_else(|| Error("the Property section was not written".to_string()))?
+            }
+        };
+        match find_row_range(&result, start, end, &edit.name) {
+            Some((row_start, row_end)) => {
+                let row = &result[row_start..row_end];
+                if row.ends_with("/>") {
+                    // a self-closing row (a deleted one) has no cells to order
+                    return Err(Error(format!("the data row {} is removed from this shape", edit.name)));
+                }
+                let new_row = match row.find("<Cell N='SortKey'").or_else(|| row.find("<Cell N=\"SortKey\"")) {
+                    Some(at) => {
+                        // the cell ends at its own `/>`, or at `</Cell>` when it has content
+                        let tag_end = row[at..].find('>').map(|i| at + i).ok_or_else(|| Error("a SortKey cell without its end".to_string()))?;
+                        let close = if row[..tag_end].ends_with('/') { tag_end + 1 } else { row[tag_end..].find("</Cell>").map(|i| tag_end + i + "</Cell>".len()).ok_or_else(|| Error("a SortKey cell without its end".to_string()))? };
+                        format!("{}{cell}{}", &row[..at], &row[close..])
+                    }
+                    None => {
+                        let close = row.rfind("</Row>").unwrap_or(row.len());
+                        format!("{}{cell}{}", &row[..close], &row[close..])
+                    }
+                };
+                result.replace_range(row_start..row_end, &new_row);
+            }
+            None => result.insert_str(end - "</Section>".len(), &format!("<Row N='{}'>{cell}</Row>", escape_attr(&edit.name))),
+        }
+        return Ok(result);
+    }
     if edit.remove && edit.inherited {
         // A row the master supplies cannot be taken away by dropping it: Visio (probed) writes `<Row N='X' Del='1'/>` in the
         // instance's own Property section, in place of an override row the instance had.

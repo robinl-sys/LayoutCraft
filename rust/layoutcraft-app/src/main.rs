@@ -5265,6 +5265,28 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn copy_format_gives_a_line_the_ends_of_another_line() {
+        let (mut driver, _ids) = Driver::new();
+        let line = driver.app.engine.draw(0, 6, 1.0, 6.0, 3.0, 6.0).unwrap();
+        let other = driver.app.engine.draw(0, 6, 5.0, 6.0, 7.0, 6.0).unwrap();
+        driver.app.engine.edit(0, 10, &format!("{line}\n{}", serde_json::json!({ "beginArrow": 4, "endArrow": 13, "line": "#cc0000" })), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let ends = |driver: &Driver, id: &str| {
+            let info: serde_json::Value = serde_json::from_str(&driver.app.engine.style_info_json(0, id).unwrap()).unwrap();
+            (info["beginArrow"].as_f64(), info["endArrow"].as_f64())
+        };
+        assert_ne!(ends(&driver, &line), ends(&driver, &other));
+        driver.app.selected = Some(line.clone());
+        driver.app.toggle_painter();
+        assert!(driver.app.painter.is_some(), "a line's format can be copied: {}", driver.app.status);
+        driver.app.selected = Some(other.clone());
+        let ctx = driver.ctx.clone();
+        driver.app.paint_format(&ctx);
+        assert_eq!(ends(&driver, &other), ends(&driver, &line), "{}", driver.app.status);
+    }
+
+    #[test]
     fn copy_format_gives_the_next_clicked_shape_the_look_of_the_first() {
         let (mut driver, ids) = Driver::new();
         driver.app.engine.edit(0, 10, &format!("{}\n{}", ids[0], serde_json::json!({ "fill": "#ff8800", "weight": 5 })), 0.0, 0.0, 0.0, 0.0, 0).unwrap();

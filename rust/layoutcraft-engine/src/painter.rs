@@ -2,37 +2,87 @@
 
 use crate::Engine;
 
+/// A whole number of a style cell (a type or a size code), when the cell holds one.
+fn whole_of(value: &serde_json::Value) -> Option<u64> {
+    value.as_f64().filter(|v| v.is_finite() && *v >= 0.0).map(|v| v.round() as u64)
+}
+
 impl Engine {
-    /// The look of shape `id` of `page` (fill, line, shadow and text) as the JSON style of `edit` op 10, taken from what
-    /// the shape is drawn with: colours that came from a theme are copied as plain colours; gradients, patterns of the
-    /// fill and effects other than the shadow are not copied.
+    /// The look of shape `id` of `page` as the JSON style of `edit` op 10: fill, line, shadow and text from what the
+    /// shape is drawn with (colours that came from a theme are copied as plain colours), and from the shape's own cells
+    /// the fill gradient, the fill pattern and its background colour, the line ends, the line's cap and rounding, and the
+    /// glow, soft edges, reflection and bevel. A cell the shape leaves to its style or theme is not copied: the target
+    /// keeps its own.
     pub fn format_of(&self, page: usize, id: &str) -> Result<String, String> {
-        let shape = self
-            .document()
-            .and_then(|document| document.pages.get(page))
-            .and_then(|page| page.shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id)))
-            .ok_or_else(|| format!("shape {id} has no format to copy"))?;
+        let on_page = self.document().and_then(|document| document.pages.get(page));
+        let shape = on_page.and_then(|page| page.shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id)));
+        // a line or connector has only a line to copy: its colour, weight and pattern, and its ends
+        let connector = on_page.and_then(|page| page.connectors.iter().find(|connector| connector.visio_id.as_deref() == Some(id)));
+        let (stroke, stroke_width, stroke_style) = match (shape, connector) {
+            (Some(shape), _) => (shape.stroke.clone(), shape.stroke_width, shape.stroke_style.clone()),
+            (None, Some(connector)) => (connector.stroke.clone(), connector.stroke_width, connector.stroke_style.clone()),
+            (None, None) => return Err(format!("shape {id} has no format to copy")),
+        };
         let mut style = serde_json::Map::new();
         let mut put = |key: &str, value: serde_json::Value| {
             style.insert(key.to_string(), value);
         };
         let colour = |value: &Option<String>| value.clone().filter(|value| value == "none" || (value.len() == 7 && value.starts_with('#')));
-        if let Some(fill) = colour(&shape.fill) {
+        if let Some(fill) = shape.and_then(|shape| colour(&shape.fill)) {
             put("fill", fill.into());
         }
-        if let Some(line) = colour(&shape.stroke) {
+        if let Some(line) = colour(&stroke) {
             put("line", line.into());
         }
-        if let Some(width) = shape.stroke_width.filter(|width| *width >= 0.0) {
+        if let Some(width) = stroke_width.filter(|width| *width >= 0.0) {
             put("weight", width.into());
         }
+        // the cells of the shape itself (`GroupEditor::style_info`): null where the shape has no value of its own
+        let info = self.style_info_json(page, id).ok().and_then(|info| serde_json::from_str::<serde_json::Value>(&info).ok()).unwrap_or_default();
+        for key in ["beginArrow", "endArrow", "beginArrowSize", "endArrowSize", "fillPattern", "lineCap", "bevel"] {
+            if let Some(value) = whole_of(&info[key]) {
+                put(key, value.into());
+            }
+        }
+        for (key, to) in [("glow", "glowPx"), ("softEdges", "softEdgesPx"), ("glowTrans", "glowTrans")] {
+            if let Some(value) = info[key].as_f64().filter(|v| v.is_finite()) {
+                put(to, value.into());
+            }
+        }
+        if let Some(inches) = info["rounding"].as_f64().filter(|v| v.is_finite() && *v >= 0.0) {
+            put("rounding", (inches * 96.0).into());
+        }
+        if let Some(on) = info["reflection"].as_bool() {
+            put("reflection", on.into());
+        }
+        for key in ["fillBack", "glowColor"] {
+            if let Some(colour) = info[key].as_str() {
+                put(key, colour.into());
+            }
+        }
+        let gradient = &info["gradient"];
+        if let Some(on) = gradient["enabled"].as_bool() {
+            put("gradientEnabled", on.into());
+        }
+        if let Some(stops) = gradient["stops"].as_array().filter(|stops| !stops.is_empty()) {
+            put("gradientStops", stops.clone().into());
+        }
+        if let Some(dir) = whole_of(&gradient["dir"]) {
+            put("gradientDir", dir.into());
+        }
+        if let Some(angle) = gradient["angleDeg"].as_f64().filter(|v| v.is_finite()) {
+            put("gradientAngle", angle.into());
+        }
         // the line pattern's number is a cell the drawing keeps; a plain line needs none
-        let pattern = self.style_info_json(page, id).ok().and_then(|info| serde_json::from_str::<serde_json::Value>(&info).ok()).and_then(|info| info["linePattern"].as_f64());
+        let pattern = info["linePattern"].as_f64();
         match pattern {
             Some(pattern) => put("pattern", (pattern.round().clamp(0.0, 23.0) as u32).into()),
-            None if shape.stroke_style.as_deref().is_none_or(|name| name == "solid") && shape.stroke.as_deref() != Some("none") => put("pattern", 1.into()),
+            None if stroke_style.as_deref().is_none_or(|name| name == "solid") && stroke.as_deref() != Some("none") => put("pattern", 1.into()),
             None => {}
         }
+        let Some(shape) = shape else {
+            return Ok(serde_json::Value::Object(style).to_string());
+        };
         put("fillTrans", (1.0 - shape.fill_opacity.unwrap_or(1.0)).clamp(0.0, 1.0).into());
         put("lineTrans", (1.0 - shape.stroke_opacity.unwrap_or(1.0)).clamp(0.0, 1.0).into());
         put("shadow", shape.shadow.is_some().into());
@@ -79,5 +129,41 @@ mod tests {
         assert_eq!(look(&engine, &a), look(&engine, &b), "{copied}");
         assert_eq!(frame(&engine), places, "only the look is copied");
         assert!(engine.format_of(0, "999").is_err());
+    }
+
+    #[test]
+    fn gradients_patterns_line_ends_and_effects_are_copied_too() {
+        let mut engine = Engine::new();
+        engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+        let a = engine.draw(0, 0, 1.0, 1.0, 3.0, 2.0).unwrap();
+        let b = engine.draw(0, 0, 5.0, 1.0, 7.0, 2.0).unwrap();
+        let line = engine.draw(0, 6, 1.0, 4.0, 3.0, 4.0).unwrap();
+        let other_line = engine.draw(0, 6, 5.0, 4.0, 7.0, 4.0).unwrap();
+        let rich = r##"{"gradientEnabled":true,"gradientStops":[[0,"#ff0000",0],[1,"#0000ff",0.5]],"gradientDir":1,"gradientAngle":45,"glowPx":6,"glowColor":"#00ff00","softEdgesPx":3,"reflection":true,"bevel":2,"rounding":8}"##;
+        engine.edit(0, 10, &format!("{a}\n{rich}"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let ends = r##"{"beginArrow":4,"endArrow":13,"beginArrowSize":3,"endArrowSize":1,"lineCap":1}"##;
+        engine.edit(0, 10, &format!("{line}\n{ends}"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let info = |engine: &Engine, id: &str| serde_json::from_str::<serde_json::Value>(&engine.style_info_json(0, id).unwrap()).unwrap();
+        let keys = ["gradient", "glow", "glowColor", "softEdges", "reflection", "bevel", "rounding"];
+        let pick = |value: &serde_json::Value, keys: &[&str]| keys.iter().map(|key| value[*key].clone()).collect::<Vec<_>>();
+        assert_ne!(pick(&info(&engine, &a), &keys), pick(&info(&engine, &b), &keys));
+        let copied = engine.format_of(0, &a).unwrap();
+        engine.edit(0, 10, &format!("{b}\n{copied}"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        assert_eq!(pick(&info(&engine, &a), &keys), pick(&info(&engine, &b), &keys), "{copied}");
+
+        let end_keys = ["beginArrow", "endArrow", "beginArrowSize", "endArrowSize", "lineCap"];
+        assert_ne!(pick(&info(&engine, &line), &end_keys), pick(&info(&engine, &other_line), &end_keys));
+        let copied = engine.format_of(0, &line).unwrap();
+        engine.edit(0, 10, &format!("{other_line}\n{copied}"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        assert_eq!(pick(&info(&engine, &line), &end_keys), pick(&info(&engine, &other_line), &end_keys), "{copied}");
+
+        // a fill pattern and its background colour
+        let c = engine.draw(0, 0, 1.0, 6.0, 3.0, 7.0).unwrap();
+        let d = engine.draw(0, 0, 5.0, 6.0, 7.0, 7.0).unwrap();
+        engine.edit(0, 10, &format!("{c}\n{}", r##"{"fill":"#336699","fillPattern":5,"fillBack":"#ffcc00"}"##), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let copied = engine.format_of(0, &c).unwrap();
+        engine.edit(0, 10, &format!("{d}\n{copied}"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        assert_eq!(pick(&info(&engine, &c), &["fillPattern", "fillBack"]), pick(&info(&engine, &d), &["fillPattern", "fillBack"]), "{copied}");
+        assert_eq!(info(&engine, &d)["fillPattern"].as_f64(), Some(5.0));
     }
 }

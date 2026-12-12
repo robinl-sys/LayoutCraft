@@ -16,7 +16,7 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   (`Engine::connector_ends` / `set_connector_ends`) and writes them in the same undo step as the connector, so the
   Connector tool, connect arrows and a shape dropped on an arrow all take them. With the Connector tool in hand or
   nothing selected, the Line ends menu sets that default, shows it, and offers **Back to the default ends**. Still to do:
-  check in Visio that a connector drawn this way shows those ends. Copy Format still does not copy line ends.
+  check in Visio that a connector drawn this way shows those ends. Copy Format copies line ends since 2026-12-13.
 
 ## Containers, callouts and lists ([45](45-containers.md))
 
@@ -84,7 +84,8 @@ commands exist; a new button changes those lists, so say so in the pull request.
 - Dynamic grid and AutoConnect: simpler than described in 43.
 - Task panes menu, comments pane (no replies, not docked), Shape Data window, New (blank pages only, no templates), help
   pane, snap and glue settings (no glue settings).
-- Copy Format gives the format once and leaves out gradients, fill patterns, effects other than the shadow, and line ends.
+- Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
+  gives it), and not the shadow's colour and offset or the bevel's size.
 - Shape effects are one preset each, without settings.
 - Container style: one plain look.
 

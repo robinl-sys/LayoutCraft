@@ -159,7 +159,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Clipboard: Paste | S4 (clipboard group named only in general) | paste | present | present | | P0 |
 | Clipboard: Cut | S4 | cut | present | present | | P0 |
 | Clipboard: Copy | S4 | copy | present | present | | P0 |
-| Format Painter (Ctrl+Shift+P) | S1 | painter; desktop: Home > Copy Format (once, then it is put down) | present | present | Copies fill, line, shadow and text; not gradients or other effects | P1 |
+| Format Painter (Ctrl+Shift+P) | S1 | painter; desktop: Home > Copy Format (once, then it is put down) | present | present | Copies fill, line, shadow and text, and (2026-12-13) the fill gradient, fill pattern and its background colour, line ends, line cap and rounding, glow, soft edges, reflection and bevel type; also from a line or connector. A cell the source leaves to its style or theme is not copied (the target keeps its own). Not copied: the shadow's colour and offset, the bevel's size | P1 |
 | Font: family | S1 (Font group named) | p:fontFamily | present | present | Desktop: font list with search | P1 |
 | Font: size and Increase/Decrease size (Ctrl+Shift+> and <) | S1 | p:fontSize | present | present | Desktop: smaller / larger buttons, a typed size, and Ctrl+Shift+> / < (US key positions) | P1 |
 | Font: Bold / Italic / Underline | S1 | p:bold | present | present | Desktop: buttons and Ctrl+B / I / U | P1 |

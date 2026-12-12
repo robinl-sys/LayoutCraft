@@ -282,7 +282,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Zoom: Fit Page to Window (Ctrl+Shift+W) | S11, S1 | fit | present | present | | P0 |
 | Zoom: 100%, Page Width | unverified | zoom100 zoomWidth | present | present | | P2 |
 | Zoom: zoom in / out (Alt+F6, Alt+Shift+F6 desktop; Ctrl+Plus/Minus web) | S1 | zin zout | present | present | LC uses Ctrl+= / Ctrl+- (web style) | P1 |
-| Visual Aids: Snap & Glue (dialog Alt+F9) | S1 | snapGrid snapShapes snapGuides gridStep | partial | present | Desktop: window (Alt+F9) for what is snapped to, the snap strength and the grid; no glue settings | P1 |
+| Visual Aids: Snap & Glue (dialog Alt+F9) | S1 | snapGrid snapShapes snapGuides gridStep | partial | present | Desktop: window (Alt+F9) for what is snapped to, the snap strength and the grid; glue settings since 2026-12-13: glue on or off and to connection points (else to the whole shape) are used; guides, handles, vertices and outlines are kept in the file (`GlueSettings`, bits from the public `VisGlueSettings` reference) but not glued to | P1 |
 | Visual Aids: Dynamic Grid (alignment, spacing, resizing guides; snap strength) | S10 | snapShapes | partial | partial | Desktop snaps to shapes and to equal spacing between two neighbours, drawing a guide through the centre and, while shapes are moved, a mark across each of two equal gaps; no repeated-spacing marks, no resize guides; one snap strength, in the Snap and Attach window | P0 |
 | Visual Aids: AutoConnect | S6, S4 | autoConnectToggle | partial | present | Desktop: arrows add the picked shape or a copy and connect it; hovering an arrow lists up to four shapes of the open stencil by name | P0 |
 | Window: New Window | unverified | newWindow | missing | present | | P3 |
@@ -336,7 +336,7 @@ Compare File (`compareBtn`: present on both), AI assistant info (`mcpInfo`: pres
 | Nudge: arrows move to the next snap position, Shift+arrow one pixel | S19, S1 | 0.05 in step, Shift 0.5 in (`nudge_delta`) | Same | Reverse the Shift meaning: P1 |
 | Glue: connectors glue to shape or a connection point; connection points drawn on hover | S6 (caption mentions a point connection at each end) | Release on a shape glues to the whole shape or to a connection point within reach; end handles can be dragged | Same plus Connection Point tool | Glue indicators; per-layer Glue switch: P1 |
 | Dynamic Grid: guides while moving near other shapes or page/container margins; spacing guides; snap strength in Visual Aids dialog | S10 | Snap to grid / shapes / guides and to equal spacing between neighbours, with a drawn guide line; desktop also marks the two equal gaps | Same | Repeated spacing and resize guides; snap strength in the browser; margin guides: P0 |
-| Snap & Glue dialog (what snaps, what glues) | S1 | Toggles in View and the empty-page menu, and a window (Alt+F9) | Same | Glue settings: P1 |
+| Snap & Glue dialog (what snaps, what glues) | S1 | Toggles in View and the empty-page menu, and a window (Alt+F9) with the glue settings | Same | Glue to guides, handles, vertices and outlines: P2 |
 | AutoConnect: pointing at a shape shows four arrows; hovering an arrow shows a mini toolbar of up to four Quick Shapes; click adds and connects; dropping a Shapes-window item on an arrow also works; per-file setting, toggled in View | S3, S6, S7 | Arrows place the picked stencil shape or a copy of the shape and connect; hovering an arrow lists the first four shapes of the open stencil (pointer only); a shape dragged from the panel onto an arrow is placed and connected; toggled in View | Arrows place the picked stencil shape or a copy of the shape and connect | Desktop: keyboard use, thumbnails, per-file setting. Browser: the shape picker |
 | Drag from stencil: drag a master onto the page creates an instance; the master stays | S5, S2 | Drag from pane (ghost label), click-then-click placement, Esc cancels | Drag | Done, plus drop on a shape to glue/replace: P3 |
 | Right-click menus | S5, S9 | See section 2 | See section 2 | P1 |
@@ -371,7 +371,7 @@ same action, `none` not bound. Browser column from `web/shell.js` and `web/keybo
 | Format Painter | Ctrl+Shift+P | none | none | none |
 | Format Shape pane | F3 | F3 goes to the inspector's Style settings (no pane of its own) | none | partial |
 | Text dialog | F11 | none | none | none |
-| Snap & Glue dialog | Alt+F9 | Alt+F9 (no glue settings) | none | same on desktop |
+| Snap & Glue dialog | Alt+F9 | Alt+F9 | none | same on desktop |
 | Full-screen view / exit | F5 / Esc | F5 / Esc | no key | same on desktop |
 | Fit page to window | Ctrl+Shift+W | Ctrl+Shift+W | none | same on desktop |
 | Zoom in / out | Alt+F6 / Alt+Shift+F6 (web: Ctrl+Plus / Ctrl+Minus) | Alt+F6 / Alt+Shift+F6, also Ctrl+= or Ctrl++ / Ctrl+- | Ctrl+= or Ctrl++ / Ctrl+- | same on desktop |

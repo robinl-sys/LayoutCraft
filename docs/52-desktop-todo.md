@@ -83,7 +83,8 @@ commands exist; a new button changes those lists, so say so in the pull request.
 - Drawing tools: no arc, freeform or pencil.
 - Dynamic grid and AutoConnect: simpler than described in 43.
 - Task panes menu, comments pane (no replies, not docked), Shape Data window, New (blank pages only, no templates), help
-  pane, snap and glue settings (no glue settings).
+  pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
+  are kept in the file but not glued to).
 - Copy Format gives the format once and leaves out gradients, fill patterns, effects other than the shadow, and line ends.
 - Shape effects are one preset each, without settings.
 - Container style: one plain look.

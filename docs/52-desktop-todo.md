@@ -63,7 +63,8 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   shortcut yet.
 - [x] P2 Tools: edit points and fit curve. Built 2026-12-12: Home > Tools > Shapes > Edit Points shows a freeform's points
   (the engine's op 27 moves one, op 29 deletes the chosen one, each one undo step); Fit Curve (op 35) smooths an open
-  polyline. Inserting a point (op 28) and the arc bow (op 34) are not wired to the app yet.
+  polyline. Since 2026-12-13 a click on a line adds a point (op 28) and a drag on a line, or on an arc's middle handle, bends
+  it (op 34); Delete on a chosen arc straightens it.
 - [x] P2 View: page breaks. Built 2026-12-12: View > Show > Page Breaks draws dashed lines where the printer cuts the
   page into sheets. The engine's `page_breaks_json` carries the rule measured for the web shell (Visio, step 225):
   printable area over the print scale, from the page's bottom-left corner, and no cuts when the drawing fits one sheet.
@@ -130,7 +131,7 @@ behind each feature. Rows where all three hosts have the feature are left out.
 | Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | no | no |
 | Lock a shape | style edit (op 10) `lock` | yes | yes | only through the undocumented `lock` key of `style_shapes`'s style object |
 | Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | no |
-| Edit points, fit curve | `page_op` 27, 29, 35 | yes | yes | no |
+| Edit points, fit curve | `page_op` 27, 28, 29, 34, 35 | yes | yes | no |
 | Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline` | no (only straight lines and the basic shapes) | yes | no |
 | Reverse connector ends | `reverse_ends` | yes | yes | no |
 | Change Shape | `replace_shape` | yes | yes | no |

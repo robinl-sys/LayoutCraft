@@ -1,7 +1,8 @@
 # 43 UI parity with Visio
 
 > **Status:** planning document, written 2026-11-25. Nothing here is implemented by this change. All hour figures are **estimates**
-> (one developer, including a manual check in the app), not measurements.
+> (one developer, including a manual check in the app), not measurements. The desktop column of section 3 and the totals were
+> checked again against `ribbon.rs` on 2026-12-12; the Visio side and the browser column were not.
 
 LayoutCraft opens and saves `.vsdx` files. People who know Visio should find the same layout, the same order of things and the same
 keys when they open LayoutCraft. This document compares the two user interfaces and ranks the work needed to follow Visio's layout
@@ -83,11 +84,11 @@ nice to have. Effort is an estimate in hours.
 
 | Area | Visio (source) | LayoutCraft today | Gap | Prio | Est. h |
 |---|---|---|---|---|---|
-| Title bar and Quick Access Toolbar | Upper-left toolbar with Undo, Redo, Save by default, extendable via a drop-down and More Commands (S16, S4). | Desktop draws its own title bar (`titlebar.rs`, issue #104): app icon, save / undo / redo, the drawing's name and the window buttons in one row above the tabs, the window moved by dragging the row, its window menu on a right-click of the row (the system's on Windows, the app's own elsewhere), resized from its edges (only the outer 2 px where a control sits at the border), and on Windows the maximise button answers the hit test as one so that Windows 11 offers its snap layouts; `LAYOUTCRAFT_SYSTEM_TITLE_BAR=1` (and macOS) keep the system's title bar with the strip below it. Browser has `web/qat.js`. | No user customisation on desktop (add, remove, reorder). Browser customisation unverified in this pass. | P2 | 8-12 |
+| Title bar and Quick Access Toolbar | Upper-left toolbar with Undo, Redo, Save by default, extendable via a drop-down and More Commands (S16, S4). | Desktop draws its own title bar (`titlebar.rs`, issue #104): app icon, save / undo / redo, the drawing's name and the window buttons in one row above the tabs, the window moved by dragging the row, its window menu on a right-click of the row (the system's on Windows, the app's own elsewhere), resized from its edges (only the outer 2 px where a control sits at the border), and on Windows the maximise button answers the hit test as one so that Windows 11 offers its snap layouts; `LAYOUTCRAFT_SYSTEM_TITLE_BAR=1` (and macOS) keep the system's title bar with the strip below it. Browser has `web/qat.js`. | Desktop: File > Options adds, removes and reorders up to ten commands (2026-12-12). Browser customisation unverified in this pass. | P2 | 8-12 |
 | Ribbon tabs | Home, Insert, Design, Data, Process, Review, View, Developer (hidden until enabled), Help; the page tab order in S4 lists Home through View; Draw tab unverified (S4, S14, S27). | `ribbon-web.json`: File, Home, Insert, Draw, Design, Data, Process, Review, View, Help. Draw and Process carry a "not built" note. No Developer tab. | Developer tab missing; Draw and Process are stubs; tab can be collapsed (Ctrl+F1 on desktop). | P1 | 6-10 |
 | Contextual tabs | A tab appears for a selected container (Container Format; S20) and for some templates (a Plan tab with the office-layout template; S5). Picture, connector and other contextual tabs: unverified. | None. Options for the selection live in the right-hand inspector (desktop) or panel (browser). | Contextual-tab mechanism absent in both hosts. | P2 | 16-24 |
-| Ribbon layout | Groups with a launcher (dialog box) at the group corner (S10, S21 mention group launchers); ribbon can collapse and be customised through File > Options > Customize Ribbon (S16). | Groups lay out in two rows (`grid_cell`), compact mode below 1750 px, collapse with Ctrl+F1, tab drag not supported; no launchers; no customise. | Launchers; customise ribbon. | P2 | 10-20 |
-| File / Backstage | File opens a full-page view; New shows a template gallery with categories and search (S5); Options holds Customize Ribbon and Advanced (S16, S11). | Browser: `web/backstage.js` (New, Open, Export, Info). Desktop: File opens a full page with the file commands at the side, blank pages (Letter and A4, both ways), a path to open and the recent drawings with their folders and change dates. | No template gallery; no Options page. | P1 | 14-24 |
+| Ribbon layout | Groups with a launcher (dialog box) at the group corner (S10, S21 mention group launchers); ribbon can collapse and be customised through File > Options > Customize Ribbon (S16). | Groups lay out in two rows (`grid_cell`), compact mode below 1750 px, collapse with Ctrl+F1, tab drag not supported; no launchers; no customise. | Launchers. Desktop customisation is hiding commands (File > Options, 2026-12-12); no new groups or tabs. | P2 | 10-20 |
+| File / Backstage | File opens a full-page view; New shows a template gallery with categories and search (S5); Options holds Customize Ribbon and Advanced (S16, S11). | Browser: `web/backstage.js` (New, Open, Export, Info). Desktop: File opens a full page with the file commands at the side, blank pages (Letter and A4, both ways), a path to open and the recent drawings with their folders and change dates. | No template gallery; the desktop Options page has the quick access toolbar and ribbon commands only (no Advanced). | P1 | 14-24 |
 | Shapes window | Stencils stacked, one open at a time, title bars; More Shapes menu; Search at the top; minimise to a thin column; any stencil can be opened in any diagram (S2). Quick Shapes area at the top of each stencil plus a generated Quick Shapes stencil (S3). | Desktop left panel: heading, search box, a "More shapes" menu (open a stencil file, add the basic shapes), minimise to a narrow column, one line per open stencil with the shapes of the chosen one below in two columns, picture beside name (a search shows all matches), the last six placed shapes under Recently used; click-then-click or drag onto page; context menu Place / Replace; remembers opened stencils. Browser: `web/shell.js` palette with favourites. | More Shapes category menu, a hand-picked quick area per stencil, drag shape out of the Quick area to edit it, Shapes window dock/float. | P0 | 16-28 |
 | Drawing canvas | Page with horizontal and vertical rulers (S26), optional grid (S21) fixed or variable, guides dragged from rulers (S26 snippet), page breaks (unverified), workspace beyond the page. | Desktop: page raster with grid lines (`show_grid`), snapping to grid / shapes / guides read from the page; rulers (no drawing scale), guides dragged from them. Browser: rulers, guides (`shell.js` ruler guides), grid, page breaks. | Drawing scale on the desktop rulers; keyboard creation and moving of guides. | P0 | 12-20 |
 | Page tabs | Tabs at the lower edge of the drawing: Page-1 and background pages such as VBackground-1 (S5); right-click a page tab for page properties (S1 snippet context, S27). | Browser: `#pageBar` with context menu (`contextmenu.js`). Desktop: a tab strip under the drawing with a right-click menu, drag to reorder and an add button; page buttons also in the status bar. | Background pages in the desktop strip; page properties from the menu; keyboard reordering other than the ribbon commands. | P0 | 8-14 |
@@ -105,10 +106,11 @@ nice to have. Effort is an estimate in hours.
 
 ## 3. Ribbon parity
 
-Desktop (2026-11-27): the ribbon leaves out the commands of the web ribbon that the app does not have, instead of showing them
-greyed. Not built there: format painter, Arrange, Edit Points, Fit Curve, lock shape, insert picture, paper colour, print, fixed
-page, page breaks, pan and zoom pane, a second "Compare File", the separate wheel zoom button (it is in the zoom menu), refit,
-tip delay and new window. A row below that says "present" for the desktop only because the button was shown is out of date.
+Desktop: the ribbon leaves out the commands of the web ribbon that the app does not have, instead of showing them greyed
+(`is_built` in `rust/layoutcraft-app/src/ribbon.rs`). On 2026-12-12 these web commands were not built: the Arrange menu button
+(its commands are), the picture file picker (Insert > Picture is built), a second "Compare File", View > Print (File > Print
+is built), fixed page, the pan and zoom pane, the separate wheel zoom button (it is in the zoom menu), refit, tip delay and new
+window. The test `the_native_commands_are_commands_of_the_web_ribbon` lists the built ones; when it changes, change this list.
 
 Reading the table:
 
@@ -120,9 +122,11 @@ Reading the table:
 - A Visio command carries the source in the Src column; "unverified" means no cited page names it.
 - Prio is the parity priority from section 2. Rows that LayoutCraft has but Visio does not (Compare, AI assistant) are in 3.14.
 
-**Totals (rows of 3.1 to 3.13, counted by script from the tables):** 125 Visio commands listed. Desktop: 48 present, 26 partial,
-51 missing. Browser: 79 present, 14 partial, 32 missing. A row can bundle several related commands (for example six drawing tools), so
-these are row counts, not a count of every Visio button.
+**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-12):** 126 rows. Desktop: 69 present, 30 partial,
+27 missing (2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
+A row can bundle several related commands (for example six drawing tools), so these are row counts, not a count of every Visio
+button. `present` means the command is there, not that it behaves as in Visio: the notes say what a row leaves out, and
+[52](52-desktop-todo.md) lists the partial rows that are being worked on.
 
 ### 3.1 File / Backstage
 
@@ -175,11 +179,11 @@ these are row counts, not a count of every Visio button.
 | Shape Styles: quick style gallery | S9 | p:fillColor (menu); desktop: a quick styles gallery leads the Shape Styles menu | present | partial | The desktop's seven styles are LayoutCraft's own look, not Visio's gallery | P1 |
 | Shape Styles: Fill (colour, no fill, more colours) | S9 | p:fillColor | present | present | Desktop: swatches, none and More colours (a typed code or a picker) on the ribbon, and the inspector's Style panel | P0 |
 | Shape Styles: Line (colour, weight, dashes, arrows) | S9 | p:lineColor | present | present | Desktop: colour swatches and the Line ends menu (arrowheads and sizes) on the ribbon; weight and dash pattern in the inspector | P0 |
-| Connector line ends chosen before drawing (new connectors take them) | unverified | - | missing | missing | Today ends can only be changed on connectors already drawn; a new one gets the default | P1 |
+| Connector line ends chosen before drawing (new connectors take them) | unverified | desktop: Line ends menu with the Connector tool in hand or nothing selected | present | missing | Engine `set_connector_ends`; the Connector tool, connect arrows and a shape dropped on an arrow take them. Not yet checked in Visio; Copy Format does not copy line ends | P1 |
 | Shape Styles: Effects (shadow, reflection, glow, soft edges, bevel, 3-D rotation) | S9 | p:shadow | partial | partial | Shadow, glow, soft edges and reflection on / off (one preset each; no settings) | P2 |
 | Arrange: Align Left / Center / Right / Top / Middle / Bottom | S13 | arrL arrCx arrRt arrT arrM arrB | present | present | Aligns to the first selected; Visio aligns to the primary shape (S13) | P0 |
 | Arrange: Auto Align | S13 | - | missing | missing | Straightens connector lines | P3 |
-| Arrange: Position > Auto Align & Space, Auto Space, Spacing Options | S13, S28 | Desktop: Tidy Spacing straightens the selected shapes into rows and columns with equal gaps (our own rule, `engine/src/tidy.rs`) | partial | No spacing options; not compared with Visio's result | | P2 |
+| Arrange: Position > Auto Align & Space, Auto Space, Spacing Options | S13, S28 | Desktop: Tidy Spacing straightens the selected shapes into rows and columns with equal gaps (our own rule, `engine/src/tidy.rs`) | partial | missing | No spacing options; not compared with Visio's result | P2 |
 | Arrange: Position > Distribute (three or more) | S13 | arrDistH arrDistV | present | present | | P0 |
 | Arrange: Position > Rotate Left 90, Rotate Right 90 | S19 | rotL rotR | present | present | | P0 |
 | Arrange: Position > Flip Horizontal / Vertical | S19 | flipH flipV | present | present | | P0 |
@@ -284,7 +288,7 @@ these are row counts, not a count of every Visio button.
 | Window: New Window | unverified | newWindow | missing | present | | P3 |
 | Window: Tile, Cascade, Switch Windows (Shift+F7, Ctrl+Shift+F7) | S1 | - | missing | missing | Single-document app | P3 |
 | Macros | S19, S14 | - | missing | missing | Out of scope | P3 |
-| Palette selection, tooltip delay | none | paletteSel tipDelay | missing | present | LayoutCraft additions | P3 |
+| Palette selection, tooltip delay | none | paletteSel tipDelay | partial | present | LayoutCraft additions. Desktop: View > Palette (dark, light, system); no tooltip delay | P3 |
 
 ### 3.11 Developer (hidden by default in Visio; S14)
 
@@ -295,7 +299,7 @@ these are row counts, not a count of every Visio button.
 | Shape Design: Shape Name | S14 | - | present | present | Desktop: the Name field of the inspector | P3 |
 | Shape Design: Behavior, Protection | S14 | - | missing | missing | | P3 |
 | Shape Design: Operations (Trim and the other operations) | S18 | opUnion ... opTrim | partial | present | Desktop has them in Home > Arrange; there is no Developer tab | P2 |
-| Stencil: new stencil | S14 | - | missing | missing | Needs stencil writer | P3 |
+| Stencil: new stencil | S14 | - (desktop: Shapes panel, New stencil and Save to stencil; browser: `newStencil` in `web/shell.js`) | present | present | Both: a new stencil, masters saved into it, renamed, deleted, duplicated and reordered ([57](57-stencil-writing.md), [60](60-stencil-management.md)); desktop also edits a master ([61](61-stencil-master-editing.md)) | P3 |
 | Show/Hide: Document Stencil, Drawing Explorer, Master Explorer | S14 | - | missing | missing | | P3 |
 | Code & Controls: Macros, Visual Basic | S14 | - | missing | missing | Not planned | P3 |
 
@@ -305,7 +309,7 @@ these are row counts, not a count of every Visio button.
 |---|---|---|---|---|---|---|
 | Help pane (F1) | S1 | helpShortcuts | partial | partial | Ctrl+F1 is collapse in LC; desktop F1 opens the shortcut list (no help pane) | P1 |
 | About | unverified | helpAbout | present | present | | P2 |
-| Tell me / search box for commands | S27 (a search bar is new in 2024) | Desktop: a box in the tab row (Alt+Q) lists matching commands to use | - | Desktop only; Enter does not run the first match | Command search | P2 |
+| Tell me / search box for commands | S27 (a search bar is new in 2024) | - (desktop: a box in the tab row, Alt+Q) | present | missing | Desktop: lists the matching built commands to use; Enter does not run the first match. Proposed name: Command Search | P2 |
 
 ### 3.13 Contextual tabs
 

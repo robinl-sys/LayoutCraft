@@ -96,6 +96,61 @@ commands exist; a new button changes those lists, so say so in the pull request.
 - Tidy Spacing uses our own rule; compare with another product's result or keep it?
 - Lock shape and reverse ends: more engine behaviour behind them?
 
+## Missing in both hosts, not on this list
+
+Rows of [43](43-ui-parity.md) section 3 that neither the desktop app nor the browser has, as of 2026-12-12. They are not
+built and nobody is working on them; they are listed here so that a feature gap is not mistaken for parity. Move a row up
+into the lists above when it is picked.
+
+- Data: link data to shapes, refresh, data graphics and their legend (P3). Imported data graphics are also not rebound
+  ([07](07-known-gaps.md) section 2). On 2026-11-13 the maintainer decided to skip linked data for the browser shell; that
+  decision was not made again for the desktop app.
+- Layout: re-layout page and connector style (P2): under "Waiting on a decision" above. On 2026-11-13 the maintainer
+  decided to skip Auto Align & Space and Re-layout for the browser shell; whether that holds for the desktop app is the
+  open decision. Auto Align of connector lines (P3).
+- Callouts (P2): under "Waiting on a Visio measurement" above.
+- Process: sub-processes, import and export of a workflow (P3).
+- Review: tracked markup, language (P3). Spelling is only the browser text editor's own check.
+- Insert: icons (would need our own set), fields and symbols in text, picture crop (P3).
+- Developer: Behavior settings (P3; Protection is partly there through Home > Arrange > Lock), the document stencil and
+  drawing explorer (P3). Macros and Visual Basic are not planned.
+- Window: tile, cascade and switch windows (single-document app), the ink tab, contextual tabs (P3).
+
+## The same feature in each host
+
+`AGENTS.md` rule 8 puts behaviour in the engine so that the desktop app, the browser and the MCP server give the same
+result. Being in the engine does not make a feature usable from a host: the host has to call it. Checked on 2026-12-12 by
+searching `layoutcraft-app`, `layoutcraft-wasm` and `layoutcraft-mcp` (and `web/` for the browser) for the engine call
+behind each feature. Rows where all three hosts have the feature are left out.
+
+| Feature | Engine call | Desktop | Browser | MCP |
+|---|---|---|---|---|
+| Line ends for new connectors | `set_connector_ends` | yes | no | no (ends can be set on a drawn connector: `beginArrow`, `endArrow` in `style_shapes`) |
+| Quick style gallery | `apply_quick_style`, `quick_styles_json` | yes | no | no |
+| Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | no | no |
+| Lock a shape | style edit (op 10) `lock` | yes | yes | only through the undocumented `lock` key of `style_shapes`'s style object |
+| Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | no |
+| Edit points, fit curve | `page_op` 27, 29, 35 | yes | yes | no |
+| Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline` | no (only straight lines and the basic shapes) | yes | no |
+| Reverse connector ends | `reverse_ends` | yes | yes | no |
+| Change Shape | `replace_shape` | yes | yes | no |
+| Comments | `comments_json`, page ops | yes | yes | no |
+| Ruler guides | `guides_json`, `page_op` 16 to 18 | yes | yes | no |
+| Page breaks | `page_breaks_json` | yes | own copy of the rule in `web/shell.js` (`pageBreaks`) | no |
+| Print and print preview | `print_page_rgba`, PDF export | yes | through the browser's print | PDF export only |
+| Tidy Spacing | `tidy` | yes | no | no |
+| Assign a background page | `page_op` | yes | partly | no (`add_border` makes one; `get_page` reports it) |
+| PNG export, copy as image | render to PNG | copy as image (whole page) | yes | no |
+| DXF and old binary formats opened | `dxf_import`, legacy import | yes | no | yes |
+
+Two notes for the people who change the hosts:
+
+- The browser's page breaks are a second copy of an engine rule; with the browser shell being retired
+  ([43](43-ui-parity.md) batch 10) it is left as it is, but a change to the rule must change both or move the shell to
+  `page_breaks_json`.
+- The MCP server has no tool for most of the desktop work of December 2026. Adding one is a change to the tool list
+  (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
+
 ## Not tried by hand
 
 The automated tests cover these, but nobody has used them in the running app: theme and variant pictures, the File page,

@@ -5099,6 +5099,33 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
+        assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
+        for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.dxf", "plan"] {
+            assert!(!super::saves_in_place(std::path::Path::new(other)), "{other}");
+        }
+        let (mut driver, ids) = Driver::new();
+        let folder = std::env::temp_dir().join(format!("layoutcraft-save-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("plan.vsdx");
+        std::fs::write(&file, driver.app.engine.export().unwrap()).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.load(&ctx, &file);
+        driver.frames(3);
+        let before = std::fs::read(&file).unwrap();
+        driver.app.engine.edit(0, 5, &ids[0], 1.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.dirty = true;
+        driver.key(Key::S, Modifiers::CTRL);
+        let after = std::fs::read(&file).unwrap();
+        assert_ne!(after, before, "the file holds the change: {}", driver.app.status);
+        assert_eq!(after, driver.app.engine.export().unwrap().to_vec());
+        assert!(!driver.app.dirty);
+        let names: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(!names.iter().any(|name| name.contains("-edited")), "no copy beside it: {names:?}");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn a_shape_of_a_stencil_is_renamed_copied_moved_and_deleted_and_the_change_taken_back() {
         let (mut driver, ids) = Driver::new();
         let index = driver.app.new_stencil().unwrap();
@@ -6329,6 +6356,14 @@ mod file_dialog {
 }
 
 /// `path` with the extension `.vsdx` in place of an old Visio format's, for saving; other names are returned unchanged.
+/// Whether Save may write over the file at `path`: only a Visio package (drawing or template, with or without macros), which is
+/// what the engine writes. An old binary or XML format, and the formats that are imported, are left as they are.
+fn saves_in_place(path: &Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| {
+        ["vsdx", "vsdm", "vstx", "vstm"].iter().any(|package| extension.eq_ignore_ascii_case(package))
+    })
+}
+
 fn vsdx_name(path: &Path) -> PathBuf {
     let old = path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| {
         ["vsd", "vss", "vst", "vdx", "vsx", "vtx"].iter().any(|old| extension.eq_ignore_ascii_case(old))
@@ -9124,6 +9159,33 @@ impl LayoutCraftApp {
         false
     }
 
+    /// Save (Ctrl+S, the Save button): write the drawing over the file it was opened from, as Visio does, through a staging
+    /// file that replaces the old one only once it is complete. A drawing without a file of its own (new, a repaired copy,
+    /// imported from draw.io, Excalidraw or DXF) or converted from an old format goes through Save as, so that a file of
+    /// another kind is never written over with a package.
+    fn save(&mut self) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let Some(path) = self.loaded_path.clone().filter(|path| saves_in_place(path)) else {
+            self.save_as_dialog();
+            return;
+        };
+        let Some(bytes) = self.engine.export().map(|bytes| bytes.to_vec()) else {
+            return;
+        };
+        match craft_atomic::atomic_write(&path, &bytes) {
+            Ok(()) => {
+                self.baseline = self.engine.document.clone();
+                self.dirty = false;
+                self.status = format!("Saved {}", path.display());
+            }
+            Err(error) => {
+                self.status = format!("Could not save {}: {error}", path.display());
+            }
+        }
+    }
+
     fn save_copy(&mut self) {
         if self.master_view_blocks() {
             return;
@@ -10400,7 +10462,7 @@ impl LayoutCraftApp {
         match native {
             N::Undo => Action::Undo,
             N::Redo => Action::Redo,
-            N::SaveAs => Action::SaveAs,
+            N::Save => Action::Save,
             N::Copy => Action::Copy,
             N::Cut => Action::Cut,
             N::Paste => Action::Paste,
@@ -12330,7 +12392,7 @@ impl eframe::App for LayoutCraftApp {
                 self.redo(&ctx);
             }
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
-                self.save_copy();
+                self.save();
             }
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::P)) {
                 action = Some(Action::Print);
@@ -14578,6 +14640,7 @@ impl LayoutCraftApp {
             }
             Some(Action::Undo) => self.undo(&ctx),
             Some(Action::Redo) => self.redo(&ctx),
+            Some(Action::Save) => self.save(),
             Some(Action::SaveCopy) => self.save_copy(),
             Some(Action::ConfirmDiscard) => self.confirm_pending(&ctx),
             Some(Action::CancelDiscard) => self.pending_open = None,
@@ -14737,6 +14800,8 @@ enum Action {
     ActualSize,
     Undo,
     Redo,
+    /// write the drawing over the file it was opened from (Save as when there is none)
+    Save,
     SaveCopy,
     ConfirmDiscard,
     CancelDiscard,

@@ -122,7 +122,7 @@ Reading the table:
 - A Visio command carries the source in the Src column; "unverified" means no cited page names it.
 - Prio is the parity priority from section 2. Rows that LayoutCraft has but Visio does not (Compare, AI assistant) are in 3.14.
 
-**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-12):** 126 rows. Desktop: 69 present, 30 partial,
+**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-12):** 126 rows. Desktop: 71 present, 28 partial,
 27 missing (2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
 A row can bundle several related commands (for example six drawing tools), so these are row counts, not a count of every Visio
 button. `present` means the command is there, not that it behaves as in Visio: the notes say what a row leaves out, and
@@ -134,7 +134,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 |---|---|---|---|---|---|---|
 | New (template gallery, categories, search) | S5 | newBtn | partial | partial | New blank only; no gallery | P1 |
 | Open | S1 | file | present | present | | P0 |
-| Save | S16 | save | partial | present | Desktop Ctrl+S saves a copy (`save_copy`), not in place | P0 |
+| Save | S16 | save | present | present | Desktop: Ctrl+S, the Save button and File > Save write over the opened `.vsdx` / `.vsdm` / `.vstx` / `.vstm` through a staging file; a new, repaired, imported or converted drawing goes through Save as. File > Save a copy stays | P0 |
 | Save As | unverified | save | present | present | | P1 |
 | Export | unverified | exportBtn | present | present | | P2 |
 | Copy as picture | unverified | copyImgBtn | partial | present | Desktop: the whole page; not a selection | P3 |
@@ -149,7 +149,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 |---|---|---|---|---|---|---|
 | Undo | S16 | undo | present | present | | P0 |
 | Redo | S16 | redo | present | present | | P0 |
-| Save | S16 | save | partial | present | see 3.1 | P0 |
+| Save | S16 | save | present | present | see 3.1 | P0 |
 | Customise the toolbar (More Commands) | S16 | - | present | partial | Desktop: File > Options; up to ten commands, add, remove and reorder | P2 |
 
 ### 3.3 Home

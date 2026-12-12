@@ -2250,6 +2250,23 @@ impl Engine {
         Ok(serde_json::Value::Array(points).to_string())
     }
 
+    /// The page point (`x`, `y` in inches, y up) as fractions of the own box of shape `id` (0..1 from its lower left corner,
+    /// before it is turned or flipped, through the groups it is in): what op 24 / 25 take for a connection point there.
+    /// Not clamped. Read-only.
+    pub fn shape_fraction(&self, page: usize, id: &str, x: f64, y: f64) -> Result<(f64, f64), String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        editor.shape_fraction(id, (x, y)).ok_or_else(|| format!("shape {id} has no box to measure in"))
+    }
+
+    /// Where the fractions (`fx`, `fy`) of the own box of shape `id` are on the page (inches, y up): the inverse of
+    /// `shape_fraction`. Read-only.
+    pub fn fraction_point(&self, page: usize, id: &str, fx: f64, fy: f64) -> Result<(f64, f64), String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        editor.fraction_point(id, (fx, fy)).ok_or_else(|| format!("shape {id} has no box to measure in"))
+    }
+
     /// Which shape owns the text shown for `id` and what it says, as JSON. Read-only.
     pub fn text_info_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;

@@ -1134,6 +1134,25 @@ impl GroupEditor {
     }
 
     /// A point of shape `id`'s own box (inches, origin bottom-left) on the page.
+    /// Where the fractions `fraction` of the own box of shape `id` are on the page (inches, y up): the inverse of `shape_fraction`.
+    pub fn fraction_point(&self, id: &str, fraction: (f64, f64)) -> Option<(f64, f64)> {
+        let size = frame_of(self.chain(id)?.last()?).ok()?.size;
+        self.world_point(id, (fraction.0 * size.0, fraction.1 * size.1))
+    }
+
+    /// The page point `point` (inches, y up) as fractions of the box of shape `id` (0..1 of its width and height from the
+    /// lower left corner of its own, unturned and unflipped box), through every group it is in: the inverse of where a
+    /// connection point at those fractions is drawn. Not clamped; `None` when the shape is unknown or has no size.
+    pub fn shape_fraction(&self, id: &str, point: (f64, f64)) -> Option<(f64, f64)> {
+        let chain = self.chain(id)?;
+        let mut p = point;
+        for node in &chain {
+            p = frame_of(node).ok()?.from_parent(p);
+        }
+        let size = frame_of(chain[chain.len() - 1]).ok()?.size;
+        (size.0.abs() > 1e-12 && size.1.abs() > 1e-12).then(|| (p.0 / size.0, p.1 / size.1))
+    }
+
     fn world_point(&self, id: &str, point: (f64, f64)) -> Option<(f64, f64)> {
         let chain = self.chain(id)?;
         let mut p = point;

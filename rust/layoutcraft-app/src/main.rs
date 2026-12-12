@@ -3563,6 +3563,28 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_connection_point_tool_places_points_on_a_turned_flipped_shape() {
+        let (mut driver, ids) = Driver::new();
+        let id = ids[0].clone();
+        driver.app.engine.edit(0, 11, &id, 30f64.to_radians(), 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 12, &id, 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        driver.key(Key::Num1, Modifiers { shift: true, ..CTRL });
+        let before = driver.app.sites_of(&id);
+        // a place inside the turned shape, off its centre
+        let rect = LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(&id).unwrap());
+        let wanted = rect.center() + vec2(rect.width() * 0.1, rect.height() * 0.05);
+        assert!(driver.app.pick_shape(wanted).as_deref() == Some(id.as_str()), "the place is on the shape");
+        let at = driver.app.scene_to_screen(wanted, driver.app.image_rect(driver.app.last_viewport));
+        driver.click(at, Modifiers::NONE);
+        let added = driver.app.sites_of(&id);
+        assert_eq!(added.len(), before.len() + 1, "{}", driver.app.status);
+        let new = added.iter().find(|point| !before.contains(point)).expect("a new point");
+        assert!(new.1.distance(wanted) < 1.5, "where it was clicked: {:?} {wanted:?}", new.1);
+    }
+
+    #[test]
     fn the_connection_point_tool_adds_chooses_and_deletes_points() {
         let (mut driver, ids) = Driver::new();
         driver.app.selected = Some(ids[0].clone());
@@ -3605,15 +3627,16 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!((points(&mut driver), driver.app.engine.undo_depth()), (moved, depth + 1), "{}", driver.app.status);
         driver.key(Key::Escape, Modifiers::NONE);
         assert!(driver.app.tool == super::Tool::Select);
-        // a turned shape is refused, and said so
+        // a turned shape takes a point too (it was refused before; where it lands is checked in
+        // the_connection_point_tool_places_points_on_a_turned_flipped_shape)
         driver.app.selected = Some(ids[0].clone());
         driver.key(Key::R, CTRL);
         driver.key(Key::Num1, Modifiers { shift: true, ..CTRL });
         let depth = driver.app.engine.undo_depth();
+        let count = points(&mut driver).len();
         let middle = driver.middle_of(&ids[0]);
         driver.click(middle + vec2(7.0, 11.0), Modifiers::NONE);
-        assert_eq!(driver.app.engine.undo_depth(), depth);
-        assert!(driver.app.status.contains("turned"), "{}", driver.app.status);
+        assert_eq!((driver.app.engine.undo_depth(), points(&mut driver).len()), (depth + 1, count + 1), "{}", driver.app.status);
         assert!(driver.app.moving_point.is_none());
     }
 

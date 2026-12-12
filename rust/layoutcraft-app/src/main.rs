@@ -5341,6 +5341,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn align_follows_the_shape_clicked_first_as_visio_does() {
+        // Visio: "select the primary shape that you want the other shapes to align to", then Shift+select the others
+        // (support page "Align and position shapes in a diagram"). The shape clicked first is the one that stays.
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let left = |driver: &Driver, id: &str| driver.app.doc_shape(id).unwrap().x;
+        let (a, b) = (left(&driver, &ids[0]), left(&driver, &ids[1]));
+        assert!(b > a + 1.0);
+        for (first, second, stays) in [(&ids[1], &ids[0], b), (&ids[0], &ids[1], a)] {
+            driver.app.selected = None;
+            driver.app.extra_selected.clear();
+            driver.app.toggle_selected(first);
+            driver.app.toggle_selected(second);
+            driver.app.arrange(&ctx, super::ArrangeCmd::Align(0));
+            assert!((left(&driver, first) - stays).abs() < 1e-6, "the shape clicked first stays: {}", driver.app.status);
+            assert!((left(&driver, second) - stays).abs() < 1e-6, "the other one takes its left edge");
+            driver.app.undo(&ctx);
+        }
+        // taking the first shape out of the selection makes the next one the shape the others follow
+        driver.app.selected = None;
+        driver.app.extra_selected.clear();
+        driver.app.toggle_selected(&ids[0]);
+        driver.app.toggle_selected(&ids[1]);
+        driver.app.toggle_selected(&ids[0]);
+        assert_eq!(driver.app.selected.as_deref(), Some(ids[1].as_str()));
+    }
+
+    #[test]
     fn f8_goes_to_the_align_buttons_when_two_shapes_are_selected() {
         let (mut driver, ids) = Driver::new();
         driver.app.selected = Some(ids[0].clone());

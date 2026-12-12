@@ -181,7 +181,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Shape Styles: Line (colour, weight, dashes, arrows) | S9 | p:lineColor | present | present | Desktop: colour swatches and the Line ends menu (arrowheads and sizes) on the ribbon; weight and dash pattern in the inspector | P0 |
 | Connector line ends chosen before drawing (new connectors take them) | unverified | desktop: Line ends menu with the Connector tool in hand or nothing selected | present | missing | Engine `set_connector_ends`; the Connector tool, connect arrows and a shape dropped on an arrow take them. Not yet checked in Visio; Copy Format does not copy line ends | P1 |
 | Shape Styles: Effects (shadow, reflection, glow, soft edges, bevel, 3-D rotation) | S9 | p:shadow | partial | partial | Shadow, glow, soft edges and reflection on / off (one preset each; no settings) | P2 |
-| Arrange: Align Left / Center / Right / Top / Middle / Bottom | S13 | arrL arrCx arrRt arrT arrM arrB | present | present | Aligns to the first selected; Visio aligns to the primary shape (S13) | P0 |
+| Arrange: Align Left / Center / Right / Top / Middle / Bottom | S13 | arrL arrCx arrRt arrT arrM arrB | present | present | Aligns to the shape selected first, which is Visio's primary shape: S13 says to select the primary shape first and Shift+select the others. Taking it out of the selection makes the next one primary (LayoutCraft's rule; S13 does not say) | P0 |
 | Arrange: Auto Align | S13 | - | missing | missing | Straightens connector lines | P3 |
 | Arrange: Position > Auto Align & Space, Auto Space, Spacing Options | S13, S28 | Desktop: Tidy Spacing straightens the selected shapes into rows and columns with equal gaps (our own rule, `engine/src/tidy.rs`) | partial | missing | No spacing options; not compared with Visio's result | P2 |
 | Arrange: Position > Distribute (three or more) | S13 | arrDistH arrDistV | present | present | | P0 |
@@ -190,7 +190,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Arrange: Bring to Front / Send to Back | S1 | zFront zBack | present | present | | P0 |
 | Arrange: Bring Forward / Send Backward | unverified | zFwd zBwd | present | present | | P1 |
 | Arrange: Group / Ungroup | S1 | grp ungrp | present | present | Grouped shapes are read-only for edits on desktop ("Grouped: read-only in this slice") | P0 |
-| Arrange: same width / height / size | unverified | sameW sameH sameWH | present | present | To the first shape selected; connectors and group members are left out | P2 |
+| Arrange: same width / height / size | unverified | sameW sameH sameWH | present | present | To the shape selected first (the primary shape, as for Align); connectors and group members are left out | P2 |
 | Arrange: reverse connector ends | unverified | reverseEnds | present | present | | P2 |
 | Arrange: lock | unverified | lockShape | present | present | Desktop: Home > Arrange > Lock toggles position, size, rotation and delete protection; no options dialog | P2 |
 | Arrange: shape operations (Union, Combine, Fragment, Intersect, Subtract, Join, Trim) | S18 for Trim (Developer tab, Shape Design, Operations); the others unverified | opUnion opCombine opFragment opIntersect opSubtract opJoin opTrim | present | present | Visio puts them on Developer (S18); LayoutCraft shows them in Home > Arrange. Engine: `shape_operation`; follow Visio's place | P1 |

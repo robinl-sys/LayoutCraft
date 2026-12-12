@@ -122,8 +122,8 @@ Reading the table:
 - A Visio command carries the source in the Src column; "unverified" means no cited page names it.
 - Prio is the parity priority from section 2. Rows that LayoutCraft has but Visio does not (Compare, AI assistant) are in 3.14.
 
-**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-12):** 126 rows. Desktop: 69 present, 30 partial,
-27 missing (2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
+**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-12):** 126 rows. Desktop: 70 present, 29 partial,
+27 missing (2026-12-13, after the drawing tools; 2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
 A row can bundle several related commands (for example six drawing tools), so these are row counts, not a count of every Visio
 button. `present` means the command is there, not that it behaves as in Visio: the notes say what a row leaves out, and
 [52](52-desktop-todo.md) lists the partial rows that are being worked on.
@@ -172,7 +172,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Tools: Text Block (Ctrl+Shift+4) | S5, S1 | Desktop: Home > Tools > Text Block, then drag inside a shape | partial | missing | Moves the text block inside a shape; no shortcut yet | P2 |
 | Tools: Connector (Ctrl+3) | S6, S1 | connectTool | present | present | Drag shape to shape; glue to connection point or whole shape | P0 |
 | Tools: Connection Point (Ctrl+Shift+1) | S1 | connPointTool | partial | present | Desktop: a click adds a point, a click on one chooses it and Delete removes it, a drag moves it; no placing on turned or flipped shapes | P1 |
-| Tools: Rectangle (Ctrl+8), Ellipse (Ctrl+9), Line (Ctrl+6), Arc (Ctrl+7), Freeform (Ctrl+5), Pencil (Ctrl+4) | S1 | drawTools | partial | present | Desktop: rectangle, rounded rectangle, ellipse, diamond, triangle, line and text box; no arc, freeform or pencil | P0 |
+| Tools: Rectangle (Ctrl+8), Ellipse (Ctrl+9), Line (Ctrl+6), Arc (Ctrl+7), Freeform (Ctrl+5), Pencil (Ctrl+4) | S1 | drawTools | present | present | Desktop (2026-12-13): all six, plus rounded rectangle, diamond, triangle and text box. Pencil: clicks set the corners, double-click or Enter ends the line, a click on the first corner closes a polygon, Esc cancels. Freeform: the dragged stroke is thinned by the engine (`draw_stroke`) into one curve. Arc: a drag gives the chord of a quarter circle (`QUARTER_ARC_BOW`). The browser shell still thins its stroke in its own JavaScript | P0 |
 | Tools: Crop (Ctrl+Shift+2) | S1 | - | missing | missing | Picture crop | P3 |
 | Tools: Pan (hand) | none in S11 | handTool | present | present | LayoutCraft addition; Visio's pan is wheel, Ctrl+Shift drag, Pan & Zoom (S11) | P3 |
 | Tools: Edit points / Fit curve | unverified | editPointsBtn, fitCurveBtn (desktop: Home > Tools > Shapes) | partial | present | Desktop: move and delete a point, fit an open polyline; inserting a point and the arc bow are not wired | P2 |
@@ -367,7 +367,7 @@ same action, `none` not bound. Browser column from `web/shell.js` and `web/keybo
 | Connection point tool | Ctrl+Shift+1 | Ctrl+Shift+1 | none | same on desktop |
 | Text block tool | Ctrl+Shift+4 | none | none | none |
 | Crop tool | Ctrl+Shift+2 | none | none | none |
-| Pencil / Freeform / Line / Arc / Rectangle / Ellipse | Ctrl+4 / 5 / 6 / 7 / 8 / 9 | Ctrl+6 / 8 / 9 (line, rectangle, ellipse) | none | partial |
+| Pencil / Freeform / Line / Arc / Rectangle / Ellipse | Ctrl+4 / 5 / 6 / 7 / 8 / 9 | Ctrl+4 / 5 / 6 / 7 / 8 / 9 | none | same |
 | Format Painter | Ctrl+Shift+P | none | none | none |
 | Format Shape pane | F3 | F3 goes to the inspector's Style settings (no pane of its own) | none | partial |
 | Text dialog | F11 | none | none | none |

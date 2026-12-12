@@ -80,7 +80,6 @@ commands exist; a new button changes those lists, so say so in the pull request.
 ## Partly there (P0 and P1)
 
 - Save: Ctrl+S saves a copy; saving in place is an open decision (below).
-- Drawing tools: no arc, freeform or pencil.
 - Dynamic grid and AutoConnect: simpler than described in 43.
 - Task panes menu, comments pane (no replies, not docked), Shape Data window, New (blank pages only, no templates), help
   pane, snap and glue settings (no glue settings).
@@ -131,7 +130,7 @@ behind each feature. Rows where all three hosts have the feature are left out.
 | Lock a shape | style edit (op 10) `lock` | yes | yes | only through the undocumented `lock` key of `style_shapes`'s style object |
 | Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | no |
 | Edit points, fit curve | `page_op` 27, 29, 35 | yes | yes | no |
-| Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline` | no (only straight lines and the basic shapes) | yes | no |
+| Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline`, `draw_stroke` | yes (Ctrl+7, Ctrl+5, Ctrl+4) | yes | no |
 | Reverse connector ends | `reverse_ends` | yes | yes | no |
 | Change Shape | `replace_shape` | yes | yes | no |
 | Comments | `comments_json`, page ops | yes | yes | no |

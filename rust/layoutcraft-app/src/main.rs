@@ -112,6 +112,35 @@ mod resize_tests {
 
 const DPI: f64 = 96.0;
 const MIN_SHAPE_PX: f32 = 6.0;
+
+/// Points along the quarter circle the Arc tool draws from `a` to `b` (scene px, y down), for its preview. The bow is on the
+/// right of the direction a to b in page coordinates (y up), as `Engine::draw_arc` takes a positive bow.
+fn quarter_arc_points(a: egui::Pos2, b: egui::Pos2) -> Vec<egui::Pos2> {
+    let chord = a.distance(b);
+    if chord < 1e-3 {
+        return vec![a, b];
+    }
+    let along = (b - a) / chord;
+    // right of the direction in page coordinates is left of it on the y-down scene
+    let normal = egui::vec2(along.y, -along.x);
+    let sagitta = chord * layoutcraft_engine::QUARTER_ARC_BOW as f32;
+    let radius = (chord * chord / 4.0 + sagitta * sagitta) / (2.0 * sagitta);
+    let middle = a + (b - a) / 2.0;
+    (0..=24)
+        .map(|k| {
+            let x = (k as f32 / 12.0 - 1.0) * chord / 2.0;
+            let height = (radius * radius - x * x).max(0.0).sqrt() - (radius - sagitta);
+            middle + along * x + normal * height
+        })
+        .collect()
+}
+/// The draw tools past the engine's shape kinds (0-6), numbered as in the ribbon's draw tools: the Pencil (a click adds a
+/// corner), the Freeform (a dragged stroke becomes a curve) and the Arc (a drag gives the chord of a quarter circle).
+const DRAW_PENCIL: i32 = 7;
+const DRAW_FREEFORM: i32 = 8;
+const DRAW_ARC: i32 = 9;
+/// A click this close (screen px) to the Pencil's first corner closes the polygon.
+const PENCIL_CLOSE_PX: f32 = 10.0;
 const HANDLE_SIZE: f32 = 9.0;
 /// A shape frame lower than this (scene px) may be a mere line under its picture (1-D masters).
 const HAIRLINE_FRAME: f32 = 12.0;
@@ -418,7 +447,10 @@ const VIEW_KEYS: &[(egui::Modifiers, egui::Key, ViewKey)] = &[
     // the text tool draws a text box
     (egui::Modifiers::CTRL, egui::Key::Num2, ViewKey::Tool(Tool::Draw(5))),
     (egui::Modifiers::CTRL, egui::Key::Num3, ViewKey::Tool(Tool::Connector)),
+    (egui::Modifiers::CTRL, egui::Key::Num4, ViewKey::Tool(Tool::Draw(DRAW_PENCIL))),
+    (egui::Modifiers::CTRL, egui::Key::Num5, ViewKey::Tool(Tool::Draw(DRAW_FREEFORM))),
     (egui::Modifiers::CTRL, egui::Key::Num6, ViewKey::Tool(Tool::Draw(6))),
+    (egui::Modifiers::CTRL, egui::Key::Num7, ViewKey::Tool(Tool::Draw(DRAW_ARC))),
     (egui::Modifiers::CTRL, egui::Key::Num8, ViewKey::Tool(Tool::Draw(0))),
     (egui::Modifiers::CTRL, egui::Key::Num9, ViewKey::Tool(Tool::Draw(2))),
     (CTRL_SHIFT, egui::Key::W, ViewKey::FitPage),
@@ -3334,6 +3366,67 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let all = rows(&driver);
         let colour = all.iter().find(|row| row.label == "Colour").expect("the list field");
         assert_eq!((colour.r#type, colour.format.as_str(), colour.value.as_str()), (1, "Red;Green", "Red"));
+    }
+
+    #[test]
+    fn the_pencil_freeform_and_arc_tools_draw_their_shapes() {
+        let (mut driver, ids) = Driver::new();
+        driver.frames(3);
+        // a point of the page (inches, y up) on the screen; the drawing's shapes lie between y 3 and 5
+        let at = |driver: &Driver, x: f64, y: f64| {
+            let image = driver.app.image_rect(driver.app.last_viewport);
+            let ppi = driver.app.ppi();
+            driver.app.scene_to_screen(egui::pos2((x * ppi) as f32, ((driver.app.page_height_in - y) * ppi) as f32), image)
+        };
+        let shapes = |driver: &Driver| -> Vec<String> {
+            let doc: serde_json::Value = serde_json::from_str(&driver.app.engine.json().unwrap()).unwrap();
+            doc["pages"][0]["shapes"].as_array().unwrap().iter().filter_map(|shape| shape["visioId"].as_str().map(str::to_string)).collect()
+        };
+        let new_shape = |driver: &Driver, before: &[String]| -> Option<String> { shapes(driver).into_iter().find(|id| !before.contains(id)) };
+
+        // Pencil (Ctrl+4): three clicks and Enter give an open polyline through them
+        let before = shapes(&driver);
+        driver.key(Key::Num4, Modifiers::CTRL);
+        assert!(driver.app.tool == super::Tool::Draw(super::DRAW_PENCIL));
+        for (x, y) in [(1.0, 6.0), (2.0, 7.5), (3.0, 6.0)] {
+            driver.click(at(&driver, x, y), Modifiers::NONE);
+        }
+        assert_eq!(driver.app.pencil.len(), 3, "{}", driver.app.status);
+        driver.key(Key::Enter, Modifiers::NONE);
+        let line = new_shape(&driver, &before).expect("the pencil drew a shape");
+        assert!(driver.app.tool == super::Tool::Select && driver.app.pencil.is_empty());
+        let drawn = driver.app.doc_shape(&line).unwrap();
+        assert!(drawn.w / super::DPI > 1.5 && drawn.h / super::DPI > 1.0, "the polyline spans its corners: {} x {}", drawn.w, drawn.h);
+
+        // a click back on the first corner closes a polygon; Esc drops the corners without drawing
+        let before = shapes(&driver);
+        driver.key(Key::Num4, Modifiers::CTRL);
+        for (x, y) in [(5.0, 6.0), (6.0, 7.5), (7.0, 6.0), (5.0, 6.0)] {
+            driver.click(at(&driver, x, y), Modifiers::NONE);
+        }
+        assert!(new_shape(&driver, &before).is_some(), "the polygon was drawn: {}", driver.app.status);
+        let before = shapes(&driver);
+        driver.key(Key::Num4, Modifiers::CTRL);
+        driver.click(at(&driver, 8.0, 6.0), Modifiers::NONE);
+        driver.click(at(&driver, 9.0, 7.0), Modifiers::NONE);
+        driver.key(Key::Escape, Modifiers::NONE);
+        assert!(new_shape(&driver, &before).is_none() && driver.app.pencil.is_empty() && driver.app.tool == super::Tool::Select);
+
+        // Freeform (Ctrl+5): a dragged stroke becomes one curve
+        let before = shapes(&driver);
+        driver.key(Key::Num5, Modifiers::CTRL);
+        driver.drag(at(&driver, 1.0, 1.0), at(&driver, 4.0, 2.0));
+        let curve = new_shape(&driver, &before).expect("the freeform drew a curve");
+        assert!(driver.app.doc_shape(&curve).unwrap().w / super::DPI > 2.0, "{}", driver.app.status);
+
+        // Arc (Ctrl+7): a drag gives the chord; the arc bows away from it
+        let before = shapes(&driver);
+        driver.key(Key::Num7, Modifiers::CTRL);
+        driver.drag(at(&driver, 6.0, 1.0), at(&driver, 9.0, 1.0));
+        let arc = new_shape(&driver, &before).expect("the arc tool drew an arc");
+        let drawn = driver.app.doc_shape(&arc).unwrap();
+        assert!(drawn.w / super::DPI > 2.5 && drawn.h / super::DPI > 0.3, "a bowed arc over a 3 in chord: {} x {}", drawn.w, drawn.h);
+        assert!(shapes(&driver).contains(&ids[0]));
     }
 
     #[test]
@@ -6801,6 +6894,10 @@ struct LayoutCraftApp {
     recent_masters: Vec<(usize, String, String)>,
     /// The path of the lasso being drawn, in scene pixels.
     lasso: Vec<egui::Pos2>,
+    /// The Pencil's corners so far (scene px); empty when no polyline is being drawn.
+    pencil: Vec<egui::Pos2>,
+    /// The Freeform tool's stroke so far (scene px).
+    stroke: Vec<egui::Pos2>,
     /// A copied format waiting for its target: the page and shape it came from, and the style (`Engine::format_of`).
     painter: Option<(usize, String, String)>,
     /// SVG files waiting for the answer to how they are brought in.
@@ -7049,6 +7146,8 @@ impl LayoutCraftApp {
             also_shown: Vec::new(),
             recent_masters: Vec::new(),
             lasso: Vec::new(),
+            pencil: Vec::new(),
+            stroke: Vec::new(),
             painter: None,
             svg_asking: None,
             master_view: None,
@@ -8499,6 +8598,7 @@ impl LayoutCraftApp {
             }
         }
         if let Tool::Draw(kind) = self.tool {
+            self.stroke = vec![self.snapped_point(scene_pointer)];
             let start = egui::Rect::from_min_size(scene_pointer, egui::Vec2::ZERO);
             self.drag = Some(DragState {
                 visio_id: String::new(),
@@ -8680,7 +8780,12 @@ impl LayoutCraftApp {
         let pointer = self.screen_to_scene(pointer, image_rect);
         let mut guides: (Option<f32>, Option<f32>) = (None, None);
         let rect = match drag.mode {
-            DragMode::Draw(_) => egui::Rect::from_two_pos(self.snapped_point(drag.start_pointer), self.snapped_point(pointer)),
+            DragMode::Draw(kind) => {
+                if kind == DRAW_FREEFORM && self.stroke.last().is_none_or(|last| last.distance(pointer) >= 2.0) {
+                    self.stroke.push(pointer);
+                }
+                egui::Rect::from_two_pos(self.snapped_point(drag.start_pointer), self.snapped_point(pointer))
+            }
             DragMode::Connect | DragMode::Marquee | DragMode::ConnEnd => egui::Rect::from_two_pos(drag.start_pointer, pointer),
             DragMode::Lasso => {
                 if self.lasso.last().is_none_or(|last| last.distance(pointer) >= 2.0) {
@@ -8932,7 +9037,74 @@ impl LayoutCraftApp {
     }
 
     /// The drag of a draw tool ended: draw the shape through the engine (one undo step), select it and go back to the Select tool.
+    /// A scene point (px, y down) in page inches (y up).
+    fn scene_to_page(&self, point: egui::Pos2) -> (f64, f64) {
+        (f64::from(point.x) / self.ppi(), self.page_height_in - f64::from(point.y) / self.ppi())
+    }
+
+    /// A press with the Pencil: adds a corner, or closes the polygon when it lands on the first corner of three or more.
+    /// Returns true when the polygon is to be closed (the caller then calls `finish_pencil`).
+    fn pencil_click(&mut self, scene_pointer: egui::Pos2) -> bool {
+        let close = PENCIL_CLOSE_PX / self.view_scale().max(0.01);
+        if self.pencil.len() >= 3 && self.pencil[0].distance(scene_pointer) <= close {
+            return true;
+        }
+        let point = self.snapped_point(scene_pointer);
+        if self.pencil.last().is_none_or(|last| last.distance(point) > 0.5) {
+            self.pencil.push(point);
+        }
+        self.selected = None;
+        self.extra_selected.clear();
+        self.status = "Pencil: click the next corner; double-click or Enter ends the line, a click on the first corner closes it, Esc cancels.".to_string();
+        false
+    }
+
+    /// Draws the Pencil's corners as an open polyline, or a polygon when `closed`; the tool then goes off.
+    fn finish_pencil(&mut self, ctx: &egui::Context, closed: bool) {
+        let corners = std::mem::take(&mut self.pencil);
+        self.tool = Tool::Select;
+        if corners.len() < if closed { 3 } else { 2 } {
+            self.status = "Pencil: nothing drawn (a line needs two corners, a polygon three).".to_string();
+            return;
+        }
+        let points: Vec<(f64, f64)> = corners.iter().map(|p| self.scene_to_page(*p)).collect();
+        let page = self.page_index;
+        match self.engine.draw_polyline(page, &points, closed) {
+            Ok(id) => self.finish_edit(ctx, Ok(()), if closed { "Drew a polygon (Edit Points changes its corners)" } else { "Drew a polyline (Edit Points changes its corners)" }, Some(id)),
+            Err(error) => self.status = format!("Pencil: {error}"),
+        }
+    }
+
     fn commit_draw(&mut self, ctx: &egui::Context, kind: i32, start: egui::Pos2, end: egui::Pos2, rect: egui::Rect) {
+        if kind == DRAW_FREEFORM {
+            let mut stroke = std::mem::take(&mut self.stroke);
+            stroke.push(self.snapped_point(end));
+            let points: Vec<(f64, f64)> = stroke.iter().map(|p| self.scene_to_page(*p)).collect();
+            let page = self.page_index;
+            self.tool = Tool::Select;
+            match self.engine.draw_stroke(page, &points) {
+                Ok(id) => self.finish_edit(ctx, Ok(()), "Drew a curve (Edit Points changes it)", Some(id)),
+                Err(error) => self.status = format!("Freeform: {error}."),
+            }
+            return;
+        }
+        if kind == DRAW_ARC {
+            let (from, to) = (self.scene_to_page(self.snapped_point(start)), self.scene_to_page(self.snapped_point(end)));
+            let chord = (to.0 - from.0).hypot(to.1 - from.1);
+            if chord * self.ppi() < f64::from(MIN_SHAPE_PX) {
+                self.status = "Drag a longer chord to draw the arc.".to_string();
+                return;
+            }
+            let page = self.page_index;
+            match self.engine.draw_arc(page, from, to, chord * layoutcraft_engine::QUARTER_ARC_BOW) {
+                Ok(id) => {
+                    self.tool = Tool::Select;
+                    self.finish_edit(ctx, Ok(()), "Drew an arc (Edit Points bends it)", Some(id));
+                }
+                Err(error) => self.status = format!("Could not draw: {error}"),
+            }
+            return;
+        }
         let is_line = kind == 6;
         let too_small = if is_line { (end - start).length() < MIN_SHAPE_PX } else { rect.width() < MIN_SHAPE_PX || rect.height() < MIN_SHAPE_PX };
         if too_small {
@@ -9742,7 +9914,7 @@ impl LayoutCraftApp {
     }
 
     fn ribbon_button(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, id: &str, action: &mut Option<Action>) {
-        const DRAW_ICONS: [(&str, &str); 7] = [
+        const DRAW_ICONS: [(&str, &str); 10] = [
             ("draw-rectangle", "Rectangle"),
             ("draw-rounded", "Rounded Rectangle"),
             ("draw-ellipse", "Ellipse"),
@@ -9750,6 +9922,9 @@ impl LayoutCraftApp {
             ("draw-triangle", "Triangle"),
             ("draw-textbox", "Text Box"),
             ("draw-line", "Line"),
+            ("draw-pencil", "Pencil (click the corners)"),
+            ("draw-freeform", "Freeform (drag a curve)"),
+            ("draw-arc", "Arc"),
         ];
         if id == "drawTools" {
             for (kind, (icon, name)) in DRAW_ICONS.iter().enumerate() {
@@ -12457,6 +12632,9 @@ impl eframe::App for LayoutCraftApp {
                     None => {}
                 }
             }
+            if !self.pencil.is_empty() && !self.focus_at_frame_start && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                self.finish_pencil(&ctx, false);
+            }
             if self.full_screen && !self.focus_at_frame_start && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 action = Some(Action::FullScreen);
             }
@@ -12465,7 +12643,11 @@ impl eframe::App for LayoutCraftApp {
                 self.painter = None;
                 // an Esc that left a text field (or a focused button) does not also drop the selection
                 if !self.focus_at_frame_start {
-                    if matches!(self.tool, Tool::ConnectionPoint | Tool::Lasso) {
+                    if !self.pencil.is_empty() {
+                        self.pencil.clear();
+                        self.status = "Pencil: cancelled.".to_string();
+                    }
+                    if matches!(self.tool, Tool::ConnectionPoint | Tool::Lasso | Tool::Draw(DRAW_PENCIL)) {
                         self.take_tool(Tool::Select);
                         self.drag = None;
                         self.preview = None;
@@ -13158,6 +13340,12 @@ impl eframe::App for LayoutCraftApp {
                                 self.selected_guide = Some(id.clone());
                                 self.guide_drag = Some(GuideDrag { id: Some(id), vertical, at });
                             }
+                            None if self.tool == Tool::Draw(DRAW_PENCIL) => {
+                                let scene = self.screen_to_scene(pointer, image_rect);
+                                if self.pencil_click(scene) {
+                                    self.finish_pencil(&ctx, true);
+                                }
+                            }
                             None => self.begin_pointer(pointer, image_rect),
                         }
                     }
@@ -13347,7 +13535,17 @@ impl eframe::App for LayoutCraftApp {
                     }
                     dropped_now = true;
                 }
-                if response.clicked() && self.drag.is_none() && !self.panning && self.add_down && !dropped_now {
+                if self.tool == Tool::Draw(DRAW_PENCIL) {
+                    // a click adds a corner of the Pencil (a double click ends the line, below)
+                    if response.clicked() && !self.panning {
+                        if let Some(pointer) = response.interact_pointer_pos().filter(|pointer| image_rect.contains(*pointer)) {
+                            let scene = self.screen_to_scene(pointer, image_rect);
+                            if self.pencil_click(scene) {
+                                self.finish_pencil(&ctx, true);
+                            }
+                        }
+                    }
+                } else if response.clicked() && self.drag.is_none() && !self.panning && self.add_down && !dropped_now {
                     if let Some(pointer) = response.interact_pointer_pos() {
                         if image_rect.contains(pointer) {
                             let scene_pointer = self.screen_to_scene(pointer, image_rect);
@@ -13369,7 +13567,9 @@ impl eframe::App for LayoutCraftApp {
                         self.selected_guide = guide.map(|guide| guide.0);
                     }
                 }
-                if !magnifier && self.tool != Tool::ConnectionPoint && response.double_clicked() && self.drag.is_none() {
+                if self.tool == Tool::Draw(DRAW_PENCIL) && response.double_clicked() {
+                    self.finish_pencil(&ctx, false);
+                } else if !magnifier && self.tool != Tool::ConnectionPoint && response.double_clicked() && self.drag.is_none() {
                     if let Some(pointer) = response.interact_pointer_pos() {
                         if image_rect.contains(pointer) {
                             let scene_pointer = self.screen_to_scene(pointer, image_rect);
@@ -13618,7 +13818,13 @@ impl eframe::App for LayoutCraftApp {
                 self.show_connection_points(&response, &painter, image_rect);
                 if let (Some(DragState { mode: DragMode::Draw(kind), start_pointer, end_pointer, .. }), Some(rect)) = (&self.drag, self.preview) {
                     let stroke = egui::Stroke::new(2.0, appearance::mark::BAND);
-                    if *kind == 6 {
+                    let screen = |p: egui::Pos2| self.scene_rect_to_screen(egui::Rect::from_min_size(p, egui::Vec2::ZERO), image_rect).min;
+                    if *kind == DRAW_FREEFORM {
+                        painter.add(egui::Shape::line(self.stroke.iter().map(|p| screen(*p)).collect(), stroke));
+                    } else if *kind == DRAW_ARC {
+                        let (a, b) = (self.snapped_point(*start_pointer), self.snapped_point(*end_pointer));
+                        painter.add(egui::Shape::line(quarter_arc_points(a, b).into_iter().map(screen).collect(), stroke));
+                    } else if *kind == 6 {
                         let (a, b) = (self.scene_rect_to_screen(egui::Rect::from_min_size(*start_pointer, egui::Vec2::ZERO), image_rect).min, self.scene_rect_to_screen(egui::Rect::from_min_size(*end_pointer, egui::Vec2::ZERO), image_rect).min);
                         painter.line_segment([a, b], stroke);
                     } else {
@@ -13627,6 +13833,18 @@ impl eframe::App for LayoutCraftApp {
                             2 => painter.circle_stroke(screen_rect.center(), screen_rect.width().min(screen_rect.height()) / 2.0, stroke),
                             _ => painter.rect_stroke(screen_rect, 0.0, stroke, egui::StrokeKind::Outside),
                         };
+                    }
+                }
+                if !self.pencil.is_empty() {
+                    let screen = |p: egui::Pos2| self.scene_rect_to_screen(egui::Rect::from_min_size(p, egui::Vec2::ZERO), image_rect).min;
+                    let mut corners: Vec<egui::Pos2> = self.pencil.iter().map(|p| screen(*p)).collect();
+                    if let Some(hover) = response.hover_pos() {
+                        corners.push(hover);
+                    }
+                    painter.add(egui::Shape::line(corners, egui::Stroke::new(2.0, appearance::mark::BAND)));
+                    for (i, corner) in self.pencil.iter().enumerate() {
+                        let closes = i == 0 && self.pencil.len() >= 3;
+                        painter.circle(screen(*corner), if closes { 5.0 } else { 3.0 }, appearance::mark::BAND, egui::Stroke::NONE);
                     }
                 }
                 if let Some(DragState { mode: DragMode::Connect, start_pointer, end_pointer, .. }) = &self.drag {

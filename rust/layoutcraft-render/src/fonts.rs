@@ -115,6 +115,8 @@ pub(crate) fn aliases(name: &str) -> &'static [&'static str] {
         "segoe" => &["Calibri", "Carlito"],
         // An Office theme font that Windows does not carry (it has Franklin Gothic Medium only): Visio exports Calibri too.
         "franklin gothic book" => &["Calibri", "Carlito"],
+        // Measured the same way on the sampled pages that name them (Roboto was measured too and is better left to the fallback).
+        "segoe pro" | "segoe pro light" | "segoe pro semilight" | "segoe pro semibold" | "open sans" => &["Calibri", "Carlito"],
         "cambria" => &["Caladea"],
         "arial" | "helvetica" | "segoe ui" | "tahoma" | "verdana" => &["Liberation Sans"],
         "times new roman" | "times" => &["Liberation Serif"],

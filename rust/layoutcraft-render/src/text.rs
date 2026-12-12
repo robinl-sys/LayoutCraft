@@ -306,5 +306,6 @@ mod stand_in_tests {
         assert_eq!(width("Segoe"), width("Calibri"));
         // nor does Windows carry the Office theme font Franklin Gothic Book
         assert_eq!(width("Franklin Gothic Book"), width("Calibri"));
+        assert_eq!(width("Segoe Pro"), width("Calibri"));
     }
 }

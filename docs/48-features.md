@@ -37,7 +37,9 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - Check a file (File > Check a file..., MCP `validate_package`): a read-only list of what is wrong in a Visio package, by part ([53](53-package-check.md)). A stencil that cannot be opened is refused in plain words.
 - Check Diagram (finds loose connectors, overlaps and similar problems), Compare File, Reports (inventory of shapes and
   Shape Data), and comments.
-- Visio containers and swimlanes are imported and rendered; the desktop ribbon has no dedicated container command.
+- Visio containers and swimlanes are imported and rendered. The desktop app puts a container round the selected shapes
+  (Insert > Container); a container's right-click menu selects its contents, fits it to them, sets its margin and whether it
+  grows, locks its membership and disbands it. There is one plain container look, and no callouts or lists ([45](45-containers.md)).
 - View > Palette: the window is dark, light or follows the operating system (light when the system does not say; on Linux the desktop portal or the GTK theme settings are read at start, so a later change needs a restart). The drawing
   keeps its own colours; those are Design > Themes and Variants.
 - Keyboard shortcuts are listed under Help > Keyboard shortcuts.

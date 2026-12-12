@@ -48,7 +48,7 @@ is intended to be read before changing the importer or writer.
 - [43 UI parity with Visio](43-ui-parity.md) — layout and convention comparison, ribbon table, keys,
   roadmap and naming proposals (planning document)
 - [45 Containers](45-containers.md) — what was measured about containers and their membership
-- [52 Desktop parity: what is left](52-desktop-todo.md) — the working list for the desktop app
+- [52 Desktop parity: what is left](52-desktop-todo.md) — the working list for the desktop app, the gaps in both hosts, and the same feature in each host
 - [53 Package check (read-only)](53-package-check.md) — what `validate_package` checks, and what it found on the local corpus
 - [54 My Shapes folder and empty stencils](54-my-shapes.md) — measured in Visio, and what the menu does
 - [55 Open and Repair](55-open-and-repair.md) — what is repaired on a copy, and the Visio measurements behind it
@@ -62,6 +62,7 @@ is intended to be read before changing the importer or writer.
 - [62 Picking and ungrouping](62-picking-and-ungrouping.md) — a click picks what is painted; a picked part stands for its group
 - [63 Nested masters](63-nested-masters.md) — where a shape takes its cells from, `master_id` against `master_explicit`, groups with a body, frames that are not ink
 - [64 DWG reader, stage 1](64-dwg-reader.md) — the R13/R14 DWG container: file header, section checks, object map (nothing is drawn yet)
+- [65 Document parity](65-document-parity.md) — drawings that look as in Visio: what is measured, how, and what is not (features are in 43 and 52)
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

@@ -415,6 +415,8 @@ const VIEW_KEYS: &[(egui::Modifiers, egui::Key, ViewKey)] = &[
     (CTRL_SHIFT, egui::Key::Num1, ViewKey::Tool(Tool::ConnectionPoint)),
     (CTRL_SHIFT, egui::Key::Exclamationmark, ViewKey::Tool(Tool::ConnectionPoint)),
     (egui::Modifiers::CTRL, egui::Key::Num1, ViewKey::Tool(Tool::Select)),
+    // the text block tool (moves the text inside a shape); the Shift binding before any Ctrl+4 that may come
+    (CTRL_SHIFT, egui::Key::Num4, ViewKey::Tool(Tool::TextBlock)),
     // the text tool draws a text box
     (egui::Modifiers::CTRL, egui::Key::Num2, ViewKey::Tool(Tool::Draw(5))),
     (egui::Modifiers::CTRL, egui::Key::Num3, ViewKey::Tool(Tool::Connector)),
@@ -463,6 +465,8 @@ mod view_key_tests {
         assert!(press(Key::Num8, true, false) == Some(ViewKey::Tool(Tool::Draw(0))));
         // a digit typed without Ctrl is not a tool change
         assert!(press(Key::Num1, false, false).is_none());
+        // Ctrl+Shift+4: the text block tool
+        assert!(press(Key::Num4, true, true) == Some(ViewKey::Tool(Tool::TextBlock)));
     }
 
     #[test]
@@ -589,6 +593,41 @@ mod shape_op_tests {
     }
 }
 
+#[cfg(test)]
+mod char_format_tests {
+    use super::{format_characters, CharFormat};
+    use layoutcraft_engine::Engine;
+
+    fn state(engine: &Engine, id: &str, start: usize, end: usize, cell: &str) -> String {
+        let json: serde_json::Value = serde_json::from_str(&engine.text_state_json(0, id, start, end).unwrap()).unwrap();
+        json["char"][cell].as_str().unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn selected_characters_are_formatted_alone_in_one_undo_step() {
+        let mut engine = Engine::default();
+        engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+        let id = engine.draw(0, 0, 1.0, 1.0, 4.0, 2.0).unwrap();
+        // the text typed in the editor goes in with the first format
+        let depth = engine.undo_depth();
+        format_characters(&mut engine, 0, &id, "Hello world", (5, 0), &CharFormat::Toggle(1)).unwrap();
+        assert_eq!(engine.undo_depth(), depth + 1, "text and format are one step");
+        let bold = |engine: &Engine, start, end| state(engine, &id, start, end, "Style").parse::<f64>().is_ok_and(|v| v as u64 & 1 != 0);
+        assert!(bold(&engine, 0, 5) && !bold(&engine, 6, 11), "only the chosen characters are bold");
+        // a second press takes it off again
+        format_characters(&mut engine, 0, &id, "Hello world", (0, 5), &CharFormat::Toggle(1)).unwrap();
+        assert!(!bold(&engine, 0, 5));
+        format_characters(&mut engine, 0, &id, "Hello world", (6, 11), &CharFormat::Size(30.0)).unwrap();
+        let size = |start, end| state(&engine, &id, start, end, "Size").parse::<f64>().unwrap_or(0.0);
+        assert!(size(6, 11) > size(0, 5), "the chosen word is larger: {} vs {}", size(6, 11), size(0, 5));
+        format_characters(&mut engine, 0, &id, "Hello world", (0, 1), &CharFormat::Colour("#00aa00".to_string())).unwrap();
+        assert_ne!(state(&engine, &id, 0, 1, "Color"), state(&engine, &id, 1, 2, "Color"));
+        let depth = engine.undo_depth();
+        assert!(format_characters(&mut engine, 0, &id, "Hello world", (3, 3), &CharFormat::Toggle(2)).is_err(), "nothing chosen");
+        assert_eq!(engine.undo_depth(), depth);
+    }
+}
+
 /// (owner id, length in characters) of the text each of the shapes shows; shapes without text are left out.
 fn text_targets(engine: &Engine, page: usize, ids: &[String]) -> Vec<(String, usize)> {
     ids.iter()
@@ -620,6 +659,54 @@ fn format_whole_text(engine: &mut Engine, page: usize, ids: &[String], spec: &se
         let _ = engine.undo();
     }
     result.map(|()| targets.len())
+}
+
+/// What a button of the text editor's "Selected characters" row does to the characters chosen in the text field.
+#[derive(Clone, Debug, PartialEq)]
+enum CharFormat {
+    /// Turn a bit of the `Style` cell (1 bold, 2 italic, 4 underline) on, or off when every chosen character has it.
+    Toggle(u64),
+    /// The size in points.
+    Size(f64),
+    /// The colour as `#rrggbb`.
+    Colour(String),
+    /// The font by its face name.
+    Font(String),
+}
+
+/// Format characters `range` (char offsets, either order) of the text field of the text editor for shape `id`, whose text
+/// is `text` now: the text goes in first (the offsets are those of the field), then the range is formatted (`Engine::edit`
+/// op 13), as ONE undo step, all or nothing.
+fn format_characters(engine: &mut Engine, page: usize, id: &str, text: &str, range: (usize, usize), format: &CharFormat) -> Result<(), String> {
+    let (start, end) = (range.0.min(range.1), range.0.max(range.1));
+    if start == end {
+        return Err("select the characters to format in the text first".to_string());
+    }
+    let depth = engine.undo_depth();
+    let result = (|| {
+        engine.edit(page, 8, &format!("{id}\n{text}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+        let info: serde_json::Value = serde_json::from_str(&engine.text_info_json(page, id)?).map_err(|e| e.to_string())?;
+        let owner = info["owner"].as_str().unwrap_or(id).to_string();
+        let mut spec = match format {
+            CharFormat::Toggle(bit) => {
+                let state: serde_json::Value = serde_json::from_str(&engine.text_state_json(page, &owner, start, end)?).map_err(|e| e.to_string())?;
+                let on = state["char"]["Style"].as_str().and_then(|v| v.parse::<f64>().ok()).is_some_and(|v| (v as u64) & bit != 0);
+                if on { serde_json::json!({ "clear": bit }) } else { serde_json::json!({ "set": bit }) }
+            }
+            // the file keeps the size in inches
+            CharFormat::Size(pt) => serde_json::json!({ "cells": { "Size": (pt / 72.0).to_string() } }),
+            CharFormat::Colour(colour) => serde_json::json!({ "cells": { "Color": colour } }),
+            CharFormat::Font(face) => serde_json::json!({ "cells": { "Font": face } }),
+        };
+        spec["start"] = serde_json::json!(start);
+        spec["end"] = serde_json::json!(end);
+        engine.edit(page, 13, &format!("{owner}\n{spec}"), 0.0, 0.0, 0.0, 0.0, 0)
+    })();
+    engine.collapse_history(depth);
+    if result.is_err() && engine.undo_depth() > depth {
+        let _ = engine.undo();
+    }
+    result
 }
 
 /// Whether the whole text of every one of the shapes that has text is struck through.
@@ -1186,12 +1273,16 @@ fn ribbon_tab(ui: &mut egui::Ui, name: &str, chosen: bool) -> egui::Response {
 }
 
 /// What Home > Select picks.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Kind {
     All,
     Shapes,
     Connectors,
     Containers,
+    /// The shapes and connectors on the layer with this index (a group through any shape inside it).
+    Layer(u32),
+    /// The shapes made from the master with this id.
+    Master(String),
 }
 
 /// A ribbon command with its icon over its name, as high as a group.
@@ -1329,18 +1420,30 @@ struct DataPane {
     changing: Option<String>,
     /// Whether that field is to be hidden.
     new_hidden: bool,
+    /// The name shown for that field (its label); the row's own name, which formulas use, stays.
+    new_title: String,
 }
 
 /// The types a new field can be given, with the numbers the file stores (`Prop.Type`).
-const NEW_FIELD_TYPES: [(u32, &str); 3] = [(0, "Text"), (3, "Yes or no"), (1, "List")];
+const NEW_FIELD_TYPES: [(u32, &str); 5] = [(0, "Text"), (2, "Number"), (5, "Date"), (3, "Yes or no"), (1, "List")];
+
+/// Whether `value` is a date as a date field takes it (YYYY-MM-DD, maybe followed by a time, as the file stores it).
+fn is_date_value(value: &str) -> bool {
+    let day = value.get(..10).unwrap_or(value);
+    let parts: Vec<&str> = day.split('-').collect();
+    parts.len() == 3 && parts[0].len() == 4 && parts.iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+}
 
 /// A new row given its type and prompt: a yes-or-no field starts as no, a list at its first choice. `choices` are separated
 /// by ";"; a list without any is refused with what to type.
 fn typed_data_row(mut row: DataRow, kind: u32, choices: &str, prompt: &str) -> Result<DataRow, String> {
     row.r#type = kind;
     row.prompt = prompt.trim().to_string();
-    if kind == 3 {
+    if kind == 3 || kind == 2 {
         row.value = "0".to_string();
+    } else if kind == 5 {
+        // no date yet: the file then stores 0 as the date
+        row.value = String::new();
     } else if kind == 1 {
         let items: Vec<&str> = choices.split(';').map(str::trim).filter(|item| !item.is_empty()).collect();
         row.value = items.first().ok_or_else(|| "Type the choices of the list, separated by \";\".".to_string())?.to_string();
@@ -1394,6 +1497,10 @@ fn changed_data_row(row: &DataRow, kind: u32, choices: &str, prompt: &str) -> Re
         if kind == 3 {
             let yes = row.value == "1" || row.value.eq_ignore_ascii_case("true") || row.value.eq_ignore_ascii_case("yes");
             changed.value = if yes { "1" } else { "0" }.to_string();
+        } else if kind == 2 && row.value.trim().parse::<f64>().is_err() {
+            changed.value = "0".to_string();
+        } else if kind == 5 && !is_date_value(row.value.trim()) {
+            changed.value = String::new();
         }
     }
     Ok(changed)
@@ -1666,9 +1773,14 @@ const RULER_BANDS: egui::Vec2 = egui::vec2(34.0, 20.0);
 /// The least distance between two numbered marks of a ruler, logical px.
 const RULER_SPACING: f64 = 50.0;
 
-/// The unit the rulers count in: (units per inch of paper, name). Metric pages count in millimetres. A drawing with a
-/// scale is still counted on the paper, and the name says so.
-fn ruler_unit(page_size: &str) -> (f64, &'static str) {
+/// A length unit the rulers can count in: (name as the page names it, units per inch, metric).
+const RULER_UNITS: [(&str, f64, bool); 8] = [("in", 1.0, false), ("ft", 1.0 / 12.0, false), ("yd", 1.0 / 36.0, false), ("mi", 1.0 / 63_360.0, false), ("mm", 25.4, true), ("cm", 2.54, true), ("m", 0.0254, true), ("km", 0.000_025_4, true)];
+
+/// The unit the rulers count in: (units per inch of the drawing, name, whether the page is drawn to a scale). A page
+/// without a scale counts in inches, or millimetres when it is metric; a page drawn to a scale counts in its drawing unit
+/// (the unit of its DrawingScale cell: feet on a 1 in = 1 ft plan), inches or millimetres when that unit is not one of
+/// `RULER_UNITS`.
+fn ruler_unit(page_size: &str) -> (f64, &'static str, bool) {
     let size: serde_json::Value = serde_json::from_str(page_size).unwrap_or_default();
     let metric = size["metric"].as_bool() == Some(true);
     let scale = &size["scale"];
@@ -1676,12 +1788,23 @@ fn ruler_unit(page_size: &str) -> (f64, &'static str) {
         (Some(paper), Some(drawing)) => (paper - drawing).abs() > 1e-9 || scale["paperUnit"] != scale["drawingUnit"],
         _ => false,
     };
-    match (metric, scaled) {
-        (false, false) => (1.0, "in"),
-        (false, true) => (1.0, "in*"),
-        (true, false) => (25.4, "mm"),
-        (true, true) => (25.4, "mm*"),
+    let plain = if metric { (25.4, "mm", scaled) } else { (1.0, "in", scaled) };
+    if !scaled {
+        return plain;
     }
+    let unit = scale["drawingUnit"].as_str().unwrap_or("").to_ascii_lowercase();
+    RULER_UNITS.iter().find(|(name, _, _)| *name == unit).map_or(plain, |(name, per_inch, _)| (*per_inch, *name, true))
+}
+
+/// A ruler mark as its label: without the float noise of a step times a count (0.1 x 3), and without a trailing zero.
+fn mark_label(mark: f64) -> String {
+    let rounded = (mark * 1e6).round() / 1e6;
+    if rounded == 0.0 { "0".to_string() } else { rounded.to_string() }
+}
+
+/// Whether the ruler unit `name` is metric (its numbered marks step 1, 2, 5 times a power of ten).
+fn metric_unit(name: &str) -> bool {
+    RULER_UNITS.iter().any(|(unit, _, metric)| *unit == name && *metric)
 }
 
 /// The numbered marks between `from` and `to` (in the ruler's unit): multiples of the smallest step that keeps them
@@ -1690,7 +1813,7 @@ fn ruler_marks(from: f64, to: f64, px_per_unit: f64, metric: bool) -> Vec<f64> {
     if !(px_per_unit > 0.0) || !from.is_finite() || !to.is_finite() || to < from {
         return Vec::new();
     }
-    let steps: &[f64] = if metric { &[1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0] } else { &[0.125, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0] };
+    let steps: &[f64] = if metric { &[0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0] } else { &[0.125, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0] };
     let step = steps.iter().copied().find(|step| step * px_per_unit >= RULER_SPACING).unwrap_or_else(|| (RULER_SPACING / px_per_unit / 1000.0).ceil() * 1000.0);
     let first = (from / step).ceil() as i64;
     let last = (to / step).floor() as i64;
@@ -1722,7 +1845,20 @@ mod ruler_tests {
         let size = |metric: bool, drawing: f64| format!(r#"{{"metric":{metric},"scale":{{"paper":1.0,"paperUnit":"in","drawing":{drawing},"drawingUnit":"in"}}}}"#);
         assert_eq!(ruler_unit(&size(false, 1.0)).1, "in");
         assert!(ruler_unit(&size(true, 1.0)).0 > 25.0);
-        assert!(ruler_unit(&size(false, 12.0)).1.ends_with('*'));
+        // a 1 in = 1 ft plan counts in feet of the drawing, one twelfth of an inch each; a drawing unit the rulers do not know
+        // counts in inches
+        let plan = r#"{"metric":false,"scale":{"paper":1.0,"paperUnit":"in","drawing":12.0,"drawingUnit":"ft"}}"#;
+        assert_eq!(ruler_unit(plan), (1.0 / 12.0, "ft", true));
+        let odd = r#"{"metric":false,"scale":{"paper":1.0,"paperUnit":"in","drawing":12.0,"drawingUnit":"furlong"}}"#;
+        assert_eq!(ruler_unit(odd), (1.0, "in", true));
+        assert!(!ruler_unit(&size(false, 1.0)).2);
+    }
+
+    #[test]
+    fn labels_have_no_float_noise() {
+        assert_eq!(super::mark_label(0.1 * 3.0), "0.3");
+        assert_eq!(super::mark_label(-0.0), "0");
+        assert_eq!(super::mark_label(12.0), "12");
     }
 }
 
@@ -2576,6 +2712,14 @@ fn page_picture(scene: &Scene) -> Result<egui::ColorImage, String> {
     Ok(egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba))
 }
 
+/// A picture of the window `region` of the page (scene px from the top left corner of the page picture), at twice the
+/// screen's resolution or less for a large window.
+fn region_picture(scene: &Scene, region: [f64; 4]) -> Result<egui::ColorImage, String> {
+    let scale = LayoutCraftApp::raster_scale_for(region[2], region[3], 2.0, 8192);
+    let (width, height, rgba) = render_region_rgba(scene, scale, region)?;
+    Ok(egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba))
+}
+
 #[cfg(test)]
 mod raster_scale_tests {
     use super::LayoutCraftApp;
@@ -3171,6 +3315,31 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn copy_as_picture_takes_the_selection_when_there_is_one() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.selected = None;
+        driver.app.copy_page_picture(&ctx);
+        assert!(driver.app.status.contains("of the page"), "{}", driver.app.status);
+        let scene = driver.app.scene.clone().unwrap();
+        let page = super::page_picture(&scene).unwrap().resolution();
+        driver.app.selected = Some(ids[0].clone());
+        let region = driver.app.selection_picture_region().expect("a selection has a box");
+        let shape = driver.app.selection_rect(&ids[0]).unwrap();
+        assert!(region[2] > f64::from(shape.width()) && region[2] < f64::from(shape.width()) + 10.0, "the shape and a small margin: {region:?} {shape:?}");
+        let picture = super::region_picture(&scene, region).unwrap();
+        let [w, h] = picture.resolution();
+        assert!(w < page[0] && h < page[1], "smaller than the page: {w} x {h} vs {page:?}");
+        assert!(picture.pixels().iter().any(|pixel| *pixel != picture.pixels()[0]), "the shape is in it");
+        driver.app.copy_page_picture(&ctx);
+        assert!(driver.app.status.contains("of the selection"), "{}", driver.app.status);
+        // two shapes: the box takes both
+        driver.app.extra_selected = vec![ids[1].clone()];
+        let both = driver.app.selection_picture_region().unwrap();
+        assert!(both[2] * both[3] > region[2] * region[3]);
+    }
+
+    #[test]
     fn the_view_tab_goes_to_size_and_position() {
         let (mut driver, ids) = Driver::new();
         let choose = |driver: &mut Driver| {
@@ -3309,6 +3478,56 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn number_and_date_fields_are_added_renamed_and_moved_up() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.data_pane = Some(DataPane::default());
+        driver.frames(4);
+        let press = |driver: &mut Driver, text: &str, nth: usize| {
+            let at = *driver.texts(text).get(nth).unwrap_or_else(|| panic!("no button {text:?} number {nth}"));
+            driver.click(at.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        let add = |driver: &mut Driver, label: &str, kind: u32| {
+            let pane = driver.app.data_pane.as_mut().unwrap();
+            (pane.new_label, pane.new_type) = (label.to_string(), kind);
+            driver.frames(3);
+            press(driver, "Add", 0);
+        };
+        let rows = |driver: &Driver| driver.app.doc_shape(&ids[0]).map(|shape| shape.data.clone()).unwrap_or_default();
+        add(&mut driver, "Weight", 2);
+        add(&mut driver, "Due", 5);
+        let weight = rows(&driver).into_iter().find(|row| row.label == "Weight").expect("the number field");
+        assert_eq!((weight.r#type, weight.value.as_str()), (2, "0"), "{}", driver.app.status);
+        assert_eq!(rows(&driver).iter().find(|row| row.label == "Due").expect("the date field").r#type, 5);
+        // a date is typed as YYYY-MM-DD and kept as that day
+        let due = rows(&driver).into_iter().find(|row| row.label == "Due").unwrap();
+        let mut typed = due.clone();
+        typed.value = "2026-12-13".to_string();
+        super::write_data_row(&mut driver.app.engine, 0, &ids[0], &typed).unwrap();
+        assert!(rows(&driver).iter().find(|row| row.name == due.name).unwrap().value.starts_with("2026-12-13"));
+        driver.app.data_pane.as_mut().unwrap().key = None;
+        driver.frames(3);
+
+        // the second field moves up; the order is the engine's and stays after the pane reads the rows again
+        let order = |driver: &Driver| driver.app.engine.data_rows_in_order(0, &ids[0]).unwrap();
+        assert_eq!(order(&driver), [weight.name.clone(), due.name.clone()]);
+        press(&mut driver, "\u{2191}", 1);
+        assert_eq!(order(&driver), [due.name.clone(), weight.name.clone()], "{}", driver.app.status);
+        let shown: Vec<String> = driver.app.data_pane.as_ref().unwrap().rows.iter().map(|row| row.name.clone()).collect();
+        assert_eq!(shown, order(&driver), "the pane lists them in that order");
+
+        // Change renames what the field is called; the name formulas use stays
+        let first = driver.app.data_pane.as_ref().unwrap().rows[0].name.clone();
+        press(&mut driver, "Change", 0);
+        driver.app.data_pane.as_mut().unwrap().new_title = "Deadline".to_string();
+        driver.frames(3);
+        press(&mut driver, "Save field", 0);
+        let renamed = rows(&driver).into_iter().find(|row| row.name == first).expect("same row");
+        assert_eq!(renamed.label, "Deadline", "{}", driver.app.status);
+    }
+
+    #[test]
     fn a_new_field_takes_a_type_and_a_prompt() {
         let (mut driver, ids) = Driver::new();
         driver.app.selected = Some(ids[0].clone());
@@ -3334,6 +3553,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let all = rows(&driver);
         let colour = all.iter().find(|row| row.label == "Colour").expect("the list field");
         assert_eq!((colour.r#type, colour.format.as_str(), colour.value.as_str()), (1, "Red;Green", "Red"));
+    }
+
+    #[test]
+    fn the_select_menu_picks_the_shapes_of_a_layer() {
+        let (mut driver, ids) = Driver::new();
+        let other = driver.app.engine.draw(0, 0, 1.0, 6.0, 2.0, 7.0).unwrap();
+        driver.app.engine.page_op(7, 0, 0, "Walls").unwrap();
+        driver.app.engine.edit(0, 16, &format!("{}\n{other}", ids[1]), 0.0, 0.0, 0.0, 0.0, 1).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let choose = |driver: &mut Driver, path: &[&str]| {
+            for label in path {
+                let found = driver.texts(label).into_iter().filter(|text| text.left() >= 0.0).min_by(|a, b| a.top().total_cmp(&b.top()));
+                let at = found.unwrap_or_else(|| panic!("nothing says {label:?}"));
+                driver.click(at.center(), Modifiers::NONE);
+                driver.frames(3);
+            }
+        };
+        choose(&mut driver, &["Select \u{25be}", "By layer \u{25b8}", "Walls"]);
+        let mut picked = driver.app.all_selected();
+        picked.sort();
+        let mut wanted = vec![ids[1].clone(), other];
+        wanted.sort();
+        assert_eq!(picked, wanted, "{}", driver.app.status);
+        // a drawing without masters offers no master to pick
+        assert!(driver.app.engine.page_masters_json(0).unwrap() == "[]");
     }
 
     #[test]
@@ -3490,6 +3735,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_text_editor_formats_the_selected_characters() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.open_text_editor();
+        driver.frames(3);
+        driver.app.text_editor.as_mut().unwrap().text = "Hello world".to_string();
+        driver.frames(2);
+        // the caret goes to the end; Shift+Left five times chooses "world"
+        driver.key(Key::End, Modifiers::NONE);
+        for _ in 0..5 {
+            driver.key(Key::ArrowLeft, Modifiers::SHIFT);
+        }
+        assert_eq!(driver.app.text_editor.as_ref().unwrap().selection, Some((6, 11)));
+        let depth = driver.app.engine.undo_depth();
+        let label = *driver.texts("Selected characters (5):").first().expect("the row for the selected characters");
+        let bold = driver.texts("B").into_iter().find(|r| (r.center().y - label.center().y).abs() < 6.0 && r.left() > label.right()).expect("its B button");
+        driver.click(bold.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "{}", driver.app.status);
+        let state = |start, end| {
+            let json: serde_json::Value = serde_json::from_str(&driver.app.engine.text_state_json(0, &ids[0], start, end).unwrap()).unwrap();
+            json["char"]["Style"].as_str().and_then(|v| v.parse::<f64>().ok()).is_some_and(|v| v as u64 & 1 != 0)
+        };
+        assert!(state(6, 11) && !state(0, 5), "only \"world\" is bold");
+        assert!(driver.app.text_editor.is_some(), "the editor stays open");
+    }
+
+    #[test]
     fn the_wheel_can_be_set_to_zoom_from_the_view_tab() {
         let (mut driver, _) = Driver::new();
         let wheel = |driver: &mut Driver| {
@@ -3563,6 +3836,28 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_connection_point_tool_places_points_on_a_turned_flipped_shape() {
+        let (mut driver, ids) = Driver::new();
+        let id = ids[0].clone();
+        driver.app.engine.edit(0, 11, &id, 30f64.to_radians(), 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 12, &id, 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        driver.key(Key::Num1, Modifiers { shift: true, ..CTRL });
+        let before = driver.app.sites_of(&id);
+        // a place inside the turned shape, off its centre
+        let rect = LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(&id).unwrap());
+        let wanted = rect.center() + vec2(rect.width() * 0.1, rect.height() * 0.05);
+        assert!(driver.app.pick_shape(wanted).as_deref() == Some(id.as_str()), "the place is on the shape");
+        let at = driver.app.scene_to_screen(wanted, driver.app.image_rect(driver.app.last_viewport));
+        driver.click(at, Modifiers::NONE);
+        let added = driver.app.sites_of(&id);
+        assert_eq!(added.len(), before.len() + 1, "{}", driver.app.status);
+        let new = added.iter().find(|point| !before.contains(point)).expect("a new point");
+        assert!(new.1.distance(wanted) < 1.5, "where it was clicked: {:?} {wanted:?}", new.1);
+    }
+
+    #[test]
     fn the_connection_point_tool_adds_chooses_and_deletes_points() {
         let (mut driver, ids) = Driver::new();
         driver.app.selected = Some(ids[0].clone());
@@ -3605,15 +3900,16 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!((points(&mut driver), driver.app.engine.undo_depth()), (moved, depth + 1), "{}", driver.app.status);
         driver.key(Key::Escape, Modifiers::NONE);
         assert!(driver.app.tool == super::Tool::Select);
-        // a turned shape is refused, and said so
+        // a turned shape takes a point too (it was refused before; where it lands is checked in
+        // the_connection_point_tool_places_points_on_a_turned_flipped_shape)
         driver.app.selected = Some(ids[0].clone());
         driver.key(Key::R, CTRL);
         driver.key(Key::Num1, Modifiers { shift: true, ..CTRL });
         let depth = driver.app.engine.undo_depth();
+        let count = points(&mut driver).len();
         let middle = driver.middle_of(&ids[0]);
         driver.click(middle + vec2(7.0, 11.0), Modifiers::NONE);
-        assert_eq!(driver.app.engine.undo_depth(), depth);
-        assert!(driver.app.status.contains("turned"), "{}", driver.app.status);
+        assert_eq!((driver.app.engine.undo_depth(), points(&mut driver).len()), (depth + 1, count + 1), "{}", driver.app.status);
         assert!(driver.app.moving_point.is_none());
     }
 
@@ -4392,6 +4688,44 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn edit_points_reach_every_outline_of_a_combined_shape() {
+        let (mut driver, ids) = Driver::new();
+        let made = driver.app.engine.group_op(0, 7, &ids.join("\n")).unwrap();
+        let combined = serde_json::from_str::<Vec<String>>(&made).unwrap().remove(0);
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.app.selected = Some(combined.clone());
+        driver.app.edit_points = true;
+        driver.frames(3);
+        let read = |driver: &Driver| serde_json::from_str::<serde_json::Value>(&driver.app.engine.freeform_points_json(0, &combined).unwrap()).unwrap();
+        let before = read(&driver);
+        let paths = before["paths"].as_array().cloned().unwrap_or_default();
+        assert_eq!(paths.len(), 2, "two outlines: {before}");
+        let second = paths[1]["start"].as_u64().unwrap() as usize;
+        let points = |value: &serde_json::Value| -> Vec<(f64, f64)> { value["points"].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect() };
+        let old = points(&before);
+        let cached = driver.app.edit_points_cache.as_ref().expect("handles").1.clone();
+        assert_eq!(cached.len(), old.len(), "a handle for every point of both outlines");
+        // drag the first point of the second outline to the right
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let from = driver.app.scene_rect_to_screen(egui::Rect::from_min_size(cached[second + 1].1, egui::Vec2::ZERO), image).center();
+        let to = from + vec2(30.0, 0.0);
+        let depth = driver.app.engine.undo_depth();
+        driver.run(vec![Event::PointerMoved(from)]);
+        driver.run(vec![Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+        for step in 1..=6 {
+            driver.run(vec![Event::PointerMoved(from + (to - from) * (step as f32 / 6.0))]);
+        }
+        driver.run(vec![Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one step: {}", driver.app.status);
+        let new = points(&read(&driver));
+        assert!(new[second + 1].0 > old[second + 1].0 + 0.1, "the point of the second outline moved: {:?} -> {:?}", old[second + 1], new[second + 1]);
+        for (a, b) in old[..second].iter().zip(&new[..second]) {
+            assert!((a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6, "the first outline stays: {a:?} -> {b:?}");
+        }
+    }
+
+    #[test]
     fn edit_points_move_and_delete_a_freeform_point_in_one_step_each() {
         let (mut driver, _ids) = Driver::new();
         let polyline = driver.app.engine.draw_polyline(0, &[(1.0, 1.0), (3.0, 2.0), (5.0, 1.0), (7.0, 2.0)], false).unwrap();
@@ -4916,6 +5250,21 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_rulers_count_feet_on_a_plan_drawn_one_inch_to_the_foot() {
+        let (mut driver, _) = scaled_driver();
+        driver.app.show_rulers = true;
+        driver.frames(4);
+        assert_eq!(driver.app.ruler_unit, (1.0 / 12.0, "ft", true));
+        assert!(!driver.texts("ft").is_empty(), "the corner names the unit");
+        // the top ruler's mark "1" stands where one foot (twelve inches of the drawing) is on screen
+        let canvas_top = driver.app.last_viewport.top();
+        let one = driver.texts("1").into_iter().find(|text| text.bottom() <= canvas_top + 1.0).expect("a mark at one foot");
+        let image_rect = driver.app.image_rect(driver.app.last_viewport);
+        let foot = driver.app.scene_to_screen(egui::pos2((12.0 * driver.app.ppi()) as f32, 0.0), image_rect).x;
+        assert!((one.left() - 2.0 - foot).abs() < 1.5, "mark at {} for a foot at {foot}", one.left() - 2.0);
+    }
+
+    #[test]
     fn a_shape_follows_the_pointer_on_a_page_drawn_to_a_scale() {
         let (mut driver, ids) = scaled_driver();
         // selecting the shape can change the room the drawing has, so the pointer positions are taken after it
@@ -5099,6 +5448,33 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
+        assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
+        for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.dxf", "plan"] {
+            assert!(!super::saves_in_place(std::path::Path::new(other)), "{other}");
+        }
+        let (mut driver, ids) = Driver::new();
+        let folder = std::env::temp_dir().join(format!("layoutcraft-save-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("plan.vsdx");
+        std::fs::write(&file, driver.app.engine.export().unwrap()).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.load(&ctx, &file);
+        driver.frames(3);
+        let before = std::fs::read(&file).unwrap();
+        driver.app.engine.edit(0, 5, &ids[0], 1.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.dirty = true;
+        driver.key(Key::S, Modifiers::CTRL);
+        let after = std::fs::read(&file).unwrap();
+        assert_ne!(after, before, "the file holds the change: {}", driver.app.status);
+        assert_eq!(after, driver.app.engine.export().unwrap().to_vec());
+        assert!(!driver.app.dirty);
+        let names: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(!names.iter().any(|name| name.contains("-edited")), "no copy beside it: {names:?}");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn a_shape_of_a_stencil_is_renamed_copied_moved_and_deleted_and_the_change_taken_back() {
         let (mut driver, ids) = Driver::new();
         let index = driver.app.new_stencil().unwrap();
@@ -5265,6 +5641,28 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn copy_format_gives_a_line_the_ends_of_another_line() {
+        let (mut driver, _ids) = Driver::new();
+        let line = driver.app.engine.draw(0, 6, 1.0, 6.0, 3.0, 6.0).unwrap();
+        let other = driver.app.engine.draw(0, 6, 5.0, 6.0, 7.0, 6.0).unwrap();
+        driver.app.engine.edit(0, 10, &format!("{line}\n{}", serde_json::json!({ "beginArrow": 4, "endArrow": 13, "line": "#cc0000" })), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let ends = |driver: &Driver, id: &str| {
+            let info: serde_json::Value = serde_json::from_str(&driver.app.engine.style_info_json(0, id).unwrap()).unwrap();
+            (info["beginArrow"].as_f64(), info["endArrow"].as_f64())
+        };
+        assert_ne!(ends(&driver, &line), ends(&driver, &other));
+        driver.app.selected = Some(line.clone());
+        driver.app.toggle_painter();
+        assert!(driver.app.painter.is_some(), "a line's format can be copied: {}", driver.app.status);
+        driver.app.selected = Some(other.clone());
+        let ctx = driver.ctx.clone();
+        driver.app.paint_format(&ctx);
+        assert_eq!(ends(&driver, &other), ends(&driver, &line), "{}", driver.app.status);
+    }
+
+    #[test]
     fn copy_format_gives_the_next_clicked_shape_the_look_of_the_first() {
         let (mut driver, ids) = Driver::new();
         driver.app.engine.edit(0, 10, &format!("{}\n{}", ids[0], serde_json::json!({ "fill": "#ff8800", "weight": 5 })), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
@@ -5338,6 +5736,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.key(Key::Space, Modifiers::NONE);
         assert_ne!(fill(&driver), before, "{}", driver.app.status);
         assert_eq!(driver.app.selected, Some(ids[0].clone()));
+    }
+
+    #[test]
+    fn align_follows_the_shape_clicked_first_as_visio_does() {
+        // Visio: "select the primary shape that you want the other shapes to align to", then Shift+select the others
+        // (support page "Align and position shapes in a diagram"). The shape clicked first is the one that stays.
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let left = |driver: &Driver, id: &str| driver.app.doc_shape(id).unwrap().x;
+        let (a, b) = (left(&driver, &ids[0]), left(&driver, &ids[1]));
+        assert!(b > a + 1.0);
+        for (first, second, stays) in [(&ids[1], &ids[0], b), (&ids[0], &ids[1], a)] {
+            driver.app.selected = None;
+            driver.app.extra_selected.clear();
+            driver.app.toggle_selected(first);
+            driver.app.toggle_selected(second);
+            driver.app.arrange(&ctx, super::ArrangeCmd::Align(0));
+            assert!((left(&driver, first) - stays).abs() < 1e-6, "the shape clicked first stays: {}", driver.app.status);
+            assert!((left(&driver, second) - stays).abs() < 1e-6, "the other one takes its left edge");
+            driver.app.undo(&ctx);
+        }
+        // taking the first shape out of the selection makes the next one the shape the others follow
+        driver.app.selected = None;
+        driver.app.extra_selected.clear();
+        driver.app.toggle_selected(&ids[0]);
+        driver.app.toggle_selected(&ids[1]);
+        driver.app.toggle_selected(&ids[0]);
+        assert_eq!(driver.app.selected.as_deref(), Some(ids[1].as_str()));
     }
 
     #[test]
@@ -6329,6 +6755,14 @@ mod file_dialog {
 }
 
 /// `path` with the extension `.vsdx` in place of an old Visio format's, for saving; other names are returned unchanged.
+/// Whether Save may write over the file at `path`: only a Visio package (drawing or template, with or without macros), which is
+/// what the engine writes. An old binary or XML format, and the formats that are imported, are left as they are.
+fn saves_in_place(path: &Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| {
+        ["vsdx", "vsdm", "vstx", "vstm"].iter().any(|package| extension.eq_ignore_ascii_case(package))
+    })
+}
+
 fn vsdx_name(path: &Path) -> PathBuf {
     let old = path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| {
         ["vsd", "vss", "vst", "vdx", "vsx", "vtx"].iter().any(|old| extension.eq_ignore_ascii_case(old))
@@ -6683,6 +7117,12 @@ struct TextEditor {
     initial: (bool, bool, bool, f64),
     /// Give the text field the keyboard on the next frame (once, when the editor opens).
     focus: bool,
+    /// The characters last chosen in the text field (char offsets, sorted), kept while a button has the pointer.
+    selection: Option<(usize, usize)>,
+    /// The size, colour and font the "Selected characters" row gives.
+    range_pt: f64,
+    range_colour: egui::Color32,
+    range_font: String,
 }
 
 struct LayoutCraftApp {
@@ -6821,7 +7261,7 @@ struct LayoutCraftApp {
     guide_drag: Option<GuideDrag>,
     /// Rulers beside the canvas, and what they count in (read when the page is built).
     show_rulers: bool,
-    ruler_unit: (f64, &'static str),
+    ruler_unit: (f64, &'static str, bool),
     /// The Size and Position fields of the inspector.
     size_pos: SizePos,
     name_field: NameField,
@@ -7067,7 +7507,7 @@ impl LayoutCraftApp {
             selected_guide: None,
             guide_drag: None,
             show_rulers: true,
-            ruler_unit: (1.0, "in"),
+            ruler_unit: (1.0, "in", false),
             size_pos: SizePos::default(),
             name_field: NameField::default(),
             font_target: None,
@@ -9124,6 +9564,33 @@ impl LayoutCraftApp {
         false
     }
 
+    /// Save (Ctrl+S, the Save button): write the drawing over the file it was opened from, as Visio does, through a staging
+    /// file that replaces the old one only once it is complete. A drawing without a file of its own (new, a repaired copy,
+    /// imported from draw.io, Excalidraw or DXF) or converted from an old format goes through Save as, so that a file of
+    /// another kind is never written over with a package.
+    fn save(&mut self) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let Some(path) = self.loaded_path.clone().filter(|path| saves_in_place(path)) else {
+            self.save_as_dialog();
+            return;
+        };
+        let Some(bytes) = self.engine.export().map(|bytes| bytes.to_vec()) else {
+            return;
+        };
+        match craft_atomic::atomic_write(&path, &bytes) {
+            Ok(()) => {
+                self.baseline = self.engine.document.clone();
+                self.dirty = false;
+                self.status = format!("Saved {}", path.display());
+            }
+            Err(error) => {
+                self.status = format!("Could not save {}: {error}", path.display());
+            }
+        }
+    }
+
     fn save_copy(&mut self) {
         if self.master_view_blocks() {
             return;
@@ -9346,7 +9813,8 @@ impl LayoutCraftApp {
         let (bold, italic, underline) = (shape.bold.unwrap_or(false), shape.italic.unwrap_or(false), shape.underline.unwrap_or(false));
         // the model keeps the size in px (96 per inch); the editor shows points
         let font_pt = (shape.font_size.unwrap_or(12.0 * 96.0 / 72.0) * 72.0 / 96.0 * 10.0).round() / 10.0;
-        self.text_editor = Some(TextEditor { visio_id: id, text, bold, italic, underline, font_pt, initial: (bold, italic, underline, font_pt), focus: true });
+        let range_font = shape.font_family.as_deref().map(first_font_name).unwrap_or_default();
+        self.text_editor = Some(TextEditor { visio_id: id, text, bold, italic, underline, font_pt, initial: (bold, italic, underline, font_pt), focus: true, selection: None, range_pt: font_pt, range_colour: egui::Color32::from_rgb(0xc0, 0x00, 0x00), range_font });
     }
 
     /// Write the text (op 8) and, when given, the character format (op 10 style JSON) as ONE undo step.
@@ -9403,7 +9871,16 @@ impl LayoutCraftApp {
             }
         }
         let connectors: Vec<String> = page.connectors.iter().filter_map(|connector| connector.visio_id.clone()).collect();
-        let ids: Vec<String> = match kind {
+        // the engine names the shapes on the page itself; a group without a shape of its own is selected through a part
+        let by = |master: Option<&str>, layer: Option<u32>| -> Vec<String> {
+            let wanted = self.engine.shapes_by(self.page_index, master, layer).unwrap_or_default();
+            let mut picked: Vec<String> = shapes.iter().zip(&groups).filter(|(_, owner)| wanted.contains(owner)).map(|(id, _)| id.clone()).collect();
+            picked.extend(connectors.iter().filter(|id| wanted.contains(id)).cloned());
+            picked
+        };
+        let ids: Vec<String> = match &kind {
+            Kind::Layer(layer) => by(None, Some(*layer)),
+            Kind::Master(master) => by(Some(master), None),
             Kind::All => shapes.into_iter().chain(connectors).collect(),
             Kind::Shapes => shapes,
             Kind::Connectors => connectors,
@@ -9773,6 +10250,41 @@ impl LayoutCraftApp {
                             ui.close();
                         }
                     }
+                    let layers: Vec<(u32, String)> = self.engine.document.as_ref().and_then(|document| document.pages.get(self.page_index)).map(|page| page.layers.iter().map(|layer| (layer.index, layer.name.clone())).collect()).unwrap_or_default();
+                    ui.add_enabled_ui(!layers.is_empty(), |ui| {
+                        ui.menu_button("By layer \u{25b8}", |ui| {
+                            for (index, name) in &layers {
+                                if ui.button(name).on_hover_text(format!("Select what is on the layer {name}")).clicked() {
+                                    *action = Some(Action::SelectKind(Kind::Layer(*index)));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_disabled_hover_text("This page has no layers");
+                    });
+                    let masters: Vec<(String, String, u64)> = self
+                        .engine
+                        .page_masters_json(self.page_index)
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                        .and_then(|value| value.as_array().cloned())
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|master| Some((master["id"].as_str()?.to_string(), master["name"].as_str()?.to_string(), master["count"].as_u64()?)))
+                        .collect();
+                    ui.add_enabled_ui(!masters.is_empty(), |ui| {
+                        ui.menu_button("By master \u{25b8}", |ui| {
+                            for (id, name, count) in &masters {
+                                if ui.button(format!("{name} ({count})")).on_hover_text(format!("Select the shapes made from {name}")).clicked() {
+                                    *action = Some(Action::SelectKind(Kind::Master(id.clone())));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_disabled_hover_text("No shape on this page is made from a master");
+                    });
                     ui.separator();
                     if ui.add(egui::Button::new("Lasso select").selected(self.tool == Tool::Lasso)).clicked() {
                         *action = Some(Action::Lasso);
@@ -10400,7 +10912,7 @@ impl LayoutCraftApp {
         match native {
             N::Undo => Action::Undo,
             N::Redo => Action::Redo,
-            N::SaveAs => Action::SaveAs,
+            N::Save => Action::Save,
             N::Copy => Action::Copy,
             N::Cut => Action::Cut,
             N::Paste => Action::Paste,
@@ -11270,7 +11782,12 @@ impl LayoutCraftApp {
                 pane.new_prompt.clear();
                 pane.new_choices.clear();
             }
-            pane.rows = shape.as_deref().and_then(|id| self.doc_shape(id)).map(|shape| shape.data.clone()).unwrap_or_default();
+            let mut rows = shape.as_deref().and_then(|id| self.doc_shape(id)).map(|shape| shape.data.clone()).unwrap_or_default();
+            // in the order a Shape Data window lists them (their sort keys)
+            if let Some(order) = shape.as_deref().and_then(|id| self.engine.data_rows_in_order(page, id).ok()) {
+                rows.sort_by_key(|row| order.iter().position(|name| *name == row.name).unwrap_or(usize::MAX));
+            }
+            pane.rows = rows;
             pane.key = key;
         }
         let mut open = true;
@@ -11281,6 +11798,9 @@ impl LayoutCraftApp {
         let mut refused: Option<String> = None;
         // the row whose type and prompt are to be changed
         let mut change: Option<DataRow> = None;
+        // a row to move one place up (-1) or down (1)
+        let mut shift: Option<(String, i32)> = None;
+        let count = pane.rows.len();
         egui::Window::new("Shape Fields").open(&mut open).collapsible(true).default_width(360.0).show(ctx, |ui| {
             if shape.is_none() {
                 ui.label("Select one shape to see its fields.");
@@ -11290,8 +11810,8 @@ impl LayoutCraftApp {
                 ui.label("This shape has no fields.");
             }
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                egui::Grid::new("shape-data").num_columns(4).show(ui, |ui| {
-                    for row in &mut pane.rows {
+                egui::Grid::new("shape-data").num_columns(6).show(ui, |ui| {
+                    for (place, row) in pane.rows.iter_mut().enumerate() {
                         let title = if row.label.is_empty() { row.name.clone() } else { row.label.clone() };
                         let shown = if row.invisible != 0 { format!("{title} (hidden)") } else { title.clone() };
                         let label = ui.label(shown);
@@ -11317,7 +11837,12 @@ impl LayoutCraftApp {
                                 write = Some(row.clone());
                             }
                         } else {
-                            let field = ui.text_edit_singleline(&mut row.value).labelled_by(label.id);
+                            let mut field = ui.text_edit_singleline(&mut row.value).labelled_by(label.id);
+                            if row.r#type == 5 {
+                                field = field.on_hover_text("A date: YYYY-MM-DD");
+                            } else if row.r#type == 2 {
+                                field = field.on_hover_text("A number");
+                            }
                             match field_left(ui, &field) {
                                 Some(Left::Apply) => write = Some(row.clone()),
                                 Some(Left::Revert) => reread = true,
@@ -11329,6 +11854,12 @@ impl LayoutCraftApp {
                         }
                         if ui.button("Remove").on_hover_text(format!("Remove the field {title}")).clicked() {
                             remove = Some(row.name.clone());
+                        }
+                        if ui.add_enabled(place > 0, egui::Button::new("\u{2191}")).on_hover_text(format!("Move the field {title} up")).clicked() {
+                            shift = Some((row.name.clone(), -1));
+                        }
+                        if ui.add_enabled(place + 1 < count, egui::Button::new("\u{2193}")).on_hover_text(format!("Move the field {title} down")).clicked() {
+                            shift = Some((row.name.clone(), 1));
                         }
                         ui.end_row();
                     }
@@ -11358,7 +11889,7 @@ impl LayoutCraftApp {
                 });
             }
             ui.horizontal(|ui| {
-                // a field of a type that is not offered here (a number, a date) keeps it
+                // a field of a type that is not offered here (a free list, a duration, a currency) keeps it
                 if changing.as_ref().is_some_and(|row| NEW_FIELD_TYPES.iter().all(|kind| kind.0 != row.r#type)) {
                     ui.label("Its type is kept.");
                 } else {
@@ -11384,6 +11915,10 @@ impl LayoutCraftApp {
                 });
             }
             if let Some(row) = changing {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Name shown");
+                    ui.text_edit_singleline(&mut pane.new_title).labelled_by(label.id).on_hover_text("The field's label; the name formulas use stays");
+                });
                 ui.checkbox(&mut pane.new_hidden, "Hidden").on_hover_text("A hidden field is marked in the file for programs not to show it; it stays listed here, marked as hidden");
                 let mut done = false;
                 ui.horizontal(|ui| {
@@ -11393,6 +11928,10 @@ impl LayoutCraftApp {
                                 // a file may say "hidden" with any number but 0: keep it while the choice stays
                                 if (changed.invisible != 0) != pane.new_hidden {
                                     changed.invisible = u32::from(pane.new_hidden);
+                                }
+                                let title = pane.new_title.trim();
+                                if !title.is_empty() && title != changed.label {
+                                    changed.label = title.to_string();
                                 }
                                 write = Some(changed);
                                 done = true;
@@ -11414,6 +11953,7 @@ impl LayoutCraftApp {
             pane.new_type = row.r#type;
             pane.new_prompt = row.prompt.clone();
             pane.new_hidden = row.invisible != 0;
+            pane.new_title = if row.label.is_empty() { row.name.clone() } else { row.label.clone() };
             pane.new_choices = if row.r#type == 1 { row.format.clone() } else { String::new() };
             pane.changing = Some(row.name);
         }
@@ -11424,10 +11964,12 @@ impl LayoutCraftApp {
             // leaving a field without a change writes nothing
             let write = write.filter(|row| {
                 let before = self.doc_shape(&shape).and_then(|shape| shape.data.iter().find(|old| old.name == row.name));
-                before.is_none_or(|old| (&old.value, old.r#type, &old.prompt, &old.format, old.invisible) != (&row.value, row.r#type, &row.prompt, &row.format, row.invisible))
+                before.is_none_or(|old| (&old.value, old.r#type, &old.prompt, &old.format, old.invisible, &old.label) != (&row.value, row.r#type, &row.prompt, &row.format, row.invisible, &row.label))
             });
             let result = if let Some(name) = remove {
                 Some(self.engine.edit(page, 18, &format!("{shape}\n{name}"), 0.0, 0.0, 0.0, 0.0, 0))
+            } else if let Some((name, delta)) = shift {
+                Some(self.engine.move_data_row(page, &shape, &name, delta))
             } else {
                 write.map(|row| write_data_row(&mut self.engine, page, &shape, &row))
             };
@@ -11707,17 +12249,18 @@ impl LayoutCraftApp {
 
     /// The rulers beside the canvas, counting from the page's lower left corner (y up).
     fn draw_rulers(&self, ui: &egui::Ui, area: egui::Rect, canvas: egui::Rect, image_rect: egui::Rect) {
-        let (per_inch, unit) = self.ruler_unit;
-        let metric = per_inch > 1.0;
+        let (per_inch, unit, scaled) = self.ruler_unit;
+        let metric = metric_unit(unit);
         let origin = self.scene_origin();
         let scale = f64::from(self.view_scale());
-        // screen position of a ruler value, and the ruler value at a screen position
-        let page_h = self.page_height_in;
-        let x_at = |value: f64| f64::from(image_rect.min.x) + (value / per_inch * DPI - f64::from(origin.x)) * scale;
-        let y_at = |value: f64| f64::from(image_rect.min.y) + ((page_h - value / per_inch) * DPI - f64::from(origin.y)) * scale;
-        let x_value = |screen: f32| ((f64::from(screen - image_rect.min.x) / scale + f64::from(origin.x)) / DPI) * per_inch;
-        let y_value = |screen: f32| (page_h - (f64::from(screen - image_rect.min.y) / scale + f64::from(origin.y)) / DPI) * per_inch;
-        let px_per_unit = DPI * scale / per_inch;
+        // screen position of a ruler value, and the ruler value at a screen position: a value is in the drawing's own
+        // inches (scene px through `ppi`, which applies the drawing scale) times the unit
+        let (page_h, ppi) = (self.page_height_in, self.ppi());
+        let x_at = |value: f64| f64::from(image_rect.min.x) + (value / per_inch * ppi - f64::from(origin.x)) * scale;
+        let y_at = |value: f64| f64::from(image_rect.min.y) + ((page_h - value / per_inch) * ppi - f64::from(origin.y)) * scale;
+        let x_value = |screen: f32| ((f64::from(screen - image_rect.min.x) / scale + f64::from(origin.x)) / ppi) * per_inch;
+        let y_value = |screen: f32| (page_h - (f64::from(screen - image_rect.min.y) / scale + f64::from(origin.y)) / ppi) * per_inch;
+        let px_per_unit = ppi * scale / per_inch;
         let colours = appearance::chrome(ui.visuals().dark_mode);
         let (band, ink) = (colours.ruler, colours.ruler_ink);
         let font = egui::FontId::proportional(10.0);
@@ -11725,22 +12268,22 @@ impl LayoutCraftApp {
         let left = egui::Rect::from_min_max(egui::pos2(area.min.x, canvas.min.y), egui::pos2(canvas.min.x, canvas.max.y));
         ui.painter().rect_filled(egui::Rect::from_min_max(area.min, canvas.min), 0.0, band);
         ui.painter().text(area.min + RULER_BANDS / 2.0, egui::Align2::CENTER_CENTER, unit, font.clone(), ink);
-        let counts = if metric { "Millimetres" } else { "Inches" };
-        let scaled = if unit.ends_with('*') { " on the printed page: the drawing scale is not applied" } else { " from the page's lower left corner" };
+        let counts = match unit { "in" => "Inches", "ft" => "Feet", "yd" => "Yards", "mi" => "Miles", "mm" => "Millimetres", "cm" => "Centimetres", "m" => "Metres", _ => "Kilometres" };
+        let scaled = if scaled { " of the drawing (the page is drawn to a scale), from its lower left corner" } else { " from the page's lower left corner" };
         ui.interact(egui::Rect::from_min_max(area.min, canvas.min), egui::Id::unique("ruler-corner"), egui::Sense::hover()).on_hover_text(format!("{counts}{scaled}"));
         let painter = ui.painter_at(top);
         painter.rect_filled(top, 0.0, band);
         for mark in ruler_marks(x_value(top.min.x), x_value(top.max.x), px_per_unit, metric) {
             let x = x_at(mark) as f32;
             painter.vline(x, top.max.y - 6.0..=top.max.y, egui::Stroke::new(1.0, ink));
-            painter.text(egui::pos2(x + 2.0, top.min.y + 2.0), egui::Align2::LEFT_TOP, mark.to_string(), font.clone(), ink);
+            painter.text(egui::pos2(x + 2.0, top.min.y + 2.0), egui::Align2::LEFT_TOP, mark_label(mark), font.clone(), ink);
         }
         let painter = ui.painter_at(left);
         painter.rect_filled(left, 0.0, band);
         for mark in ruler_marks(y_value(left.max.y), y_value(left.min.y), px_per_unit, metric) {
             let y = y_at(mark) as f32;
             painter.hline(left.max.x - 6.0..=left.max.x, y, egui::Stroke::new(1.0, ink));
-            painter.text(egui::pos2(left.min.x + 2.0, y - 1.0), egui::Align2::LEFT_BOTTOM, mark.to_string(), font.clone(), ink);
+            painter.text(egui::pos2(left.min.x + 2.0, y - 1.0), egui::Align2::LEFT_BOTTOM, mark_label(mark), font.clone(), ink);
         }
     }
 
@@ -12098,19 +12641,41 @@ impl LayoutCraftApp {
     }
 
     /// Send a picture of the shown page to the system clipboard. The toolkit does not report whether the clipboard took it.
+    /// Copy as Picture: the selection when there is one (its box with a margin of 4 px, as the browser crops it; shapes that
+    /// lie in that box are in the picture too), else the whole page, at twice the screen's resolution.
     fn copy_page_picture(&mut self, ctx: &egui::Context) {
         let Some(scene) = self.scene.as_ref() else {
             self.status = "Open a drawing first.".to_string();
             return;
         };
-        match page_picture(scene) {
+        let region = self.selection_picture_region();
+        let (picture, what) = match region {
+            Some(region) => (region_picture(scene, region), "the selection"),
+            None => (page_picture(scene), "the page"),
+        };
+        match picture {
             Ok(picture) => {
                 let [width, height] = picture.resolution();
                 ctx.copy_image(picture);
-                self.status = format!("Sent a {width} x {height} picture of the page to the clipboard.");
+                self.status = format!("Sent a {width} x {height} picture of {what} to the clipboard.");
             }
             Err(error) => self.status = format!("Could not draw the picture: {error}"),
         }
+    }
+
+    /// The box of the selected shapes and connectors with 4 px around it, in scene px from the top left corner of the page
+    /// picture (x, y, width, height); `None` without a selection.
+    fn selection_picture_region(&self) -> Option<[f64; 4]> {
+        let ids = self.all_selected();
+        let mut boxes: Vec<egui::Rect> = ids.iter().filter_map(|id| self.selection_rect(id)).collect();
+        for (id, route) in self.connector_routes() {
+            if ids.contains(&id) {
+                boxes.extend(route.iter().map(|point| egui::Rect::from_min_size(*point, egui::Vec2::ZERO)));
+            }
+        }
+        let union = boxes.into_iter().reduce(egui::Rect::union)?.expand(4.0);
+        let origin = self.scene_origin();
+        Some([f64::from(union.min.x - origin.x), f64::from(union.min.y - origin.y), f64::from(union.width()), f64::from(union.height())])
     }
 
     /// Copy the selected shape to the engine's clipboard (`Engine::copy`).
@@ -12330,7 +12895,7 @@ impl eframe::App for LayoutCraftApp {
                 self.redo(&ctx);
             }
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
-                self.save_copy();
+                self.save();
             }
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::P)) {
                 action = Some(Action::Print);
@@ -13653,20 +14218,73 @@ impl eframe::App for LayoutCraftApp {
 
         let mut apply_text = None;
         let mut cancel_text = false;
+        let mut format_range: Option<(String, String, (usize, usize), CharFormat)> = None;
+        let families = if self.text_editor.is_some() { self.font_list.get_or_insert_with(installed_font_families).clone() } else { Vec::new() };
         if let Some(editor) = &mut self.text_editor {
             egui::Window::new("Edit text")
                 .collapsible(false)
                 .resizable(true)
                 .show(&ctx, |ui| {
-                    let field = ui.add(
-                        egui::TextEdit::multiline(&mut editor.text)
-                            .desired_width(360.0)
-                            .desired_rows(4),
-                    );
+                    let output = egui::TextEdit::multiline(&mut editor.text)
+                        .desired_width(360.0)
+                        .desired_rows(4)
+                        .show(ui);
+                    let field = output.response;
+                    // the field reports its selection only while it has the keyboard: keep the last one for the buttons
+                    if let Some(range) = output.cursor_range {
+                        let chars = range.as_sorted_char_range();
+                        editor.selection = (!chars.is_empty()).then_some((chars.start.into(), chars.end.into()));
+                    }
                     if std::mem::take(&mut editor.focus) {
                         field.request_focus();
                     }
                     ui.horizontal(|ui| {
+                        let chosen = editor.selection;
+                        let label = ui.label(match chosen {
+                            Some((start, end)) => format!("Selected characters ({}):", end - start),
+                            None => "Selected characters (select some text):".to_string(),
+                        });
+                        ui.add_enabled_ui(chosen.is_some(), |ui| {
+                            let mut pick = |format: CharFormat| {
+                                if let Some(range) = chosen {
+                                    format_range = Some((editor.visio_id.clone(), editor.text.clone(), range, format));
+                                }
+                            };
+                            if ui.button(fonts::bold("B")).on_hover_text("Bold on or off for the selected characters").labelled_by(label.id).clicked() {
+                                pick(CharFormat::Toggle(1));
+                            }
+                            if ui.button(egui::RichText::new("I").italics()).on_hover_text("Italic on or off for the selected characters").clicked() {
+                                pick(CharFormat::Toggle(2));
+                            }
+                            if ui.button(egui::RichText::new("U").underline()).on_hover_text("Underline on or off for the selected characters").clicked() {
+                                pick(CharFormat::Toggle(4));
+                            }
+                            ui.add(egui::DragValue::new(&mut editor.range_pt).range(1.0..=400.0).speed(0.5).suffix(" pt"));
+                            if ui.button("Size").on_hover_text("Give the selected characters this size").clicked() {
+                                pick(CharFormat::Size(editor.range_pt));
+                            }
+                            ui.color_edit_button_srgba(&mut editor.range_colour).on_hover_text("The colour the Colour button gives");
+                            if ui.button("Colour").on_hover_text("Give the selected characters this colour").clicked() {
+                                let [r, g, b, _] = editor.range_colour.to_array();
+                                pick(CharFormat::Colour(format!("#{r:02x}{g:02x}{b:02x}")));
+                            }
+                            egui::ComboBox::from_id_salt("text-range-font")
+                                .selected_text(if editor.range_font.is_empty() { "Font" } else { editor.range_font.as_str() })
+                                .width(120.0)
+                                .show_ui(ui, |ui| {
+                                    for family in &families {
+                                        if ui.selectable_label(*family == editor.range_font, family).clicked() {
+                                            editor.range_font = family.clone();
+                                            pick(CharFormat::Font(family.clone()));
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Give the selected characters this font");
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Whole text:");
                         ui.toggle_value(&mut editor.bold, fonts::bold("B"));
                         ui.toggle_value(&mut editor.italic, egui::RichText::new("I").italics());
                         ui.toggle_value(&mut editor.underline, egui::RichText::new("U").underline());
@@ -13707,6 +14325,15 @@ impl eframe::App for LayoutCraftApp {
                             .weak(),
                     );
                 });
+        }
+        if let Some((id, text, range, format)) = format_range {
+            let page = self.page_index;
+            let result = format_characters(&mut self.engine, page, &id, &text, range, &format);
+            // the editor stays open on the same text and selection; the canvas shows the change
+            self.finish_edit(&ctx, result, "Formatted the selected characters", Some(id));
+            if let Some(editor) = &mut self.text_editor {
+                editor.focus = true;
+            }
         }
         if let Some((id, text, format)) = apply_text {
             self.text_editor = None;
@@ -14555,7 +15182,7 @@ impl LayoutCraftApp {
             }
             Some(Action::DisbandContainer) => self.disband_container(&ctx),
             Some(Action::InsertContainer) => self.insert_container(&ctx),
-            Some(Action::SelectKind(kind)) => self.select_kind(kind),
+            Some(Action::SelectKind(ref kind)) => self.select_kind(kind.clone()),
             Some(Action::InsertPicture) => {
                 if let Some(path) = file_dialog::open_picture() {
                     if svgimport::is_svg_name(&path) {
@@ -14578,6 +15205,7 @@ impl LayoutCraftApp {
             }
             Some(Action::Undo) => self.undo(&ctx),
             Some(Action::Redo) => self.redo(&ctx),
+            Some(Action::Save) => self.save(),
             Some(Action::SaveCopy) => self.save_copy(),
             Some(Action::ConfirmDiscard) => self.confirm_pending(&ctx),
             Some(Action::CancelDiscard) => self.pending_open = None,
@@ -14737,6 +15365,8 @@ enum Action {
     ActualSize,
     Undo,
     Redo,
+    /// write the drawing over the file it was opened from (Save as when there is none)
+    Save,
     SaveCopy,
     ConfirmDiscard,
     CancelDiscard,

@@ -4,9 +4,9 @@
 
 # LayoutCraft
 
-**A free, open-source diagram editor built for Visio compatibility — with a way out to open formats.**<br>
-Opens current and older Visio drawings and stencils, saves Visio-compatible `.vsdx`, and works with draw.io,
-Excalidraw and SVG. For Windows, macOS and Linux.
+**LayoutCraft is a free, open-source diagram editor for Windows, macOS and Linux.**<br>
+It is built for Visio compatibility and open formats: it opens current and older Visio drawings and stencils,
+saves Visio-compatible `.vsdx`, and works with draw.io, Excalidraw and SVG.
 
 [**Download**](https://github.com/taron-sys/LayoutCraft/releases) ·
 [Features](docs/48-features.md) ·
@@ -15,10 +15,10 @@ Excalidraw and SVG. For Windows, macOS and Linux.
 
 </div>
 
-<img width="2486" height="1680" alt="image" src="https://github.com/user-attachments/assets/dc388ed4-1241-4ef2-b548-d46f48f8a2ee" />
+<img width="2486" height="1680" alt="Screenshot of LayoutCraft editing a diagram built from Visio stencil shapes" src="https://github.com/user-attachments/assets/dc388ed4-1241-4ef2-b548-d46f48f8a2ee" />
 
 
-*Example for stencil fidelity on LayoutCraft 0.1.5*
+*Example of stencil fidelity in LayoutCraft 0.1.5*
 
 > **Early preview.** LayoutCraft is young. Some drawings will not look or behave exactly as they did in the program that made
 > them, so keep a copy of important files. See [known gaps](docs/07-known-gaps.md).
@@ -52,7 +52,7 @@ Excalidraw and SVG. For Windows, macOS and Linux.
 [comparison table](docs/43-ui-parity.md) (a command that is only partly there counts half); the other rows are the maintainers'
 estimates. What is still missing is listed under [known gaps](docs/07-known-gaps.md).</sub>
 
-## What you can do with it
+## What you can do with LayoutCraft
 
 - **Open your Visio work:** current and older Visio drawings, templates and stencils, with their look as close as the
   formats allow.
@@ -66,7 +66,7 @@ estimates. What is still missing is listed under [known gaps](docs/07-known-gaps
 
 Your files are opened and saved on your own computer. The editor does not upload your drawings.
 
-## Download
+## Download LayoutCraft
 
 Get the latest build from the [**Releases page**](https://github.com/taron-sys/LayoutCraft/releases) (open **Assets** under
 the newest version).
@@ -92,7 +92,7 @@ The downloads are not code-signed yet, so your system will warn you:
   package manager. The AppImage can update itself with [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) (from the release
   after 0.1.5).
 
-## Supported files
+## Supported files: Visio, draw.io, Excalidraw and SVG
 
 | Format | Open | Save or export |
 | --- | :---: | :---: |
@@ -106,7 +106,37 @@ The downloads are not code-signed yet, so your system will warn you:
 Converting an older file leaves some things behind, and the app tells you what to check. Visio 5 and earlier files cannot be
 opened. [Details](docs/47-legacy-formats.md).
 
-## Use it with an AI assistant
+## Frequently asked questions
+
+### Is LayoutCraft free?
+Yes. LayoutCraft is open source under the MIT OR Apache-2.0 licence; see [Licence](#licence).
+
+### Can LayoutCraft open `.vsdx` files without Visio?
+Yes. LayoutCraft opens current Visio drawings and templates (`.vsdx`, `.vstx`, `.vsdm`, `.vstm`) and converts older
+`.vsd` and `.vdx` files. How closely a drawing looks depends on the features it uses; [known gaps](docs/07-known-gaps.md)
+lists what is still missing.
+
+### Can it open older `.vsd` and `.vdx` files?
+Yes. They are converted to the current document model, with a note on what changed. Visio 5 and earlier files cannot be
+opened. [Details](docs/47-legacy-formats.md).
+
+### Can LayoutCraft open Visio stencils?
+Yes. `.vssx` stencils open in the Shapes pane, and older `.vss` and `.vsx` stencils are converted. See the
+[supported files](#supported-files-visio-drawio-excalidraw-and-svg) table.
+
+### Does LayoutCraft run on Windows, macOS and Linux?
+Yes. The desktop app runs on all three, and the Rust core also builds for the browser; [building](docs/49-building.md)
+explains how. There is no hosted browser version yet.
+
+### Can it save a Visio-compatible `.vsdx`?
+Yes. Saving writes a Visio-compatible `.vsdx`. LayoutCraft aims to keep what you did not change; [how saving
+works](docs/05-vsdx-save.md) and [known gaps](docs/07-known-gaps.md) describe the limits.
+
+### Is LayoutCraft affiliated with Microsoft?
+No. LayoutCraft is an independent open-source project. "Visio" and ".vsdx" are used only to say which file format it is
+compatible with. Microsoft and Visio are trademarks of Microsoft Corporation.
+
+## Use it with an AI assistant (MCP)
 
 LayoutCraft includes a small local server that lets an AI assistant (for example Claude) work with your drawings. In the app,
 open **Help > AI assistant (MCP)** to get the settings to paste into your assistant. The assistant can only read and write files

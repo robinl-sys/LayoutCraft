@@ -3505,7 +3505,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(driver.named("Pencil (click the corners)").is_empty() && driver.texts("Shapes \u{25be}").is_empty());
         assert!(!driver.texts("Points \u{25be}").is_empty(), "Edit Points and Fit Curve stay on Home > Tools");
-        assert!(!driver.texts("Select \u{25be}").is_empty(), "Home still fits: its last group is shown");
+        driver.width = 1920.0;
+        driver.frames(3);
+        let last = driver.texts("Select \u{25be}");
+        assert!(last.len() == 1 && last[0].right() <= driver.width, "Home fits the window: its last button is inside it: {last:?}");
     }
 
     #[test]

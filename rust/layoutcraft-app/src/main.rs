@@ -2923,6 +2923,21 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
                 .collect()
         }
 
+        /// The boxes of the texts that read `wanted` and are not cut away by the clip of a scroll area.
+        fn visible_texts(&self, wanted: &str) -> Vec<egui::Rect> {
+            self.drawn
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(shown) if shown.galley.text() == wanted => {
+                        let rect = shown.galley.rect.translate(shown.pos.to_vec2());
+                        let shown = rect.intersect(clipped.clip_rect);
+                        (shown.width() > 0.0 && shown.height() > 0.0).then_some(rect)
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
         /// The boxes and selected states of the controls named `wanted` for assistive technology (needs `ctx.enable_accesskit()`).
         fn named(&self, wanted: &str) -> Vec<(egui::Rect, bool)> {
             self.named.iter().filter(|(name, ..)| name == wanted).map(|(_, rect, selected)| (*rect, *selected)).collect()
@@ -5721,6 +5736,51 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.app.status.contains("open already"), "{}", driver.app.status);
         assert!(driver.texts("This stencil has no shapes.").is_empty());
     }
+
+    /// A My Shapes folder can hold a whole stencil set (the built-in Visio stencils are one, a metric and a US version of each).
+    /// The list used to run past the bottom of the window, where the stencils could not be chosen: it now scrolls inside the menu,
+    /// and the search narrows it by name.
+    #[test]
+    fn a_long_my_shapes_folder_scrolls_inside_its_menu_and_can_be_searched() {
+        let (mut driver, _ids) = Driver::new();
+        let built_ins = std::path::PathBuf::from("My Shapes").join("Built-ins");
+        let files: Vec<std::path::PathBuf> = (0..80).map(|n| built_ins.join(format!("s{n:02}.vssx"))).collect();
+        let scan = crate::myshapes::Scan { root: Vec::new(), folders: vec![crate::myshapes::Folder { name: "Built-ins".to_string(), files }], left_out: 0 };
+        driver.app.my_shapes = Some((std::time::Instant::now(), Some(built_ins), scan));
+        driver.frames(2);
+        let more = *driver.texts("More shapes \u{25b8}").first().expect("the More shapes menu");
+        driver.click(more.center(), Modifiers::NONE);
+        driver.frames(2);
+        let mine = *driver.texts("My Shapes").first().expect("the My Shapes menu");
+        driver.click(mine.center(), Modifiers::NONE);
+        driver.frames(2);
+
+        // the folder's stencils are listed, but only as many as the menu has room for
+        assert!(!driver.visible_texts("Built-ins").is_empty(), "the folder is a heading");
+        let visible = (0..80).filter(|n| !driver.visible_texts(&format!("s{n:02}")).is_empty()).count();
+        assert!(visible < 80, "the list stays within the window rather than running off it");
+        assert!(driver.visible_texts("s79").is_empty(), "the last stencil is below the fold");
+
+        // the wheel over the list brings the stencils below the fold into view
+        let over = *driver.visible_texts("s00").first().expect("the first stencil");
+        driver.run(vec![Event::PointerMoved(over.center())]);
+        driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -2000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+        driver.frames(3);
+        assert!(!driver.visible_texts("s79").is_empty(), "the wheel reaches the stencils below the fold");
+
+        // the search narrows the list by name
+        let search = *driver.texts("Search stencils").first().expect("the search box");
+        driver.click(search.center(), Modifiers::NONE);
+        driver.frames(1);
+        driver.write("s7");
+        driver.frames(2);
+        assert!(!driver.visible_texts("s70").is_empty(), "a matching stencil is listed");
+        assert!(driver.visible_texts("s00").is_empty(), "a stencil that does not match is left out");
+        driver.write("zzz");
+        driver.frames(2);
+        assert!(!driver.texts("No stencil matches.").is_empty());
+    }
+
     /// A page drawn to a scale (1 in of paper to 1 ft) shows its shapes at a twelfth of their size in the scene; the engine still counts in the inches
     /// of the drawing. Moves and drops once went by scene px as if they were drawing px: a shape moved a twelfth of the way the pointer went.
     fn scaled_driver() -> (Driver, Vec<String>) {
@@ -7871,6 +7931,8 @@ struct LayoutCraftApp {
     open_stencil_shown: Option<usize>,
     /// The My Shapes folder as last scanned (when, which folder, what was found); read again while its menu is open.
     my_shapes: Option<(std::time::Instant, Option<PathBuf>, myshapes::Scan)>,
+    /// What the user typed in More shapes > My Shapes to narrow the list of stencils.
+    my_shapes_filter: String,
     /// Stencils whose shapes are listed besides the one in open_stencil_shown (Ctrl+click on a stencil's line).
     also_shown: Vec<usize>,
     /// The masters placed last, newest first, as (stencil, master, name); kept while the app runs.
@@ -8144,6 +8206,7 @@ impl LayoutCraftApp {
             shapes_minimised: false,
             open_stencil_shown: None,
             my_shapes: None,
+            my_shapes_filter: String::new(),
             also_shown: Vec::new(),
             recent_masters: Vec::new(),
             lasso: Vec::new(),
@@ -14605,40 +14668,61 @@ impl eframe::App for LayoutCraftApp {
                         builtin = true;
                         ui.close();
                     }
-                    ui.menu_button("My Shapes", |ui| {
-                        // read the folder when the menu is open, and not again within two seconds
-                        if self.my_shapes.as_ref().is_none_or(|(at, _, _)| at.elapsed() > std::time::Duration::from_secs(2)) {
-                            let folder = myshapes::folder();
-                            let found = myshapes::scan(folder.as_deref());
-                            self.my_shapes = Some((std::time::Instant::now(), folder, found));
-                        }
-                        if let Some((_, folder, found)) = &self.my_shapes {
-                            if found.is_empty() {
-                                let place = folder.as_ref().map_or_else(|| "the My Shapes folder (not found)".to_string(), |folder| folder.display().to_string());
-                                ui.label(format!("No stencils in {place}."));
+                    // A click inside a menu normally closes it; this one holds a search field, so only a click elsewhere closes it.
+                    egui::containers::menu::SubMenuButton::new("My Shapes")
+                        .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+                        .ui(ui, |ui| {
+                            // read the folder when the menu is open, and not again within two seconds
+                            if self.my_shapes.as_ref().is_none_or(|(at, _, _)| at.elapsed() > std::time::Duration::from_secs(2)) {
+                                let folder = myshapes::folder();
+                                let found = myshapes::scan(folder.as_deref());
+                                self.my_shapes = Some((std::time::Instant::now(), folder, found));
                             }
-                            let name = |path: &Path| path.file_stem().map_or_else(|| "Stencil".to_string(), |stem| stem.to_string_lossy().into_owned());
-                            for path in &found.root {
-                                if ui.button(name(path)).clicked() {
-                                    my_shape = Some(path.clone());
-                                    ui.close();
+                            let search = ui.add(egui::TextEdit::singleline(&mut self.my_shapes_filter).hint_text("Search stencils").desired_width(220.0));
+                            name_control(ui, &search, "Search stencils");
+                            let needle = self.my_shapes_filter.trim().to_lowercase();
+                            if let Some((_, folder, found)) = &self.my_shapes {
+                                let name = |path: &Path| path.file_stem().map_or_else(|| "Stencil".to_string(), |stem| stem.to_string_lossy().into_owned());
+                                let matches = |path: &Path| needle.is_empty() || name(path).to_lowercase().contains(&needle);
+                                if found.is_empty() {
+                                    let place = folder.as_ref().map_or_else(|| "the My Shapes folder (not found)".to_string(), |folder| folder.display().to_string());
+                                    ui.label(format!("No stencils in {place}."));
                                 }
-                            }
-                            for subfolder in &found.folders {
-                                ui.menu_button(subfolder.name.as_str(), |ui| {
-                                    for path in &subfolder.files {
+                                let mut listed = 0usize;
+                                // A folder can hold a whole stencil set (the Visio built-ins are one: a metric and a US version of each):
+                                // the list scrolls inside the menu and never grows past the screen. The search narrows it first.
+                                let room = (ui.ctx().content_rect().height() * 0.6).clamp(160.0, 420.0);
+                                egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+                                    for path in found.root.iter().filter(|path| matches(path)) {
+                                        listed += 1;
                                         if ui.button(name(path)).clicked() {
                                             my_shape = Some(path.clone());
                                             ui.close();
                                         }
                                     }
+                                    for subfolder in &found.folders {
+                                        let files: Vec<&PathBuf> = subfolder.files.iter().filter(|path| matches(path)).collect();
+                                        if files.is_empty() {
+                                            continue;
+                                        }
+                                        ui.weak(subfolder.name.as_str());
+                                        for path in files {
+                                            listed += 1;
+                                            if ui.button(name(path)).clicked() {
+                                                my_shape = Some(path.clone());
+                                                ui.close();
+                                            }
+                                        }
+                                    }
                                 });
+                                if !found.is_empty() && listed == 0 {
+                                    ui.label("No stencil matches.");
+                                }
+                                if found.left_out > 0 {
+                                    ui.label(format!("{} more stencils are not listed.", found.left_out));
+                                }
                             }
-                            if found.left_out > 0 {
-                                ui.label(format!("{} more stencils are not listed.", found.left_out));
-                            }
-                        }
-                    });
+                        });
                 });
                 // the open stencils, one line each; the one whose shapes are listed below is filled and in strong type
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
@@ -14793,6 +14877,7 @@ impl eframe::App for LayoutCraftApp {
                 self.open_stencil_dialog();
             }
             if let Some(path) = my_shape {
+                self.my_shapes_filter.clear();
                 self.open_my_shape(path);
             }
             if builtin {

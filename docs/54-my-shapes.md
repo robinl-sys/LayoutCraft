@@ -14,16 +14,20 @@ Written 2026-12-07.
 | a healthy stencil | opens as `Type` 2 |
 
 A real My Shapes folder on the measuring machine holds a 0-byte `Favorites.vssx` (what Visio keeps when nothing was favoured), a
-`desktop.ini` and a folder `_private` with an icon only. Not measured: how Visio's own menu lists subfolders (listing one level down as a
-submenu is our choice, taken from how the folder is used, and has not been compared with Visio's menu).
+`desktop.ini` and a folder `_private` with an icon only. Not measured: how Visio's own menu lists subfolders (listing one level down under
+a heading is our choice, taken from how the folder is used, and has not been compared with Visio's menu).
 
 ## What LayoutCraft does
 
 - `layoutcraft-app/src/myshapes.rs`: `scan` lists the stencils (`.vssx`, `.vssm`, `.vss`, `.vsx`) directly in the folder and one level
   down in each subfolder (a subfolder with no stencil is left out), by name without regard to case, never failing (a missing or unreadable
   folder is an empty list). Only names are read. At most 500 are listed and the rest are counted in the menu.
-- More shapes > My Shapes shows the list. The folder is read when the menu is open (not again within two seconds), never at start-up.
-  The folder is `Documents\My Shapes`, or the first line of `myshapes.txt` in the app's own settings folder (no dialog for it yet).
+- More shapes > My Shapes shows the list: the stencils directly in the folder first, then each subfolder's name as a heading over its
+  stencils. The folder is read when the menu is open (not again within two seconds), never at start-up. The folder is
+  `Documents\My Shapes`, or the first line of `myshapes.txt` in the app's own settings folder (no dialog for it yet).
+- A folder can hold a whole stencil set: Microsoft's built-in stencils alone are dozens of files, a metric and a US version of each
+  (`ado`, `ado-m`, `ads`, `ads-m`, ...). Those files are in the user's folder, not in the product. The list is capped at 60% of the window (at most 420 px)
+  and scrolls, so it stays on screen, and a search field above it narrows it by file name. This replaced the unbounded submenu of #290.
 - Choosing a stencil opens it like Open stencil file...; one that is open already is shown, not opened again.
 - An empty stencil opens (Visio does) and the pane says "This stencil has no shapes."
 - The browser build has no folder access and has no My Shapes menu.

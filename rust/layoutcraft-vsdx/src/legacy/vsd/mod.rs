@@ -8,6 +8,7 @@
 //! gives an error or loses the damaged part, and never panics or loops.
 mod build;
 mod glue;
+mod label;
 mod records;
 
 use super::cfb;

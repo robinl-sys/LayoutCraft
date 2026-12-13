@@ -147,6 +147,16 @@ An instance whose geometry sections all start an outline does not take the maste
 of 165 sample drawings Visio marks them deleted (seen on one map, 4 sections; about 51,000 sections of instances without
 geometry of their own are inherited).
 
+## A label shown on demand
+
+Some stencils (the ExtremeNetworks switches) carry a right-click entry "Show Equipment Label" and a handle that moves the label. Read from the
+binary records: the action record `0xa9` (cell 0 the menu text `IF(...)`, cell 3 the action `NOT(itself)`), `HideText` in the miscellaneous
+record `0xa4` (cell 5, `NOT(action)`), and a text block `0x9c` whose pin refers to a control handle (token `0x70`); the handle is the one at the
+stored text pin. Written as the formulas the same stencil has when Visio saves it, except that the handle and the text block sizes are written as
+multiples of the width. Checked in Visio 2026-12-13 on a dropped 5720-48MXW saved by us: the label is in its place and the entry's action switches
+it both ways. Other actions and formulas are still not read. The engine runs only actions that flip their own value; the web shell does not offer
+them yet.
+
 ## Positions that follow the size (2026-12-13, version 11)
 
 Connection points (`0x99`) and control handles (`0xaa`) are read with the formulas of X and Y when they are a multiple of

@@ -25,6 +25,7 @@ use crate::{Connect, Error, MasterCatalog, Package, ResolvedShape, Result};
 
 pub mod nurbs;
 pub mod shapeops;
+mod toggles;
 pub mod vertices;
 
 const EPS: f64 = 1e-9;
@@ -1004,7 +1005,9 @@ impl GroupEditor {
                 Some(serde_json::json!({ "x": x, "y": y, "name": name }))
             })
             .collect();
-        serde_json::json!({ "ends": ends, "ports": ports })
+        let actions: Vec<serde_json::Value> = self.shape_actions(id).into_iter().map(|(row, name)| serde_json::json!({ "row": row, "name": name })).collect();
+        let label = self.label_handle(id).map(|(x, y)| [x, y]);
+        serde_json::json!({ "ends": ends, "ports": ports, "actions": actions, "label": label })
     }
 
     /// Every shape of the page with its frame, for a UI: id, parent id, whether it is a group,
@@ -3026,6 +3029,16 @@ fn add_instance_size_overrides(patch: &mut ShapeCellPatch, node: &ResolvedShape,
     // Geometry and connection point rows.
     let mut refreshed = node.sections.clone();
     refresh_geometry_for_size(&mut refreshed, size.0, size.1);
+    // A text block that stands on a control handle goes where the handle goes.
+    for name in ["TxtPinX", "TxtPinY"] {
+        let Some(formula) = node.cells.get(name).and_then(|c| c.formula.as_deref()) else { continue };
+        let Some(handle) = formula.split("Controls.").nth(1).and_then(|rest| rest.split([',', ')', '.']).next()) else { continue };
+        let axis = if name == "TxtPinX" { "X" } else { "Y" };
+        let at = refreshed.iter().filter(|s| s.name == "Control").flat_map(|s| s.rows.iter()).find(|row| row.name.as_deref() == Some(handle));
+        if let Some(value) = at.and_then(|row| row.cells.get(axis)).and_then(|c| c.value.clone()) {
+            next = next.set_with_formula(name, value, formula);
+        }
+    }
     for (before, after) in node.sections.iter().zip(refreshed.iter()) {
         if after.name != "Geometry" && after.name != "Connection" && after.name != "Control" {
             continue;

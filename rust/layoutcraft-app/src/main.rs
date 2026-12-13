@@ -5599,7 +5599,13 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(choose(&mut driver, "All connectors"), sorted(&[&line]));
         assert_eq!(choose(&mut driver, "All containers"), sorted(&[&made]));
         assert_eq!(choose(&mut driver, "All shapes"), sorted(&[&ids[0], &ids[1], &third, &made]));
-        assert_eq!(choose(&mut driver, "Select all"), sorted(&[&ids[0], &ids[1], &third, &made, &line]));
+        let all = sorted(&[&ids[0], &ids[1], &third, &made, &line]);
+        assert_eq!(choose(&mut driver, "Select all"), all);
+        // the keyboard shortcut picks the same objects, connectors included
+        driver.key(Key::A, CTRL);
+        let mut by_key = driver.app.all_selected();
+        by_key.sort();
+        assert_eq!(by_key, all, "Ctrl+A picks what Select all picks");
     }
 
     #[test]
@@ -10811,27 +10817,6 @@ impl LayoutCraftApp {
         self.canvas_keys = true;
     }
 
-    fn select_all(&mut self) {
-        let Some(scene) = self.scene.as_ref() else {
-            return;
-        };
-        let mut ids: Vec<String> = Vec::new();
-        for item in &scene.items {
-            if let SceneItem::Shape(shape) = item {
-                if let Some(id) = shape.visio_id.as_deref() {
-                    if self.doc_shape(id).is_some_and(|doc| doc.group.is_none()) && !ids.iter().any(|other| other == id) {
-                        ids.push(id.to_string());
-                    }
-                }
-            }
-        }
-        let mut ids = ids.into_iter();
-        self.selected = ids.next();
-        self.extra_selected = ids.collect();
-        self.status = format!("{} shape(s) selected", self.all_selected().len());
-        self.canvas_keys = true;
-    }
-
     /// An arrow key: move the selection by (dx, dy) inches (y up), one undo step; the web's `moveMembers`.
     fn nudge_selected(&mut self, ctx: &egui::Context, dx: f64, dy: f64) {
         let ids = self.all_selected();
@@ -14243,7 +14228,7 @@ impl eframe::App for LayoutCraftApp {
                     }
                 });
             } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::A)) {
-                self.select_all();
+                self.select_kind(Kind::All);
             } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Equals) || input.consume_key(egui::Modifiers::CTRL, egui::Key::Plus)) {
                 action = Some(Action::ZoomIn);
             } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Minus)) {

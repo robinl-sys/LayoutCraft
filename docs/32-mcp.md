@@ -52,6 +52,9 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `insert_container`, `fit_container`, `container_settings`, `disband_container` | a container round shapes (returns its id); fit it round its members; read and change its margin (inches, 0-5), grow-as-needed and membership lock (one undo step for the changes of one call; answers the settings and the members); take it away and keep the members |
 | `list_comments`, `add_comment`, `edit_comment`, `delete_comment` | the drawing's comments; add one to a page or a shape (author defaults to "AI assistant", the date is now in UTC; returns its id); change its text; delete it |
 | `list_guides`, `add_guide`, `move_guide`, `delete_guide` | the ruler guides of a page; add a vertical guide at x or a horizontal one at y (inches; returns its id); move one; delete one |
+| `change_shape` | replace a shape by an instance of a master of an open stencil (`stencil`) or of the drawing (`master` ID); glued connectors are routed again; returns the new id |
+| `tidy_spacing` | straighten and evenly space two or more shapes in the rows and columns they roughly form (our own rule, not compared with another product); returns how many moved |
+| `move_text_block` | move a shape's text block by (dx, dy) inches inside the shape; it keeps its size |
 | `set_shape_name` | name a shape (Shape.Name); unique on the page (`.<shape id>` is added to a taken name); empty = automatic name; list_shapes shows `name` |
 | `set_alt_text` | alt text of a shape (Shape > Alt Text); an empty text removes it; list_shapes shows `altText` |
 | `set_hyperlinks`, `set_shape_data` | replace a shape's links (address, subAddress, description); write a Shape Data row |

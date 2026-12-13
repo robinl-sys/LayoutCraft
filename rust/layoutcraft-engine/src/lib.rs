@@ -703,7 +703,8 @@ impl Engine {
                 let ids: Vec<String> = id.split('\n').filter(|one| !one.is_empty()).map(str::to_string).collect();
                 if op == 14 { editor.align_many(&ids, a.max(0.0) as u32) } else { editor.distribute_many(&ids, flag != 0) }
             }
-            // Op 17 writes a Shape Data row: `id`, newline, JSON `{"name","label","value","prompt","format","type","invisible"}`;
+            // Op 17 writes a Shape Data row: `id`, newline, JSON `{"name","label","value","prompt","format","type","invisible"}`
+            // (with `"sortOnly": true` only the row's SortKey cell, to `"sortKey"`);
             // op 18 removes the row `id` newline name.
             17 | 18 => {
                 let (target, rest) = id.split_once(char::from(10u8)).ok_or_else(|| "shape data: expected id, newline, payload".to_string())?;
@@ -725,6 +726,7 @@ impl Engine {
                         invisible: v.get("invisible").and_then(|x| x.as_bool()).unwrap_or(false),
                         sort_key: text("sortKey"),
                         inherited: false,
+                        sort_only: v.get("sortOnly").and_then(|x| x.as_bool()).unwrap_or(false),
                     }
                 };
                 Ok::<_, layoutcraft_vsdx::Error>(vec![layoutcraft_vsdx::writer::ShapeCellPatch::new(target.to_string()).data_edit(data)])
@@ -1634,12 +1636,15 @@ impl Engine {
         }
     }
 
-    /// The vertices of a freeform shape, page inches y up, as `{points: [[x, y], ...], closed}`; an error when the shape
-    /// has no editable points (not a freeform, or arcs it cannot move point by point).
+    /// The vertices of a freeform shape, page inches y up, as `{points: [[x, y], ...], closed, paths}`; an error when the shape
+    /// has no editable points (not a freeform, or arcs it cannot move point by point). A shape with several outlines (Geometry
+    /// sections) lists the points of all of them one after the other; `paths` is `[{start, count, closed}]`, one for each outline,
+    /// and `closed` is true only for one closed outline. The point numbers are those the vertex edits (page ops 27-29, 34) take.
     pub fn freeform_points_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;
-        let (points, closed) = layoutcraft_vsdx::groupedit::vertices::freeform_vertices(package, page, id).map_err(|e| e.to_string())?;
-        Ok(serde_json::json!({ "points": points, "closed": closed }).to_string())
+        let (points, paths) = layoutcraft_vsdx::groupedit::vertices::freeform_paths(package, page, id).map_err(|e| e.to_string())?;
+        let closed = paths.as_array().is_some_and(|list| list.len() == 1 && list[0]["closed"].as_bool() == Some(true));
+        Ok(serde_json::json!({ "points": points, "closed": closed, "paths": paths }).to_string())
     }
 
     /// The page-level connectors of `page` as JSON (route, ends, what each end is glued to).
@@ -1720,6 +1725,38 @@ pub fn pad_thumb(svg: &str) -> String {
 }
 
 impl Engine {
+    /// The masters that shapes on `page` are made from, as JSON `[{id, name, count}]` (count = shapes on the page itself made
+    /// from it), in the order the page first uses them. For Select > By master.
+    pub fn page_masters_json(&self, page: usize) -> Result<String, String> {
+        let package = self.package_ref()?;
+        let catalog = layoutcraft_vsdx::MasterCatalog::load(package).map_err(|e| e.to_string())?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        let mut list: Vec<(String, usize)> = Vec::new();
+        for (_, master, _) in editor.page_shapes_by_master_and_layer() {
+            let Some(master) = master else { continue };
+            match list.iter_mut().find(|(known, _)| *known == master) {
+                Some((_, count)) => *count += 1,
+                None => list.push((master, 1)),
+            }
+        }
+        let name = |id: &str| catalog.masters.values().find(|master| master.id == id).map_or_else(|| format!("Master {id}"), |master| master.display_name.clone());
+        Ok(serde_json::Value::Array(list.into_iter().map(|(id, count)| serde_json::json!({ "id": id, "name": name(&id), "count": count })).collect()).to_string())
+    }
+
+    /// The shapes on `page` itself (a group counts as one, through any shape inside it) that are made from master
+    /// `master` and on layer `layer` (each when given; a group is on a layer when it or a shape inside it is), in file order. For
+    /// Select > By master and By layer.
+    pub fn shapes_by(&self, page: usize, master: Option<&str>, layer: Option<u32>) -> Result<Vec<String>, String> {
+        let package = self.package_ref()?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        Ok(editor
+            .page_shapes_by_master_and_layer()
+            .into_iter()
+            .filter(|(_, of, layers)| master.is_none_or(|master| of.as_deref() == Some(master)) && layer.is_none_or(|layer| layers.contains(&layer)))
+            .map(|(id, ..)| id)
+            .collect())
+    }
+
     /// The masters of the open document as JSON `[{id, name (the name Visio shows), w, h}]` (size in inches of the master's top shape; 0 when unknown), in document order of their ids.
     pub fn masters_json(&self) -> Result<String, String> {
         let package = self.package_ref()?;
@@ -2260,12 +2297,67 @@ impl Engine {
         Ok(serde_json::Value::Array(points).to_string())
     }
 
+    /// The page point (`x`, `y` in inches, y up) as fractions of the own box of shape `id` (0..1 from its lower left corner,
+    /// before it is turned or flipped, through the groups it is in): what op 24 / 25 take for a connection point there.
+    /// Not clamped. Read-only.
+    pub fn shape_fraction(&self, page: usize, id: &str, x: f64, y: f64) -> Result<(f64, f64), String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        editor.shape_fraction(id, (x, y)).ok_or_else(|| format!("shape {id} has no box to measure in"))
+    }
+
+    /// Where the fractions (`fx`, `fy`) of the own box of shape `id` are on the page (inches, y up): the inverse of
+    /// `shape_fraction`. Read-only.
+    pub fn fraction_point(&self, page: usize, id: &str, fx: f64, fy: f64) -> Result<(f64, f64), String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        editor.fraction_point(id, (fx, fy)).ok_or_else(|| format!("shape {id} has no box to measure in"))
+    }
+
     /// Which shape owns the text shown for `id` and what it says, as JSON. Read-only.
     pub fn text_info_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;
         let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
         let (owner, text) = editor.text_owner(package, page, id).map_err(|e| e.to_string())?;
         Ok(serde_json::json!({ "owner": owner, "text": text }).to_string())
+    }
+
+    /// The names of the Shape Data rows of shape `id` in the order a Shape Data window lists them: by their `SortKey`
+    /// (rows without one first, as the text compares), in file order where the keys are equal. Read-only.
+    pub fn data_rows_in_order(&self, page: usize, id: &str) -> Result<Vec<String>, String> {
+        let document = self.document.as_ref().ok_or("no document")?;
+        let shape = document.pages.get(page).ok_or("no such page")?.shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id)).ok_or_else(|| format!("shape {id} not found"))?;
+        // a shape inside a group has its sort keys in the group's part of the page: file order then
+        let keys = self.package.as_ref().and_then(|package| layoutcraft_vsdx::writer::data_sort_keys(package, page, id).ok()).unwrap_or_default();
+        let key_of = |name: &str| keys.iter().find(|(known, _)| known == name).map_or("", |(_, key)| key.as_str());
+        let mut names: Vec<&str> = shape.data.iter().map(|row| row.name.as_str()).collect();
+        // a stable sort keeps the file order among equal keys
+        names.sort_by(|a, b| key_of(a).cmp(key_of(b)));
+        Ok(names.into_iter().map(str::to_string).collect())
+    }
+
+    /// Move the Shape Data row `name` of shape `id` `delta` places in the order of `data_rows_in_order`: every row gets
+    /// the sort key of its new place (`0001`, `0002`, ...; only the `SortKey` cells are written), ONE undo step. A move
+    /// past either end changes nothing and is not an error.
+    pub fn move_data_row(&mut self, page: usize, id: &str, name: &str, delta: i32) -> Result<(), String> {
+        let mut order = self.data_rows_in_order(page, id)?;
+        let at = order.iter().position(|known| known == name).ok_or_else(|| format!("the shape has no field {name}"))?;
+        let to = at as i64 + i64::from(delta);
+        if to < 0 || to >= order.len() as i64 || delta == 0 {
+            return Ok(());
+        }
+        let row = order.remove(at);
+        order.insert(to as usize, row);
+        let depth = self.undo_depth();
+        let result = order.iter().enumerate().try_for_each(|(place, row)| {
+            let json = serde_json::json!({ "name": row, "sortKey": format!("{:04}", place + 1), "sortOnly": true });
+            self.edit(page, 17, &format!("{id}\n{json}"), 0.0, 0.0, 0.0, 0.0, 0)
+        });
+        self.collapse_history(depth);
+        if result.is_err() && self.undo_depth() > depth {
+            let _ = self.undo();
+        }
+        result
     }
 
     /// The Shape Data rows of shape `id` with their sort keys as JSON. Read-only.

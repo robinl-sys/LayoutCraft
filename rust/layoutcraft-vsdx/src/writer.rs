@@ -846,7 +846,12 @@ fn remove_shape(xml: &str, id: &str) -> Result<String> {
         }
         at = tag_end - start;
     }
-    let mut out = format!("{}{}", &xml[..start], &xml[end..]);
+    // A member an instance takes from its master (it names a `MasterShape`) is not simply dropped: without its element the
+    // master's member would be drawn again. It is written as deleted, `<Shape Del='1' MasterShape='5' ID='4294967295'/>`,
+    // the form Visio saves (docs/04).
+    let open_end = xml[start..end].find('>').map_or(end, |n| start + n + 1);
+    let marker = attr(&xml[start..open_end], "MasterShape").map(|master| format!("<Shape Del='1' MasterShape='{}' ID='{}'/>", escape_attr(&master), crate::shapes::DELETED_MEMBER)).unwrap_or_default();
+    let mut out = format!("{}{marker}{}", &xml[..start], &xml[end..]);
     // no container or list goes on naming a shape that is gone
     if let Some(pruned) = crate::containers::without_references(&out, |named| !gone.iter().any(|id| id == named)) {
         out = pruned;
@@ -3635,6 +3640,18 @@ fn renumber_runs(shape: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_member_inherited_from_the_master_is_written_as_deleted_not_dropped() {
+        // without a member of its own the instance would draw its master's members again (docs/04)
+        let page = "<Shapes><Shape ID='1' Type='Group' Master='1'><Shapes><Shape ID='2' Type='Foreign' MasterShape='6'><Cell N='PinX' V='1'/></Shape><Shape ID='3' Type='Shape'/></Shapes></Shape></Shapes>";
+        let written = remove_shape(page, "2").unwrap();
+        assert!(written.contains("<Shape Del='1' MasterShape='6' ID='4294967295'/>"), "{written}");
+        assert!(!written.contains("ID='2'"), "{written}");
+        // a shape of the page's own goes without a trace
+        let written = remove_shape(page, "3").unwrap();
+        assert!(!written.contains("ID='3'") && !written.contains("Del='1'"), "{written}");
+    }
 
     #[test]
     fn a_deleted_geometry_row_is_written_as_a_del_row_without_cells() {

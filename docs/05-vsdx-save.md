@@ -78,6 +78,19 @@ For each deleted shape:
 Deleted connectors are removed the same way. The app's normal delete command
 also removes connectors glued to a deleted shape.
 
+A member that an instance takes from its master (its element names a
+`MasterShape`) is not dropped but written as deleted,
+`<Shape Del='1' MasterShape='6' ID='4294967295'/>`, the form docs/04 reads:
+without any member of its own the instance would be drawn from its master's
+members again, so the deleted member came back (2026-12-13, seen with a
+third-party stencil whose masters are a group holding one picture).
+
+A delete that takes every member of a group whose own entry draws nothing (no
+geometry, fill, line, text or picture) takes the group instead, level by level
+up, in the same undo step (`Engine::edit`, ops 4 and 6), so no empty, invisible
+group stays on the page. This is our choice; what Visio does with a group left
+without members has not been measured (a COM probe on a maintainer's machine).
+
 ### Shape edits
 
 `patchShape` compares the current model against `shape.visio.orig`.

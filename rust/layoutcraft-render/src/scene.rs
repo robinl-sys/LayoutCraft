@@ -1890,6 +1890,11 @@ impl Bounds {
                     self.add(cx + dx * angle.cos() - dy * angle.sin(), cy + dx * angle.sin() + dy * angle.cos());
                 }
             }
+            // A reflection reaches below the box by its distance and its share of the box height, as for a shape with paint
+            // (measured in Visio on middle and bottom aligned titles, sizes 0.385 and 1).
+            if let Some(reflection) = shape.reflection.as_ref().filter(|r| r.size > 0.001 && r.opacity > 0.0 && shape.rot.abs() < 1e-9) {
+                self.add(shape.x + shape.w / 2.0, shape.y + shape.h + reflection.distance + reflection.size * shape.h);
+            }
             return;
         }
         self.add_shape_texts(shape);

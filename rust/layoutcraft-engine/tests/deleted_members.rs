@@ -53,3 +53,57 @@ fn what_an_instance_deleted_from_its_master_leaves_no_text_behind() {
     let svg = read.svg(0, false).unwrap().unwrap();
     assert!(!svg.contains("master"), "{svg}");
 }
+
+/// A page with one plain group (no master) at 4, 3 holding `members` (shapes with text, side by side).
+fn page_with_group(members: &[(&str, &str)]) -> Engine {
+    let mut blank = Engine::new();
+    blank.new_blank(8.0, 6.0, false, "Page-1").unwrap();
+    let package = Package::from_bytes(blank.export().unwrap()).unwrap();
+    let part = package.pages().unwrap()[0].part.clone();
+    let cells = |x: f64, y: f64, w: f64| -> String {
+        [("PinX", x), ("PinY", y), ("Width", w), ("Height", 1.0), ("LocPinX", w / 2.0), ("LocPinY", 0.5)].iter().map(|(n, v)| format!("<Cell N='{n}' V='{v}'/>")).collect()
+    };
+    let rectangle = "<Section N='Geometry' IX='0'><Row T='MoveTo' IX='1'><Cell N='X' V='0'/><Cell N='Y' V='0'/></Row><Row T='LineTo' IX='2'><Cell N='X' V='1'/><Cell N='Y' V='0'/></Row><Row T='LineTo' IX='3'><Cell N='X' V='1'/><Cell N='Y' V='1'/></Row><Row T='LineTo' IX='4'><Cell N='X' V='0'/><Cell N='Y' V='0'/></Row></Section>";
+    let inner: String = members.iter().enumerate().map(|(at, (id, text))| format!("<Shape ID='{id}' Type='Shape'>{}{rectangle}<Text>{text}</Text></Shape>", cells(0.5 + at as f64 * 1.5, 0.5, 1.0))).collect();
+    let page = format!(
+        "<?xml version='1.0' encoding='utf-8'?><PageContents xmlns='http://schemas.microsoft.com/office/visio/2012/main'><Shapes><Shape ID='1' Type='Group'>{}<Shapes>{inner}</Shapes></Shape></Shapes></PageContents>",
+        cells(4.0, 3.0, 4.0),
+    );
+    let bytes = write_package_edit(&package, [(part, page.into_bytes())].into(), &[]).unwrap();
+    let mut engine = Engine::new();
+    engine.open(bytes).unwrap();
+    engine
+}
+
+fn labels(engine: &Engine) -> Vec<String> {
+    engine.document().unwrap().pages[0].shapes.iter().map(|shape| shape.label.clone()).filter(|label| !label.is_empty()).collect()
+}
+
+fn page_xml(engine: &Engine) -> String {
+    let package = engine.package.as_ref().unwrap();
+    package.text(&package.pages().unwrap()[0].part).unwrap().to_string()
+}
+
+#[test]
+fn deleting_the_only_member_of_a_group_that_draws_nothing_deletes_the_group() {
+    let mut engine = page_with_group(&[("2", "alone")]);
+    assert_eq!(labels(&engine), ["alone"]);
+    let depth = engine.undo_depth();
+    engine.edit(0, 4, "2", 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    assert!(!page_xml(&engine).contains("<Shape ID='1'"), "no empty, invisible group stays: {}", page_xml(&engine));
+    assert_eq!(engine.undo_depth(), depth + 1, "one undo step");
+    engine.undo().unwrap();
+    assert_eq!(labels(&engine), ["alone"], "undo brings it back");
+}
+
+#[test]
+fn deleting_one_member_of_two_keeps_the_group() {
+    let mut engine = page_with_group(&[("2", "left"), ("3", "right")]);
+    engine.edit(0, 4, "3", 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    assert_eq!(labels(&engine), ["left"]);
+    assert!(page_xml(&engine).contains("<Shape ID='1'"), "the group stays round its other member");
+    // both members at once: the group goes with them
+    let mut engine = page_with_group(&[("2", "left"), ("3", "right")]);
+    engine.edit(0, 6, "2\n3", 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    assert!(!page_xml(&engine).contains("<Shape ID='1'"), "{}", page_xml(&engine));
+}

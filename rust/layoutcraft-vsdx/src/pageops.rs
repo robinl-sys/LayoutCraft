@@ -930,6 +930,50 @@ pub fn avenue_size(package: &Package, index: usize) -> Result<Option<(f64, f64)>
     })
 }
 
+/// The Ruler & Grid cells of a page sheet, in inches of the drawing: the grid spacing (`XGridSpacing`, `YGridSpacing`; 0 means
+/// a variable grid that follows the zoom), the grid origin (`XGridOrigin`, `YGridOrigin`) and the ruler origin, the point
+/// the rulers count from (`XRulerOrigin`, `YRulerOrigin`). A page without the cells has them all 0, as Visio's own
+/// default style writes them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RulerGrid {
+    pub grid_spacing: (f64, f64),
+    pub grid_origin: (f64, f64),
+    pub ruler_origin: (f64, f64),
+}
+
+const RULER_GRID_CELLS: [&str; 6] = ["XGridSpacing", "YGridSpacing", "XGridOrigin", "YGridOrigin", "XRulerOrigin", "YRulerOrigin"];
+
+/// The Ruler & Grid cells of shown page `index`.
+pub fn ruler_grid(package: &Package, index: usize) -> Result<RulerGrid> {
+    let pages = Pages::load(package)?;
+    let page = pages.get(index)?;
+    let entry = &pages.xml[page.start..page.end];
+    let sheet = entry.find("<PageSheet").map_or("", |s| &entry[s..entry[s..].find("</PageSheet>").map_or(entry.len(), |e| s + e)]);
+    let get = |name: &str| sheet_cell_tag(sheet, name).and_then(|t| attr(&t, "V")).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0);
+    Ok(RulerGrid { grid_spacing: (get("XGridSpacing"), get("YGridSpacing")), grid_origin: (get("XGridOrigin"), get("YGridOrigin")), ruler_origin: (get("XRulerOrigin"), get("YRulerOrigin")) })
+}
+
+/// Set the Ruler & Grid cells of shown page `index`. A spacing is 0 (variable) or between 0.001 and 1000 in; an origin lies
+/// within 100000 in of the page's corner.
+pub fn set_ruler_grid(package: &Package, index: usize, grid: &RulerGrid) -> Result<Vec<u8>> {
+    let values = [grid.grid_spacing.0, grid.grid_spacing.1, grid.grid_origin.0, grid.grid_origin.1, grid.ruler_origin.0, grid.ruler_origin.1];
+    for (i, value) in values.iter().enumerate() {
+        let fits = if i < 2 { *value == 0.0 || (0.001..=1000.0).contains(value) } else { value.is_finite() && value.abs() <= 100_000.0 };
+        if !fits {
+            return Err(Error(if i < 2 { "a grid spacing is 0 (variable) or between 0.001 and 1000 in".to_string() } else { "an origin must lie within 100000 in of the page".to_string() }));
+        }
+    }
+    let pages = Pages::load(package)?;
+    let page = pages.get(index)?.clone();
+    let mut xml = pages.xml.clone();
+    let mut entry = xml[page.start..page.end].to_string();
+    for (name, value) in RULER_GRID_CELLS.iter().zip(values) {
+        put_sheet_cell(&mut entry, name, &format!("{}", (value * 1e12).round() / 1e12), None)?;
+    }
+    xml.replace_range(page.start..page.end, &entry);
+    edit_pages_xml(package, xml, None)
+}
+
 /// Whether the unit code is a metric one (a page whose paper unit is metric is shown in millimetres).
 pub fn is_metric_unit(code: &str) -> bool {
     matches!(code.to_ascii_uppercase().as_str(), "MM" | "CM" | "M" | "KM")

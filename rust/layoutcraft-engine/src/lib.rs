@@ -25,6 +25,8 @@ mod tidy;
 pub mod webpage;
 mod webpage_template;
 
+/// A page's grid spacing and grid and ruler origins (`Engine::ruler_grid`, page op 42).
+pub use layoutcraft_vsdx::pageops::RulerGrid;
 /// The glue settings' bits, for hosts that show them.
 pub use layoutcraft_vsdx::gluesettings;
 /// A layer's Active / Snap / Glue switches (`Engine::layer_switches`).
@@ -564,6 +566,14 @@ impl Engine {
                 (op, id) = (if matches!(op, 2 | 5) { 5 } else { 6 }, all.join("\n"));
             }
         }
+        // deleting every member of a group that draws nothing of its own deletes the group, so no empty group stays behind
+        if matches!(op, 4 | 6) {
+            let named: Vec<String> = id.split('\n').filter(|one| !one.is_empty()).map(str::to_string).collect();
+            let widened = self.with_emptied_groups(page, &named);
+            if widened != named {
+                (op, id) = (if widened.len() == 1 { 4 } else { 6 }, widened.join("\n"));
+            }
+        }
         // where everything is before a move: a move can take a shape into a container or out of it
         let before = matches!(op, 2 | 5).then(|| self.boxes(page));
         let package = self.package.as_ref().ok_or("no document")?;
@@ -986,7 +996,7 @@ impl Engine {
 
 impl Engine {
     /// A page, layer, guide, comment, hyperlink, style, theme, connection-point or document-property operation, ONE undo step. `op` is the number
-    /// of the wasm `vl_page_op` (1..41), `a` and `b` its numbers, `text` its text.
+    /// of the wasm `vl_page_op` (1..42), `a` and `b` its numbers, `text` its text.
     /// Returns the page to show afterwards.
     pub fn page_op(&mut self, op: i32, a: usize, b: usize, name: &str) -> Result<String, String> {
         let name = name.to_string();
@@ -1171,6 +1181,14 @@ impl Engine {
             38 => (layoutcraft_vsdx::styleedit::delete_style(package, name.trim()).map_err(|e| e.to_string())?, a),
             // 35: Fit Curve: the open polyline with the shape id in the text becomes a smooth spline through its vertices (step 285)
             35 => (layoutcraft_vsdx::groupedit::vertices::fit_curve(package, a, name.trim()).map_err(|e| e.to_string())?, a),
+            // 42: the Ruler & Grid cells of page `a` from the text "grid x spacing|grid y spacing|grid x origin|grid y origin|ruler x
+            // origin|ruler y origin" (inches of the drawing; a spacing of 0 is a variable grid)
+            42 => {
+                let values: Vec<f64> = name.split('|').map(|v| v.trim().parse::<f64>().map_err(|_| format!("{v} is not a number"))).collect::<Result<_, _>>()?;
+                let [sx, sy, gx, gy, rx, ry] = values[..] else { return Err("expected six numbers: grid spacing x|y, grid origin x|y, ruler origin x|y".to_string()) };
+                let grid = layoutcraft_vsdx::pageops::RulerGrid { grid_spacing: (sx, sy), grid_origin: (gx, gy), ruler_origin: (rx, ry) };
+                (layoutcraft_vsdx::pageops::set_ruler_grid(package, a, &grid).map_err(|e| e.to_string())?, a)
+            }
             // 41: move the text block of the shape, text "shape id|dx|dy" (page inches, y up); the block keeps its size
             41 => {
                 let parts: Vec<&str> = name.split('|').collect();
@@ -1491,6 +1509,38 @@ impl Engine {
         let part = shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id))?;
         let root = part.group.as_ref()?.get("rootId")?.as_str()?;
         (root != id && !shapes.iter().any(|shape| shape.visio_id.as_deref() == Some(root))).then(|| root.to_string())
+    }
+
+    /// The shapes a delete of `ids` takes: `ids`, where all the members of a group are among them and the group draws nothing
+    /// of its own (no geometry, fill, line, text or picture), the group in their place, level by level up. A group of a stencil
+    /// shape that holds only a picture is such a group: deleting the picture alone would leave an empty, invisible group.
+    fn with_emptied_groups(&self, page: usize, ids: &[String]) -> Vec<String> {
+        let Some(shapes) = self.document.as_ref().and_then(|document| document.pages.get(page)).map(|page| &page.shapes) else { return ids.to_vec() };
+        let parent_of = |shape: &layoutcraft_model::Shape| -> Option<String> {
+            let parent = shape.group.as_ref()?.get("parentId")?.as_str()?;
+            (shape.visio_id.as_deref() != Some(parent)).then(|| parent.to_string())
+        };
+        let draws_nothing = |group: &str| {
+            let none = |paint: &Option<String>| paint.as_deref().is_none_or(|paint| paint == "none");
+            // the group's own entry (a group drawn from its master's members also lists itself as one of them)
+            shapes.iter().filter(|shape| shape.visio_id.as_deref() == Some(group) && parent_of(shape).is_none_or(|parent| parent != group)).all(|shape| {
+                shape.parts.is_empty() && shape.label.trim().is_empty() && shape.image.is_none() && none(&shape.fill) && none(&shape.stroke)
+            })
+        };
+        let mut out = ids.to_vec();
+        loop {
+            let parents: Vec<String> = out.iter().filter_map(|id| shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id.as_str())).and_then(parent_of)).collect();
+            let emptied = parents.into_iter().find(|parent| {
+                !out.contains(parent)
+                    && shapes.iter().filter(|shape| parent_of(shape).as_deref() == Some(parent.as_str())).all(|member| member.visio_id.as_ref().is_some_and(|id| out.contains(id)))
+                    && draws_nothing(parent)
+            });
+            let Some(group) = emptied else { return out };
+            let members: Vec<String> = shapes.iter().filter(|shape| parent_of(shape).as_deref() == Some(group.as_str())).filter_map(|shape| shape.visio_id.clone()).collect();
+            let at = out.iter().position(|id| members.contains(id)).unwrap_or(out.len());
+            out.retain(|id| !members.contains(id));
+            out.insert(at.min(out.len()), group);
+        }
     }
 
     /// Whether shape `inner` is `outer` or lies inside it (a member of the group `outer`, at any depth).
@@ -2559,6 +2609,12 @@ impl Engine {
         let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
         let (x, y, across, down) = page_breaks_from_size(&size);
         Ok(serde_json::json!({ "x": x, "y": y, "sheets": [across, down] }).to_string())
+    }
+
+    /// The Ruler & Grid cells of `page` (`layoutcraft_vsdx::pageops::RulerGrid`, inches of the drawing). Read-only.
+    pub fn ruler_grid(&self, page: usize) -> Result<RulerGrid, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        layoutcraft_vsdx::pageops::ruler_grid(package, page).map_err(|e| e.to_string())
     }
 
     pub fn page_size_json(&self, page: usize) -> Result<String, String> {

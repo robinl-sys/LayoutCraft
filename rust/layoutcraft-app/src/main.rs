@@ -5608,9 +5608,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(by_key, all, "Ctrl+A picks what Select all picks");
     }
 
-    /// The right-click command puts a shape placed from a master back to the master's size and upright, keeping its pin.
+    /// The right-click command puts a shape placed from a master back to the master's size and angle, keeping its pin.
     #[test]
-    fn the_context_menu_resets_a_master_instance_to_its_master_size() {
+    fn the_context_menu_resets_a_master_instance_scale_and_rotation() {
         let (mut driver, _ids) = Driver::new();
         let built: serde_json::Value = serde_json::from_str(&driver.app.engine.stencil_builtin().unwrap()).unwrap();
         let index = built["index"].as_u64().unwrap() as usize;
@@ -5626,7 +5626,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
         }
         driver.frames(3);
-        let item = *driver.texts("Reset to master size").first().expect("the command in the context menu");
+        let item = *driver.texts("Reset scale and rotation").first().expect("the command in the context menu");
         driver.click(item.center(), Modifiers::NONE);
         driver.frames(3);
         let sheet: serde_json::Value = serde_json::from_str(&driver.app.engine.shape_sheet_json(0, &shape).unwrap()).unwrap();
@@ -5639,7 +5639,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
                 .unwrap_or_default()
         };
         assert!((cell("Width") - 1.5).abs() < 0.01, "the master's width: {} {sheet}", driver.app.status);
-        assert!(cell("Angle").abs() < 0.01, "upright: {} {sheet}", driver.app.status);
+        assert!(cell("Angle").abs() < 0.01, "the master's angle: {} {sheet}", driver.app.status);
     }
 
     /// A model JSON save keeps a `.json` name and gives any other name the `.layoutcraft.json` ending.
@@ -15214,7 +15214,7 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Paste", can_paste, Action::Paste);
                             pick(ui, "Duplicate", true, Action::Duplicate);
                             pick(ui, "Delete", true, Action::DeleteSelected);
-                            pick(ui, "Reset to master size", true, Action::ResetToMaster);
+                            pick(ui, "Reset scale and rotation", true, Action::ResetToMaster);
                             if is_container {
                                 ui.separator();
                                 pick(ui, "Select contents", true, Action::SelectContents);
@@ -16554,7 +16554,7 @@ impl LayoutCraftApp {
                 } else {
                     self.engine.edit(self.page_index, 45, &ids.join("\n"), 0.0, 0.0, 0.0, 0.0, 0)
                 };
-                self.finish_edit(&ctx, result, "Reset to the master size", selected);
+                self.finish_edit(&ctx, result, "Reset the scale and rotation", selected);
             }
             Some(Action::NewDrawing) => {
                 if self.dirty {
@@ -16783,7 +16783,7 @@ enum Action {
     InsertContainer,
     /// Select every object of one kind on the page.
     SelectKind(Kind),
-    /// Size and turn the selected shapes as a fresh drop of their master would, keeping their pins.
+    /// Reset the selected shapes' scale and rotation to their master's, as a fresh drop would, keeping their pins.
     ResetToMaster,
     /// Take the lasso: the next drag selects what it encloses.
     Lasso,

@@ -585,7 +585,7 @@ use layoutcraft_vsdx::writer::{patch_page, patch_page_cells};
 impl Engine {
     /// Apply one edit `op` to the shape(s) `id` on `page` (ops: 1 resize group, 2 move, 3 resize, 4 delete, 5 move several, 6 delete several,
     /// 7 rotate to angle, 8 set text, 10 format, 11 rotate several, 12 flip, 13 format a text range, 14 align, 15 distribute, 16 layer,
-    /// 17 / 18 shape data row, 45 reset to the master's size; see the wasm crate's `vl_edit` for the meaning of `a`..`d` and `flag`)
+    /// 17 / 18 shape data row, 45 reset to the master's size and angle; see the wasm crate's `vl_edit` for the meaning of `a`..`d` and `flag`)
     /// and re-import. Glued connectors follow.
     #[allow(clippy::too_many_arguments)]
     pub fn edit(&mut self, page: usize, op: i32, id: &str, a: f64, b: f64, c: f64, d: f64, flag: i32) -> Result<(), String> {
@@ -830,7 +830,7 @@ impl Engine {
                 editor.toggle_action(target, row)
             }
             44 => editor.move_label(&id, (a, b)),
-            // Op 45 resets shapes (ids separated by newlines) to the size a fresh drop of their master would have, upright,
+            // Op 45 resets shapes (ids separated by newlines) to the size and angle a fresh drop of their master would have,
             // about the shape's own pin: ONE undo step. Shapes without a master, or whose master has no size, are left alone.
             45 => {
                 let catalog = layoutcraft_vsdx::MasterCatalog::load(package).map_err(|e| e.to_string())?;
@@ -843,6 +843,8 @@ impl Engine {
                     let top = master.top.as_ref().and_then(|top| master.shapes.get(top));
                     let cell = |name: &str| top.and_then(|top| top.cells.get(name)).and_then(|cell| cell.value.as_deref()).and_then(|value| value.parse::<f64>().ok());
                     let (Some(w), Some(h)) = (cell("Width"), cell("Height")) else { continue };
+                    // the turn a fresh drop would have: the master's own Angle
+                    let angle = cell("Angle").unwrap_or(0.0);
                     // a master authored on a scaled page is shrunk by a drop on this page, as `add_master_instance` does
                     let factor = if master.page_ratio > 0.0 && target_ratio >= 1.0 - 1e-9 { master.page_ratio / target_ratio } else { 1.0 };
                     let (w, h) = (w * factor, h * factor);
@@ -861,7 +863,7 @@ impl Engine {
                     }
                     let anchor = (value("LocPinX").unwrap_or(width / 2.0) / width, value("LocPinY").unwrap_or(height / 2.0) / height);
                     patches.extend(editor.resize_member(one, (w, h), anchor, false).map_err(|e| e.to_string())?);
-                    patches.extend(editor.rotate_member(one, 0.0).map_err(|e| e.to_string())?);
+                    patches.extend(editor.rotate_member(one, angle).map_err(|e| e.to_string())?);
                 }
                 if patches.is_empty() {
                     return Err("no selected shape has a master size to go back to".to_string());

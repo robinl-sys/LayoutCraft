@@ -101,11 +101,20 @@ tests use as a test vector. No other reader's source code was consulted (AGENTS 
   forms; the map and object loop are shared with the R13-R2000 path.
 - R2004+ HATCH reads its gradient prefix (the flag, angle, tint, colour stops and gradient name) before the common hatch
   data. A gradient fill is drawn as a solid fill of its first colour; the gradient itself is not rendered. Hatches with an
-  elliptical or spline boundary edge are still skipped. R2007 and later are still refused.
+  elliptical or spline boundary edge are still skipped. R2007 is the next stage; R2010 and later are still refused.
 - Tests: the container (header mask/fields, decompression, page map with a gap, masked page header) and synthetic R2004
   entity/layer objects (the XDic flag, ENC true colour and CMC layer colour). There is no real R2004 file in this tree, so
   the end-to-end path is code, not a measurement.
 
+## Stage 9: R2007 meta data (AC1021)
+- `r2007.rs` reads the 0x3D8 bytes at 0x80 as three interleaved Reed-Solomon (255, 239) codewords and takes the 239 systematic
+  data bytes of each. This works on an intact file; correcting a damaged codeword is a later stage.
+- From those bytes it reads the compressed-header descriptor (CRC, key, compressed CRC, ComprLen, Length2) and the compressed
+  header. The page and section maps need the R21 decompressor (chapter 5.10) and the 64-bit CRCs; those are the next stage, so
+  AC1021 files still use the OLE preview picture.
+- Tests: a synthetic interleaved header (systematic data plus parity markers), and short or wrong files refused. There is no
+  real AC1021 file in this tree.
+
 ## What is not done
-Gradient fills (approximated by their first colour), R2007 and later, header variables, a picture of the whole DWG; the drawn
-embedded DWG has not been compared with Visio.
+The R2007 page maps, objects and R21 decompression; R2010 and later; gradient fills (approximated by their first colour);
+header variables, a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio.

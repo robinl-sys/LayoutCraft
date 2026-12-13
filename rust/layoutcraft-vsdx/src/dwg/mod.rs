@@ -14,6 +14,7 @@ mod crc;
 pub mod draw;
 mod objects;
 pub mod r2004;
+pub mod r2007;
 
 pub use container::{
     class_section, header_variables_section, object_map, read_header, section_bytes, DwgHeader, DwgVersion, ObjectLocation, SectionLocator,

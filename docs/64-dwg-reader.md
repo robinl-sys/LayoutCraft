@@ -1,4 +1,4 @@
-# Reading DWG files (stages 1 to 3: container, bit-level types, objects)
+# Reading DWG files (the R13 to R2007 stages)
 
 Visio can embed an AutoCAD drawing in a page and draws it itself. LayoutCraft cannot read DWG yet; this note records the first stage of a
 reader, which only *frames* a file. Nothing is drawn from it yet.
@@ -6,7 +6,8 @@ reader, which only *frames* a file. Nothing is drawn from it yet.
 ## Sources
 The public "Open Design Specification for .dwg files" of the Open Design Alliance (chapters 2.6 modular chars, 2.14 checks, 3 R13-R15 file
 organisation, 10 class section, 23 object map). Its worked example of an empty R14 file gives the bytes of a file header, which the unit
-tests use as a test vector. No other reader's source code was consulted (AGENTS rule 15).
+tests use as a test vector. For chapter 5.10 only, the MIT-licensed ACadSharp reader was read as a cross-check of the copy table; the
+implementation follows the specification, and no GPL, LGPL or AGPL source was read (AGENTS rule 15).
 
 ## What `layoutcraft_vsdx::dwg` does
 - `read_header`: version (`AC1012`, `AC1014`; later versions are refused with a clear error), preview position, code page, the section
@@ -110,11 +111,21 @@ tests use as a test vector. No other reader's source code was consulted (AGENTS 
 - `r2007.rs` reads the 0x3D8 bytes at 0x80 as three interleaved Reed-Solomon (255, 239) codewords and takes the 239 systematic
   data bytes of each. This works on an intact file; correcting a damaged codeword is a later stage.
 - From those bytes it reads the compressed-header descriptor (CRC, key, compressed CRC, ComprLen, Length2) and the compressed
-  header. The page and section maps need the R21 decompressor (chapter 5.10) and the 64-bit CRCs; those are the next stage, so
-  AC1021 files still use the OLE preview picture.
-- Tests: a synthetic interleaved header (systematic data plus parity markers), and short or wrong files refused. There is no
-  real AC1021 file in this tree.
+  header.
+- Tests: a synthetic interleaved header (systematic data plus parity markers), and short or wrong files refused.
+
+## Stage 10: the R21 decompressor
+- `decompress_r21` (chapter 5.10) expands the compressed header to its 0x110 bytes. It is an LZ77 stream: a literal run,
+  then a back-reference, then again. Literals are stored in 32-byte chunks whose four 8-byte blocks are reversed, and a
+  remainder of 1 to 31 bytes uses the specification's copy table; a back-reference copies forward from the output, so an
+  overlapping match repeats bytes.
+- `Header::decompress` returns the file-header data; its first words are the header size (0x70) and the file size
+  (chapter 5.2). The 64-bit CRCs over the header data and the page maps are not checked yet.
+- Tests: the stored order of a literal run, the one- and two-byte back-reference forms, cut-short and overlong blocks
+  refused, and a real AC1021 file written by another product (private validation material, not committed): its header
+  decompresses to 0x110 bytes whose stored header size is 0x70 and whose stored file size equals the file's length.
 
 ## What is not done
-The R2007 page maps, objects and R21 decompression; R2010 and later; gradient fills (approximated by their first colour);
-header variables, a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio.
+The R2007 page and section maps and their objects; the 64-bit CRCs of the header data and pages; R2010 and later; gradient
+fills (approximated by their first colour); header variables, a picture of the whole DWG; the drawn embedded DWG has not
+been compared with Visio. AC1021 files still use the OLE preview picture.

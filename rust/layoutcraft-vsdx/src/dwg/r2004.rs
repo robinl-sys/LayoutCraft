@@ -183,93 +183,83 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// The literal length of chapter 4.7. A high nibble set means the byte is the next opcode, so the length is zero.
-fn literal_length(cursor: &mut Cursor<'_>) -> Result<usize> {
-    let first = *cursor.data.get(cursor.at).ok_or_else(|| error("the literal length is cut short"))?;
-    if first & 0xf0 != 0 {
-        return Ok(0);
-    }
-    if first != 0 {
-        cursor.at += 1;
-        return Ok(usize::from(first) + 3);
-    }
-    cursor.at += 1;
-    let mut total = 0x0f;
-    loop {
-        let byte = cursor.byte()?;
-        if byte == 0 {
-            total += 0xff;
-        } else {
-            return Ok(total + usize::from(byte) + 3);
+/// The literal length of chapter 4.7: the low nibble, with 0 reading continuation bytes (a 0x00 adds 0xFF), then
+/// three more bytes. A high nibble set means the byte is an opcode, so the caller checks that first.
+fn literal_count(code: u8, cursor: &mut Cursor<'_>) -> Result<usize> {
+    let mut low = usize::from(code & 0x0f);
+    if low == 0 {
+        low = 0x0f;
+        loop {
+            let byte = cursor.byte()?;
+            if byte == 0 {
+                low += 0xff;
+            } else {
+                low += usize::from(byte);
+                break;
+            }
         }
     }
+    Ok(low + 3)
 }
 
-/// The two-byte offset: the low two bits of the first byte are the literal count.
-fn two_byte_offset(cursor: &mut Cursor<'_>) -> Result<(usize, usize)> {
-    let first = cursor.byte()?;
-    let second = cursor.byte()?;
-    Ok(((usize::from(first) >> 2) | (usize::from(second) << 6), usize::from(first & 0x03)))
-}
-
-/// The long compression offset.
-fn long_offset(cursor: &mut Cursor<'_>) -> Result<usize> {
-    let first = cursor.byte()?;
-    if first != 0 {
-        return Ok(usize::from(first));
-    }
-    let mut total = 0xff;
-    loop {
-        let byte = cursor.byte()?;
-        if byte == 0 {
-            total += 0xff;
-        } else {
-            return Ok(total + usize::from(byte));
+/// The compressed-byte count of chapter 4.7: some low bits, a continuation form when they are zero, then two more.
+fn compressed_bytes(code: u8, valid: u8, cursor: &mut Cursor<'_>) -> Result<usize> {
+    let mut count = usize::from(code & valid);
+    if count == 0 {
+        loop {
+            let byte = cursor.byte()?;
+            if byte == 0 {
+                count += 0xff;
+            } else {
+                count += usize::from(byte) + usize::from(valid);
+                break;
+            }
         }
     }
+    Ok(count + 2)
+}
+
+/// The two-byte offset of chapter 4.7: the first byte's low two bits are the literal count. Returns that first byte.
+fn two_byte_offset(offset: &mut usize, added: usize, cursor: &mut Cursor<'_>) -> Result<u8> {
+    let first = cursor.byte()?;
+    *offset |= usize::from(first) >> 2;
+    *offset |= usize::from(cursor.byte()?) << 6;
+    *offset += added;
+    Ok(first)
 }
 
 /// Decompress an R2004 LZ77 stream (chapter 4.7) to at most `expected` bytes.
 pub fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>> {
     let mut cursor = Cursor::new(input);
     let mut out = Vec::with_capacity(expected.min(1 << 20));
-    let literal = literal_length(&mut cursor)?;
-    out.extend_from_slice(cursor.take(literal)?);
-    loop {
-        let opcode = cursor.byte()?;
-        if opcode == 0x11 {
-            break;
-        }
-        let (compressed, offset, literals) = match opcode {
-            0x10 => {
-                let long = long_offset(&mut cursor)?;
-                let (offset, literals) = two_byte_offset(&mut cursor)?;
-                (long + 9, offset + 0x3fff, literals)
-            }
-            0x12..=0x1f => {
-                let (offset, literals) = two_byte_offset(&mut cursor)?;
-                (usize::from(opcode & 0x0f) + 2, offset + 0x3fff, literals)
-            }
-            0x20 => {
-                let long = long_offset(&mut cursor)?;
-                let (offset, literals) = two_byte_offset(&mut cursor)?;
-                (long + 0x21, offset, literals)
-            }
-            0x21..=0x3f => {
-                let (offset, literals) = two_byte_offset(&mut cursor)?;
-                (usize::from(opcode) - 0x1e, offset, literals)
-            }
-            0x40..=0xff => {
-                let second = cursor.byte()?;
-                (
-                    (usize::from(opcode & 0xf0) >> 4) - 1,
-                    (usize::from(second) << 2) | usize::from((opcode & 0x0c) >> 2),
-                    usize::from(opcode & 0x03),
-                )
-            }
-            _ => return Err(error("an unused compression opcode")),
+    let mut opcode = cursor.byte()?;
+    // A first opcode above 0x11 is itself a literal run of that many bytes less 17.
+    if opcode > 0x11 {
+        out.extend_from_slice(cursor.take(usize::from(opcode) - 17)?);
+        opcode = cursor.byte()?;
+    }
+    if opcode & 0xf0 == 0 {
+        let literals = literal_count(opcode, &mut cursor)?;
+        out.extend_from_slice(cursor.take(literals)?);
+        opcode = cursor.byte()?;
+    }
+    while opcode != 0x11 {
+        let (compressed, offset) = if !(0x10..0x40).contains(&opcode) {
+            let compressed = usize::from(opcode >> 4) - 1;
+            let second = cursor.byte()?;
+            let offset = usize::from((opcode >> 2) & 0x03) + (usize::from(second) << 2) + 1;
+            (compressed, offset)
+        } else if opcode < 0x20 {
+            let compressed = compressed_bytes(opcode, 0x07, &mut cursor)?;
+            let mut offset = (usize::from(opcode) & 0x08) << 11;
+            opcode = two_byte_offset(&mut offset, 0x4000, &mut cursor)?;
+            (compressed, offset)
+        } else {
+            let compressed = compressed_bytes(opcode, 0x1f, &mut cursor)?;
+            let mut offset = 0;
+            opcode = two_byte_offset(&mut offset, 1, &mut cursor)?;
+            (compressed, offset)
         };
-        let literals = if literals == 0 { literal_length(&mut cursor)? } else { literals };
         if offset == 0 || offset > out.len() {
             return Err(error("a compressed reference points before the output"));
         }
@@ -277,13 +267,23 @@ pub fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>> {
         for _ in 0..compressed {
             let byte = out[out.len() - offset];
             out.push(byte);
-            if out.len() > expected.max(1) {
+            if out.len() > expected {
                 return Err(error("the decompressed data is larger than its page"));
             }
         }
-        out.extend_from_slice(cursor.take(literals)?);
-        if out.len() > expected.max(1) {
-            return Err(error("the decompressed data is larger than its page"));
+        let mut literals = usize::from(opcode & 0x03);
+        if literals == 0 {
+            opcode = cursor.byte()?;
+            if opcode & 0xf0 == 0 {
+                literals = literal_count(opcode, &mut cursor)?;
+            }
+        }
+        if literals > 0 {
+            out.extend_from_slice(cursor.take(literals)?);
+            opcode = cursor.byte()?;
+            if out.len() > expected {
+                return Err(error("the decompressed data is larger than its page"));
+            }
         }
     }
     Ok(out)
@@ -444,6 +444,27 @@ fn section_bytes(data: &[u8], section: &Section, pages: &BTreeMap<u32, Page>) ->
 mod tests {
     use super::*;
 
+    /// A real AC1018 file from another product, kept private (`docs/38-private-fixtures.md`); skipped when absent.
+    #[cfg(private_fixtures)]
+    #[test]
+    fn a_real_ac1018_file_reads_its_container_classes_and_sections() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1018/sample_AC1018.dwg");
+        let Ok(file) = std::fs::read(path) else { return };
+        let package = load(&file).expect("package");
+        let objects = package.objects(&file).expect("objects");
+        assert_eq!(objects.map.len(), 1_014);
+        assert_eq!(objects.objects.len(), 1_298_807);
+        let classes = crate::dwg::classes_r2004(&objects.classes).expect("classes");
+        assert_eq!(classes.len(), 51);
+        for name in ["MULTILEADER", "MESH", "DATATABLE", "LAYOUT"] {
+            assert!(classes.iter().any(|class| class.dxf_name == name), "the {name} class is read");
+        }
+        for (name, size) in [("AcDb:Handles", 3_236), ("AcDb:AcDbObjects", 1_298_807), ("AcDb:Classes", 3_720), ("AcDb:Header", 630)] {
+            let bytes = package.section_bytes(&file, name).expect("read").expect("section");
+            assert_eq!(bytes.len(), size, "{name}");
+        }
+    }
+
     #[test]
     fn the_mask_and_the_header_fields_are_read() {
         let magic = magic_sequence();
@@ -469,8 +490,8 @@ mod tests {
     #[test]
     fn literals_and_a_back_reference_decompress() {
         // four literals "abcd", then a copy of four bytes from four bytes back, and the end opcode
-        // opcode 0x50 copies four bytes; the next byte gives offset 4 (no 0x3FFF bias), then 0x11 ends
-        let stream = [0x01, b'a', b'b', b'c', b'd', 0x50, 0x01, 0x11];
+        // opcode 0x5C copies four bytes; its low offset bits and a zero byte give offset 4, then 0x11 ends
+        let stream = [0x01, b'a', b'b', b'c', b'd', 0x5c, 0x00, 0x11];
         assert_eq!(decompress(&stream, 8).unwrap(), b"abcdabcd");
         let literal = [0x02, b'h', b'e', b'l', b'l', b'o', 0x11];
         assert_eq!(decompress(&literal, 5).unwrap(), b"hello");

@@ -100,6 +100,45 @@ fn next_class_text(text: &mut Option<TextStream<'_>>) -> Result<String> {
     }
 }
 
+/// The classes in the decompressed `AcDb:Classes` section of an R2004 file (chapter 10.1 and the R2004 section
+/// layout): the section's sentinels and size frame the bit-coded records; each record adds five bitlongs.
+pub fn classes_r2004(data: &[u8]) -> Result<Vec<ClassDefinition>> {
+    if data.get(..16) != Some(&START) {
+        return Err(Error("DWG: the class section does not start with its sentinel".to_string()));
+    }
+    let size = u32_at(data, 16)? as usize;
+    let end = 20usize.checked_add(size).ok_or_else(|| Error("DWG: the class section is too large".to_string()))?;
+    let sentinel_end = end.checked_add(18).ok_or_else(|| Error("DWG: the class section is too large".to_string()))?;
+    if data.get(end + 2..sentinel_end) != Some(&END) {
+        return Err(Error("DWG: the class section does not end with its sentinel".to_string()));
+    }
+    let mut reader = BitReader::new(data.get(20..end).ok_or_else(|| Error("DWG: the class section is cut short".to_string()))?);
+    // R2004 starts the records with the maximum class number, two zero bytes and a bit.
+    reader.bs()?;
+    reader.rc()?;
+    reader.rc()?;
+    reader.bit()?;
+    let end = (end - 20) * 8;
+    let mut out = Vec::new();
+    // a class takes at least a class number, a version and the bits around them
+    while reader.position() + 16 <= end {
+        out.push(ClassDefinition {
+            number: reader.bs()?,
+            version: reader.bs()?,
+            application_name: reader.text()?,
+            cplusplus_name: reader.text()?,
+            dxf_name: reader.text()?,
+            was_a_zombie: reader.bit()?,
+            item_class_id: reader.bs()?,
+        });
+        // R2004 adds five bitlongs (instance count, writing version, maintenance version and two unknown values).
+        for _ in 0..5 {
+            reader.bl()?;
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +188,39 @@ mod tests {
         assert_eq!(read.len(), 2);
         assert_eq!((read[0].number, read[0].cplusplus_name.as_str(), read[0].is_entity()), (500, "AcDbDictionaryWithDefault", false));
         assert_eq!((read[1].number, read[1].dxf_name.as_str(), read[1].is_entity()), (501, "HATCH", true));
+    }
+
+    #[test]
+    fn r2004_classes_are_framed_and_add_the_five_bitlongs() {
+        // the R2004 preamble, then one class with its inline strings and five bitlongs
+        let mut records = Writer::default();
+        records.short(500); // maximum class number
+        records.push(0, 8); // RC 0
+        records.push(0, 8); // RC 0
+        records.push(1, 1); // B true
+        records.short(500);
+        records.short(0);
+        records.text("AutoCAD");
+        records.text("AcDbHatch");
+        records.text("HATCH");
+        records.push(0, 1); // not a zombie
+        records.short(0x1F2); // an entity class
+        for _ in 0..5 {
+            records.push(2, 2); // BL 0
+        }
+        let data = records.bytes();
+        let mut section = Vec::new();
+        section.extend_from_slice(&START);
+        section.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        section.extend_from_slice(&data);
+        section.extend_from_slice(&[0, 0]); // the CRC is not checked here
+        section.extend_from_slice(&END);
+        let classes = classes_r2004(&section).expect("classes");
+        assert_eq!(classes.len(), 1);
+        assert_eq!((classes[0].number, classes[0].dxf_name.as_str(), classes[0].is_entity()), (500, "HATCH", true));
+
+        section[0] = 0;
+        assert!(classes_r2004(&section).is_err(), "a wrong start sentinel");
     }
 
     #[test]

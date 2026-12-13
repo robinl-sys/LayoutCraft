@@ -104,8 +104,15 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   data. A gradient fill is drawn as a solid fill of its first colour; the gradient itself is not rendered. Hatches with an
   elliptical or spline boundary edge are still skipped. R2007 is read in the next stages; R2010 and later are still refused.
 - Tests: the container (header mask/fields, decompression, page map with a gap, masked page header) and synthetic R2004
-  entity/layer objects (the XDic flag, ENC true colour and CMC layer colour). There is no real R2004 file in this tree, so
-  the end-to-end path is code, not a measurement.
+  entity/layer objects (the XDic flag, ENC true colour and CMC layer colour).
+- Measured on a real AC1018 file from another product (private validation material, not committed): the 1,014 object map
+  entries and all 51 classes read, and the drawing gives 96 lines, 8 circles, 33 texts, 36 multi-line texts, 21 layers
+  (the off and frozen ones hidden), 5 blocks and 105 drawn paths. The file corrected two parts of this stage:
+  - **LZ77:** the first opcode above 0x11 is itself a literal run; the low-bit counts are masked before the offset bits,
+    and the two-byte offset forms add their bias (0x4000 or 1); the earlier reading of 0x10/0x20 as long forms was wrong.
+  - **Classes:** the R2004 section adds its sentinels and size, a preamble (maximum class number, two zero bytes and a
+    bit) and five bitlongs per record. `classes_r2004` reads that layout; the earlier code fed the framed section to the
+    R13-R15 reader and returned no classes.
 
 ## Stage 9: R2007 meta data (AC1021)
 - `r2007.rs` reads the 0x3D8 bytes at 0x80 as three interleaved Reed-Solomon (255, 239) codewords and takes the 239 systematic

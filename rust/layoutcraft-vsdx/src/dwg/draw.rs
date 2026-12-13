@@ -7,9 +7,9 @@
 //! `docs/64-dwg-reader.md`). The colour table is the published AutoCAD Color Index scheme: 1-9 are the named colours, 250-255
 //! the greys, and 10-249 are 24 hues in 15-degree steps with ten shades each.
 use super::{
-    absolute_handle, builtin_entity, class_section, classes, classes_r2007, entity_layer, object_map, read_envelope, read_header, read_layer,
-    read_light_polyline, read_primitive, ClassDefinition, Layer, LightPolyline, ObjectLocation, ObjectReader, Primitive, TYPE_ARC, TYPE_CIRCLE,
-    TYPE_LINE, TYPE_TEXT,
+    absolute_handle, builtin_entity, class_section, classes, classes_r2004, classes_r2007, entity_layer, object_map, read_envelope, read_header,
+    read_layer, read_light_polyline, read_primitive, ClassDefinition, Layer, LightPolyline, ObjectLocation, ObjectReader, Primitive, TYPE_ARC,
+    TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
 };
 use super::DwgVersion;
 use super::r2004;
@@ -182,7 +182,7 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
     if r2004::is_r2004(file) {
         let package = r2004::load(file)?;
         let objects = package.objects(file)?;
-        let class_list = classes(&objects.classes).unwrap_or_default();
+        let class_list = classes_r2004(&objects.classes).unwrap_or_default();
         return parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2004);
     }
     let header = read_header(file)?;
@@ -2181,6 +2181,44 @@ mod tests {
         assert_eq!((text.insertion, text.height, text.attachment), ((5.0, 10.0), 2.0, 1));
         assert_eq!(text.text, "Hi\\Pthere");
         assert_eq!(clean_mtext(&text.text), "Hi\nthere");
+    }
+
+    /// A real AC1018 file from another product, kept private (`docs/38-private-fixtures.md`); skipped when absent.
+    #[cfg(private_fixtures)]
+    #[test]
+    fn a_real_ac1018_file_reads_and_draws_its_entities() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1018/sample_AC1018.dwg");
+        let Ok(file) = std::fs::read(path) else { return };
+        let drawing = read(&file).expect("drawing");
+        let layers: Vec<&str> = drawing.layers.values().map(|layer| layer.name.as_str()).collect();
+        for name in ["0", "Layer_Off", "Layer_Freeze", "Layer_true_color"] {
+            assert!(layers.contains(&name), "the {name} layer is read, got {layers:?}");
+        }
+        assert!(drawing.layers.values().any(|layer| layer.name == "Layer_Off" && !layer.visible()), "the off layer is off");
+        assert!(drawing.layers.values().any(|layer| layer.name == "Layer_Freeze" && !layer.visible()), "the frozen layer is frozen");
+        assert!(drawing.blocks.len() >= 3 && drawing.headers.len() >= 3, "the blocks are read");
+
+        let (mut lines, mut circles, mut texts, mut mtexts) = (0, 0, 0, 0);
+        for entity in &drawing.entities {
+            match &entity.kind {
+                Kind::Primitive(Primitive::Line { .. }) => lines += 1,
+                Kind::Primitive(Primitive::Circle { .. }) => circles += 1,
+                Kind::Text(_) => texts += 1,
+                Kind::MText(_) => mtexts += 1,
+                _ => {}
+            }
+        }
+        assert!(lines >= 50, "the lines are read, got {lines}");
+        assert!(circles >= 5, "the circles are read, got {circles}");
+        assert!(texts >= 20, "the texts are read, got {texts}");
+        assert!(mtexts >= 20, "the multi-line texts are read, got {mtexts}");
+
+        let drawn = read_drawn(&file, 800.0, 600.0).expect("drawn");
+        assert!(drawn.paths.len() >= 50, "the paths are drawn, got {}", drawn.paths.len());
+        let texts: Vec<&str> = drawn.texts.iter().map(|text| text.text.as_str()).collect();
+        for drawn_text in ["Hello this is a single line text", "this is a Mtext\nwith multiple lines in it", "Multileader sample"] {
+            assert!(texts.contains(&drawn_text), "the {drawn_text:?} text is drawn, got {texts:?}");
+        }
     }
 
     /// A real AC1021 file from another product, kept private (`docs/38-private-fixtures.md`); skipped when absent.

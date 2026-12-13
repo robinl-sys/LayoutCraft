@@ -3171,6 +3171,39 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_style_of_the_drawing_is_loaded_changed_and_rebased() {
+        let (mut driver, _) = Driver::new();
+        driver.app.engine.page_op(37, 0, 0, r##"{"name":"Warning","fontSize":12,"bold":true,"lineColor":"#c00000"}"##).unwrap();
+        driver.app.engine.page_op(37, 0, 0, r##"{"name":"Base","fillColor":"#ffeeaa"}"##).unwrap();
+        let styles = |driver: &Driver| serde_json::from_str::<serde_json::Value>(&driver.app.engine.styles_list_json().unwrap()).unwrap().as_array().unwrap().clone();
+        let find = |driver: &Driver, name: &str| styles(driver).into_iter().find(|style| style["name"] == name).unwrap();
+        let (warning, base) = (find(&driver, "Warning")["id"].as_str().unwrap().to_string(), find(&driver, "Base")["id"].as_str().unwrap().to_string());
+        driver.app.style_pick = Some(Default::default());
+        driver.app.style_pick.as_mut().unwrap().style = Some(warning.clone());
+        driver.frames(3);
+        let edit = *driver.texts("Edit the chosen style").first().expect("the button");
+        driver.click(edit.center(), Modifiers::NONE);
+        driver.frames(3);
+        let form = &mut driver.app.style_pick.as_mut().unwrap().new;
+        assert_eq!((form.name.as_str(), form.size.as_str(), form.line.as_str(), form.bold), ("Warning", "12", "#c00000", true), "loaded into the form");
+        form.size = "18".to_string();
+        form.bold = false;
+        form.based_on = Some(base.clone());
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let save = *driver.texts("Save style").first().expect("Save style");
+        driver.click(save.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "{}", driver.app.status);
+        let changed = find(&driver, "Warning");
+        assert_eq!(changed["id"].as_str(), Some(warning.as_str()), "the same style, changed");
+        assert!((changed["textSize"].as_str().unwrap().parse::<f64>().unwrap() * 72.0 - 18.0).abs() < 1e-6, "{changed}");
+        assert_eq!(changed["textStyle"].as_str(), Some("0"), "bold is off");
+        assert_eq!((changed["line"].as_str(), changed["text"].as_str()), (Some(base.as_str()), Some(base.as_str())), "based on Base now");
+        assert_eq!(changed["lineColor"].as_str(), Some("#c00000"), "what was not changed stays");
+    }
+
+    #[test]
     fn the_view_tab_goes_to_size_and_position() {
         let (mut driver, ids) = Driver::new();
         let choose = |driver: &mut Driver| {

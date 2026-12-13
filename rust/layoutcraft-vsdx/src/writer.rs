@@ -3524,7 +3524,8 @@ fn apply_row_override(shape: &str, row: &RowOverride) -> String {
     if find_row_range(&out, s, e, &row.row_index).is_none() {
         let close = s + out[s..e].rfind("</Section>").unwrap_or(e - s);
         let kind = row.row_type.as_ref().map(|t| format!(" T='{}'", escape_attr(t))).unwrap_or_default();
-        out.insert_str(close, &format!("<Row{kind} IX='{}'></Row>", escape_attr(&row.row_index)));
+        let key = if row.section == "Control" { "N" } else { "IX" };
+        out.insert_str(close, &format!("<Row{kind} {key}='{}'></Row>", escape_attr(&row.row_index)));
     }
     for (name, value, formula) in &row.cells {
         let (s, e) = find_section_range(&out, &row.section, &row.section_index).unwrap_or((0, 0));

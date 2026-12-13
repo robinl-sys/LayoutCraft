@@ -1,7 +1,7 @@
 //! Records to drawing: which shape, page, master or style a record belongs to, and at the end the shape trees and the texts.
 use super::glue::{self, Links};
 use super::super::drawing::{Section, Drawing, Master, Page, Picture, Row, Shape, Sheet, Style, TextPiece, MAX_DEPTH};
-use super::records::{block_numbers, block_string, point_formula, shape_data_formula, windows_1252, zero_terminated, Reader, UNIT_STRING};
+use super::records::{block_numbers, block_string, point_formula, shape_data_formula, size_multiple,windows_1252, zero_terminated, Reader, UNIT_STRING};
 use std::collections::{BTreeMap, HashMap};
 
 const NONE: u32 = u32::MAX;
@@ -50,6 +50,7 @@ const CHARACTER: u32 = 0x94;
 const PARAGRAPH: u32 = 0x95;
 const FOREIGN_TYPE: u32 = 0x98;
 const CONNECTION_POINT: u32 = 0x99;
+const CONTROL: u32 = 0xaa;
 const TRANSFORM: u32 = 0x9b;
 const TEXT_TRANSFORM: u32 = 0x9c;
 const TRANSFORM_1D: u32 = 0x9d;
@@ -647,8 +648,32 @@ impl Builder {
                 let mut row = Row { index: Some(id), ..Row::default() };
                 let names: &[&str] = if version == 5 { &["X", "Y"] } else { &["X", "Y", "DirX", "DirY"] };
                 row_cells(&mut row, &mut r, names);
+                if version >= 11 {
+                    size_formulas(&mut row, body);
+                }
                 let section = sheet.section("Connection", None);
                 if section.rows.len() < MAX_ROWS {
+                    section.rows.push(row);
+                }
+            }
+            // A control handle: the four positions, then the two constraints and `CanGlue` as bytes; the prompt is a string formula.
+            // Rows carry no name in the record: they are numbered as Visio names them by default.
+            CONTROL if version >= 11 => {
+                let mut row = Row { name: Some(format!("Row_{id}")), ..Row::default() };
+                row_cells(&mut row, &mut r, &["X", "Y", "XDyn", "YDyn"]);
+                for name in ["XCon", "YCon", "CanGlue"] {
+                    if let Some(value) = r.u8() {
+                        row.number(name, value as f64);
+                    }
+                }
+                size_formulas(&mut row, body);
+                if let Some(prompt) = block_string(body, 8, version) {
+                    row.set("Prompt", prompt);
+                }
+                let section = sheet.section("Control", None);
+                // a position this reader cannot express would stay at the master's size when the shape is scaled: such a handle is left out
+                let follows = row.cells.iter().filter(|cell| (cell.name == "X" || cell.name == "Y") && cell.formula.is_some()).count() == 2;
+                if section.rows.len() < MAX_ROWS && follows {
                     section.rows.push(row);
                 }
             }
@@ -913,6 +938,15 @@ fn shape_header_5(body: &[u8]) -> Raw {
             ..Shape::default()
         },
         ..Raw::default()
+    }
+}
+
+/// `X` and `Y` of a connection point or control handle that follow the shape's size get their formula back.
+fn size_formulas(row: &mut Row, body: &[u8]) {
+    for (number, name) in [(0, "X"), (1, "Y")] {
+        if let (Some(formula), Some(cell)) = (size_multiple(body, number), row.cells.iter_mut().find(|cell| cell.name == name)) {
+            cell.formula = Some(formula);
+        }
     }
 }
 

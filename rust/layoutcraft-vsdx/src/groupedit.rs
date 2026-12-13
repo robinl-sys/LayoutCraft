@@ -2986,14 +2986,14 @@ fn add_instance_size_overrides(patch: &mut ShapeCellPatch, node: &ResolvedShape,
     let mut refreshed = node.sections.clone();
     refresh_geometry_for_size(&mut refreshed, size.0, size.1);
     for (before, after) in node.sections.iter().zip(refreshed.iter()) {
-        if after.name != "Geometry" && after.name != "Connection" {
+        if after.name != "Geometry" && after.name != "Connection" && after.name != "Control" {
             continue;
         }
         // Visio does NOT merge partial Connection rows of an instance with the master's (probe of step 243: an instance written with only the changed rows
         // has just those rows, and a connector glued to a later point loses its glue): when any point moves with the size, the whole section is written
         // out, every row with every cell, the way Visio saves an instance.
-        let whole = after.name == "Connection"
-            && before.rows.iter().zip(after.rows.iter()).any(|(b, a)| a.cells.iter().any(|(name, cell)| {
+        let whole = (after.name == "Connection" || after.name == "Control")
+            &&before.rows.iter().zip(after.rows.iter()).any(|(b, a)| a.cells.iter().any(|(name, cell)| {
                 let old = b.cells.get(name).and_then(|c| c.value.as_deref());
                 cell.formula.is_some() && cell.value.as_deref().is_some_and(|v| old.and_then(|o| o.parse::<f64>().ok()) != v.parse::<f64>().ok())
             }));
@@ -3017,7 +3017,8 @@ fn add_instance_size_overrides(patch: &mut ShapeCellPatch, node: &ResolvedShape,
                     section: after.name.clone(),
                     // a Connection section has no IX (Visio writes `<Section N='Connection'>`): with IX='0' Visio does not merge the rows with the master's
                     section_index: if after.name == "Geometry" { after.index.clone().unwrap_or_else(|| "0".to_string()) } else { String::new() },
-                    row_index: row_after.index.clone().unwrap_or_default(),
+                    // control rows have a name, not an index
+                    row_index: row_after.index.clone().or_else(|| row_after.name.clone()).unwrap_or_default(),
                     row_type: row_after.row_type.clone(),
                     cells: changed,
                 });

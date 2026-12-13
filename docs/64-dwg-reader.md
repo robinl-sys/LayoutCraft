@@ -1,7 +1,7 @@
 # Reading DWG files (the R13 to R2007 stages)
 
-Visio can embed an AutoCAD drawing in a page and draws it itself. LayoutCraft cannot read DWG yet; this note records the first stage of a
-reader, which only *frames* a file. Nothing is drawn from it yet.
+Visio can embed an AutoCAD drawing in a page and draws it itself. LayoutCraft reads the embedded drawing and draws its lines,
+arcs, circles, light polylines, texts, hatches and block inserts, for R13 to R2007. This note records the reader's stages.
 
 ## Sources
 The public "Open Design Specification for .dwg files" of the Open Design Alliance (chapters 2.6 modular chars, 2.14 checks, 3 R13-R15 file
@@ -102,7 +102,7 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   forms; the map and object loop are shared with the R13-R2000 path.
 - R2004+ HATCH reads its gradient prefix (the flag, angle, tint, colour stops and gradient name) before the common hatch
   data. A gradient fill is drawn as a solid fill of its first colour; the gradient itself is not rendered. Hatches with an
-  elliptical or spline boundary edge are still skipped. R2007 is the next stage; R2010 and later are still refused.
+  elliptical or spline boundary edge are still skipped. R2007 is read in the next stages; R2010 and later are still refused.
 - Tests: the container (header mask/fields, decompression, page map with a gap, masked page header) and synthetic R2004
   entity/layer objects (the XDic flag, ENC true colour and CMC layer colour). There is no real R2004 file in this tree, so
   the end-to-end path is code, not a measurement.
@@ -141,8 +141,27 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   handles section passes the shared object-map block check with 925 entries whose offsets lie inside
   `AcDb:AcDbObjects`.
 
+## Stage 12: R2007 objects and entities
+- The object map, object data and class table come from `AcDb:Handles`, `AcDb:AcDbObjects` and `AcDb:Classes`; the
+  object map uses the same block map as the earlier versions. On the real file all 925 map entries and object check
+  values hold, and every object's offset lies inside `AcDb:AcDbObjects`.
+- R2007 moves the strings out of the field order. An object's pre-handle data ends with a string stream: the bit before
+  the handle section says whether it is present, the 16 or 31 bits before that give its size, and the strings are TV
+  (UTF-16). `ObjectReader` hands out the numeric fields from the main stream (through its `BitReader`) and each string
+  from the end stream, so the entity readers are shared with the earlier versions.
+- The class section has its records first and its strings in an end stream as well; its records add five bitlongs
+  (instance count, writing and maintenance versions, two unknown values). The real file's 50 classes read with their
+  names and entity/object kinds.
+- R2007 common entity data: R2004+ no longer stores the previous/next link flag; R2007 adds material flags and a shadow
+  flags byte before the plotstyle flags. The layer on bit is inverted (bit 1 means off), and the layer's CMC colour is a
+  bitlong RGB. ARC, CIRCLE, LINE and TEXT use the one-bit default-or-3BD extrusion form; MTEXT adds a reference
+  rectangle height before its text height. MTEXT keeps its fixed type number (0x2C), not a class lookup.
+- The real file draws 98 lines, its circles, the single-line text "Hello this is a single line text" and the MTEXT
+  "this is a Mtext\nwith multiple lines in it", through the block inserts that place them.
+- Synthetic R2004 writers were corrected where this stage proved the format: the R2004+ link flag is absent, the ENC
+  colour's RGB is a bitlong, the layer on bit is inverted, and the R2000+ extrusion is the one-bit form.
+
 ## What is not done
-The R2007 objects (the handle map, object data and classes decode; the object loop and entity layouts are not yet run
-on them); the 64-bit CRCs of the header data and pages; R2010 and later; gradient fills (approximated by their first
-colour); header variables, a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio.
-AC1021 files still use the OLE preview picture.
+The 64-bit CRCs of the header data and pages; R2010 and later; gradient fills (approximated by their first colour);
+header variables, a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files
+still use the OLE preview picture when an object cannot be read.

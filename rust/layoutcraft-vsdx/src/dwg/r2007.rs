@@ -10,6 +10,7 @@
 //!
 //! The RS data is read **without error correction**: an intact file stores the 239 data bytes of every codeword first, so
 //! they can be taken out of the interleaved stream directly. Correcting a damaged page is a later stage.
+use super::ObjectLocation;
 use crate::{Error, Result};
 use std::collections::BTreeMap;
 
@@ -255,7 +256,23 @@ pub fn load(data: &[u8]) -> Result<Package> {
     Ok(Package { metadata, pages, sections })
 }
 
+/// What an R2007 file's object sections hold: the object map, the object data and the class table.
+pub struct Objects {
+    pub map: Vec<ObjectLocation>,
+    /// The AcDb:AcDbObjects section; the map's offsets are relative to its first byte.
+    pub objects: Vec<u8>,
+    pub classes: Vec<u8>,
+}
+
 impl Package {
+    /// The object map, the object data and the classes of the file.
+    pub fn objects(&self, data: &[u8]) -> Result<Objects> {
+        let handles = self.section_bytes(data, "AcDb:Handles")?.ok_or_else(|| error("no AcDb:Handles section"))?;
+        let objects = self.section_bytes(data, "AcDb:AcDbObjects")?.ok_or_else(|| error("no AcDb:AcDbObjects section"))?;
+        let classes = self.section_bytes(data, "AcDb:Classes")?.unwrap_or_default();
+        Ok(Objects { map: super::container::object_map_entries(&handles)?, objects, classes })
+    }
+
     pub fn section(&self, name: &str) -> Option<&Section> {
         self.sections.iter().find(|section| section.name == name)
     }

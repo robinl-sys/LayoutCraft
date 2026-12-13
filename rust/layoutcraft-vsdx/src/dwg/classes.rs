@@ -1,8 +1,16 @@
 //! The class section (specification chapter 10.1, R13 to R15): the table of object classes a drawing defines. Entities and objects that are
 //! not built in refer to these by class number.
 
-use super::bits::BitReader;
-use crate::Result;
+use super::bits::{BitReader, TextStream};
+use crate::{Error, Result};
+
+/// The start and end sentinels of the class section (chapter 10.1).
+const START: [u8; 16] = [0x8D, 0xA1, 0xC4, 0xB8, 0xC4, 0xA9, 0xF8, 0xC5, 0xC0, 0xDC, 0xF4, 0x5F, 0xE7, 0xCF, 0xB6, 0x8A];
+const END: [u8; 16] = [0x72, 0x5E, 0x3B, 0x47, 0x3B, 0x56, 0x07, 0x3A, 0x3F, 0x23, 0x0B, 0xA0, 0x18, 0x30, 0x49, 0x75];
+
+fn u32_at(data: &[u8], at: usize) -> Result<u32> {
+    data.get(at..at + 4).map_or_else(|| Err(Error("DWG: the class section is cut short".to_string())), |slice| Ok(u32::from_le_bytes(slice.try_into().unwrap())))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClassDefinition {
@@ -41,6 +49,55 @@ pub fn classes(data: &[u8]) -> Result<Vec<ClassDefinition>> {
         });
     }
     Ok(out)
+}
+
+/// The classes in the decompressed `AcDb:Classes` section of an R2007 file (chapter 10.1 and the R2007 section
+/// layout): the records are at the start, their strings in a string stream at the end of the record data.
+pub fn classes_r2007(data: &[u8]) -> Result<Vec<ClassDefinition>> {
+    if data.get(..16) != Some(&START) {
+        return Err(Error("DWG: the class section does not start with its sentinel".to_string()));
+    }
+    // The RL after the sentinel is the size of the record data, which ends exactly where the end CRC starts.
+    let size = usize::try_from(u32_at(data, 16)?).map_err(|_| Error("DWG: the class section is too large".to_string()))?;
+    let relative = usize::try_from(u32_at(data, 20)?).map_err(|_| Error("DWG: the class section is too large".to_string()))?;
+    let flag = 160usize.checked_add(relative).and_then(|value| value.checked_sub(1)).ok_or_else(|| Error("DWG: the class string stream offset overflows".to_string()))?;
+    let mut text = TextStream::at_flag(data, flag)?;
+    let end = text.as_ref().map_or(flag, TextStream::start);
+    let crc_at = flag.checked_add(1).ok_or_else(|| Error("DWG: the class string stream offset overflows".to_string()))?.div_ceil(8);
+    if 20usize.checked_add(size) != Some(crc_at) {
+        return Err(Error("DWG: the class section size and its end do not agree".to_string()));
+    }
+    if data.get(crc_at + 2..crc_at + 18) != Some(&END) {
+        return Err(Error("DWG: the class section does not end with its sentinel".to_string()));
+    }
+    let mut reader = BitReader::new(data);
+    reader.skip_to(24 * 8)?;
+    // A bitlong and a bit precede the records in R2007; their values are not used.
+    reader.bl()?;
+    reader.bit()?;
+    let mut out = Vec::new();
+    while reader.position() < end {
+        let number = reader.bs()?;
+        let version = reader.bs()?;
+        let application_name = next_class_text(&mut text)?;
+        let cplusplus_name = next_class_text(&mut text)?;
+        let dxf_name = next_class_text(&mut text)?;
+        let was_a_zombie = reader.bit()?;
+        let item_class_id = reader.bs()?;
+        // R2004+ adds five bitlongs (instance count, writing version, maintenance version and two unknown values).
+        for _ in 0..5 {
+            reader.bl()?;
+        }
+        out.push(ClassDefinition { number, version, application_name, cplusplus_name, dxf_name, was_a_zombie, item_class_id });
+    }
+    Ok(out)
+}
+
+fn next_class_text(text: &mut Option<TextStream<'_>>) -> Result<String> {
+    match text {
+        Some(stream) => stream.text(),
+        None => Ok(String::new()),
+    }
 }
 
 #[cfg(test)]

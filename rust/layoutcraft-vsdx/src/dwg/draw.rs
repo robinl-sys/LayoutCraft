@@ -1,17 +1,19 @@
 //! Drawing an embedded DWG (issue #297): the lines, arcs, circles, light polylines, texts, hatches and block inserts the reader
-//! handles, with their layer colours and, for R2000 and R2004, line weights, fitted into the frame of the OLE shape that
-//! holds the file. R2007 and later are not read yet; the OLE preview picture is used instead when this cannot read the file.
+//! handles, with their layer colours and, for R2000 and later, line weights, fitted into the frame of the OLE shape that
+//! holds the file. R2010 and later are not read yet; the OLE preview picture is used instead when this cannot read the file.
 //!
 //! Evidence (AGENTS rule 14): the public "Open Design Specification for .dwg files" of the Open Design Alliance, chapter 20.4
 //! (TEXT 20.4.3, MTEXT 20.4.46, HATCH 20.4.75) for the entity data, and chapter 2 for the bit-coded types (see `mod.rs` and
 //! `docs/64-dwg-reader.md`). The colour table is the published AutoCAD Color Index scheme: 1-9 are the named colours, 250-255
 //! the greys, and 10-249 are 24 hues in 15-degree steps with ten shades each.
 use super::{
-    absolute_handle, builtin_entity, class_section, classes, entity_layer, object_map, read_envelope, read_header, read_layer, read_light_polyline,
-    read_primitive, ClassDefinition, Layer, LightPolyline, ObjectLocation, Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
+    absolute_handle, builtin_entity, class_section, classes, classes_r2007, entity_layer, object_map, read_envelope, read_header, read_layer,
+    read_light_polyline, read_primitive, ClassDefinition, Layer, LightPolyline, ObjectLocation, ObjectReader, Primitive, TYPE_ARC, TYPE_CIRCLE,
+    TYPE_LINE, TYPE_TEXT,
 };
 use super::DwgVersion;
 use super::r2004;
+use super::r2007;
 use crate::Result;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
@@ -20,6 +22,8 @@ use std::f64::consts::{PI, TAU};
 const TYPE_LAYER: i16 = 0x33;
 /// BLOCK, ENDBLK and INSERT (specification 20.4.6, 20.4.7 and 20.4.9) and the block header (20.4.52).
 const TYPE_ATTRIB: i16 = 0x02;
+/// MTEXT has a fixed type number (specification 20.4.46); the class table is not needed for it.
+const TYPE_MTEXT: i16 = 0x2C;
 const TYPE_BLOCK: i16 = 0x04;
 const TYPE_ENDBLK: i16 = 0x05;
 const TYPE_INSERT: i16 = 0x07;
@@ -169,6 +173,12 @@ pub struct Drawn {
 
 /// Read the lines, arcs, circles, light polylines, texts and hatches of an R13/R14 DWG.
 pub fn read(file: &[u8]) -> Result<Drawing> {
+    if r2007::is_r2007(file) {
+        let package = r2007::load(file)?;
+        let objects = package.objects(file)?;
+        let class_list = classes_r2007(&objects.classes).unwrap_or_default();
+        return parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2007);
+    }
     if r2004::is_r2004(file) {
         let package = r2004::load(file)?;
         let objects = package.objects(file)?;
@@ -185,7 +195,7 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
 fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassDefinition], version: DwgVersion) -> Result<Drawing> {
     let class_entities: BTreeSet<i16> = class_list.iter().filter(|class| class.is_entity()).map(|class| class.number).collect();
     let class_number = |name: &str| class_list.iter().find(|class| class.dxf_name.eq_ignore_ascii_case(name)).map(|class| class.number);
-    let (light_polyline, mtext, hatch) = (class_number("LWPOLYLINE"), class_number("MTEXT"), class_number("HATCH"));
+    let (light_polyline, hatch) = (class_number("LWPOLYLINE"), class_number("HATCH"));
     let is_entity = |object_type: i16| builtin_entity(object_type) || class_entities.contains(&object_type);
     let mut drawing = Drawing::default();
     // entities are top-level until a BLOCK entity opens a definition, and so on until ENDBLK
@@ -235,7 +245,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
             TYPE_TEXT => read_text(&mut reader, version).ok().map(Kind::Text),
             TYPE_ATTRIB => read_attrib(&mut reader, version).ok().flatten().map(Kind::Text),
             object_type if Some(object_type) == light_polyline => read_light_polyline(&mut reader).ok().map(Kind::Polyline),
-            object_type if Some(object_type) == mtext => read_mtext(&mut reader).ok().map(Kind::MText),
+            TYPE_MTEXT => read_mtext(&mut reader, version).ok().map(Kind::MText),
             object_type if Some(object_type) == hatch => read_hatch(&mut reader, version).ok().map(Kind::Hatch),
             _ => None,
         };
@@ -931,7 +941,7 @@ fn hsv(hue: f64, saturation: f64, value: f64) -> [u8; 3] {
 // ---- reading the entity data -------------------------------------------------------------------------------------------------
 
 /// BLOCK (specification 20.4.6): the name of the block the following entities belong to.
-fn read_block_name(reader: &mut super::BitReader<'_>) -> Result<String> {
+fn read_block_name(reader: &mut ObjectReader<'_>) -> Result<String> {
     reader.text()
 }
 
@@ -966,7 +976,7 @@ fn read_insert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<'
         let _has_attribs = reader.bit()?;
         (insertion, x, y, rotation)
     };
-    reader.skip_to(envelope.data_bits as usize + 16)?;
+    reader.skip_to(envelope.data_start + envelope.data_bits as usize)?;
     let (code, value) = reader.handle()?;
     let block = absolute_handle(envelope.handle, code, value).ok_or_else(|| crate::Error("DWG: an insert without a block header".to_string()))?;
     Ok(InsertEntity { insertion: (insertion.0, insertion.1), scale: (scale_x, scale_y), rotation, block, columns: 1, rows: 1, column_spacing: 0.0, row_spacing: 0.0 })
@@ -1007,7 +1017,7 @@ fn read_minsert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<
     let rows = reader.bs()?.max(0) as u32;
     let column_spacing = reader.bd()?;
     let row_spacing = reader.bd()?;
-    reader.skip_to(envelope.data_bits as usize + 16)?;
+    reader.skip_to(envelope.data_start + envelope.data_bits as usize)?;
     let (code, value) = reader.handle()?;
     let block = absolute_handle(envelope.handle, code, value).ok_or_else(|| crate::Error("DWG: an insert without a block header".to_string()))?;
     Ok(InsertEntity {
@@ -1024,7 +1034,7 @@ fn read_minsert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<
 
 /// ATTRIB (specification 20.4.4), R13/R14 layout: the common TEXT data, then the tag, the field length and the flags.
 /// `None` for an invisible attribute (flags bit 1).
-fn read_attrib(reader: &mut super::BitReader<'_>, version: DwgVersion) -> Result<Option<TextEntity>> {
+fn read_attrib(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Option<TextEntity>> {
     let text = read_text(reader, version)?;
     let _tag = reader.text()?;
     let _field_length = reader.bs()?;
@@ -1037,7 +1047,7 @@ fn read_attrib(reader: &mut super::BitReader<'_>, version: DwgVersion) -> Result
 }
 
 /// BLOCK HEADER (specification 20.4.52), R13/R14 layout: the name and base point, before the handle references.
-fn read_block_header(reader: &mut super::BitReader<'_>) -> Result<BlockRef> {
+fn read_block_header(reader: &mut ObjectReader<'_>) -> Result<BlockRef> {
     let name = reader.text()?;
     let _64_flag = reader.bit()?;
     let _xref_index = reader.bs()?;
@@ -1052,7 +1062,7 @@ fn read_block_header(reader: &mut super::BitReader<'_>) -> Result<BlockRef> {
 }
 
 /// TEXT (specification 20.4.3), R13/R14 and R2000+ layouts.
-fn read_text(reader: &mut super::BitReader<'_>, version: DwgVersion) -> Result<TextEntity> {
+fn read_text(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<TextEntity> {
     if version.r2000_plus() {
         // a byte of flags says which of the optional fields are present
         let flags = reader.rc()?;
@@ -1063,7 +1073,7 @@ fn read_text(reader: &mut super::BitReader<'_>, version: DwgVersion) -> Result<T
         } else {
             insertion
         };
-        let _extrusion = reader.bd3()?;
+        let _extrusion = super::objects::extrusion(reader, version)?;
         let _thickness = thickness(reader, version)?;
         let _oblique = if flags & 0x04 == 0 { reader.rd()? } else { 0.0 };
         let rotation = if flags & 0x08 == 0 { reader.rd()? } else { 0.0 };
@@ -1101,11 +1111,15 @@ fn thickness(reader: &mut super::BitReader<'_>, version: DwgVersion) -> Result<f
 }
 
 /// MTEXT (specification 20.4.46), R13/R14 layout (the fields before the style handle).
-fn read_mtext(reader: &mut super::BitReader<'_>) -> Result<MTextEntity> {
+fn read_mtext(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<MTextEntity> {
     let insertion = reader.bd3()?;
     let _extrusion = reader.bd3()?;
     let _x_axis = reader.bd3()?;
     let rect_width = reader.bd()?;
+    if version.r2007_plus() {
+        // R2007+ adds a reference rectangle height before the text height
+        let _rect_height = reader.bd()?;
+    }
     let height = reader.bd()?;
     let attachment = reader.bs()?;
     let _drawing_direction = reader.bs()?;
@@ -1116,7 +1130,7 @@ fn read_mtext(reader: &mut super::BitReader<'_>) -> Result<MTextEntity> {
 }
 
 /// HATCH (specification 20.4.75), the common part of the R13/R14 layout (no R2004 gradient fields).
-fn read_hatch(reader: &mut super::BitReader<'_>, version: DwgVersion) -> Result<Hatch> {
+fn read_hatch(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatch> {
     // the R2004+ gradient description comes before the common hatch data
     let mut gradient = None;
     if version.r2004_plus() {
@@ -1503,6 +1517,15 @@ mod tests {
             }
         }
 
+        /// A TV string of an R2007 string stream: UTF-16 code units.
+        fn text_utf16(&mut self, text: &str) {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            self.bs(units.len() as i16);
+            for unit in units {
+                self.rs(unit);
+            }
+        }
+
         /// Patch a raw long (little-endian bytes, each MSB first, like `rl`).
         fn patch_rl(&mut self, at: usize, value: u32) {
             for (index, byte) in value.to_le_bytes().iter().enumerate() {
@@ -1618,7 +1641,6 @@ mod tests {
         body.bb(2); // mode
         body.bl(0); // reactors
         body.bit(false); // XDic missing flag
-        body.bit(false); // no links
         colour(&mut body);
         body.bd(0.0); // linetype scale
         body.bb(0); // linetype flags
@@ -1633,6 +1655,49 @@ mod tests {
 
     fn object_r2004(object_type: i16, lineweight: u8, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
         object_r2004_with_colour(object_type, lineweight, |w| w.bs(7), data)
+    }
+
+    /// An R2007 entity: the common fields of this version and its strings in the end-of-data string stream.
+    fn object_r2007(object_type: i16, data: impl FnOnce(&mut Writer), strings: &[&str]) -> Vec<u8> {
+        let mut body = Writer::new();
+        body.bs(object_type);
+        let size_at = body.bits.len();
+        body.rl(0);
+        body.raw(0, 4);
+        body.raw(1, 4);
+        body.rc(0x42);
+        body.bs(0); // extended data
+        body.bit(false); // no graphic
+        body.bb(2); // mode
+        body.bl(0); // reactors
+        body.bit(true); // the XDic is missing
+        body.bs(7); // colour
+        body.bd(0.0); // linetype scale
+        body.bb(0); // linetype flags
+        body.bb(0); // material flags
+        body.rc(0); // shadow flags
+        body.bb(0); // plotstyle flags
+        body.bs(0); // invisible
+        body.rc(7); // lineweight
+        let mut fields = Writer::new();
+        data(&mut fields);
+        body.bits.extend(fields.bits);
+        // the string stream at the end of the pre-handle data
+        let start = body.bits.len();
+        let mut text = Writer::new();
+        for string in strings {
+            text.text_utf16(string);
+        }
+        body.bits.extend(text.bits);
+        let size = body.bits.len() - start;
+        body.rs(size as u16); // its size in bits
+        body.bit(true); // and its presence flag
+        let data_bits = body.bits.len() as u32;
+        body.patch_rl(size_at, data_bits);
+        body.raw(2, 4); // the layer, a hard pointer
+        body.raw(1, 4);
+        body.rc(0x10);
+        packed(body)
     }
 
     /// An R2004+ object (not an entity), with the XDic missing flag before its data.
@@ -1693,7 +1758,7 @@ mod tests {
             7,
             |w| {
                 w.bs(-32768); // the complex-colour flag
-                w.bs(0x1234); // the RGB value in the last 24 bits
+                w.bl(0x12_3456); // the RGB value in the last 24 bits
             },
             |w| {
                 w.bit(true); // z zero
@@ -1702,14 +1767,33 @@ mod tests {
                 w.rd(5.0);
                 w.dd(10.0);
                 w.bit(true); // thickness: none
-                w.bd3(0.0, 0.0, 1.0);
+                w.bit(true); // extrusion: the default (0, 0, 1)
             },
         );
         let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R2004).expect("envelope");
         let fields = envelope.entity.as_ref().expect("an entity");
         assert_eq!(fields.lineweight, Some(7));
-        assert_eq!(fields.rgb, Some([0x00, 0x12, 0x34]));
+        assert_eq!(fields.rgb, Some([0x12, 0x34, 0x56]));
         let _ = read_primitive(&envelope, &mut reader).expect("line");
+    }
+
+    #[test]
+    fn an_r2007_text_reads_its_string_from_the_end_stream() {
+        let bytes = object_r2007(
+            TYPE_TEXT,
+            |w| {
+                w.rc(0xff); // every optional field is absent
+                w.rd2(3.0, 4.0); // insertion
+                w.bit(true); // extrusion: the default (0, 0, 1)
+                w.bit(true); // thickness: none
+                w.rd(2.0); // height
+            },
+            &["R2007"],
+        );
+        let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R2007).expect("envelope");
+        assert_eq!(envelope.data_start, 16);
+        let text = read_text(&mut reader, DwgVersion::R2007).expect("text");
+        assert_eq!((text.text.as_str(), text.height, text.insertion), ("R2007", 2.0, (3.0, 4.0)));
     }
 
     #[test]
@@ -1719,9 +1803,9 @@ mod tests {
             w.bit(false); // 64 flag
             w.bs(0); // xref index
             w.bit(false); // depends on an xref
-            w.bs(0xE2); // on, and line weight index 7
+            w.bs(0xE0); // on, and line weight index 7
             w.bs(0); // the CMC index
-            w.rl(0x12_3456); // RGB
+            w.bl(0x12_3456); // RGB
             w.rc(0); // no colour names
         });
         let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R2004).expect("envelope");
@@ -1896,7 +1980,7 @@ mod tests {
             w.rd(5.0); // start y
             w.dd(10.0); // end y
             w.bit(true); // thickness: none
-            w.bd3(0.0, 0.0, 1.0); // extrusion
+            w.bit(true); // extrusion: the default (0, 0, 1)
         });
         let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R2000).expect("envelope");
         assert_eq!(envelope.entity.as_ref().and_then(|entity| entity.lineweight), Some(7));
@@ -1914,7 +1998,7 @@ mod tests {
             w.rd2(5.0, 10.0);
             w.dd(5.0); // alignment x
             w.dd(10.0); // alignment y
-            w.bd3(0.0, 0.0, 1.0); // extrusion
+            w.bit(true); // extrusion: the default (0, 0, 1)
             w.bit(false);
             w.bd(0.0); // thickness: a bit then a BD
             w.rd(0.0); // oblique
@@ -2093,9 +2177,46 @@ mod tests {
         });
         let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R14).expect("envelope");
         assert_eq!(envelope.object_type, 500);
-        let text = read_mtext(&mut reader).expect("mtext");
+        let text = read_mtext(&mut reader, DwgVersion::R14).expect("mtext");
         assert_eq!((text.insertion, text.height, text.attachment), ((5.0, 10.0), 2.0, 1));
         assert_eq!(text.text, "Hi\\Pthere");
         assert_eq!(clean_mtext(&text.text), "Hi\nthere");
+    }
+
+    /// A real AC1021 file from another product, kept private (`docs/38-private-fixtures.md`); skipped when absent.
+    #[cfg(private_fixtures)]
+    #[test]
+    fn a_real_ac1021_file_reads_and_draws_its_entities() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1021/sample_AC1021.dwg");
+        let Ok(file) = std::fs::read(path) else { return };
+        let package = r2007::load(&file).expect("package");
+        let objects = package.objects(&file).expect("objects");
+        let classes = classes_r2007(&objects.classes).expect("classes");
+        assert_eq!(classes.len(), 50);
+        assert!(classes.iter().any(|class| class.dxf_name == "MULTILEADER" && class.is_entity()), "the entity classes are read");
+        assert!(classes.iter().any(|class| class.dxf_name == "LAYOUT" && !class.is_entity()), "the object classes are read");
+
+        let drawing = read(&file).expect("drawing");
+        let layers: Vec<&str> = drawing.layers.values().map(|layer| layer.name.as_str()).collect();
+        assert!(layers.contains(&"0"), "the default layer is read, got {layers:?}");
+        assert!(layers.len() >= 5, "the layer table is read, got {layers:?}");
+
+        let mut lines = 0;
+        let mut circles = 0;
+        for entity in &drawing.entities {
+            match &entity.kind {
+                Kind::Primitive(Primitive::Line { .. }) => lines += 1,
+                Kind::Primitive(Primitive::Circle { .. }) => circles += 1,
+                _ => {}
+            }
+        }
+        assert!(lines >= 50, "the lines are read, got {lines}");
+        assert!(circles >= 5, "the circles are read, got {circles}");
+
+        let drawn = read_drawn(&file, 800.0, 600.0).expect("drawn");
+        assert!(drawn.paths.len() >= 50, "the paths are drawn, got {}", drawn.paths.len());
+        let texts: Vec<&str> = drawn.texts.iter().map(|text| text.text.as_str()).collect();
+        assert!(texts.contains(&"Hello this is a single line text"), "the single-line text is drawn, got {texts:?}");
+        assert!(texts.iter().any(|text| text.contains("this is a Mtext")), "the multi-line text is drawn, got {texts:?}");
     }
 }

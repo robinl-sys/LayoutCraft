@@ -1,10 +1,11 @@
 //! One object of the object data (specification chapter 20, R13 and R14): the common envelope every object and entity starts with, and the
 //! entities that draw lines, arcs and circles.
 
-use super::bits::BitReader;
+use super::bits::{BitReader, TextStream};
 use super::container::DwgVersion;
 use super::crc::crc16;
 use crate::{Error, Result};
+use std::ops::{Deref, DerefMut};
 
 /// The object type numbers of the entities read here (chapter 20.3).
 pub const TYPE_TEXT: i16 = 0x01;
@@ -40,7 +41,11 @@ pub struct ObjectEnvelope {
     pub handle: u64,
     /// The size of the object data in bits, which ends where the handle references begin.
     pub data_bits: u32,
+    /// The bit position of the object data after the length field (16 for the usual two-byte length).
+    pub data_start: usize,
     pub reactors: i32,
+    /// R2004+: set when the object has no extension dictionary, so the handle stream has no XDic handle.
+    pub xdic_missing: bool,
     /// Present for entities only.
     pub entity: Option<EntityFields>,
     /// The file version, which decides where the common entity fields sit.
@@ -52,13 +57,58 @@ pub fn builtin_entity(object_type: i16) -> bool {
     matches!(object_type, 1..=8 | 0x0A..=0x29 | 0x2B..=0x2F | 0x4A | 0x4D | 0x4E | 0x1F2)
 }
 
+/// The reader for one object's data: the fields in file order, and its strings.
+///
+/// R2007 moved the strings of an object out of the field order and into a stream at the end of its pre-handle data. This
+/// reader hands out the numeric fields from the main stream (through `Deref`) and the next string from the object's
+/// string stream, so the entity readers below need no version checks around every text field.
+#[derive(Debug, Clone)]
+pub struct ObjectReader<'a> {
+    main: BitReader<'a>,
+    text: TextSource<'a>,
+}
+
+#[derive(Debug, Clone)]
+enum TextSource<'a> {
+    /// The strings are part of the field data (R13 to R2004).
+    Inline,
+    /// The strings are in the object's R2007 string stream; `None` when the object has no stream.
+    Stream(Option<TextStream<'a>>),
+}
+
+impl<'a> ObjectReader<'a> {
+    /// T: the next string of the object.
+    pub fn text(&mut self) -> Result<String> {
+        match &mut self.text {
+            TextSource::Inline => self.main.text(),
+            TextSource::Stream(Some(stream)) => stream.text(),
+            TextSource::Stream(None) => Ok(String::new()),
+        }
+    }
+}
+
+impl<'a> Deref for ObjectReader<'a> {
+    type Target = BitReader<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.main
+    }
+}
+
+impl<'a> DerefMut for ObjectReader<'a> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.main
+    }
+}
+
 /// The envelope of the object that starts at `offset` in the file, with the check value of the whole object verified.
-pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, version: DwgVersion) -> Result<(ObjectEnvelope, BitReader<'_>)> {
+pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, version: DwgVersion) -> Result<(ObjectEnvelope, ObjectReader<'_>)> {
     let start = usize::try_from(offset).map_err(|_| Error("DWG: an object offset outside the file".to_string()))?;
     let bytes = file.get(start..).ok_or_else(|| Error("DWG: an object offset outside the file".to_string()))?;
     let mut reader = BitReader::new(bytes);
     let length = reader.ms()?;
-    let header_bytes = reader.position() / 8;
+    let data_start = reader.position();
+    let header_bytes = data_start / 8;
     let total = header_bytes + length as usize;
     let stored = bytes.get(total..total + 2).ok_or_else(|| Error("DWG: an object reaches past the end of the file".to_string()))?;
     if crc16(0xC0C1, &bytes[..total]) != u16::from_le_bytes([stored[0], stored[1]]) {
@@ -94,18 +144,24 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
         Some(bits) => bits,
         None => reader.rl()?,
     };
-    let (reactors, entity) = if entity {
+    let (reactors, xdic_missing, entity) = if entity {
         let mode = reader.bb()?;
         let reactors = reader.bl()?;
+        // the XDic missing flag is part of the R2004+ object header, after the reactors
+        let xdic_missing = if version.r2004_plus() { reader.bit()? } else { false };
         let fields = if version.r2000_plus() {
-            if version.r2004_plus() {
-                // the XDic missing flag is part of the R2004+ object header
-                let _xdic_missing = reader.bit()?;
-            }
-            let no_links = reader.bit()?;
+            // R2004+ no longer stores the previous/next link flag (the links are always assumed)
+            let no_links = if version.r2004_plus() { false } else { reader.bit()? };
             let (color, rgb) = read_colour(&mut reader, version)?;
             let linetype_scale = reader.bd()?;
+            // the layer handle and an optional linetype handle are in the handle stream
             let _linetype_flags = reader.bb()?;
+            if version.r2007_plus() {
+                // material flags (the handle, if any, is in the handle stream) and the shadow flags
+                let _material_flags = reader.bb()?;
+                let _shadow_flags = reader.rc()?;
+            }
+            // an optional plotstyle handle is also in the handle stream
             let _plotstyle_flags = reader.bb()?;
             let invisible = reader.bs()?;
             let lineweight = reader.rc()?;
@@ -118,16 +174,21 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
             let invisible = reader.bs()?;
             EntityFields { mode, linetype_by_layer, no_links, color, linetype_scale, invisible, lineweight: None, rgb: None }
         };
-        (reactors, Some(fields))
+        (reactors, xdic_missing, Some(fields))
     } else {
         let reactors = reader.bl()?;
         // an object (not an entity) also carries the R2004+ XDic missing flag after its reactors
-        if version.r2004_plus() {
-            let _xdic_missing = reader.bit()?;
-        }
-        (reactors, None)
+        let xdic_missing = if version.r2004_plus() { reader.bit()? } else { false };
+        (reactors, xdic_missing, None)
     };
-    Ok((ObjectEnvelope { length, object_type, handle, data_bits, reactors, entity, version }, reader))
+    let envelope = ObjectEnvelope { length, object_type, handle, data_bits, data_start, reactors, xdic_missing, entity, version };
+    let text = if version.r2007_plus() {
+        let end = data_start.checked_add(data_bits as usize).ok_or_else(|| Error("DWG: an object's data size overflows".to_string()))?;
+        TextSource::Stream(TextStream::at_end(&bytes[..total], end)?)
+    } else {
+        TextSource::Inline
+    };
+    Ok((envelope, ObjectReader { main: reader, text }))
 }
 
 /// The entity colour: a CMC bit-short before R2004, the ENC form (flags, optional RGB and transparency) in R2004+.
@@ -137,8 +198,10 @@ fn read_colour(reader: &mut BitReader<'_>, version: DwgVersion) -> Result<(i16, 
     }
     let number = reader.bs()? as u16;
     let mut rgb = None;
-    if number & 0x8000 != 0 {
-        let value = reader.bs()? as u32;
+    if number & 0x4000 != 0 {
+        // an AcDbColor reference: the handle is in the handle stream, with no RGB value in the data
+    } else if number & 0x8000 != 0 {
+        let value = reader.bl()? as u32;
         rgb = Some([(value >> 16) as u8, (value >> 8) as u8, value as u8]);
     }
     if number & 0x2000 != 0 {
@@ -207,8 +270,17 @@ fn thickness(reader: &mut BitReader<'_>, version: DwgVersion) -> Result<f64> {
     }
 }
 
+/// BE: a 3BD in R13/R14; in R2000+ one bit, set for the default (0, 0, 1), else a 3BD.
+pub(crate) fn extrusion(reader: &mut BitReader<'_>, version: DwgVersion) -> Result<(f64, f64, f64)> {
+    if version.r2000_plus() && reader.bit()? {
+        Ok((0.0, 0.0, 1.0))
+    } else {
+        reader.bd3()
+    }
+}
+
 fn thickness_and_extrusion(reader: &mut BitReader<'_>, version: DwgVersion) -> Result<(f64, (f64, f64, f64))> {
-    Ok((thickness(reader, version)?, reader.bd3()?))
+    Ok((thickness(reader, version)?, extrusion(reader, version)?))
 }
 
 fn skip_thickness_and_extrusion(reader: &mut BitReader<'_>, version: DwgVersion) -> Result<()> {
@@ -412,14 +484,16 @@ pub fn entity_layer(envelope: &ObjectEnvelope, file: &[u8], offset: u64) -> Resu
     let entity = envelope.entity.as_ref().ok_or_else(|| Error("DWG: an object that is not an entity has no layer".to_string()))?;
     let (_, mut reader) = read_envelope(file, offset, |_| true, envelope.version)?;
     // the handle stream starts where the object data ends (the size counts from after the length field)
-    reader.skip_to(envelope.data_bits as usize + 16)?;
+    reader.skip_to(envelope.data_start.checked_add(envelope.data_bits as usize).ok_or_else(|| Error("DWG: an object's data size overflows".to_string()))?)?;
     if entity.mode == 0 {
         reader.handle()?; // owner
     }
     for _ in 0..envelope.reactors.max(0) {
         reader.handle()?;
     }
-    reader.handle()?; // the extension dictionary (a null handle when there is none)
+    if !envelope.xdic_missing {
+        reader.handle()?; // the extension dictionary (a null handle when there is none)
+    }
     let (code, value) = reader.handle()?;
     absolute_handle(envelope.handle, code, value).ok_or_else(|| Error("DWG: a layer reference of an unknown kind".to_string()))
 }
@@ -445,19 +519,19 @@ impl Layer {
     }
 }
 
-pub fn read_layer(envelope: &ObjectEnvelope, reader: &mut BitReader<'_>, version: DwgVersion) -> Result<Layer> {
+pub fn read_layer(envelope: &ObjectEnvelope, reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Layer> {
     let name = reader.text()?;
     reader.bit()?; // the 64 flag
     reader.bs()?; // xref index + 1
     reader.bit()?; // depends on an xref
     if version.r2000_plus() {
-        // the flags are one bitshort: frozen 1, on 2, frozen-new 4, locked 8, plotting 16, line weight bits 5-9
+        // the flags are one bitshort: frozen 1, off 2, frozen-new 4, locked 8, plotting 16, line weight bits 5-9
         let values = reader.bs()?;
-        let on = values & 2 != 0;
+        let on = values & 2 == 0;
         let (mut color, rgb) = if version.r2004_plus() {
             // the R2004+ layer colour is CMC: a zero index, an RGB value and a flags byte with optional names
             let _index = reader.bs()?;
-            let value = reader.rl()?;
+            let value = reader.bl()? as u32;
             let flags = reader.rc()?;
             if flags & 1 != 0 {
                 let _name = reader.text()?;

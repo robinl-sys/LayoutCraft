@@ -169,7 +169,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Paragraph: indent, line spacing | unverified | p:indLeft, p:lineSp | present | present | Desktop: fixed choices of left indent and line spacing, whole text | P3 |
 | Tools: Pointer Tool (Ctrl+1) | S5, S1 | - (default tool) | present | partial | Desktop: the Select button in Home > Tools, and Ctrl+1 | P1 |
 | Tools: Text (Ctrl+2) | S9, S1 | insertTextBox | present | present | | P1 |
-| Tools: Text Block (Ctrl+Shift+4) | S5, S1 | Desktop: Home > Tools > Text Block, then drag inside a shape | partial | missing | Moves the text block inside a shape; no shortcut yet | P2 |
+| Tools: Text Block (Ctrl+Shift+4) | S5, S1 | Desktop: Home > Tools > Text Block, then drag inside a shape | partial | missing | Moves the text block inside a shape; Ctrl+Shift+4 picks the tool on the desktop since 2026-12-13 | P2 |
 | Tools: Connector (Ctrl+3) | S6, S1 | connectTool | present | present | Drag shape to shape; glue to connection point or whole shape | P0 |
 | Tools: Connection Point (Ctrl+Shift+1) | S1 | connPointTool | partial | present | Desktop: a click adds a point, a click on one chooses it and Delete removes it, a drag moves it; no placing on turned or flipped shapes | P1 |
 | Tools: Rectangle (Ctrl+8), Ellipse (Ctrl+9), Line (Ctrl+6), Arc (Ctrl+7), Freeform (Ctrl+5), Pencil (Ctrl+4) | S1 | drawTools | partial | present | Desktop: rectangle, rounded rectangle, ellipse, diamond, triangle, line and text box; no arc, freeform or pencil | P0 |
@@ -309,7 +309,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 |---|---|---|---|---|---|---|
 | Help pane (F1) | S1 | helpShortcuts | partial | partial | Ctrl+F1 is collapse in LC; desktop F1 opens the shortcut list (no help pane) | P1 |
 | About | unverified | helpAbout | present | present | | P2 |
-| Tell me / search box for commands | S27 (a search bar is new in 2024) | - (desktop: a box in the tab row, Alt+Q) | present | missing | Desktop: lists the matching built commands to use; Enter does not run the first match. Proposed name: Command Search | P2 |
+| Tell me / search box for commands | S27 (a search bar is new in 2024) | - (desktop: a box in the tab row, Alt+Q) | present | missing | Desktop: lists the matching built commands to use; Enter runs the first match when it is one enabled button (else the status bar says to use the list). Proposed name: Command Search | P2 |
 
 ### 3.13 Contextual tabs
 
@@ -365,7 +365,7 @@ same action, `none` not bound. Browser column from `web/shell.js` and `web/keybo
 | Text tool | Ctrl+2 | Ctrl+2 (draws a text box) | none | same on desktop |
 | Connector tool | Ctrl+3 | Ctrl+3 | none | same on desktop |
 | Connection point tool | Ctrl+Shift+1 | Ctrl+Shift+1 | none | same on desktop |
-| Text block tool | Ctrl+Shift+4 | none | none | none |
+| Text block tool | Ctrl+Shift+4 | Ctrl+Shift+4 | none | same on desktop |
 | Crop tool | Ctrl+Shift+2 | none | none | none |
 | Pencil / Freeform / Line / Arc / Rectangle / Ellipse | Ctrl+4 / 5 / 6 / 7 / 8 / 9 | Ctrl+6 / 8 / 9 (line, rectangle, ellipse) | none | partial |
 | Format Painter | Ctrl+Shift+P | none | none | none |

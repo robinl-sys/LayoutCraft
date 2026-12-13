@@ -59,8 +59,8 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   paper colour did. The drawing, its export and its print keep their own paper.
 - [x] P2 Tools: text block. Built 2026-12-12: Home > Tools > Text Block, then drag inside a shape; the text block
   moves and keeps its size, in the shape's own axes (turned or mirrored shapes follow the pointer), in one undo step.
-  The engine writes the `TextXForm` cells (`page_op` 41, `layoutcraft-vsdx`'s `text_block_patches`). No Ctrl+Shift+4
-  shortcut yet.
+  The engine writes the `TextXForm` cells (`page_op` 41, `layoutcraft-vsdx`'s `text_block_patches`). Ctrl+Shift+4
+  picks the tool (2026-12-13).
 - [x] P2 Tools: edit points and fit curve. Built 2026-12-12: Home > Tools > Shapes > Edit Points shows a freeform's points
   (the engine's op 27 moves one, op 29 deletes the chosen one, each one undo step); Fit Curve (op 35) smooths an open
   polyline. Inserting a point (op 28) and the arc bow (op 34) are not wired to the app yet.

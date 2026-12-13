@@ -415,6 +415,8 @@ const VIEW_KEYS: &[(egui::Modifiers, egui::Key, ViewKey)] = &[
     (CTRL_SHIFT, egui::Key::Num1, ViewKey::Tool(Tool::ConnectionPoint)),
     (CTRL_SHIFT, egui::Key::Exclamationmark, ViewKey::Tool(Tool::ConnectionPoint)),
     (egui::Modifiers::CTRL, egui::Key::Num1, ViewKey::Tool(Tool::Select)),
+    // the text block tool (moves the text inside a shape); the Shift binding before any Ctrl+4 that may come
+    (CTRL_SHIFT, egui::Key::Num4, ViewKey::Tool(Tool::TextBlock)),
     // the text tool draws a text box
     (egui::Modifiers::CTRL, egui::Key::Num2, ViewKey::Tool(Tool::Draw(5))),
     (egui::Modifiers::CTRL, egui::Key::Num3, ViewKey::Tool(Tool::Connector)),
@@ -463,6 +465,8 @@ mod view_key_tests {
         assert!(press(Key::Num8, true, false) == Some(ViewKey::Tool(Tool::Draw(0))));
         // a digit typed without Ctrl is not a tool change
         assert!(press(Key::Num1, false, false).is_none());
+        // Ctrl+Shift+4: the text block tool
+        assert!(press(Key::Num4, true, true) == Some(ViewKey::Tool(Tool::TextBlock)));
     }
 
     #[test]

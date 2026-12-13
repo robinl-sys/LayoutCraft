@@ -566,6 +566,14 @@ impl Engine {
                 (op, id) = (if matches!(op, 2 | 5) { 5 } else { 6 }, all.join("\n"));
             }
         }
+        // deleting every member of a group that draws nothing of its own deletes the group, so no empty group stays behind
+        if matches!(op, 4 | 6) {
+            let named: Vec<String> = id.split('\n').filter(|one| !one.is_empty()).map(str::to_string).collect();
+            let widened = self.with_emptied_groups(page, &named);
+            if widened != named {
+                (op, id) = (if widened.len() == 1 { 4 } else { 6 }, widened.join("\n"));
+            }
+        }
         // where everything is before a move: a move can take a shape into a container or out of it
         let before = matches!(op, 2 | 5).then(|| self.boxes(page));
         let package = self.package.as_ref().ok_or("no document")?;
@@ -1501,6 +1509,38 @@ impl Engine {
         let part = shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id))?;
         let root = part.group.as_ref()?.get("rootId")?.as_str()?;
         (root != id && !shapes.iter().any(|shape| shape.visio_id.as_deref() == Some(root))).then(|| root.to_string())
+    }
+
+    /// The shapes a delete of `ids` takes: `ids`, where all the members of a group are among them and the group draws nothing
+    /// of its own (no geometry, fill, line, text or picture), the group in their place, level by level up. A group of a stencil
+    /// shape that holds only a picture is such a group: deleting the picture alone would leave an empty, invisible group.
+    fn with_emptied_groups(&self, page: usize, ids: &[String]) -> Vec<String> {
+        let Some(shapes) = self.document.as_ref().and_then(|document| document.pages.get(page)).map(|page| &page.shapes) else { return ids.to_vec() };
+        let parent_of = |shape: &layoutcraft_model::Shape| -> Option<String> {
+            let parent = shape.group.as_ref()?.get("parentId")?.as_str()?;
+            (shape.visio_id.as_deref() != Some(parent)).then(|| parent.to_string())
+        };
+        let draws_nothing = |group: &str| {
+            let none = |paint: &Option<String>| paint.as_deref().is_none_or(|paint| paint == "none");
+            // the group's own entry (a group drawn from its master's members also lists itself as one of them)
+            shapes.iter().filter(|shape| shape.visio_id.as_deref() == Some(group) && parent_of(shape).is_none_or(|parent| parent != group)).all(|shape| {
+                shape.parts.is_empty() && shape.label.trim().is_empty() && shape.image.is_none() && none(&shape.fill) && none(&shape.stroke)
+            })
+        };
+        let mut out = ids.to_vec();
+        loop {
+            let parents: Vec<String> = out.iter().filter_map(|id| shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id.as_str())).and_then(parent_of)).collect();
+            let emptied = parents.into_iter().find(|parent| {
+                !out.contains(parent)
+                    && shapes.iter().filter(|shape| parent_of(shape).as_deref() == Some(parent.as_str())).all(|member| member.visio_id.as_ref().is_some_and(|id| out.contains(id)))
+                    && draws_nothing(parent)
+            });
+            let Some(group) = emptied else { return out };
+            let members: Vec<String> = shapes.iter().filter(|shape| parent_of(shape).as_deref() == Some(group.as_str())).filter_map(|shape| shape.visio_id.clone()).collect();
+            let at = out.iter().position(|id| members.contains(id)).unwrap_or(out.len());
+            out.retain(|id| !members.contains(id));
+            out.insert(at.min(out.len()), group);
+        }
     }
 
     /// Whether shape `inner` is `outer` or lies inside it (a member of the group `outer`, at any depth).

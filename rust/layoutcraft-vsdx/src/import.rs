@@ -182,9 +182,20 @@ pub fn import_document_with(
     let held = |at: usize, number: u32| number == 0 || numbers.iter().any(|n| n[at] == Some(number));
     // A drawing whose pages all name the same three keeps the older rule below.
     let pages_differ = pages.iter().any(|page| (page.theme_index, page.format_index) != (pages[0].theme_index, pages[0].format_index));
-    let paired_parts = !uniform_parts && theme_parts.len() > 1 && pages_differ && pages.iter().all(|page| {
+    let crosswise = pages_differ && pages.iter().all(|page| {
         page.theme_index.is_none_or(|colours| held(0, colours)) && page.format_index.is_none_or(|(theme, effects)| held(1, theme) && held(2, effects))
     });
+    // Pages that all name the three numbers of one part follow that part, also when the drawing's own (last) part is another, mixed one
+    // (measured in Visio: an Azure drawing whose pages say 59 takes its line styles from the part numbered 59, not the last part, 65535).
+    let one_part = !pages_differ && pages.first().is_some_and(|page| match (page.theme_index, page.format_index) {
+        (Some(colours), Some((theme, effects))) => {
+            colours != 0
+                && numbers.iter().any(|n| *n == [Some(colours), Some(theme), Some(effects)])
+                && document_theme.scheme_enum.as_deref() != Some(colours.to_string().as_str())
+        }
+        _ => false,
+    });
+    let paired_parts = !uniform_parts && theme_parts.len() > 1 && (crosswise || one_part);
     let by_page = uniform_parts || paired_parts;
     let several_themes = by_page && theme_parts.len() > 1;
     let mut page_themes: std::collections::HashMap<(u32, Option<(u32, u32)>), Theme> = std::collections::HashMap::new();

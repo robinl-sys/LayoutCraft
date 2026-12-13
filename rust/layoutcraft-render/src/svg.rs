@@ -593,6 +593,18 @@ fn render_reflection(
             out.push_str("/>");
         }
     }
+    // The text is mirrored with the shape (Visio: a text-only title shows its words upside down below the box). Text blocks are placed
+    // on the page, so they are moved back into the shape's frame first.
+    if shape.text.is_some() || !shape.texts.is_empty() {
+        out.push_str(&format!(r#"<g transform="translate({} {})">"#, num(-shape.x), num(-shape.y)));
+        if let Some(text) = &shape.text {
+            render_text_block(out, text, shape.text_rot);
+        }
+        for text in &shape.texts {
+            render_text_block(out, text, shape.text_rot + text.rot);
+        }
+        out.push_str("</g>");
+    }
     out.push_str("</g></g></g>");
 }
 

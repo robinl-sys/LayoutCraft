@@ -3933,7 +3933,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
                 driver.frames(3);
             }
         };
-        choose(&mut driver, &["Select \u{25be}", "By layer \u{25b8}", "Walls"]);
+        choose(&mut driver, &["Select \u{25be}", "By layer", "Walls"]);
         let mut picked = driver.app.all_selected();
         picked.sort();
         let mut wanted = vec![ids[1].clone(), other];
@@ -11064,7 +11064,7 @@ impl LayoutCraftApp {
                     }
                     let layers: Vec<(u32, String)> = self.engine.document.as_ref().and_then(|document| document.pages.get(self.page_index)).map(|page| page.layers.iter().map(|layer| (layer.index, layer.name.clone())).collect()).unwrap_or_default();
                     ui.add_enabled_ui(!layers.is_empty(), |ui| {
-                        ui.menu_button("By layer \u{25b8}", |ui| {
+                        ui.menu_button("By layer", |ui| {
                             for (index, name) in &layers {
                                 if ui.button(name).on_hover_text(format!("Select what is on the layer {name}")).clicked() {
                                     *action = Some(Action::SelectKind(Kind::Layer(*index)));
@@ -11086,7 +11086,7 @@ impl LayoutCraftApp {
                         .filter_map(|master| Some((master["id"].as_str()?.to_string(), master["name"].as_str()?.to_string(), master["count"].as_u64()?)))
                         .collect();
                     ui.add_enabled_ui(!masters.is_empty(), |ui| {
-                        ui.menu_button("By master \u{25b8}", |ui| {
+                        ui.menu_button("By master", |ui| {
                             for (id, name, count) in &masters {
                                 if ui.button(format!("{name} ({count})")).on_hover_text(format!("Select the shapes made from {name}")).clicked() {
                                     *action = Some(Action::SelectKind(Kind::Master(id.clone())));
@@ -14557,7 +14557,7 @@ impl eframe::App for LayoutCraftApp {
                         builtin = true;
                         ui.close();
                     }
-                    ui.menu_button("My Shapes \u{25b8}", |ui| {
+                    ui.menu_button("My Shapes", |ui| {
                         // read the folder when the menu is open, and not again within two seconds
                         if self.my_shapes.as_ref().is_none_or(|(at, _, _)| at.elapsed() > std::time::Duration::from_secs(2)) {
                             let folder = myshapes::folder();

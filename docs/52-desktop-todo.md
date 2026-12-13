@@ -123,14 +123,14 @@ behind each feature. Rows where all three hosts have the feature are left out.
 
 | Feature | Engine call | Desktop | Browser | MCP |
 |---|---|---|---|---|
-| Line ends for new connectors | `set_connector_ends` | yes | no | no (ends can be set on a drawn connector: `beginArrow`, `endArrow` in `style_shapes`) |
-| Quick style gallery | `apply_quick_style`, `quick_styles_json` | yes | no | no |
+| Line ends for new connectors | `set_connector_ends` | yes | no | `set_connector_ends` (2026-12-13) |
+| Quick style gallery | `apply_quick_style`, `quick_styles_json` | yes | no | `apply_quick_style` (2026-12-13) |
 | Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | no | no |
-| Lock a shape | style edit (op 10) `lock` | yes | yes | only through the undocumented `lock` key of `style_shapes`'s style object |
+| Lock a shape | style edit (op 10) `lock` | yes | yes | the `lock` key of `style_shapes`'s style object, named in its description since 2026-12-13 (it writes the lock cells; the MCP tools themselves do not check them) |
 | Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | no |
 | Edit points, fit curve | `page_op` 27, 29, 35 | yes | yes | no |
 | Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline` | no (only straight lines and the basic shapes) | yes | no |
-| Reverse connector ends | `reverse_ends` | yes | yes | no |
+| Reverse connector ends | `reverse_ends` | yes | yes | `reverse_connector` (2026-12-13) |
 | Change Shape | `replace_shape` | yes | yes | no |
 | Comments | `comments_json`, page ops | yes | yes | no |
 | Ruler guides | `guides_json`, `page_op` 16 to 18 | yes | yes | no |

@@ -122,8 +122,8 @@ Reading the table:
 - A Visio command carries the source in the Src column; "unverified" means no cited page names it.
 - Prio is the parity priority from section 2. Rows that LayoutCraft has but Visio does not (Compare, AI assistant) are in 3.14.
 
-**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-12):** 126 rows. Desktop: 71 present, 28 partial,
-27 missing (2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
+**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-12):** 126 rows. Desktop: 72 present, 27 partial,
+27 missing (2026-12-13, after the Edit Points insert and bow; 2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
 A row can bundle several related commands (for example six drawing tools), so these are row counts, not a count of every Visio
 button. `present` means the command is there, not that it behaves as in Visio: the notes say what a row leaves out, and
 [52](52-desktop-todo.md) lists the partial rows that are being worked on.
@@ -175,7 +175,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Tools: Rectangle (Ctrl+8), Ellipse (Ctrl+9), Line (Ctrl+6), Arc (Ctrl+7), Freeform (Ctrl+5), Pencil (Ctrl+4) | S1 | drawTools | partial | present | Desktop: rectangle, rounded rectangle, ellipse, diamond, triangle, line and text box; no arc, freeform or pencil | P0 |
 | Tools: Crop (Ctrl+Shift+2) | S1 | - | missing | missing | Picture crop | P3 |
 | Tools: Pan (hand) | none in S11 | handTool | present | present | LayoutCraft addition; Visio's pan is wheel, Ctrl+Shift drag, Pan & Zoom (S11) | P3 |
-| Tools: Edit points / Fit curve | unverified | editPointsBtn, fitCurveBtn (desktop: Home > Tools > Shapes) | partial | present | Desktop: move and delete a point, fit an open polyline; inserting a point and the arc bow are not wired. A shape of several geometry sections (Combine) shows the points of every outline since 2026-12-13 | P2 |
+| Tools: Edit points / Fit curve | unverified | editPointsBtn, fitCurveBtn (desktop: Home > Tools > Shapes) | present | present | Desktop (2026-12-13): move and delete a point, click a line to add a point (op 28), drag a line to bend it into an arc, drag an arc's middle handle to change it, Delete on the chosen arc straightens it (op 34), fit an open polyline. A shape of several geometry sections (Combine) shows the points of every outline; a point is added and a segment bent only within one outline | P2 |
 | Shape Styles: quick style gallery | S9 | p:fillColor (menu); desktop: a quick styles gallery leads the Shape Styles menu | present | partial | The desktop's seven styles are LayoutCraft's own look, not Visio's gallery | P1 |
 | Shape Styles: Fill (colour, no fill, more colours) | S9 | p:fillColor | present | present | Desktop: swatches, none and More colours (a typed code or a picker) on the ribbon, and the inspector's Style panel | P0 |
 | Shape Styles: Line (colour, weight, dashes, arrows) | S9 | p:lineColor | present | present | Desktop: colour swatches and the Line ends menu (arrowheads and sizes) on the ribbon; weight and dash pattern in the inspector | P0 |
@@ -189,7 +189,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Arrange: Position > Flip Horizontal / Vertical | S19 | flipH flipV | present | present | | P0 |
 | Arrange: Bring to Front / Send to Back | S1 | zFront zBack | present | present | | P0 |
 | Arrange: Bring Forward / Send Backward | unverified | zFwd zBwd | present | present | | P1 |
-| Arrange: Group / Ungroup | S1 | grp ungrp | present | present | Grouped shapes are read-only for edits on desktop ("Grouped: read-only in this slice") | P0 |
+| Arrange: Group / Ungroup | S1 | grp ungrp | present | present | Desktop: a click selects the group, a second click the part under the pointer, which is then edited on its own: moving it and opening its text are tested; resize, turn and format use the same per-shape engine edits (`Engine::click_target`; the group-first mode, value 1, of the `SelectMode` cell in the public ShapeSheet reference). The other modes of the cell (group only, members first) are not read yet; nested groups are entered one level per click | P0 |
 | Arrange: same width / height / size | unverified | sameW sameH sameWH | present | present | To the shape selected first (the primary shape, as for Align); connectors and group members are left out | P2 |
 | Arrange: reverse connector ends | unverified | reverseEnds | present | present | | P2 |
 | Arrange: lock | unverified | lockShape | present | present | Desktop: Home > Arrange > Lock toggles position, size, rotation and delete protection; no options dialog | P2 |

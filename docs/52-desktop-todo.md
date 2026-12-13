@@ -79,7 +79,6 @@ commands exist; a new button changes those lists, so say so in the pull request.
 
 ## Partly there (P0 and P1)
 
-- Save: Ctrl+S saves a copy; saving in place is an open decision (below).
 - Drawing tools: no arc, freeform or pencil.
 - Dynamic grid and AutoConnect: simpler than described in 43.
 - Task panes menu, comments pane (no replies, not docked), Shape Data window, New (blank pages only, no templates), help
@@ -91,7 +90,6 @@ commands exist; a new button changes those lists, so say so in the pull request.
 ## Open decisions for the maintainer
 
 - Arrow keys: move to the next grid position, and Shift + arrow one screen pixel (changes today's steps)?
-- Should Ctrl+S save over the opened file?
 - The Home tab says **Select** twice (pointer tool and menu) and **Styles** twice (drop-down and button): rename?
 - Tidy Spacing uses our own rule; compare with another product's result or keep it?
 - Lock shape and reverse ends: more engine behaviour behind them?

@@ -91,6 +91,16 @@ tests use as a test vector. No other reader's source code was consulted (AGENTS 
 - Tests: a synthetic R2000 entity with its line weight and LINE points, and the width/index mapping. There is no real R2000 file in
   this tree, so the R2000 header/object-map path is code, not a measurement.
 
+## Stage 8: R2004 container (AC1018)
+- `r2004.rs` reads the R2004 file header (the 0x6c encrypted bytes at 0x80, XOR'ed with the published linear-congruential
+  mask), the section page map, the section map, and the pages of each data section: the masked 32-byte page header, the page
+  checksum, the R2004 LZ77 decompression and the section names.
+- Sections are exposed by name (`AcDb:Handles`, `AcDb:AcDbObjects`, the classes and so on), but the objects are **not parsed
+  yet**: the R2004+ common entity data (the XDic flag and the ENC colour form) and the object-map offsets relative to
+  `AcDb:AcDbObjects` are the next stage. AC1018 files still use the OLE preview picture in the app.
+- Tests: the header mask and fields, a literal and back-reference decompression, a system page map with a gap, and a masked
+  data page header. There is no real R2004 file in this tree.
+
 ## What is not done
-R2004 and later (other layouts, compression, encryption), header variables, a picture of the whole DWG; the drawn embedded DWG
-has not been compared with Visio.
+The R2004+ object data and its rendering, R2007 and later, header variables, a picture of the whole DWG; the drawn embedded
+DWG has not been compared with Visio.

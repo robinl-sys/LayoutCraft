@@ -5515,6 +5515,46 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_ruler_and_grid_window_sets_the_grid_spacing_and_the_ruler_zero() {
+        let (mut driver, _) = Driver::new();
+        driver.app.show_rulers = true;
+        driver.app.snap_open = true;
+        driver.frames(3);
+        let button = *driver.texts("Ruler and grid of the page…").first().expect("the button in Snap and Attach");
+        driver.click(button.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.ruler_grid_draft.is_some(), "the window is open");
+        driver.app.snap_open = false;
+        let draft = driver.app.ruler_grid_draft.as_mut().unwrap();
+        draft[0] = "0.5".to_string();
+        draft[1] = "0.5".to_string();
+        draft[4] = "2".to_string();
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let apply = *driver.texts("Apply").first().expect("Apply");
+        driver.click(apply.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "{}", driver.app.status);
+        assert!(driver.app.ruler_grid_draft.is_none(), "closed after Apply");
+        assert_eq!(driver.app.grid_step_now(), 0.5, "the page's spacing is the grid");
+        // the top ruler's 0 stands two inches into the page
+        let canvas_top = driver.app.last_viewport.top();
+        let zero = driver.texts("0").into_iter().find(|text| text.bottom() <= canvas_top + 1.0).expect("a mark at zero");
+        let image_rect = driver.app.image_rect(driver.app.last_viewport);
+        let two = driver.app.scene_to_screen(egui::pos2((2.0 * driver.app.ppi()) as f32, 0.0), image_rect).x;
+        assert!((zero.left() - 2.0 - two).abs() < 1.5, "zero at {} for two inches at {two}", zero.left() - 2.0);
+        // a spacing out of range is refused and the window stays
+        driver.app.open_ruler_grid_window();
+        driver.app.ruler_grid_draft.as_mut().unwrap()[0] = "-3".to_string();
+        driver.frames(2);
+        let apply = *driver.texts("Apply").first().expect("Apply");
+        driver.click(apply.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1);
+        assert!(driver.app.ruler_grid_draft.is_some() && driver.app.status.contains("spacing"), "{}", driver.app.status);
+    }
+
+    #[test]
     fn the_rulers_count_feet_on_a_plan_drawn_one_inch_to_the_foot() {
         let (mut driver, _) = scaled_driver();
         driver.app.show_rulers = true;
@@ -7710,6 +7750,11 @@ struct LayoutCraftApp {
     /// The snap strength: how near on screen (px) an edge must come to be pulled.
     snap_reach_px: f32,
     grid_step: f64,
+    /// The shown page's Ruler & Grid cells (`Engine::ruler_grid`): a fixed grid spacing replaces `grid_step`, the rulers count
+    /// from the ruler origin.
+    ruler_grid: layoutcraft_engine::RulerGrid,
+    /// The Ruler & Grid window: the values being typed (in the ruler's unit), or `None` when it is closed.
+    ruler_grid_draft: Option<[String; 6]>,
     snap_guide: (Option<f32>, Option<f32>),
     conn_end: Option<ConnEndState>,
     live_routes: Vec<(String, Vec<egui::Pos2>)>,
@@ -7944,6 +7989,8 @@ impl LayoutCraftApp {
             snap_guides: true,
             snap_reach_px: SNAP_REACH_PX,
             grid_step: 0.25,
+            ruler_grid: Default::default(),
+            ruler_grid_draft: None,
             snap_guide: (None, None),
             conn_end: None,
             live_routes: Vec::new(),
@@ -8239,6 +8286,7 @@ impl LayoutCraftApp {
         self.guide_drag = None;
         if let Ok(size) = self.engine.page_size_json(self.page_index) {
             self.ruler_unit = ruler_unit(&size);
+            self.ruler_grid = self.engine.ruler_grid(self.page_index).unwrap_or_default();
         }
         self.size_pos.key = None;
         self.theme_cache = None;
@@ -9155,6 +9203,12 @@ impl LayoutCraftApp {
         f64::from(self.snap_reach_px) / (self.ppi() * f64::from(self.view_scale().max(0.01)))
     }
 
+    /// The grid step in use (inches of the drawing): the page's own fixed spacing when it has one (its X spacing; a different
+    /// Y spacing is kept in the file but the grid is square here), else the step chosen in the app.
+    fn grid_step_now(&self) -> f64 {
+        if self.ruler_grid.grid_spacing.0 > 0.0 { self.ruler_grid.grid_spacing.0 } else { self.grid_step }
+    }
+
     fn snapping_on(&self) -> bool {
         self.snap_grid || self.snap_shapes || self.snap_guides
     }
@@ -9168,7 +9222,7 @@ impl LayoutCraftApp {
         let (xs, ys) = self.snap_targets();
         let box_in = (f64::from(start.min.x) / self.ppi(), page_h - f64::from(start.max.y) / self.ppi(), f64::from(start.max.x) / self.ppi(), page_h - f64::from(start.min.y) / self.ppi());
         let threshold = self.snap_threshold();
-        let grid = if self.snap_grid { self.grid_step } else { 0.0 };
+        let grid = if self.snap_grid { self.grid_step_now() } else { 0.0 };
         let raw = (f64::from(delta.x) / self.ppi(), -f64::from(delta.y) / self.ppi());
         let (mut dx, mut dy, mut gx, mut gy) = snap_move(box_in, raw.0, raw.1, grid, &xs, &ys, threshold);
         // equal spacing between two neighbours wins over the grid and edges when it is within reach
@@ -9218,7 +9272,7 @@ impl LayoutCraftApp {
         }
         let (xs, ys) = self.snap_targets();
         let threshold = self.snap_threshold();
-        let grid = if self.snap_grid { self.grid_step } else { 0.0 };
+        let grid = if self.snap_grid { self.grid_step_now() } else { 0.0 };
         let page_h = self.page_height_in;
         let x = snap_axis(&[f64::from(point.x) / self.ppi()], &xs, grid, threshold).map_or(point.x, |(d, _)| point.x + (d * self.ppi()) as f32);
         let y_up = page_h - f64::from(point.y) / self.ppi();
@@ -9234,7 +9288,7 @@ impl LayoutCraftApp {
         let page_h = self.page_height_in;
         let (xs, ys) = self.snap_targets();
         let threshold = self.snap_threshold();
-        let grid = if self.snap_grid { self.grid_step } else { 0.0 };
+        let grid = if self.snap_grid { self.grid_step_now() } else { 0.0 };
         let (fx, fy) = handle.fractions();
         let (mut min, mut max) = (rect.min, rect.max);
         let mut guides = (None, None);
@@ -12919,10 +12973,12 @@ impl LayoutCraftApp {
         // screen position of a ruler value, and the ruler value at a screen position: a value is in the drawing's own
         // inches (scene px through `ppi`, which applies the drawing scale) times the unit
         let (page_h, ppi) = (self.page_height_in, self.ppi());
-        let x_at = |value: f64| f64::from(image_rect.min.x) + (value / per_inch * ppi - f64::from(origin.x)) * scale;
-        let y_at = |value: f64| f64::from(image_rect.min.y) + ((page_h - value / per_inch) * ppi - f64::from(origin.y)) * scale;
-        let x_value = |screen: f32| ((f64::from(screen - image_rect.min.x) / scale + f64::from(origin.x)) / ppi) * per_inch;
-        let y_value = |screen: f32| (page_h - (f64::from(screen - image_rect.min.y) / scale + f64::from(origin.y)) / ppi) * per_inch;
+        // the rulers count from the page's ruler origin (inches of the drawing from its lower left corner)
+        let (rx, ry) = self.ruler_grid.ruler_origin;
+        let x_at = |value: f64| f64::from(image_rect.min.x) + ((value / per_inch + rx) * ppi - f64::from(origin.x)) * scale;
+        let y_at = |value: f64| f64::from(image_rect.min.y) + ((page_h - value / per_inch - ry) * ppi - f64::from(origin.y)) * scale;
+        let x_value = |screen: f32| ((f64::from(screen - image_rect.min.x) / scale + f64::from(origin.x)) / ppi - rx) * per_inch;
+        let y_value = |screen: f32| (page_h - (f64::from(screen - image_rect.min.y) / scale + f64::from(origin.y)) / ppi - ry) * per_inch;
         let px_per_unit = ppi * scale / per_inch;
         let colours = appearance::chrome(ui.visuals().dark_mode);
         let (band, ink) = (colours.ruler, colours.ruler_ink);
@@ -12968,7 +13024,7 @@ impl LayoutCraftApp {
     /// Follow the pointer with the dragged guide (to the grid when snapping to it).
     fn move_guide_drag(&mut self, pointer: egui::Pos2, image_rect: egui::Rect) {
         let (x, y) = self.page_point(pointer, image_rect);
-        let (grid, step) = (self.snap_grid, self.grid_step);
+        let (grid, step) = (self.snap_grid, self.grid_step_now());
         if let Some(drag) = self.guide_drag.as_mut() {
             let at = if drag.vertical { x } else { y };
             drag.at = if grid && step > 0.0 { (at / step).round() * step } else { at };
@@ -13290,6 +13346,69 @@ impl LayoutCraftApp {
         }
     }
 
+    /// Open the Ruler & Grid window with the shown page's values in the ruler's unit.
+    fn open_ruler_grid_window(&mut self) {
+        let per_inch = self.ruler_unit.0;
+        let grid = self.ruler_grid;
+        let text = |inches: f64| mark_label(inches * per_inch);
+        self.ruler_grid_draft = Some([grid.grid_spacing.0, grid.grid_spacing.1, grid.grid_origin.0, grid.grid_origin.1, grid.ruler_origin.0, grid.ruler_origin.1].map(text));
+    }
+
+    /// The Ruler & Grid window: the page's grid spacing (0 = follow the zoom, the app's own step), grid origin and ruler origin,
+    /// in the ruler's unit; Apply writes them as one undo step (page op 42). The grid origin is kept in the file but not used here.
+    fn draw_ruler_grid_window(&mut self, ctx: &egui::Context) {
+        let Some(mut draft) = self.ruler_grid_draft.take() else {
+            return;
+        };
+        let (per_inch, unit, _) = self.ruler_unit;
+        let (mut open, mut apply, mut cancel) = (true, false, false);
+        egui::Window::new("Ruler and Grid").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(format!("Lengths in {unit}, from the page's lower left corner."));
+            egui::Grid::new("ruler-grid-fields").num_columns(3).show(ui, |ui| {
+                ui.label("");
+                ui.label("Across");
+                ui.label("Up");
+                ui.end_row();
+                for (row, (name, hint)) in [("Grid spacing", "0 = follows the zoom"), ("Grid origin", "kept in the file; not used here yet"), ("Ruler zero at", "where the rulers count from")].iter().enumerate() {
+                    let label = ui.label(*name).on_hover_text(*hint);
+                    for column in 0..2 {
+                        ui.add(egui::TextEdit::singleline(&mut draft[row * 2 + column]).desired_width(70.0)).labelled_by(label.id);
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.label(egui::RichText::new("The grid origin and a different spacing up than across are kept in the file; the grid shown here uses the spacing across.").small());
+            ui.horizontal(|ui| {
+                apply = ui.button("Apply").clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if apply {
+            let parsed: Result<Vec<f64>, String> = draft.iter().map(|text| text.trim().replace(',', ".").parse::<f64>().map(|v| v / per_inch).map_err(|_| format!("{text} is not a number"))).collect();
+            match parsed {
+                Ok(values) => {
+                    let text = values.iter().map(f64::to_string).collect::<Vec<_>>().join("|");
+                    let page = self.page_index;
+                    let result = self.engine.page_op(42, page, 0, &text).map(|_| ());
+                    let ok = result.is_ok();
+                    let selected = self.selected.clone();
+                    self.finish_edit(ctx, result, "Changed the ruler and grid of the page", selected);
+                    if !ok {
+                        self.ruler_grid_draft = Some(draft);
+                    }
+                }
+                Err(why) => {
+                    self.status = why;
+                    self.ruler_grid_draft = Some(draft);
+                }
+            }
+            return;
+        }
+        if open && !cancel && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape))) {
+            self.ruler_grid_draft = Some(draft);
+        }
+    }
+
     /// The Page Overview window: the whole page small, with a frame round the part the canvas shows. A click or drag moves
     /// the view there, the wheel zooms, and the slider sets the zoom. Esc closes.
     fn draw_overview_window(&mut self, ctx: &egui::Context) {
@@ -13362,6 +13481,9 @@ impl LayoutCraftApp {
                 .on_hover_text("How near on screen an edge must come before it snaps");
             ui.separator();
             ui.checkbox(&mut self.show_grid, "Show the grid");
+            if ui.button("Ruler and grid of the page…").on_hover_text("The page's grid spacing and where the rulers count from, kept in the drawing").clicked() {
+                self.open_ruler_grid_window();
+            }
             ui.horizontal(|ui| {
                 let label = ui.label("Grid spacing");
                 egui::ComboBox::from_id_salt("snap-grid-step")
@@ -14804,7 +14926,7 @@ impl eframe::App for LayoutCraftApp {
                 // the grid: a line every grid step (inches) over the page, as the web's Grid check box
                 if self.show_grid {
                     let page_w = self.page_width_in;
-                    let step = self.grid_step.max(0.05);
+                    let step = self.grid_step_now().max(0.05);
                     let stroke = egui::Stroke::new(1.0, appearance::mark::grid());
                     let mut x = step;
                     while x < page_w {
@@ -15637,6 +15759,7 @@ impl eframe::App for LayoutCraftApp {
         self.draw_links(&ctx);
         self.draw_stencil_dialogs(&ctx);
         self.draw_snap_window(&ctx);
+        self.draw_ruler_grid_window(&ctx);
         self.draw_overview_window(&ctx);
         self.draw_container_window(&ctx);
         self.draw_background_window(&ctx);

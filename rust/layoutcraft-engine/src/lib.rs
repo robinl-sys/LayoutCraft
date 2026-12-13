@@ -27,6 +27,8 @@ mod webpage_template;
 
 /// The glue settings' bits, for hosts that show them.
 pub use layoutcraft_vsdx::gluesettings;
+/// A layer's Active / Snap / Glue switches (`Engine::layer_switches`).
+pub use layoutcraft_vsdx::pageops::LayerSwitches;
 use std::collections::BTreeMap;
 
 pub use layoutcraft_vsdx::groupedit::EndTarget;
@@ -172,6 +174,23 @@ fn as_package_bytes(bytes: Vec<u8>) -> Result<(Vec<u8>, Option<Conversion>), Str
     };
     let converted = layoutcraft_vsdx::legacy::convert(&bytes).map_err(|error| error.to_string())?;
     Ok((converted.vsdx, Some(Conversion { format: kind.describe(), notes: converted.notes })))
+}
+
+/// `seconds` since 1970-01-01 (UTC) as the date a comment carries, `YYYY-MM-DDTHH:MM:SS`. The host reads the clock (this
+/// crate also runs as WebAssembly, where it may not) and passes the seconds in.
+pub fn comment_date(seconds: i64) -> String {
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // days to a civil date (Howard Hinnant's public-domain algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}", rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
 /// A hash of the package bytes: what ties an undone state to the document it came from.
@@ -395,6 +414,7 @@ impl Engine {
         let kind = layoutcraft_vsdx::draw::DrawKind::from_code(kind).ok_or_else(|| format!("unknown shape kind {kind}"))?;
         let (bytes, id) = layoutcraft_vsdx::draw::draw_shape(package, page, kind, x0, y0, x1, y1).map_err(|e| e.to_string())?;
         self.commit(bytes)?;
+        self.onto_active_layers(page, &id)?;
         Ok(id)
     }
 
@@ -455,6 +475,7 @@ impl Engine {
         let notes: Vec<String> = picture.notes.into_iter().chain(art.notes).collect();
         self.picture_notice = (!notes.is_empty()).then(|| notes.join(" "));
         self.commit(bytes)?;
+        self.onto_active_layers(page, &id)?;
         Ok(id)
     }
 
@@ -475,6 +496,7 @@ impl Engine {
         .map_err(|e| e.to_string())?;
         self.picture_notice = svg.filter(|picture| !picture.notes.is_empty()).map(|picture| picture.notes.join(" "));
         self.commit(bytes)?;
+        self.onto_active_layers(page, &id)?;
         Ok(id)
     }
 
@@ -483,6 +505,7 @@ impl Engine {
         let package = self.package_ref()?;
         let (bytes, id) = layoutcraft_vsdx::draw::draw_curve(package, page, points).map_err(|e| e.to_string())?;
         self.commit(bytes)?;
+        self.onto_active_layers(page, &id)?;
         Ok(id)
     }
 
@@ -491,6 +514,7 @@ impl Engine {
         let package = self.package_ref()?;
         let (bytes, id) = layoutcraft_vsdx::draw::draw_arc(package, page, from, to, bow).map_err(|e| e.to_string())?;
         self.commit(bytes)?;
+        self.onto_active_layers(page, &id)?;
         Ok(id)
     }
 
@@ -499,6 +523,7 @@ impl Engine {
         let package = self.package_ref()?;
         let (bytes, id) = layoutcraft_vsdx::draw::draw_freeform(package, page, points, closed).map_err(|e| e.to_string())?;
         self.commit(bytes)?;
+        self.onto_active_layers(page, &id)?;
         Ok(id)
     }
 }
@@ -958,14 +983,16 @@ impl Engine {
             3 => (layoutcraft_vsdx::pageops::rename_page(package, a, &name).map_err(|e| e.to_string())?, a),
             4 => (layoutcraft_vsdx::pageops::move_page(package, a, b).map_err(|e| e.to_string())?, b),
             5 => layoutcraft_vsdx::pageops::duplicate_page(package, a).map_err(|e| e.to_string())?,
-            // 7: add a layer called `name` to page `a`; 8: change layer `b` of page `a` from the text "name|visible|print|lock"
-            // (an empty field leaves it, flags are 0 or 1); the output holds the page to show (`a`)
+            // 7: add a layer called `name` to page `a`; 8: change layer `b` of page `a` from the text
+            // "name|visible|print|lock|active|snap|glue" (an empty or missing field leaves it, flags are 0 or 1); the output holds
+            // the page to show (`a`)
             7 => (layoutcraft_vsdx::pageops::add_layer(package, a, &name).map_err(|e| e.to_string())?.0, a),
             8 => {
                 let parts: Vec<&str> = name.split('|').collect();
                 let flag = |i: usize| parts.get(i).and_then(|v| match v.trim() { "1" => Some(true), "0" => Some(false), _ => None });
                 let new_name = parts.first().map(|s| s.trim()).filter(|s| !s.is_empty());
-                (layoutcraft_vsdx::pageops::set_layer(package, a, b as u32, new_name, flag(1), flag(2), flag(3)).map_err(|e| e.to_string())?, a)
+                let change = layoutcraft_vsdx::pageops::LayerChange { visible: flag(1), print: flag(2), lock: flag(3), active: flag(4), snap: flag(5), glue: flag(6) };
+                (layoutcraft_vsdx::pageops::set_layer(package, a, b as u32, new_name, &change).map_err(|e| e.to_string())?, a)
             }
             // 10: the colour of layer `b` of page `a` from the text `#rrggbb` or `none`
             10 => (layoutcraft_vsdx::pageops::set_layer_color(package, a, b as u32, name.trim()).map_err(|e| e.to_string())?, a),
@@ -2152,11 +2179,56 @@ impl Engine {
         Ok(new_id)
     }
 
+    /// Put the shape `id`, just added to `page` as the last undo step, onto the page's active layers, in that same undo
+    /// step (the public layer properties: an active layer takes the shapes added to the page; with several active layers
+    /// it goes onto each, a choice not measured in Visio). Nothing happens without an active layer. On failure the
+    /// addition is undone too.
+    fn onto_active_layers(&mut self, page: usize, id: &str) -> Result<(), String> {
+        let active: Vec<u32> = self.layer_switches(page)?.into_iter().filter(|layer| layer.active).map(|layer| layer.index).collect();
+        if active.is_empty() {
+            return Ok(());
+        }
+        let depth = self.undo_depth().saturating_sub(1);
+        let result = active.iter().try_for_each(|layer| self.edit(page, 16, id, f64::from(*layer), 0.0, 0.0, 0.0, 1).map(|_| ()));
+        self.collapse_history(depth);
+        if result.is_err() && self.undo_depth() > depth {
+            let _ = self.undo();
+        }
+        result
+    }
+
+    /// The `Active`, `Snap` and `Glue` switches of the layers of `page` (`layoutcraft_vsdx::pageops::layer_switches`).
+    pub fn layer_switches(&self, page: usize) -> Result<Vec<layoutcraft_vsdx::pageops::LayerSwitches>, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        layoutcraft_vsdx::pageops::layer_switches(package, page).map_err(|e| e.to_string())
+    }
+
+    /// The shapes of `page` that connectors do not glue to (`glue` true) or that other shapes do not snap to (`glue` false):
+    /// those on a layer with that switch off. A shape on several layers is left out when any of them has it off (a choice:
+    /// the public description does not say, and it was not measured in Visio).
+    pub fn shapes_kept_from(&self, page: usize, glue: bool) -> Vec<String> {
+        let Ok(switches) = self.layer_switches(page) else { return Vec::new() };
+        let off: Vec<u32> = switches.iter().filter(|layer| if glue { !layer.glue } else { !layer.snap }).map(|layer| layer.index).collect();
+        if off.is_empty() {
+            return Vec::new();
+        }
+        self.document
+            .as_ref()
+            .and_then(|doc| doc.pages.get(page))
+            .map(|p| p.shapes.iter().filter(|shape| shape.layers.iter().any(|layer| off.contains(layer))).filter_map(|shape| shape.visio_id.clone()).collect())
+            .unwrap_or_default()
+    }
+
     /// Drop an instance of master `master` of the drawing on `page`, pin at (`x`, `y`). ONE undo step; returns the new id.
     pub fn add_master(&mut self, page: usize, master: &str, x: f64, y: f64) -> Result<String, String> {
         let package = self.package_ref()?;
         let (bytes, new_id) = layoutcraft_vsdx::writer::add_master_instance(package, page, master, x, y).map_err(|e| e.to_string())?;
         self.commit(bytes)?;
+        // a shape whose master puts it on layers keeps those; one without goes onto the active layers
+        let own_layers = self.document.as_ref().and_then(|doc| doc.pages.get(page)?.shapes.iter().find(|s| s.visio_id.as_deref() == Some(new_id.as_str())).map(|s| !s.layers.is_empty())).unwrap_or(false);
+        if !own_layers {
+            self.onto_active_layers(page, &new_id)?;
+        }
         Ok(new_id)
     }
 }
@@ -2182,6 +2254,18 @@ impl Engine {
         let package = self.package.as_ref().ok_or("no document")?;
         let editor = layoutcraft_vsdx::groupedit::GroupEditor::open(package, page).map_err(|e| e.to_string())?;
         editor.shape_sheet(id).map(|v| v.to_string()).ok_or_else(|| format!("no shape {id}"))
+    }
+
+    /// The PageSheet of `page` as JSON, in the form of `shape_sheet_json` with `kind` "Page". Read-only.
+    pub fn page_sheet_json(&self, page: usize) -> Result<String, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        layoutcraft_vsdx::pageops::page_sheet(package, page).map(|v| v.to_string()).map_err(|e| e.to_string())
+    }
+
+    /// The DocumentSheet as JSON, in the form of `shape_sheet_json` with `kind` "Document". Read-only.
+    pub fn document_sheet_json(&self) -> Result<String, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        layoutcraft_vsdx::pageops::document_sheet(package).map(|v| v.to_string()).map_err(|e| e.to_string())
     }
 
     /// The theme gallery with the drawing's current theme, variant and per-page themes as JSON. Read-only.
@@ -2559,6 +2643,17 @@ impl GlueSettings {
     /// Whether a dropped end glues to a connection point within reach (else to the shape as a whole).
     pub fn to_connection_points(self) -> bool {
         self.glues() && self.0 & layoutcraft_vsdx::gluesettings::GLUE_TO_CONNECTION_POINTS != 0
+    }
+}
+
+#[cfg(test)]
+mod comment_date_tests {
+    #[test]
+    fn dates_fall_on_the_calendar() {
+        assert_eq!(super::comment_date(0), "1970-01-01T00:00:00");
+        // a leap day, and the last second of a year
+        assert_eq!(super::comment_date(951_782_400), "2000-02-29T00:00:00");
+        assert_eq!(super::comment_date(1_767_225_599), "2025-12-31T23:59:59");
     }
 }
 

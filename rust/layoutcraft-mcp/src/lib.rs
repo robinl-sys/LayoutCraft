@@ -56,6 +56,17 @@ fn connector_end(a: &Value, key: &str) -> Result<EndTarget, String> {
     }
 }
 
+/// A text argument that must be there and not be empty.
+fn required_text(a: &Value, key: &str) -> Result<String, String> {
+    a.get(key).filter(|v| !v.is_null()).map(id_text).filter(|t| !t.trim().is_empty()).ok_or_else(|| format!("{key} is required"))
+}
+
+/// The time now (UTC) as a comment's date.
+fn now() -> String {
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    layoutcraft_engine::comment_date(seconds)
+}
+
 fn ids_of(a: &Value) -> Result<Vec<String>, String> {
     match a.get("ids").and_then(Value::as_array) {
         Some(list) if !list.is_empty() => Ok(list.iter().map(id_text).collect()),
@@ -874,6 +885,135 @@ impl Server {
                 self.engine.reverse_ends(p, &id)?;
                 Ok("ok".into())
             }
+            "insert_container" => {
+                let p = self.page(a)?;
+                let id = self.engine.insert_container(p, &ids_of(a)?)?;
+                Ok(pretty(&json!({ "id": id })))
+            }
+            "fit_container" => {
+                let p = self.page(a)?;
+                self.engine.fit_container(p, &required_text(a, "id")?)?;
+                Ok("ok".into())
+            }
+            "container_settings" => {
+                let p = self.page(a)?;
+                let id = required_text(a, "id")?;
+                self.engine.container_settings(p, &id).ok_or_else(|| format!("shape {id} is not a container"))?;
+                let given = |key: &str| a.get(key).filter(|v| !v.is_null());
+                let margin = given("margin").map(|v| v.as_f64().filter(|m| (0.0..=5.0).contains(m)).ok_or("margin must be a number of inches from 0 to 5")).transpose()?;
+                let grows = given("growAsNeeded").map(|v| v.as_bool().ok_or("growAsNeeded must be true or false")).transpose()?;
+                let locked = given("lockMembership").map(|v| v.as_bool().ok_or("lockMembership must be true or false")).transpose()?;
+                // the changes of one call are one undo step
+                let depth = self.engine.undo_depth();
+                let changed = (|| -> Result<(), String> {
+                    if let Some(margin) = margin {
+                        self.engine.set_container_margin(p, &id, margin)?;
+                    }
+                    if let Some(grows) = grows {
+                        self.engine.set_container_resize(p, &id, grows)?;
+                    }
+                    if let Some(locked) = locked {
+                        self.engine.set_container_lock(p, &id, locked)?;
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = changed {
+                    while self.engine.undo_depth() > depth && self.engine.undo()? {}
+                    return Err(error);
+                }
+                self.engine.collapse_history(depth);
+                let (margin, grows) = self.engine.container_settings(p, &id).ok_or("the container is gone")?;
+                let members = self.engine.container_members(p, &id).unwrap_or_default();
+                Ok(pretty(&json!({ "margin": margin, "growAsNeeded": grows, "lockMembership": self.engine.container_lock(p, &id).unwrap_or(false), "members": members })))
+            }
+            "disband_container" => {
+                let p = self.page(a)?;
+                self.engine.disband_container(p, &required_text(a, "id")?)?;
+                Ok("ok".into())
+            }
+            "list_comments" => Ok(pretty(&serde_json::from_str::<Value>(&self.engine.comments_json()?).map_err(|e| e.to_string())?)),
+            "add_comment" => {
+                let p = self.page(a)?;
+                let text = required_text(a, "text")?;
+                let author = a.get("author").map(id_text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "AI assistant".to_string());
+                let initials = a.get("initials").map(id_text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| author.split_whitespace().filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect());
+                let shape = a.get("shape").map(id_text).unwrap_or_default();
+                if [&shape, &author, &initials].iter().any(|field| field.contains('|')) {
+                    return Err("shape, author and initials cannot contain |".into());
+                }
+                let before = self.comment_ids()?;
+                // the text comes last in the engine's operation, so it may contain the separator
+                self.engine.page_op(20, p, 0, &format!("{}|{author}|{initials}|{}|{text}", shape.trim(), now()))?;
+                let id = self.comment_ids()?.into_iter().find(|id| !before.contains(id)).unwrap_or_default();
+                Ok(pretty(&json!({ "id": id })))
+            }
+            "edit_comment" => {
+                let id = required_text(a, "id")?;
+                if id.contains('|') {
+                    return Err("no comment has that id".into());
+                }
+                self.engine.page_op(21, 0, 0, &format!("{id}|{}|{}", now(), required_text(a, "text")?))?;
+                Ok("ok".into())
+            }
+            "delete_comment" => {
+                self.engine.page_op(22, 0, 0, &required_text(a, "id")?)?;
+                Ok("ok".into())
+            }
+            "list_guides" => {
+                let p = self.page(a)?;
+                Ok(pretty(&serde_json::from_str::<Value>(&self.engine.guides_json(p)?).map_err(|e| e.to_string())?))
+            }
+            "add_guide" => {
+                let p = self.page(a)?;
+                let at = num(a, "at")?;
+                let vertical = a.get("vertical").and_then(Value::as_bool).unwrap_or(true);
+                let before = self.guide_ids(p)?;
+                self.engine.page_op(16, p, usize::from(vertical), &at.to_string())?;
+                let id = self.guide_ids(p)?.into_iter().find(|id| !before.contains(id)).unwrap_or_default();
+                Ok(pretty(&json!({ "id": id })))
+            }
+            "move_guide" => {
+                let p = self.page(a)?;
+                let id = required_text(a, "id")?;
+                if id.contains('|') {
+                    return Err("no guide has that id".into());
+                }
+                self.engine.page_op(17, p, 0, &format!("{id}|{}", num(a, "at")?))?;
+                Ok("ok".into())
+            }
+            "delete_guide" => {
+                let p = self.page(a)?;
+                self.engine.page_op(18, p, 0, &required_text(a, "id")?)?;
+                Ok("ok".into())
+            }
+            "change_shape" => {
+                let p = self.page(a)?;
+                let (id, master) = (required_text(a, "id")?, required_text(a, "master")?);
+                if id.contains('|') || master.contains('|') {
+                    return Err("no shape or master has that id".into());
+                }
+                // the engine's stencil number: below 0 = a master of the drawing itself
+                let stencil = match a.get("stencil").filter(|v| !v.is_null()) {
+                    Some(v) => v.as_u64().and_then(|n| i32::try_from(n).ok()).ok_or("stencil must be the number of an open stencil")?,
+                    None => -1,
+                };
+                let new_id = self.engine.replace_shape(p, stencil, &format!("{id}|{master}"))?;
+                Ok(pretty(&json!({ "id": new_id })))
+            }
+            "tidy_spacing" => {
+                let p = self.page(a)?;
+                let moved = self.engine.tidy(p, &ids_of(a)?)?;
+                Ok(pretty(&json!({ "moved": moved })))
+            }
+            "move_text_block" => {
+                let p = self.page(a)?;
+                let id = required_text(a, "id")?;
+                if id.contains('|') {
+                    return Err("no shape has that id".into());
+                }
+                self.engine.page_op(41, p, 0, &format!("{id}|{}|{}", num(a, "dx")?, num(a, "dy")?))?;
+                Ok("ok".into())
+            }
             "undo" => Ok(if self.engine.undo()? { "undone" } else { "nothing to undo" }.into()),
             "redo" => Ok(if self.engine.redo()? { "redone" } else { "nothing to redo" }.into()),
             _ if self.tool_exists(name) => Err(format!("the tool {name} is not in the native server yet")),
@@ -889,6 +1029,16 @@ impl Server {
             let have: Vec<&str> = layers.iter().filter_map(|l| l["name"].as_str()).collect();
             format!("no layer named {want} (layers: {})", if have.is_empty() { "none".to_string() } else { have.join(", ") })
         })
+    }
+
+    fn comment_ids(&self) -> Result<Vec<String>, String> {
+        let list: Value = serde_json::from_str(&self.engine.comments_json()?).map_err(|e| e.to_string())?;
+        Ok(list.as_array().map_or_else(Vec::new, |l| l.iter().map(|c| id_text(&c["id"])).collect()))
+    }
+
+    fn guide_ids(&self, p: usize) -> Result<Vec<String>, String> {
+        let list: Value = serde_json::from_str(&self.engine.guides_json(p)?).map_err(|e| e.to_string())?;
+        Ok(list.as_array().map_or_else(Vec::new, |l| l.iter().map(|g| id_text(&g["id"])).collect()))
     }
 
     fn tool_exists(&self, name: &str) -> bool {
@@ -922,7 +1072,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 56);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 71);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1019,6 +1169,105 @@ mod tests {
         assert!(locks(&s).iter().all(|v| v == "1"), "{:?}", locks(&s));
         let (err, text) = call(&mut s, "style_shapes", json!({"ids":[b.clone()],"style":{"lock":false}}));
         assert!(!err && locks(&s).iter().all(|v| v != "1"), "{text} {:?}", locks(&s));
+    }
+
+    #[test]
+    fn containers_comments_and_guides() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |text: &str| serde_json::from_str::<Value>(text).map(|v| id_text(&v["id"])).unwrap_or_default();
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":3,"y1":2})).1);
+        let b = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":4,"y0":1,"x1":6,"y1":2})).1);
+        // a container round both, its settings changed in one undo step, fitted, and disbanded
+        let (err, text) = call(&mut s, "insert_container", json!({"ids":[a.clone(), b.clone()]}));
+        assert!(!err, "{text}");
+        let box_id = id(&text);
+        let settings = |s: &mut Server, args: Value| serde_json::from_str::<Value>(&call(s, "container_settings", args).1).unwrap_or(Value::Null);
+        let first = settings(&mut s, json!({"id":box_id}));
+        assert_eq!(first["members"].as_array().map(Vec::len), Some(2), "{first}");
+        let depth = s.engine.undo_depth();
+        let changed = settings(&mut s, json!({"id":box_id,"margin":0.5,"growAsNeeded":false,"lockMembership":true}));
+        assert!((changed["margin"].as_f64().unwrap() - 0.5).abs() < 1e-9 && changed["growAsNeeded"] == false && changed["lockMembership"] == true, "{changed}");
+        assert_eq!(s.engine.undo_depth(), depth + 1, "three settings, one undo step");
+        assert!(call(&mut s, "container_settings", json!({"id":box_id,"margin":9})).0, "a margin past 5 in is refused");
+        assert!(call(&mut s, "container_settings", json!({"id":a.clone()})).0, "a rectangle is not a container");
+        assert!(!call(&mut s, "fit_container", json!({"id":box_id})).0);
+        assert!(!call(&mut s, "disband_container", json!({"id":box_id})).0);
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        assert!(shapes.as_array().unwrap().iter().all(|r| id_text(&r["id"]) != box_id), "the container is gone, its members stay");
+        assert_eq!(shapes.as_array().unwrap().len(), 2);
+        // comments: on a shape, with a date, changed and deleted
+        let (err, text) = call(&mut s, "add_comment", json!({"text":"check | this","shape":a.clone()}));
+        assert!(!err, "{text}");
+        let note = id(&text);
+        assert!(!note.is_empty(), "{text}");
+        let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
+        let entry = list.as_array().unwrap().iter().find(|c| id_text(&c["id"]) == note).unwrap().clone();
+        assert_eq!((entry["text"].as_str(), entry["author"].as_str(), entry["initials"].as_str(), id_text(&entry["shape"])), (Some("check | this"), Some("AI assistant"), Some("AA"), a.clone()));
+        assert!(entry["date"].as_str().is_some_and(|d| d.len() == 19 && d.as_bytes()[10] == b'T'), "{entry}");
+        assert!(!call(&mut s, "edit_comment", json!({"id":note,"text":"done"})).0);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
+        assert!(list.as_array().unwrap().iter().any(|c| c["text"] == "done"));
+        assert!(!call(&mut s, "delete_comment", json!({"id":note})).0);
+        assert!(call(&mut s, "list_comments", json!({})).1.trim() == "[]");
+        assert!(call(&mut s, "add_comment", json!({"text":"x","author":"A|B"})).0, "a separator in the author is refused");
+        // guides
+        let (err, text) = call(&mut s, "add_guide", json!({"vertical":true,"at":2.5}));
+        assert!(!err, "{text}");
+        let guide = id(&text);
+        assert!(!call(&mut s, "add_guide", json!({"vertical":false,"at":4})).0);
+        let guides: Value = serde_json::from_str(&call(&mut s, "list_guides", json!({})).1).unwrap();
+        let list = guides.as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        let vertical = list.iter().find(|g| id_text(&g["id"]) == guide).unwrap();
+        assert!(vertical["vertical"] == true && (vertical["x"].as_f64().unwrap() - 2.5).abs() < 1e-6, "{vertical}");
+        assert!(list.iter().any(|g| g["vertical"] == false && (g["y"].as_f64().unwrap() - 4.0).abs() < 1e-6), "{guides}");
+        assert!(!call(&mut s, "move_guide", json!({"id":guide,"at":3})).0);
+        let guides: Value = serde_json::from_str(&call(&mut s, "list_guides", json!({})).1).unwrap();
+        assert!(guides.as_array().unwrap().iter().any(|g| id_text(&g["id"]) == guide && (g["x"].as_f64().unwrap() - 3.0).abs() < 1e-6));
+        assert!(!call(&mut s, "delete_guide", json!({"id":guide})).0);
+        let guides: Value = serde_json::from_str(&call(&mut s, "list_guides", json!({})).1).unwrap();
+        assert_eq!(guides.as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn change_shape_tidy_spacing_and_the_text_block() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |text: &str| serde_json::from_str::<Value>(text).map(|v| id_text(&v["id"])).unwrap_or_default();
+        let shapes = |s: &mut Server| serde_json::from_str::<Value>(&call(s, "list_shapes", json!({})).1).unwrap().as_array().unwrap().clone();
+        // three shapes in a rough row with uneven gaps
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2,"text":"A"})).1);
+        let b = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":2.5,"y0":1.1,"x1":3.5,"y1":2.1})).1);
+        let c = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":6,"y0":0.9,"x1":7,"y1":1.9})).1);
+        let (err, text) = call(&mut s, "tidy_spacing", json!({"ids":[a.clone(), b.clone(), c.clone()]}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["moved"].as_u64().unwrap() > 0, "{text}");
+        let rows = shapes(&mut s);
+        let at = |id: &str| rows.iter().find(|r| id_text(&r["id"]) == id).map(|r| (r["x"].as_f64().unwrap(), r["y"].as_f64().unwrap())).unwrap();
+        let (pa, pb, pc) = (at(&a), at(&b), at(&c));
+        assert!(((pb.0 - pa.0) - (pc.0 - pb.0)).abs() < 1e-6, "even gaps: {pa:?} {pb:?} {pc:?}");
+        assert!((pa.1 - pb.1).abs() < 1e-6 && (pb.1 - pc.1).abs() < 1e-6, "one row: {pa:?} {pb:?} {pc:?}");
+        assert!(call(&mut s, "tidy_spacing", json!({"ids":[a.clone()]})).0, "one shape is refused");
+        // the text block moves inside the shape
+        let block = |s: &Server| {
+            let doc = s.engine.document().unwrap();
+            let shape = doc.pages[0].shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(a.as_str())).unwrap();
+            let tb = shape.text_box.as_ref().unwrap();
+            (tb["x"].as_f64().unwrap(), tb["y"].as_f64().unwrap())
+        };
+        let before = block(&s);
+        let (err, text) = call(&mut s, "move_text_block", json!({"id":a.clone(),"dx":0.25,"dy":0}));
+        assert!(!err, "{text}");
+        assert!(block(&s).0 > before.0, "the block moved right: {before:?} -> {:?}", block(&s));
+        // Change Shape with a master of the built-in stencil: a new shape in the old one's place
+        let stencil: Value = serde_json::from_str(&call(&mut s, "open_stencil", json!({})).1).unwrap();
+        let master = id_text(&stencil["masters"][1]["id"]);
+        let count = shapes(&mut s).len();
+        let (err, text) = call(&mut s, "change_shape", json!({"id":c.clone(),"stencil":stencil["stencil"],"master":master}));
+        assert!(!err, "{text}");
+        let replaced = id(&text);
+        let rows = shapes(&mut s);
+        assert_eq!(rows.len(), count, "one shape for one");
+        assert!(rows.iter().all(|r| id_text(&r["id"]) != c) && rows.iter().any(|r| id_text(&r["id"]) == replaced), "{rows:?}");
+        assert!(call(&mut s, "change_shape", json!({"id":"999","master":master})).0, "no such shape");
     }
 
     #[test]

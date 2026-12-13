@@ -1,5 +1,5 @@
 //! What a stencil shape shows beyond the resize frame: two round handles at the ends of a one-dimensional group (a rack switch
-//! is a line with its picture as height), which stretch and turn it, and the name of the port under the pointer. The points and
+//! is a line with its picture as height), which turn or scale it, and the name of the port under the pointer. The points and
 //! the edit are the engine's; this file asks and draws.
 use super::{appearance, ConnEndState, DragMode, DragState, Handle, LayoutCraftApp, Tool, HANDLE_SIZE};
 use eframe::egui;
@@ -38,6 +38,14 @@ impl LayoutCraftApp {
         (ends[0].distance(ends[1]) >= 2.5 * HANDLE_SIZE).then_some(ends)
     }
 
+    /// Whether `pointer` (screen) is on an end handle of the selected shape: there Shift means scaling, not adding to the selection.
+    pub(super) fn on_end_handle(&mut self, pointer: egui::Pos2, image_rect: egui::Rect) -> bool {
+        let Some(id) = self.selected.clone() else {
+            return false;
+        };
+        self.end_handles(&id, image_rect).is_some_and(|ends| ends.iter().any(|end| end.distance(pointer) <= END_HIT))
+    }
+
     /// A press at `pointer` (screen) on an end handle of the selected shape starts dragging that end.
     pub(super) fn press_end_handle(&mut self, pointer: egui::Pos2, image_rect: egui::Rect) -> bool {
         let Some(id) = self.selected.clone() else {
@@ -57,20 +65,25 @@ impl LayoutCraftApp {
         let start = egui::Rect::from_min_size(at, egui::Vec2::ZERO);
         self.drag = Some(DragState { visio_id: id.clone(), mode: DragMode::ShapeEnd, start_pointer: at, end_pointer: at, start_rect: start });
         self.preview = None;
-        self.status = format!("Dragging the {} of shape {id}: it stretches and turns about the other end (Shift keeps its angle).", if begin { "start" } else { "end" });
+        self.status = format!("Dragging the {} of shape {id}: it turns about the other end (with Shift it is scaled instead).", if begin { "start" } else { "end" });
         true
     }
 
-    /// Where a dragged end goes (scene px): the snapped pointer, and with Shift held the nearest place on the line the shape lies
-    /// on, so that it is only scaled, not turned. It does not pass the other end, which would turn it round.
+    /// Where a dragged end goes (scene px). A plain drag only turns the shape about the other end: the end stays at its
+    /// distance. With Shift held it only scales: the end stays on the shape's line (at the snapped place), on its own side.
     pub(super) fn shape_end_target(&mut self, id: &str, begin: bool, pointer: egui::Pos2) -> egui::Pos2 {
-        let at = self.snapped_point(pointer);
-        let Some(ends) = self.handles_of(id).ends.filter(|_| self.shift_down) else {
-            return at;
+        let Some(ends) = self.handles_of(id).ends else {
+            return pointer;
         };
         let (moved, fixed) = if begin { (ends[0], ends[1]) } else { (ends[1], ends[0]) };
         let along = (moved - fixed).normalized();
-        fixed + along * (at - fixed).dot(along).max(0.0)
+        if self.shift_down {
+            fixed + along * (self.snapped_point(pointer) - fixed).dot(along).max(0.0)
+        } else if pointer.distance(fixed) > 1.0 {
+            fixed + (pointer - fixed).normalized() * moved.distance(fixed)
+        } else {
+            moved
+        }
     }
 
     /// Whether shape `id` offers this resize handle. A shape with end handles has its height tied to its length, so the handles in
@@ -82,13 +95,16 @@ impl LayoutCraftApp {
     /// The end of shape `id` was let go at `at` (scene px, from `shape_end_target`).
     pub(super) fn commit_shape_end(&mut self, ctx: &egui::Context, id: &str, begin: bool, at: egui::Pos2) {
         let free = self.scene_to_page(at);
+        let verb = if self.shift_down { "Resized" } else { "Rotated" };
         let result = self.engine.move_connector_end(self.page_index, id, begin, None, free);
-        self.finish_edit(ctx, result, "Resized", Some(id.to_string()));
+        self.finish_edit(ctx, result, verb, Some(id.to_string()));
     }
 
     /// The round end handles of the selected shape, and the name of the port the pointer rests on.
     pub(super) fn show_stencil_handles(&mut self, response: &egui::Response, painter: &egui::Painter, image_rect: egui::Rect) {
-        if let Some(ends) = self.selected.clone().and_then(|id| self.end_handles(&id, image_rect)) {
+        // while the shape itself is moved or turned its handles would stay behind at the old place
+        let steady = self.drag.as_ref().is_none_or(|drag| drag.mode == DragMode::ShapeEnd);
+        if let Some(ends) = self.selected.clone().filter(|_| steady).and_then(|id| self.end_handles(&id, image_rect)) {
             for end in ends {
                 painter.circle_filled(end, 5.5, appearance::mark::HANDLE);
                 painter.circle_stroke(end, 5.5, egui::Stroke::new(1.5, appearance::mark::HANDLE_RIM));

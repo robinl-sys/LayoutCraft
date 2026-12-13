@@ -3581,6 +3581,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             .set("BeginY", bottom.to_string())
             .set("EndX", (left + width).to_string())
             .set("EndY", bottom.to_string())
+            // the pin stands on that line, as in a rack stencil
+            .set("PinY", bottom.to_string())
+            .set_with_formula("LocPinY", "0", "Height*0")
             .row_override(layoutcraft_vsdx::writer::RowOverride {
                 section: "Control".to_string(),
                 section_index: String::new(),
@@ -3600,23 +3603,38 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let port = driver.app.handles_of(&group).ports[0].0;
         let port = driver.app.scene_to_screen(port, image);
         assert_eq!(driver.app.port_name_at(port, image).as_deref(), Some("Console Port#1"));
-        // the end handle is dragged half as far again: the group gets longer and, evenly, higher
         let size = |driver: &Driver| {
             let info: serde_json::Value = serde_json::from_str(&driver.app.engine.group_info_json(0).unwrap()).unwrap();
             let node = info.as_array().unwrap().iter().find(|node| node["id"] == group.as_str()).unwrap();
             egui::vec2(node["size"][0].as_f64().unwrap() as f32, node["size"][1].as_f64().unwrap() as f32)
         };
-        let before = size(&driver);
-        driver.drag(end, end + egui::vec2((end.x - begin.x) / 2.0, 0.0));
-        let after = size(&driver);
-        assert!(after.x > before.x * 1.3 && after.y > before.y * 1.3, "{before:?} {after:?}: {}", driver.app.status);
-        let [moved_begin, end] = driver.app.end_handles(&group, driver.app.image_rect(driver.app.last_viewport)).unwrap();
-        assert!(moved_begin.distance(begin) < 3.0, "the other end stays: {begin:?} {moved_begin:?}");
-        // with Shift held a slanted drag only scales: the line stays level
-        let longer = size(&driver);
-        driver.drag_holding(end, end + egui::vec2((end.x - moved_begin.x) / 4.0, 80.0), Modifiers::SHIFT);
-        let [still, level] = driver.app.end_handles(&group, driver.app.image_rect(driver.app.last_viewport)).unwrap();
-        assert!(size(&driver).x > longer.x * 1.1 && (level.y - still.y).abs() < 1.0, "{still:?} {level:?}: {}", driver.app.status);
+        let ends = |driver: &mut Driver| {
+            let image = driver.app.image_rect(driver.app.last_viewport);
+            driver.app.end_handles(&group, image).unwrap()
+        };
+        // where the ends are on the page: the view may move after an edit, so screen places only aim the pointer
+        let placed = |driver: &mut Driver| driver.app.handles_of(&group).ends.unwrap();
+        let [fixed, _] = placed(&mut driver);
+        // a plain drag of an end only turns the group about the other end
+        let (before, length) = (size(&driver), begin.distance(end));
+        driver.drag(end, begin + egui::vec2(length, -length));
+        let [still, turned] = ends(&mut driver);
+        assert!((size(&driver) - before).length() < 0.01 && turned.y < still.y - length / 2.0, "{:?} {still:?} {turned:?}: {}", size(&driver), driver.app.status);
+        assert!(placed(&mut driver)[0].distance(fixed) < 3.0 && (still.distance(turned) - length).abs() < 3.0, "{fixed:?} {still:?} {turned:?} {length}");
+        // with Shift, held from before the press, the drag only scales: longer, higher in step, at the same angle
+        let along = turned - still;
+        driver.modifiers = Modifiers::SHIFT;
+        driver.drag(turned, turned + along * 0.5 + egui::vec2(20.0, 20.0));
+        driver.modifiers = Modifiers::NONE;
+        let [kept, longer] = ends(&mut driver);
+        let grown = size(&driver);
+        assert!(grown.x > before.x * 1.3 && grown.y > before.y * 1.3, "{before:?} {grown:?}: {}", driver.app.status);
+        assert!(placed(&mut driver)[0].distance(fixed) < 3.0 && (longer - kept).normalized().dot(along.normalized()) > 0.999, "{kept:?} {longer:?}");
+        // the ends go along when the shape is turned by the rotate knob's operation
+        driver.app.engine.edit(0, 7, &group, 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        let level = placed(&mut driver);
+        assert!((level[0].y - level[1].y).abs() < 1.0 && level[1].x > level[0].x, "{level:?}");
         // the height follows the length, so there is no handle for it in the middle of the top and bottom edges
         assert!(!driver.app.offers_handle(&group, super::Handle::N) && !driver.app.offers_handle(&group, super::Handle::S));
         assert!(driver.app.offers_handle(&group, super::Handle::E) && driver.app.offers_handle(&ids[0], super::Handle::N));
@@ -9614,7 +9632,7 @@ impl LayoutCraftApp {
             self.panning = false;
             return;
         }
-        if shift && self.tool == Tool::Select {
+        if shift && self.tool == Tool::Select && !self.on_end_handle(pointer, image_rect) {
             if let Some(id) = self.pick_shape(scene_pointer) {
                 self.toggle_selected(&id);
                 self.drag = None;

@@ -116,6 +116,24 @@ fn frame_patch(id: &str, frame: &Frame) -> ShapeCellPatch {
         .set("LocPinY", fmt(frame.loc.1))
 }
 
+/// The cached end points of a one-dimensional shape go where its box goes on a turn: `to` maps a point of the
+/// parent's axes. Without this the end handles stay where the shape was.
+fn follow_ends(node: &ResolvedShape, mut patch: ShapeCellPatch, to: impl Fn((f64, f64)) -> (f64, f64)) -> ShapeCellPatch {
+    for (xn, yn) in [("BeginX", "BeginY"), ("EndX", "EndY")] {
+        if let (Some(x), Some(y)) = (num(node, xn), num(node, yn)) {
+            let (x, y) = to((x, y));
+            patch = patch.set_cached(xn, fmt(x)).set_cached(yn, fmt(y));
+        }
+    }
+    patch
+}
+
+/// `point` turned by `angle` (radians) about `centre`.
+fn turned_about(point: (f64, f64), centre: (f64, f64), angle: f64) -> (f64, f64) {
+    let ((s, c), dx, dy) = (angle.sin_cos(), point.0 - centre.0, point.1 - centre.1);
+    (centre.0 + c * dx - s * dy, centre.1 + s * dx + c * dy)
+}
+
 fn num(node: &ResolvedShape, name: &str) -> Option<f64> {
     node.cells
         .get(name)
@@ -2506,7 +2524,8 @@ impl GroupEditor {
     /// stored angle is relative to the ancestors, normalised to [0, 2 pi).
     pub fn rotate_member(&self, id: &str, world_angle: f64) -> Result<Vec<ShapeCellPatch>> {
         let chain = self.chain(id).ok_or_else(|| Error(format!("no shape {id}")))?;
-        frame_of(chain[chain.len() - 1])?;
+        let member = chain[chain.len() - 1];
+        let frame = frame_of(member)?;
         // The member's page direction is `L * (cos a, sin a)` with `L` the maps of its ancestors (turns and mirrors): the
         // stored angle is that of `L^-1 * (cos w, sin w)`, so a mirrored group turns its members the other way round.
         let inverse = linear_inverse(parent_linear(&chain));
@@ -2515,7 +2534,8 @@ impl GroupEditor {
         let turn = std::f64::consts::TAU;
         let local = y.atan2(x).rem_euclid(turn);
         let local = if turn - local < 1e-12 { 0.0 } else { local };
-        Ok(vec![ShapeCellPatch::new(id).set("Angle", fmt(local))])
+        let patch = ShapeCellPatch::new(id).set("Angle", fmt(local));
+        Ok(vec![follow_ends(member, patch, |p| turned_about(p, frame.pin, local - frame.angle))])
     }
 
     /// Move member `id` by a page-space delta (inches). With `refit`, the parent

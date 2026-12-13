@@ -16,7 +16,7 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   (`Engine::connector_ends` / `set_connector_ends`) and writes them in the same undo step as the connector, so the
   Connector tool, connect arrows and a shape dropped on an arrow all take them. With the Connector tool in hand or
   nothing selected, the Line ends menu sets that default, shows it, and offers **Back to the default ends**. Still to do:
-  check in Visio that a connector drawn this way shows those ends. Copy Format still does not copy line ends.
+  check in Visio that a connector drawn this way shows those ends. Copy Format copies line ends since 2026-12-13.
 
 ## Containers, callouts and lists ([45](45-containers.md))
 
@@ -59,12 +59,13 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   paper colour did. The drawing, its export and its print keep their own paper.
 - [x] P2 Tools: text block. Built 2026-12-12: Home > Tools > Text Block, then drag inside a shape; the text block
   moves and keeps its size, in the shape's own axes (turned or mirrored shapes follow the pointer), in one undo step.
-  The engine writes the `TextXForm` cells (`page_op` 41, `layoutcraft-vsdx`'s `text_block_patches`). No Ctrl+Shift+4
-  shortcut yet.
+  The engine writes the `TextXForm` cells (`page_op` 41, `layoutcraft-vsdx`'s `text_block_patches`). Ctrl+Shift+4
+  picks the tool (2026-12-13).
 - [x] P2 Tools: edit points and fit curve. Built 2026-12-12: Home > Tools > Shapes > Edit Points shows a freeform's points
   (the engine's op 27 moves one, op 29 deletes the chosen one, each one undo step); Fit Curve (op 35) smooths an open
   polyline. Since 2026-12-13 a click on a line adds a point (op 28) and a drag on a line, or on an arc's middle handle, bends
-  it (op 34); Delete on a chosen arc straightens it.
+  it (op 34); Delete on a chosen arc straightens it. A shape of several geometry sections (a combined shape) has edit points too: one handle list over
+  all its outlines, each edit stays in its outline (`freeform_points_json` lists them in `paths`; no segment joins two outlines).
 - [x] P2 View: page breaks. Built 2026-12-12: View > Show > Page Breaks draws dashed lines where the printer cuts the
   page into sheets. The engine's `page_breaks_json` carries the rule measured for the web shell (Visio, step 225):
   printable area over the print scale, from the page's bottom-left corner, and no cuts when the drawing fits one sheet.
@@ -80,19 +81,19 @@ commands exist; a new button changes those lists, so say so in the pull request.
 
 ## Partly there (P0 and P1)
 
-- Save: Ctrl+S saves a copy; saving in place is an open decision (below).
 - Drawing tools: no arc, freeform or pencil.
 - Dynamic grid and AutoConnect: simpler than described in 43.
-- Task panes menu, comments pane (no replies, not docked), Shape Data window, New (blank pages only, no templates), help
+- Task panes menu, comments pane (no replies, not docked), Shape Data window (one shape at a time, not docked), New (blank pages only, no templates), help
   pane, snap and glue settings (no glue settings).
-- Copy Format gives the format once and leaves out gradients, fill patterns, effects other than the shadow, and line ends.
+- Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
+  gives it), and not the shadow's colour and offset or the bevel's size.
 - Shape effects are one preset each, without settings.
 - Container style: one plain look.
+- The text window formats selected characters but shows plain text: the format of the text appears on the canvas only.
 
 ## Open decisions for the maintainer
 
 - Arrow keys: move to the next grid position, and Shift + arrow one screen pixel (changes today's steps)?
-- Should Ctrl+S save over the opened file?
 - The Home tab says **Select** twice (pointer tool and menu) and **Styles** twice (drop-down and button): rename?
 - Tidy Spacing uses our own rule; compare with another product's result or keep it?
 - Lock shape and reverse ends: more engine behaviour behind them?
@@ -126,14 +127,14 @@ behind each feature. Rows where all three hosts have the feature are left out.
 
 | Feature | Engine call | Desktop | Browser | MCP |
 |---|---|---|---|---|
-| Line ends for new connectors | `set_connector_ends` | yes | no | no (ends can be set on a drawn connector: `beginArrow`, `endArrow` in `style_shapes`) |
-| Quick style gallery | `apply_quick_style`, `quick_styles_json` | yes | no | no |
+| Line ends for new connectors | `set_connector_ends` | yes | no | `set_connector_ends` (2026-12-13) |
+| Quick style gallery | `apply_quick_style`, `quick_styles_json` | yes | no | `apply_quick_style` (2026-12-13) |
 | Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | no | no |
-| Lock a shape | style edit (op 10) `lock` | yes | yes | only through the undocumented `lock` key of `style_shapes`'s style object |
+| Lock a shape | style edit (op 10) `lock` | yes | yes | the `lock` key of `style_shapes`'s style object, named in its description since 2026-12-13 (it writes the lock cells; the MCP tools themselves do not check them) |
 | Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | no |
 | Edit points, fit curve | `page_op` 27, 28, 29, 34, 35 | yes | yes | no |
 | Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline` | no (only straight lines and the basic shapes) | yes | no |
-| Reverse connector ends | `reverse_ends` | yes | yes | no |
+| Reverse connector ends | `reverse_ends` | yes | yes | `reverse_connector` (2026-12-13) |
 | Change Shape | `replace_shape` | yes | yes | no |
 | Comments | `comments_json`, page ops | yes | yes | no |
 | Ruler guides | `guides_json`, `page_op` 16 to 18 | yes | yes | no |

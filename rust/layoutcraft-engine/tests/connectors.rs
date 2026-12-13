@@ -242,3 +242,29 @@ fn a_connector_follows_a_moved_shape_it_is_glued_to_and_stays_when_another_shape
     engine.edit(0, 2, &b, 0.0, 192.0, 0.0, 0.0, 0).unwrap();
     assert_ne!(route(&engine), before);
 }
+
+#[test]
+fn a_glued_end_follows_its_shape_when_the_other_end_is_loose() {
+    use layoutcraft_engine::EndTarget;
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let a = engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+    let other = engine.draw(0, 0, 6.0, 6.0, 7.0, 7.0).unwrap();
+    let id = engine.add_connector_between(0, &EndTarget::Glue(a.clone(), None), &EndTarget::Free(6.0, 1.5)).unwrap();
+    let read = |engine: &Engine| -> serde_json::Value {
+        let all: serde_json::Value = serde_json::from_str(&engine.connectors_json(0).unwrap()).unwrap();
+        all.as_array().unwrap().iter().find(|c| c["id"] == id.as_str()).unwrap().clone()
+    };
+    let at = |c: &serde_json::Value, end: &str| (c[end]["x"].as_f64().unwrap(), c[end]["y"].as_f64().unwrap());
+    let before = read(&engine);
+    // a move of a shape the connector is not glued to leaves it alone
+    engine.edit(0, 5, &other, 0.5, 0.0, 0.0, 0.0, 0).unwrap();
+    assert_eq!(read(&engine), before);
+    // the glued shape moves up: the glued end goes with it, still glued, and the loose end stays where it was
+    engine.edit(0, 5, &a, 0.0, 2.0, 0.0, 0.0, 0).unwrap();
+    let after = read(&engine);
+    assert_eq!(after["begin"]["glue"]["sheet"], a.as_str());
+    assert!(at(&after, "begin").1 > at(&before, "begin").1 + 1.0, "the glued end moved up with its shape: {before} -> {after}");
+    assert_eq!(at(&after, "end"), at(&before, "end"));
+    assert!(after["end"]["glue"].is_null());
+}

@@ -67,16 +67,18 @@ impl LayoutCraftApp {
         self.finish_edit(ctx, result, "Added a connection point", None);
     }
 
-    /// The scene point `at` as fractions of the box of shape `id`, from its lower left corner and kept inside the box; or why
-    /// the tool cannot place a point on that shape.
+    /// The scene point `at` as fractions of the own box of shape `id` (from its lower left corner, before it is turned or
+    /// flipped; the engine's `shape_fraction`), kept inside the box; or why the tool cannot place a point on that shape.
     fn box_fraction(&self, id: &str, at: egui::Pos2) -> Result<(f64, f64), &'static str> {
-        if self.doc_shape(id).is_some_and(|shape| shape.rot.abs() >= 1e-6 || shape.flip_x || shape.flip_y) {
-            return Err("This tool cannot yet place points on a turned or flipped shape.");
-        }
-        let shape = self.scene_shape(id).filter(|shape| shape.w > 1e-9 && shape.h > 1e-9).ok_or("This shape has no size to put a connection point on.")?;
-        let across = (f64::from(at.x) - shape.x) / shape.w;
-        let up = (shape.y + shape.h - f64::from(at.y)) / shape.h;
+        let (x, y) = (f64::from(at.x) / self.ppi(), self.page_height_in - f64::from(at.y) / self.ppi());
+        let (across, up) = self.engine.shape_fraction(self.page_index, id, x, y).map_err(|_| "This shape has no size to put a connection point on.")?;
         Ok((across.clamp(0.0, 1.0), up.clamp(0.0, 1.0)))
+    }
+
+    /// The scene point of the fractions `fraction` of the own box of shape `id`.
+    fn fraction_scene_point(&self, id: &str, fraction: (f64, f64)) -> Option<egui::Pos2> {
+        let (x, y) = self.engine.fraction_point(self.page_index, id, fraction.0, fraction.1).ok()?;
+        Some(egui::pos2((x * self.ppi()) as f32, ((self.page_height_in - y) * self.ppi()) as f32))
     }
 
     /// A drag that began on a point moves it: the marker follows the pointer inside the shape's box, the release writes it.
@@ -147,11 +149,8 @@ impl LayoutCraftApp {
         let colour = super::appearance::mark::POINT;
         // where a point being moved would be let go
         if let Some((moving, pointer)) = self.moving_point.as_ref().zip(response.ctx.pointer_latest_pos()) {
-            if let Ok((across, up)) = self.box_fraction(&moving.id, self.screen_to_scene(pointer, image_rect)) {
-                if let Some(shape) = self.scene_shape(&moving.id) {
-                    let to = egui::pos2((shape.x + across * shape.w) as f32, (shape.y + (1.0 - up) * shape.h) as f32);
-                    painter.circle_stroke(self.scene_to_screen(to, image_rect), 5.0, egui::Stroke::new(2.0, colour));
-                }
+            if let Some(to) = self.box_fraction(&moving.id, self.screen_to_scene(pointer, image_rect)).ok().and_then(|fraction| self.fraction_scene_point(&moving.id, fraction)) {
+                painter.circle_stroke(self.scene_to_screen(to, image_rect), 5.0, egui::Stroke::new(2.0, colour));
             }
         }
         for id in shown {

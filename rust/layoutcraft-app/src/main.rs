@@ -5783,6 +5783,40 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
+        let (mut driver, ids) = Driver::new();
+        let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, true);
+        driver.frames(3);
+        let x = |driver: &Driver, id: &str| driver.app.doc_shape(id).unwrap().x;
+        let at = driver.middle_of(&ids[0]);
+        // the first click takes the group, the second the part under the pointer
+        driver.click(at, Modifiers::NONE);
+        assert_eq!(driver.app.logical_selection().as_deref(), Some(group.as_str()));
+        driver.click(at, Modifiers::NONE);
+        assert_eq!(driver.app.selected.as_deref(), Some(ids[0].as_str()), "{}", driver.app.status);
+        assert_eq!(driver.app.logical_selection().as_deref(), Some(ids[0].as_str()), "the part on its own: press {:?} part {:?} status {}", driver.app.press_selection, driver.app.picked_part, driver.app.status);
+        // the picked part moves on its own; the other part stays
+        let (before, other) = (x(&driver, &ids[0]), x(&driver, &ids[1]));
+        driver.drag(at, at + vec2(0.0, 60.0) + vec2(80.0, 0.0));
+        assert!(x(&driver, &ids[0]) > before + 1.0, "the part moved: {}", driver.app.status);
+        assert!((x(&driver, &ids[1]) - other).abs() < 1e-6, "the other part stayed");
+        // its text can be edited now
+        driver.app.open_text_editor();
+        assert!(!driver.app.status.contains("read-only"), "{}", driver.app.status);
+        // with the group selected, a drag on a part moves the whole group
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.picked_part = None;
+        assert_eq!(driver.app.logical_selection().as_deref(), Some(group.as_str()));
+        let (first, second) = (x(&driver, &ids[0]), x(&driver, &ids[1]));
+        let at = driver.middle_of(&ids[1]);
+        driver.drag(at, at + vec2(-80.0, 0.0));
+        assert!(x(&driver, &ids[0]) < first - 1.0 && x(&driver, &ids[1]) < second - 1.0, "both parts moved: {}", driver.app.status);
+        assert_eq!(driver.app.logical_selection().as_deref(), Some(group.as_str()));
+    }
+
+    #[test]
     fn align_follows_the_shape_clicked_first_as_visio_does() {
         // Visio: "select the primary shape that you want the other shapes to align to", then Shift+select the others
         // (support page "Align and position shapes in a diagram"). The shape clicked first is the one that stays.
@@ -7246,6 +7280,12 @@ struct LayoutCraftApp {
     tool: Tool,
     /// More selected shapes (shift-click); `selected` stays the primary one.
     extra_selected: Vec<String>,
+    /// The selection when a drag on the page began: a drag that ends where it began is a click, which on a member of the group
+    /// selected then selects that member (`Engine::click_target`).
+    press_selection: Option<String>,
+    /// A part of a group without a shape of its own (`Engine::group_of_part`) that was picked on its own, by clicking the
+    /// group and then the part: while it is the selection, edits act on the part instead of standing for the whole group.
+    picked_part: Option<String>,
     drag: Option<DragState>,
     preview: Option<egui::Rect>,
     dirty: bool,
@@ -7526,6 +7566,8 @@ impl LayoutCraftApp {
             selected: None,
             tool: Tool::Select,
             extra_selected: Vec::new(),
+            press_selection: None,
+            picked_part: None,
             drag: None,
             preview: None,
             dirty: false,
@@ -8551,7 +8593,7 @@ impl LayoutCraftApp {
     fn whole(&self, ids: &[String]) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for id in ids {
-            let id = self.engine.group_of_part(self.page_index, id).unwrap_or_else(|| id.clone());
+            let id = self.stands_for(id);
             if !out.contains(&id) {
                 out.push(id);
             }
@@ -8562,6 +8604,57 @@ impl LayoutCraftApp {
     fn pick_shape(&self, scene_pointer: egui::Pos2) -> Option<String> {
         let id = self.pick_shape_raw(scene_pointer)?;
         Some(self.group_root(&id))
+    }
+
+    /// The shape an edit of `id` acts on: a part of a group without a shape of its own stands for that whole group, unless it
+    /// is the selection and was picked on its own (`picked_part`).
+    fn stands_for(&self, id: &str) -> String {
+        if self.picked_part.as_deref() == Some(id) && self.selected.as_deref() == Some(id) {
+            return id.to_string();
+        }
+        self.engine.group_of_part(self.page_index, id).unwrap_or_else(|| id.to_string())
+    }
+
+    /// What is selected as the user sees it: a group without a shape of its own is shown by one of its parts, and is the
+    /// selection unless that part was picked on its own.
+    fn logical_selection(&self) -> Option<String> {
+        self.selected.as_deref().map(|selected| self.stands_for(selected))
+    }
+
+    /// The shape to select for `logical` (a shape, or a group without a shape of its own) when the pointer is on `raw`, and
+    /// the part picked on its own when that is what it is.
+    fn shown_as(&self, logical: String, raw: &str) -> (String, Option<String>) {
+        if self.doc_shape(&logical).is_some() {
+            let part = self.engine.group_of_part(self.page_index, &logical).map(|_| logical.clone());
+            (logical, part)
+        } else {
+            // a group without a shape: shown by the part under the pointer, which stands for it
+            (self.group_root(raw), None)
+        }
+    }
+
+    /// What a press on the page drags: the selection when the pointer is on it (a selected group is dragged by any of its
+    /// parts, a selected part on its own), else the shape a click there would select.
+    fn press_target(&mut self, scene_pointer: egui::Pos2) -> Option<String> {
+        let raw = self.pick_shape_raw(scene_pointer)?;
+        let logical = self.logical_selection();
+        if let (Some(selected), Some(logical)) = (self.selected.clone(), logical.as_deref()) {
+            if self.engine.holds(self.page_index, logical, &raw) {
+                return Some(selected);
+            }
+        }
+        let target = self.engine.click_target(self.page_index, &raw, logical.as_deref())?;
+        let (shown, part) = self.shown_as(target, &raw);
+        self.picked_part = part;
+        Some(shown)
+    }
+
+    /// What a click (press and release without a move) selects when `before` was the selection: the group first, then,
+    /// clicked again, the part of it under the pointer (`Engine::click_target`), with the part picked on its own if it is one.
+    fn click_shape(&self, scene_pointer: egui::Pos2, before: Option<&str>) -> Option<(String, Option<String>)> {
+        let raw = self.pick_shape_raw(scene_pointer)?;
+        let target = self.engine.click_target(self.page_index, &raw, before)?;
+        Some(self.shown_as(target, &raw))
     }
 
     /// The topmost shape under the point, a member of a group included (what a connector glues to: Visio and the web glue to the shape itself).
@@ -9163,7 +9256,8 @@ impl LayoutCraftApp {
             self.preview = None;
             return;
         }
-        if let Some(id) = self.pick_shape(scene_pointer) {
+        self.press_selection = self.logical_selection();
+        if let Some(id) = self.press_target(scene_pointer) {
             if self.extra_selected.is_empty() {
                 self.selected = Some(id.clone());
             } else if self.selected.as_deref() != Some(id.as_str()) {
@@ -9178,13 +9272,6 @@ impl LayoutCraftApp {
             let Some(shape) = self.doc_shape(&id) else {
                 return;
             };
-            if shape.group.is_some() && !self.can_act_on(&id) {
-                self.status =
-                    "Grouped shapes are read-only in this slice; move the whole group later."
-                        .to_string();
-                self.drag = None;
-                return;
-            }
             let frame = egui::Rect::from_min_size(
                 egui::pos2(shape.x as f32, shape.y as f32),
                 egui::vec2(shape.w as f32, shape.h as f32),
@@ -9383,6 +9470,14 @@ impl LayoutCraftApp {
         let changed = (rect.min - drag.start_rect.min).length() > 0.4
             || (rect.size() - drag.start_rect.size()).length() > 0.4;
         if !changed {
+            // a press and release without a move on a shape is a click: the group first, then the part under the pointer
+            if drag.mode == DragMode::Move && self.extra_selected.is_empty() {
+                let before = self.press_selection.take();
+                if let Some((selected, part)) = self.click_shape(drag.start_pointer, before.as_deref()) {
+                    self.selected = Some(selected);
+                    self.picked_part = part;
+                }
+            }
             return;
         }
         if let DragMode::Resize(handle) = drag.mode {
@@ -9467,7 +9562,7 @@ impl LayoutCraftApp {
         let ax = if fx == 0.0 { 1.0 } else if fx == 1.0 { 0.0 } else { 0.5 };
         let ay = if fy == 0.0 { 0.0 } else if fy == 1.0 { 1.0 } else { 0.5 };
         // a part that stands for its whole group resizes the group
-        let target = self.engine.group_of_part(self.page_index, id).unwrap_or_else(|| id.to_string());
+        let target = self.stands_for(id);
         let result = self.engine.edit(self.page_index, 3, &target, w, h, ax, ay, 0);
         self.finish_edit(ctx, result, "Resized", Some(id.to_string()));
     }
@@ -9903,10 +9998,6 @@ impl LayoutCraftApp {
         let Some(shape) = self.doc_shape(&id) else {
             return;
         };
-        if shape.group.is_some() {
-            self.status = "Grouped shapes are read-only in this slice.".to_string();
-            return;
-        }
         let text = self
             .scene_shape(&id)
             .and_then(editor_text)
@@ -13307,10 +13398,7 @@ impl eframe::App for LayoutCraftApp {
                         if let Some(shape) = self.doc_shape(&selected) {
                             ui.add_space(4.0);
                             if shape.group.is_some() {
-                                ui.colored_label(
-                                    appearance::chrome(ui.visuals().dark_mode).warning,
-                                    "Grouped: read-only in this slice",
-                                );
+                                ui.label("Part of a group (click the group again to pick another part)");
                             } else if shape.rot.abs() >= 1e-6 {
                                 ui.label("Rotated: move only, resize disabled");
                             }
@@ -14052,7 +14140,18 @@ impl eframe::App for LayoutCraftApp {
                     if let Some(pointer) = response.interact_pointer_pos() {
                         if image_rect.contains(pointer) {
                             let scene_pointer = self.screen_to_scene(pointer, image_rect);
-                            self.selected = self.pick_connector(scene_pointer).or_else(|| self.pick_shape(scene_pointer));
+                            match self.pick_connector(scene_pointer) {
+                                Some(connector) => {
+                                    self.selected = Some(connector);
+                                    self.picked_part = None;
+                                }
+                                None => {
+                                    let before = self.logical_selection();
+                                    let (selected, part) = self.click_shape(scene_pointer, before.as_deref()).unzip();
+                                    self.selected = selected;
+                                    self.picked_part = part.flatten();
+                                }
+                            }
                         } else {
                             self.selected = None;
                         }

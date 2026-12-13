@@ -189,7 +189,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Arrange: Position > Flip Horizontal / Vertical | S19 | flipH flipV | present | present | | P0 |
 | Arrange: Bring to Front / Send to Back | S1 | zFront zBack | present | present | | P0 |
 | Arrange: Bring Forward / Send Backward | unverified | zFwd zBwd | present | present | | P1 |
-| Arrange: Group / Ungroup | S1 | grp ungrp | present | present | Grouped shapes are read-only for edits on desktop ("Grouped: read-only in this slice") | P0 |
+| Arrange: Group / Ungroup | S1 | grp ungrp | present | present | Desktop: a click selects the group, a second click the part under the pointer, which is then edited on its own: moving it and opening its text are tested; resize, turn and format use the same per-shape engine edits (`Engine::click_target`; the group-first mode, value 1, of the `SelectMode` cell in the public ShapeSheet reference). The other modes of the cell (group only, members first) are not read yet; nested groups are entered one level per click | P0 |
 | Arrange: same width / height / size | unverified | sameW sameH sameWH | present | present | To the shape selected first (the primary shape, as for Align); connectors and group members are left out | P2 |
 | Arrange: reverse connector ends | unverified | reverseEnds | present | present | | P2 |
 | Arrange: lock | unverified | lockShape | present | present | Desktop: Home > Arrange > Lock toggles position, size, rotation and delete protection; no options dialog | P2 |

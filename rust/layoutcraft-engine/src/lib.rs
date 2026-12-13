@@ -1713,15 +1713,28 @@ impl Engine {
         }
     }
 
-    /// The vertices of a freeform shape, page inches y up, as `{points: [[x, y], ...], closed, paths}`; an error when the shape
-    /// has no editable points (not a freeform, or arcs it cannot move point by point). A shape with several outlines (Geometry
-    /// sections) lists the points of all of them one after the other; `paths` is `[{start, count, closed}]`, one for each outline,
-    /// and `closed` is true only for one closed outline. The point numbers are those the vertex edits (page ops 27-29, 34) take.
+    /// The vertices of a freeform shape, page inches y up, as `{points: [[x, y], ...], bows: [...], closed, paths}`; an error
+    /// when the shape has no editable points (not a freeform, or arcs it cannot move point by point). A shape with several
+    /// outlines (Geometry sections) lists the points of all of them one after the other; `paths` is `[{start, count, closed}]`,
+    /// one for each outline, and `closed` is true only for one closed outline. `bows[i]` is the bow of the segment from point i
+    /// to point i + 1 (0 = straight; see `arc_bow_through`), and null where no segment can be changed there: between two
+    /// outlines, and on an oval or a curve. The point and segment numbers are those the vertex edits (page ops 27-29, 34) take.
     pub fn freeform_points_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;
         let (points, paths) = layoutcraft_vsdx::groupedit::vertices::freeform_paths(package, page, id).map_err(|e| e.to_string())?;
         let closed = paths.as_array().is_some_and(|list| list.len() == 1 && list[0]["closed"].as_bool() == Some(true));
-        Ok(serde_json::json!({ "points": points, "closed": closed, "paths": paths }).to_string())
+        let list = paths.as_array().cloned().unwrap_or_default();
+        let mut bows = Vec::new();
+        for (at, path) in list.iter().enumerate() {
+            let count = path["count"].as_u64().unwrap_or(0) as usize;
+            for segment in 0..count.saturating_sub(1) {
+                bows.push(path["bows"].get(segment).cloned().unwrap_or(serde_json::Value::Null));
+            }
+            if at + 1 < list.len() {
+                bows.push(serde_json::Value::Null);
+            }
+        }
+        Ok(serde_json::json!({ "points": points, "bows": bows, "closed": closed, "paths": paths }).to_string())
     }
 
     /// The page-level connectors of `page` as JSON (route, ends, what each end is glued to).
@@ -2671,6 +2684,47 @@ impl Engine {
         let scene = scene_from_document_with_options(document, page, &media, SceneOptions { print: true, fit_text: true }).map_err(|e| e.to_string())?;
         layoutcraft_render::render_rgb(&scene, scale, [255, 255, 255])
     }
+}
+
+/// The bow of the arc from `a` to `b` that passes through `p` (page inches, y up), as edit points op 34 takes it: the signed
+/// distance of `p` from the chord's middle along the right-hand normal (dy, -dx) / chord of the direction a to b. 0 for a
+/// chord too short to bend.
+pub fn arc_bow_through(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let chord = dx.hypot(dy);
+    if chord < 1e-9 {
+        return 0.0;
+    }
+    (p.0 - (a.0 + b.0) / 2.0) * (dy / chord) + (p.1 - (a.1 + b.1) / 2.0) * (-dx / chord)
+}
+
+/// Points along the arc from `a` to `b` with bow `bow` (see `arc_bow_through`), `a` and `b` included; the two ends for a
+/// straight segment. For drawing an arc segment and finding it under the pointer.
+pub fn arc_points(a: (f64, f64), b: (f64, f64), bow: f64, steps: usize) -> Vec<(f64, f64)> {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let chord = dx.hypot(dy);
+    if chord < 1e-9 || bow.abs() < 1e-9 || !bow.is_finite() {
+        return vec![a, b];
+    }
+    let (nx, ny) = (dy / chord, -dx / chord);
+    let (mx, my) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    // the centre lies on the normal through the chord's middle, the bow's point on the circle
+    let h = (bow * bow - chord * chord / 4.0) / (2.0 * bow);
+    let centre = (mx + nx * h, my + ny * h);
+    let radius = (chord / 2.0).hypot(h);
+    let angle = |p: (f64, f64)| (p.1 - centre.1).atan2(p.0 - centre.0);
+    let tau = std::f64::consts::TAU;
+    let (start, end, middle) = (angle(a), angle(b), angle((mx + nx * bow, my + ny * bow)));
+    let ccw = (end - start).rem_euclid(tau);
+    // turn the way that passes the bow's point
+    let sweep = if (middle - start).rem_euclid(tau) <= ccw { ccw } else { ccw - tau };
+    let steps = steps.max(2);
+    (0..=steps)
+        .map(|k| {
+            let t = start + sweep * k as f64 / steps as f64;
+            (centre.0 + radius * t.cos(), centre.1 + radius * t.sin())
+        })
+        .collect()
 }
 
 #[cfg(test)]

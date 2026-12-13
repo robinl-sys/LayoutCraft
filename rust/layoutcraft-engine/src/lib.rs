@@ -507,6 +507,23 @@ impl Engine {
         Ok(id)
     }
 
+    /// Draw a freeform curve from a stroke the pointer drew (page inches, y up): the stroke is thinned to 4 to 40 well
+    /// spread points (Douglas-Peucker, starting at 0.03 in and widening while more than 40 are left; topped up along the
+    /// stroke when fewer than 4), which `draw_curve` joins with a spline. A stroke shorter than 0.15 in is refused.
+    pub fn draw_stroke(&mut self, page: usize, stroke: &[(f64, f64)]) -> Result<String, String> {
+        let mut points: Vec<(f64, f64)> = Vec::with_capacity(stroke.len());
+        for &point in stroke {
+            if points.last().is_none_or(|last: &(f64, f64)| (last.0 - point.0).hypot(last.1 - point.1) > 1e-6) {
+                points.push(point);
+            }
+        }
+        let length: f64 = points.windows(2).map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1)).sum();
+        if points.len() < 2 || length < 0.15 {
+            return Err("drag a longer stroke to draw a curve".to_string());
+        }
+        self.draw_curve(page, &stroke_to_curve_points(&points))
+    }
+
     /// Draw a circular arc from `from` to `to`, bowed by `bow` inches (positive = to the right of the direction).
     pub fn draw_arc(&mut self, page: usize, from: (f64, f64), to: (f64, f64), bow: f64) -> Result<String, String> {
         let package = self.package_ref()?;
@@ -2684,6 +2701,66 @@ impl Engine {
         let scene = scene_from_document_with_options(document, page, &media, SceneOptions { print: true, fit_text: true }).map_err(|e| e.to_string())?;
         layoutcraft_render::render_rgb(&scene, scale, [255, 255, 255])
     }
+}
+
+/// The bow of a quarter circle over a chord, as a share of the chord: the default arc of the Arc tool. A quarter circle over
+/// chord c has radius c / sqrt(2), and its sagitta r (1 - cos 45 deg) is 0.2071 c.
+pub const QUARTER_ARC_BOW: f64 = 0.207_106_781_186_547_5;
+
+/// The points of `stroke` that stay when every point closer than `tolerance` to the chord of its stretch is dropped
+/// (Douglas-Peucker); the ends always stay.
+fn thin_stroke(stroke: &[(f64, f64)], tolerance: f64) -> Vec<(f64, f64)> {
+    if stroke.len() < 3 {
+        return stroke.to_vec();
+    }
+    let (a, b) = (stroke[0], stroke[stroke.len() - 1]);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = dx.hypot(dy);
+    let (mut worst, mut at) = (-1.0_f64, 0);
+    for (i, p) in stroke.iter().enumerate().take(stroke.len() - 1).skip(1) {
+        let distance = if length < 1e-9 { (p.0 - a.0).hypot(p.1 - a.1) } else { ((p.0 - a.0) * dy - (p.1 - a.1) * dx).abs() / length };
+        if distance > worst {
+            worst = distance;
+            at = i;
+        }
+    }
+    if worst <= tolerance {
+        return vec![a, b];
+    }
+    let mut out = thin_stroke(&stroke[..=at], tolerance);
+    out.pop();
+    out.extend(thin_stroke(&stroke[at..], tolerance));
+    out
+}
+
+/// 4 to 40 well spread points of `stroke` for a spline: thinned, then topped up evenly along the stroke when fewer than 4.
+fn stroke_to_curve_points(stroke: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut tolerance = 0.03;
+    let mut points = thin_stroke(stroke, tolerance);
+    while points.len() > 40 {
+        tolerance *= 1.5;
+        points = thin_stroke(stroke, tolerance);
+    }
+    if points.len() >= 4 {
+        return points;
+    }
+    let mut lengths = vec![0.0];
+    for pair in stroke.windows(2) {
+        lengths.push(lengths[lengths.len() - 1] + (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1));
+    }
+    let total = lengths[lengths.len() - 1];
+    (0..4)
+        .map(|k| {
+            let target = total * f64::from(k) / 3.0;
+            let mut i = 1;
+            while i < lengths.len() - 1 && lengths[i] < target {
+                i += 1;
+            }
+            let span = if lengths[i] - lengths[i - 1] > 0.0 { lengths[i] - lengths[i - 1] } else { 1.0 };
+            let t = ((target - lengths[i - 1]) / span).clamp(0.0, 1.0);
+            (stroke[i - 1].0 + (stroke[i].0 - stroke[i - 1].0) * t, stroke[i - 1].1 + (stroke[i].1 - stroke[i - 1].1) * t)
+        })
+        .collect()
 }
 
 /// The bow of the arc from `a` to `b` that passes through `p` (page inches, y up), as edit points op 34 takes it: the signed

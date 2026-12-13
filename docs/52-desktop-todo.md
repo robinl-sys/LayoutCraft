@@ -81,7 +81,6 @@ commands exist; a new button changes those lists, so say so in the pull request.
 
 ## Partly there (P0 and P1)
 
-- Drawing tools: no arc, freeform or pencil.
 - Dynamic grid and AutoConnect: simpler than described in 43.
 - Task panes menu, comments pane (no replies, not docked), Shape Data window (one shape at a time, not docked), New (blank pages only, no templates), help
   pane, snap and glue settings (no glue settings).
@@ -133,7 +132,7 @@ behind each feature. Rows where all three hosts have the feature are left out.
 | Lock a shape | style edit (op 10) `lock` | yes | yes | the `lock` key of `style_shapes`'s style object, named in its description since 2026-12-13 (it writes the lock cells; the MCP tools themselves do not check them) |
 | Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | `move_text_block` (2026-12-13) |
 | Edit points, fit curve | `page_op` 27, 28, 29, 34, 35 | yes | yes | no |
-| Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline` | no (only straight lines and the basic shapes) | yes | no |
+| Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline`, `draw_stroke` | yes (Ctrl+7, Ctrl+5, Ctrl+4) | yes | no |
 | Reverse connector ends | `reverse_ends` | yes | yes | `reverse_connector` (2026-12-13) |
 | Change Shape | `replace_shape` | yes | yes | `change_shape` (2026-12-13) |
 | Comments | `comments_json`, page ops | yes | yes | `list_comments`, `add_comment`, `edit_comment`, `delete_comment` (2026-12-13) |

@@ -314,6 +314,17 @@ fn parse_int_prefix(v: &str) -> f64 {
 }
 
 /// An HTML label as plain text plus formatted runs.
+/// The HTML element names a draw.io label may use. Anything else written in angle brackets is text: a label can literally say
+/// `"<tags>"`, and stripping it made a round trip lose the brackets.
+fn known_html_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "a" | "b" | "big" | "blockquote" | "br" | "code" | "del" | "div" | "em" | "font" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+            | "hr" | "i" | "img" | "ins" | "li" | "mark" | "ol" | "p" | "pre" | "s" | "small" | "span" | "strike" | "strong" | "sub"
+            | "sup" | "table" | "tbody" | "td" | "th" | "thead" | "tr" | "u" | "ul"
+    )
+}
+
 pub fn label_runs(value: &str) -> (String, Vec<Run>) {
     let mut text = String::new();
     let mut len16 = 0usize;
@@ -370,7 +381,14 @@ pub fn label_runs(value: &str) -> (String, Vec<Run>) {
             i += 1;
             continue;
         };
-        i += 1 + usize::from(closing) + consumed;
+        let tag_len = 1 + usize::from(closing) + consumed;
+        // A tag HTML does not have (a label that literally says "<tags>", say) is text, not markup: keep it as written.
+        if !known_html_tag(&tag) {
+            emit(&src[i..i + tag_len], &mut text, &mut len16, &mut runs, &stack);
+            i += tag_len;
+            continue;
+        }
+        i += tag_len;
         if tag == "br" {
             emit("\n", &mut text, &mut len16, &mut runs, &stack);
             continue;
@@ -1089,7 +1107,13 @@ pub fn import_drawio(engine: &mut Engine, input: &[u8], margin: f64) -> Result<D
             let mut index: Vec<(String, usize)> = Vec::new();
             for (k, lc) in layer_cells.iter().enumerate() {
                 let label = attr(lc, "value").filter(|v| !v.is_empty()).map_or_else(|| format!("Layer {}", k + 1), str::to_string);
-                ctx.engine.page_op(7, pi, 0, &label)?;
+                if let Err(error) = ctx.engine.page_op(7, pi, 0, &label) {
+                    // A page made here starts with a "Background" layer, and a drawing exported from here can carry that layer
+                    // too: its shapes belong to the layer that is already there.
+                    if !error.contains("exists already") {
+                        return Err(error);
+                    }
+                }
                 set_entry(&mut index, attr(lc, "id").unwrap_or("undefined"), k);
             }
             let mut by_layer: Vec<(String, Vec<String>)> = Vec::new();
@@ -1242,6 +1266,21 @@ mod tests {
         assert_eq!(runs[1].color.as_deref(), Some("#aabbcc"));
         assert_eq!(runs[1].size_px, Some(16.0));
         assert_eq!(label_text("plain <b>", false), "plain <b>");
+        // angle brackets round a word that is not an HTML element are text: a label can literally say "<tags>"
+        assert_eq!(label_runs("Plain label with <tags> kept").0, "Plain label with <tags> kept");
+        assert_eq!(label_runs("x <unknown attr='1'> y").0, "x <unknown attr='1'> y");
+    }
+
+    #[test]
+    fn a_background_layer_of_an_export_is_used_again() {
+        // a page made here starts with a "Background" layer; an exported drawing carries that layer too
+        let xml = "<mxfile><diagram name=\"P\"><mxGraphModel pageWidth=\"800\" pageHeight=\"800\"><root><mxCell id=\"0\"/><mxCell id=\"L0\" value=\"Background\" parent=\"0\"/><mxCell id=\"L1\" value=\"Layer 2\" parent=\"0\"/><mxCell id=\"1\" parent=\"0\"/><mxCell id=\"a\" value=\"A\" style=\"rounded=0;\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"40\" y=\"40\" width=\"100\" height=\"50\" as=\"geometry\"/></mxCell></root></mxGraphModel></diagram></mxfile>";
+        let mut engine = Engine::default();
+        engine.import_drawio(xml.as_bytes()).expect("the Background layer is used again, not added twice");
+        let model: serde_json::Value = serde_json::from_str(&engine.json().unwrap()).unwrap();
+        let layers = model["pages"][0]["layers"].as_array().unwrap();
+        assert!(layers.iter().any(|layer| layer["name"] == "Background"), "{layers:?}");
+        assert!(layers.iter().any(|layer| layer["name"] == "Layer 2"), "{layers:?}");
     }
 
     #[test]

@@ -21,7 +21,10 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - Save the drawing's model as `.layoutcraft.json` (desktop app, File > Save model JSON...). The file is the model, not the
   package: picture bytes, master definitions and package-only parts are not in it, and the app says what it left behind.
 - Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, and a single
-  HTML web page with a tab per page. The browser shell also exports PNG (and SVG/PNG per page in a ZIP) and can copy the
+  HTML web page with a tab per page. Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
+  relative positions, but not the page origin or size (the drawing is placed from its own box); a custom filled shape can come
+  back as an SVG-picture shape (the documented fallback), and some connector and Excalidraw text-frame detail is not kept yet
+  (#298). The browser shell also exports PNG (and SVG/PNG per page in a ZIP) and can copy the
   selection as an image.
 - Print from the desktop app (File > Print, Ctrl+P): every page, as the PDF of File > Export, to a printer of the print queue
   (CUPS `lp` on Linux and macOS, with the printer and the number of copies). On Windows the PDF opens in the system's viewer instead.

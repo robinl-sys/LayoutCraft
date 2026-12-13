@@ -52,5 +52,17 @@ tests use as a test vector. No other reader's source code was consulted (AGENTS 
   all 22,245 entities resolve to a layer that is in the layer table.
 - The specification's own DEFPOINTS layer dump is a test vector.
 
+## Stage 6: drawing an embedded DWG
+- `draw.rs` reads the layers and the LINE, ARC, CIRCLE and LWPOLYLINE entities and turns them into SVG paths fitted into the frame of
+  the shape that holds the file. The colour is the entity's index, else its layer's, through the published AutoCAD Color Index
+  (1-9 named, 250-255 greys, 10-249 the 24 hues with ten shades each).
+- An OLE object's part may be the DWG itself or a compound file with the DWG in its `Contents` stream. When the reader succeeds, the
+  paths replace the OLE preview picture in the shape; when it does not (another version, another kind of object), the preview stays.
+- Not drawn yet: text, hatches, block inserts, line weights, R2000 and later. A polyline's bulges become SVG arcs; a line is drawn
+  1 px wide whatever the file says.
+- Tests: constructed entities for the fitting, the path commands and the colour table. Not yet tried on a real `.vsdx` that embeds a
+  DWG (no such fixture here), so the hook in `media.rs` is code, not a measurement.
+
 ## What is not done
-Layers and colours, the other entities (polylines, text, hatches, block inserts), header variables, a picture of the drawing, R2000 and later (other layouts, compression, encryption), anything drawn.
+Text, hatches, block inserts, line weights, header variables, a picture of the whole DWG, R2000 and later (other layouts, compression,
+encryption); the drawn embedded DWG has not been compared with Visio.

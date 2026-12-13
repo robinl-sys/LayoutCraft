@@ -11,6 +11,7 @@ mod bits;
 mod classes;
 mod container;
 mod crc;
+pub mod draw;
 mod objects;
 
 pub use container::{

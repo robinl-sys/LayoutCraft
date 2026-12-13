@@ -137,7 +137,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Save | S16 | save | partial | present | Desktop Ctrl+S saves a copy (`save_copy`), not in place | P0 |
 | Save As | unverified | save | present | present | | P1 |
 | Export | unverified | exportBtn | present | present | | P2 |
-| Copy as picture | unverified | copyImgBtn | partial | present | Desktop: the whole page; not a selection | P3 |
+| Copy as picture | unverified | copyImgBtn | present | present | Desktop since 2026-12-13 as the browser: the selection's box with a 4 px margin when something is selected (shapes inside that box are in it too), else the whole page | P3 |
 | Print | S1 (Ctrl+P is a web shortcut) | print; desktop: File > Print | present | present | Browser prints through the page | P1 |
 | Info / document properties | unverified | docPropsBtn | present | present | | P2 |
 | Options (Customize Ribbon, Advanced) | S16, S11 | - | partial | missing | Desktop: File > Options; quick access toolbar and hiding ribbon commands; no Advanced tab | P2 |

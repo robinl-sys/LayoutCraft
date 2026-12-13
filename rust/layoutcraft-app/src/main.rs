@@ -2576,6 +2576,14 @@ fn page_picture(scene: &Scene) -> Result<egui::ColorImage, String> {
     Ok(egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba))
 }
 
+/// A picture of the window `region` of the page (scene px from the top left corner of the page picture), at twice the
+/// screen's resolution or less for a large window.
+fn region_picture(scene: &Scene, region: [f64; 4]) -> Result<egui::ColorImage, String> {
+    let scale = LayoutCraftApp::raster_scale_for(region[2], region[3], 2.0, 8192);
+    let (width, height, rgba) = render_region_rgba(scene, scale, region)?;
+    Ok(egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba))
+}
+
 #[cfg(test)]
 mod raster_scale_tests {
     use super::LayoutCraftApp;
@@ -3168,6 +3176,31 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.run(vec![button(to, false)]);
         driver.frames(3);
         assert_eq!(marks(&driver), 0, "gone after the drop");
+    }
+
+    #[test]
+    fn copy_as_picture_takes_the_selection_when_there_is_one() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.selected = None;
+        driver.app.copy_page_picture(&ctx);
+        assert!(driver.app.status.contains("of the page"), "{}", driver.app.status);
+        let scene = driver.app.scene.clone().unwrap();
+        let page = super::page_picture(&scene).unwrap().resolution();
+        driver.app.selected = Some(ids[0].clone());
+        let region = driver.app.selection_picture_region().expect("a selection has a box");
+        let shape = driver.app.selection_rect(&ids[0]).unwrap();
+        assert!(region[2] > f64::from(shape.width()) && region[2] < f64::from(shape.width()) + 10.0, "the shape and a small margin: {region:?} {shape:?}");
+        let picture = super::region_picture(&scene, region).unwrap();
+        let [w, h] = picture.resolution();
+        assert!(w < page[0] && h < page[1], "smaller than the page: {w} x {h} vs {page:?}");
+        assert!(picture.pixels().iter().any(|pixel| *pixel != picture.pixels()[0]), "the shape is in it");
+        driver.app.copy_page_picture(&ctx);
+        assert!(driver.app.status.contains("of the selection"), "{}", driver.app.status);
+        // two shapes: the box takes both
+        driver.app.extra_selected = vec![ids[1].clone()];
+        let both = driver.app.selection_picture_region().unwrap();
+        assert!(both[2] * both[3] > region[2] * region[3]);
     }
 
     #[test]
@@ -12098,19 +12131,41 @@ impl LayoutCraftApp {
     }
 
     /// Send a picture of the shown page to the system clipboard. The toolkit does not report whether the clipboard took it.
+    /// Copy as Picture: the selection when there is one (its box with a margin of 4 px, as the browser crops it; shapes that
+    /// lie in that box are in the picture too), else the whole page, at twice the screen's resolution.
     fn copy_page_picture(&mut self, ctx: &egui::Context) {
         let Some(scene) = self.scene.as_ref() else {
             self.status = "Open a drawing first.".to_string();
             return;
         };
-        match page_picture(scene) {
+        let region = self.selection_picture_region();
+        let (picture, what) = match region {
+            Some(region) => (region_picture(scene, region), "the selection"),
+            None => (page_picture(scene), "the page"),
+        };
+        match picture {
             Ok(picture) => {
                 let [width, height] = picture.resolution();
                 ctx.copy_image(picture);
-                self.status = format!("Sent a {width} x {height} picture of the page to the clipboard.");
+                self.status = format!("Sent a {width} x {height} picture of {what} to the clipboard.");
             }
             Err(error) => self.status = format!("Could not draw the picture: {error}"),
         }
+    }
+
+    /// The box of the selected shapes and connectors with 4 px around it, in scene px from the top left corner of the page
+    /// picture (x, y, width, height); `None` without a selection.
+    fn selection_picture_region(&self) -> Option<[f64; 4]> {
+        let ids = self.all_selected();
+        let mut boxes: Vec<egui::Rect> = ids.iter().filter_map(|id| self.selection_rect(id)).collect();
+        for (id, route) in self.connector_routes() {
+            if ids.contains(&id) {
+                boxes.extend(route.iter().map(|point| egui::Rect::from_min_size(*point, egui::Vec2::ZERO)));
+            }
+        }
+        let union = boxes.into_iter().reduce(egui::Rect::union)?.expand(4.0);
+        let origin = self.scene_origin();
+        Some([f64::from(union.min.x - origin.x), f64::from(union.min.y - origin.y), f64::from(union.width()), f64::from(union.height())])
     }
 
     /// Copy the selected shape to the engine's clipboard (`Engine::copy`).

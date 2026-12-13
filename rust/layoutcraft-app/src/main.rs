@@ -1186,12 +1186,16 @@ fn ribbon_tab(ui: &mut egui::Ui, name: &str, chosen: bool) -> egui::Response {
 }
 
 /// What Home > Select picks.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Kind {
     All,
     Shapes,
     Connectors,
     Containers,
+    /// The shapes and connectors on the layer with this index (a group through any shape inside it).
+    Layer(u32),
+    /// The shapes made from the master with this id.
+    Master(String),
 }
 
 /// A ribbon command with its icon over its name, as high as a group.
@@ -3363,6 +3367,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let all = rows(&driver);
         let colour = all.iter().find(|row| row.label == "Colour").expect("the list field");
         assert_eq!((colour.r#type, colour.format.as_str(), colour.value.as_str()), (1, "Red;Green", "Red"));
+    }
+
+    #[test]
+    fn the_select_menu_picks_the_shapes_of_a_layer() {
+        let (mut driver, ids) = Driver::new();
+        let other = driver.app.engine.draw(0, 0, 1.0, 6.0, 2.0, 7.0).unwrap();
+        driver.app.engine.page_op(7, 0, 0, "Walls").unwrap();
+        driver.app.engine.edit(0, 16, &format!("{}\n{other}", ids[1]), 0.0, 0.0, 0.0, 0.0, 1).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let choose = |driver: &mut Driver, path: &[&str]| {
+            for label in path {
+                let found = driver.texts(label).into_iter().filter(|text| text.left() >= 0.0).min_by(|a, b| a.top().total_cmp(&b.top()));
+                let at = found.unwrap_or_else(|| panic!("nothing says {label:?}"));
+                driver.click(at.center(), Modifiers::NONE);
+                driver.frames(3);
+            }
+        };
+        choose(&mut driver, &["Select \u{25be}", "By layer \u{25b8}", "Walls"]);
+        let mut picked = driver.app.all_selected();
+        picked.sort();
+        let mut wanted = vec![ids[1].clone(), other];
+        wanted.sort();
+        assert_eq!(picked, wanted, "{}", driver.app.status);
+        // a drawing without masters offers no master to pick
+        assert!(driver.app.engine.page_masters_json(0).unwrap() == "[]");
     }
 
     #[test]
@@ -9537,7 +9567,16 @@ impl LayoutCraftApp {
             }
         }
         let connectors: Vec<String> = page.connectors.iter().filter_map(|connector| connector.visio_id.clone()).collect();
-        let ids: Vec<String> = match kind {
+        // the engine names the shapes on the page itself; a group without a shape of its own is selected through a part
+        let by = |master: Option<&str>, layer: Option<u32>| -> Vec<String> {
+            let wanted = self.engine.shapes_by(self.page_index, master, layer).unwrap_or_default();
+            let mut picked: Vec<String> = shapes.iter().zip(&groups).filter(|(_, owner)| wanted.contains(owner)).map(|(id, _)| id.clone()).collect();
+            picked.extend(connectors.iter().filter(|id| wanted.contains(id)).cloned());
+            picked
+        };
+        let ids: Vec<String> = match &kind {
+            Kind::Layer(layer) => by(None, Some(*layer)),
+            Kind::Master(master) => by(Some(master), None),
             Kind::All => shapes.into_iter().chain(connectors).collect(),
             Kind::Shapes => shapes,
             Kind::Connectors => connectors,
@@ -9907,6 +9946,41 @@ impl LayoutCraftApp {
                             ui.close();
                         }
                     }
+                    let layers: Vec<(u32, String)> = self.engine.document.as_ref().and_then(|document| document.pages.get(self.page_index)).map(|page| page.layers.iter().map(|layer| (layer.index, layer.name.clone())).collect()).unwrap_or_default();
+                    ui.add_enabled_ui(!layers.is_empty(), |ui| {
+                        ui.menu_button("By layer \u{25b8}", |ui| {
+                            for (index, name) in &layers {
+                                if ui.button(name).on_hover_text(format!("Select what is on the layer {name}")).clicked() {
+                                    *action = Some(Action::SelectKind(Kind::Layer(*index)));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_disabled_hover_text("This page has no layers");
+                    });
+                    let masters: Vec<(String, String, u64)> = self
+                        .engine
+                        .page_masters_json(self.page_index)
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                        .and_then(|value| value.as_array().cloned())
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|master| Some((master["id"].as_str()?.to_string(), master["name"].as_str()?.to_string(), master["count"].as_u64()?)))
+                        .collect();
+                    ui.add_enabled_ui(!masters.is_empty(), |ui| {
+                        ui.menu_button("By master \u{25b8}", |ui| {
+                            for (id, name, count) in &masters {
+                                if ui.button(format!("{name} ({count})")).on_hover_text(format!("Select the shapes made from {name}")).clicked() {
+                                    *action = Some(Action::SelectKind(Kind::Master(id.clone())));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_disabled_hover_text("No shape on this page is made from a master");
+                    });
                     ui.separator();
                     if ui.add(egui::Button::new("Lasso select").selected(self.tool == Tool::Lasso)).clicked() {
                         *action = Some(Action::Lasso);
@@ -14690,7 +14764,7 @@ impl LayoutCraftApp {
             }
             Some(Action::DisbandContainer) => self.disband_container(&ctx),
             Some(Action::InsertContainer) => self.insert_container(&ctx),
-            Some(Action::SelectKind(kind)) => self.select_kind(kind),
+            Some(Action::SelectKind(ref kind)) => self.select_kind(kind.clone()),
             Some(Action::InsertPicture) => {
                 if let Some(path) = file_dialog::open_picture() {
                     if svgimport::is_svg_name(&path) {

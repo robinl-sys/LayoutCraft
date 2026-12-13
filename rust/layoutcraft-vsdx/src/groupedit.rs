@@ -1126,6 +1126,30 @@ impl GroupEditor {
         Some(serde_json::json!({"id": node.id, "name": node.name, "type": node.shape_type, "master": node.master_name, "cells": cells, "sections": sections}))
     }
 
+    /// The shapes on the page itself (not inside a group), in file order, each with its master's id (None for a shape
+    /// drawn without one) and the layers (`LayerMember` indices) of the shape and of every shape inside it.
+    pub fn page_shapes_by_master_and_layer(&self) -> Vec<(String, Option<String>, Vec<u32>)> {
+        fn layers_in(node: &ResolvedShape, out: &mut Vec<u32>) {
+            let own = node.cells.get("LayerMember").and_then(|cell| cell.value.as_deref()).unwrap_or("");
+            for layer in own.split(';').filter_map(|part| part.trim().parse::<u32>().ok()) {
+                if !out.contains(&layer) {
+                    out.push(layer);
+                }
+            }
+            for child in &node.children {
+                layers_in(child, out);
+            }
+        }
+        self.roots
+            .iter()
+            .map(|root| {
+                let mut layers = Vec::new();
+                layers_in(root, &mut layers);
+                (root.id.clone(), root.master_id.clone(), layers)
+            })
+            .collect()
+    }
+
     /// Whether the master of shape `id` supplies the Shape Data row `name` (a row the instance can only hide with `Del='1'`).
     pub fn master_supplies_data_row(&self, id: &str, name: &str) -> bool {
         let Some(chain) = self.chain(id) else { return false };

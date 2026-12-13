@@ -70,14 +70,26 @@ tests use as a test vector. No other reader's source code was consulted (AGENTS 
 - An OLE object's part may be the DWG itself or a compound file with the DWG in its `Contents` stream. When the reader succeeds, the
   paths and texts replace the OLE preview picture in the shape; when it does not (another version, another kind of object), the
   preview stays.
-- Not drawn yet: line weights, R2000 and later. **R13/R14 files do not store a line weight at all**: the specification puts the
-  entity `Lineweight` byte and the layer's lineweight bits under R2000+, so every line here is drawn 1 px. Reading line weights
-  therefore needs the R2000+ container (page map, compression, encryption) and the R2000+ entity data, a separate stage. A
-  polyline's bulges become SVG arcs.
+- Lines are drawn at the R2000+ line weight when the file has one; R13/R14 files do not store a line weight at all and keep the
+  1 px hairline. A polyline's bulges become SVG arcs.
 - Tests: the specification's R14 TEXT example, a synthetic solid hatch, MTEXT, INSERT, MINSERT, ATTRIB and BLOCK HEADER, a block
   flattened through an insert, a MINSERT grid, and constructed entities for the fitting, the path commands and the colour table. Not yet tried on a real `.vsdx` that
   embeds a DWG (no such fixture here), so the hook in `media.rs` is code, not a measurement.
 
+## Stage 7: R2000 (AC1015) and line weights
+- R2000 uses the same container as R13/R14 (chapter 3): `read_header` accepts `AC1015` and the section locators, classes and object
+  map are read as before.
+- The R2000+ common entity data differs: the object size comes before the handle, and after the invisibility flag comes the line
+  weight byte (29/28 by layer, 30 by block, 31 default, 0-23 a table index). Layers carry the same index in five bits of their
+  `Values` short. The LINE layout also changes (a "Z's are zero" bit and RD/DD points); the thickness is a bit followed optionally
+  by a BD. ARC, CIRCLE, LWPOLYLINE and HATCH keep their layouts and are read as before.
+- The published line weight table (0.00 to 2.11 mm) gives the width at 96 dpi. By-layer takes the layer's value, by-block the
+  insert's, and the default is 0.25 mm. R13/R14 has no line weight: those drawings keep the 1 px hairline.
+- The R2000+ TEXT, MTEXT, INSERT, MINSERT and ATTRIB layouts differ (DataFlags and other fields); those entities are skipped in an
+  R2000 file until a later stage. R2004 and later are still refused.
+- Tests: a synthetic R2000 entity with its line weight and LINE points, and the width/index mapping. There is no real R2000 file in
+  this tree, so the R2000 header/object-map path is code, not a measurement.
+
 ## What is not done
-Line weights, header variables, a picture of the whole DWG, R2000 and later (other layouts, compression,
-encryption); the drawn embedded DWG has not been compared with Visio.
+The R2000+ TEXT, MTEXT, INSERT, MINSERT and ATTRIB data, R2004 and later (other layouts, compression, encryption), header
+variables, a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio.

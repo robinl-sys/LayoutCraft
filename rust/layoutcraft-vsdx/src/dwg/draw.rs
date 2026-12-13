@@ -112,6 +112,8 @@ struct Entity {
     layer: u64,
     /// The colour index: 256 by layer, 0 by block, else the index itself.
     colour: i16,
+    /// The R2000+ line weight byte (29/28 by layer, 30 by block, 31 default, else a table index); `None` in R13/R14.
+    lineweight: Option<u8>,
     invisible: bool,
 }
 
@@ -172,9 +174,9 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
     // entities are top-level until a BLOCK entity opens a definition, and so on until ENDBLK
     let mut current_block: Option<String> = None;
     for location in &locations {
-        let Ok((envelope, mut reader)) = read_envelope(file, location.offset, is_entity) else { continue };
+        let Ok((envelope, mut reader)) = read_envelope(file, location.offset, is_entity, header.version) else { continue };
         if envelope.object_type == TYPE_LAYER && envelope.entity.is_none() {
-            if let Ok(layer) = read_layer(&envelope, &mut reader) {
+            if let Ok(layer) = read_layer(&envelope, &mut reader, header.version) {
                 drawing.layers.insert(layer.handle, layer);
             }
             continue;
@@ -196,11 +198,18 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
         let Some(fields) = envelope.entity.as_ref() else { continue };
         let layer = entity_layer(&envelope, file, location.offset).unwrap_or(0);
         let colour = fields.color;
+        let lineweight = fields.lineweight;
         let invisible = fields.invisible != 0;
+        // the R2000+ TEXT, MTEXT, INSERT, MINSERT and ATTRIB layouts differ (DataFlags and other fields); they are a later stage
+        if header.version.r2000_plus()
+            && matches!(envelope.object_type, TYPE_TEXT | TYPE_ATTRIB | TYPE_INSERT | TYPE_MINSERT)
+        {
+            continue;
+        }
         if envelope.object_type == TYPE_INSERT || envelope.object_type == TYPE_MINSERT {
             let parsed = if envelope.object_type == TYPE_INSERT { read_insert(&envelope, &mut reader) } else { read_minsert(&envelope, &mut reader) };
             if let Ok(insert) = parsed {
-                let entity = Entity { kind: Kind::Insert(insert), layer, colour, invisible };
+                let entity = Entity { kind: Kind::Insert(insert), layer, colour, lineweight, invisible };
                 if let Some(name) = &current_block {
                     drawing.blocks.entry(name.clone()).or_default().push(entity);
                 } else {
@@ -214,12 +223,18 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
             TYPE_TEXT => read_text(&mut reader).ok().map(Kind::Text),
             TYPE_ATTRIB => read_attrib(&mut reader).ok().flatten().map(Kind::Text),
             object_type if Some(object_type) == light_polyline => read_light_polyline(&mut reader).ok().map(Kind::Polyline),
-            object_type if Some(object_type) == mtext => read_mtext(&mut reader).ok().map(Kind::MText),
+            object_type if Some(object_type) == mtext => {
+                if header.version.r2000_plus() {
+                    None
+                } else {
+                    read_mtext(&mut reader).ok().map(Kind::MText)
+                }
+            }
             object_type if Some(object_type) == hatch => read_hatch(&mut reader).ok().map(Kind::Hatch),
             _ => None,
         };
         if let Some(kind) = kind {
-            let entity = Entity { kind, layer, colour, invisible };
+            let entity = Entity { kind, layer, colour, lineweight, invisible };
             if let Some(name) = &current_block {
                 drawing.blocks.entry(name.clone()).or_default().push(entity);
             } else {
@@ -281,14 +296,16 @@ pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
     let mut result = Drawn::default();
     for entity in visible {
         let colour = colour(entity, &drawing.layers);
+        let linewidth = line_width(entity, &drawing.layers);
         match &entity.kind {
             Kind::Primitive(Primitive::Line { start, end }) => result.paths.push(stroke(
                 format!("M {} {} L {} {}", num(fit.x(start.0)), num(fit.y(start.1)), num(fit.x(end.0)), num(fit.y(end.1))),
                 colour,
+                linewidth,
             )),
-            Kind::Primitive(Primitive::Circle { center, radius, .. }) => result.paths.push(stroke(circle(center.0, center.1, *radius, &fit), colour)),
-            Kind::Primitive(Primitive::Arc { center, radius, start_angle, end_angle, .. }) => result.paths.push(stroke(arc(center.0, center.1, *radius, *start_angle, *end_angle, &fit), colour)),
-            Kind::Polyline(poly) => result.paths.push(stroke(polyline(poly, &fit), colour)),
+            Kind::Primitive(Primitive::Circle { center, radius, .. }) => result.paths.push(stroke(circle(center.0, center.1, *radius, &fit), colour, linewidth)),
+            Kind::Primitive(Primitive::Arc { center, radius, start_angle, end_angle, .. }) => result.paths.push(stroke(arc(center.0, center.1, *radius, *start_angle, *end_angle, &fit), colour, linewidth)),
+            Kind::Polyline(poly) => result.paths.push(stroke(polyline(poly, &fit), colour, linewidth)),
             Kind::Text(text) => {
                 if let Some(drawn) = text_out(text, &fit, colour) {
                     result.texts.push(drawn);
@@ -372,7 +389,7 @@ fn flatten_entity(
     blocks: &BTreeMap<String, Vec<Entity>>,
     headers: &BTreeMap<u64, BlockRef>,
     transform: Transform,
-    inherited: Option<(u64, i16)>,
+    inherited: Option<(u64, i16, Option<u8>)>,
     depth: usize,
     out: &mut Vec<Entity>,
 ) {
@@ -383,13 +400,18 @@ fn flatten_entity(
     let mut entity = entity.clone();
     // an entity on layer 0 or with colour "by block" takes the insert's layer and colour, as AutoCAD does
     if entity.layer == 0 {
-        if let Some((layer, _)) = inherited {
+        if let Some((layer, _, _)) = inherited {
             entity.layer = layer;
         }
     }
     if entity.colour == 0 {
-        if let Some((_, colour)) = inherited {
+        if let Some((_, colour, _)) = inherited {
             entity.colour = colour;
+        }
+    }
+    if entity.lineweight == Some(30) {
+        if let Some((_, _, lineweight)) = inherited {
+            entity.lineweight = lineweight;
         }
     }
     if let Kind::Insert(insert) = &entity.kind {
@@ -401,7 +423,7 @@ fn flatten_entity(
             return;
         }
         let local = insert_transform(insert, header.base);
-        let inherited = Some((entity.layer, entity.colour));
+        let inherited = Some((entity.layer, entity.colour, entity.lineweight));
         let (sin, cos) = insert.rotation.sin_cos();
         for row in 0..insert.rows.max(1) {
             for column in 0..insert.columns.max(1) {
@@ -502,8 +524,26 @@ fn transform_kind(kind: &Kind, transform: &Transform) -> Kind {
     }
 }
 
-fn stroke(d: String, colour: [u8; 3]) -> Path {
-    Path { d, stroke: Some(colour), width: 1.0, fill: None, fill_opacity: 1.0 }
+fn stroke(d: String, colour: [u8; 3], width: f64) -> Path {
+    Path { d, stroke: Some(colour), width, fill: None, fill_opacity: 1.0 }
+}
+
+/// The AutoCAD line weight table, in hundredths of a millimetre: index 0..23.
+const LINEWEIGHTS: [u8; 24] = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
+
+/// The line width in pixels: the R2000+ line weight (by layer or by block resolved), or the 1 px hairline of R13/R14.
+fn line_width(entity: &Entity, layers: &BTreeMap<u64, Layer>) -> f64 {
+    let Some(lineweight) = entity.lineweight else { return 1.0 };
+    let index = match lineweight {
+        // by layer (28 is also seen), by block (resolved to the insert's value while flattening) and default
+        28 | 29 => layers.get(&entity.layer).and_then(|layer| layer.lineweight),
+        _ => Some(lineweight),
+    };
+    let hundredths = index
+        .filter(|index| (*index as usize) < LINEWEIGHTS.len())
+        .map_or(25, |index| LINEWEIGHTS[index as usize]);
+    // hundredths of a millimetre at 96 dpi; a zero weight stays a hairline
+    (f64::from(hundredths) / 100.0 * 96.0 / 25.4).max(0.05)
 }
 
 /// Every point the drawing occupies, for the fit: text boxes and the boundary points of hatches as well as the entities.
@@ -1102,13 +1142,14 @@ fn read_hatch(reader: &mut super::BitReader<'_>) -> Result<Hatch> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dwg::DwgVersion;
 
     fn layer(handle: u64, color: i16) -> Layer {
-        Layer { handle, name: String::new(), frozen: false, locked: false, color }
+        Layer { handle, name: String::new(), frozen: false, locked: false, color, lineweight: None }
     }
 
     fn line(start: (f64, f64, f64), end: (f64, f64, f64)) -> Entity {
-        Entity { kind: Kind::Primitive(Primitive::Line { start, end }), layer: 1, colour: 256, invisible: false }
+        Entity { kind: Kind::Primitive(Primitive::Line { start, end }), layer: 1, colour: 256, lineweight: None, invisible: false }
     }
 
     #[test]
@@ -1127,8 +1168,8 @@ mod tests {
 
     #[test]
     fn circles_and_arcs_use_svg_arc_commands() {
-        let circle = Entity { kind: Kind::Primitive(Primitive::Circle { center: (5.0, 5.0, 0.0), radius: 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 1, invisible: false };
-        let arc = Entity { kind: Kind::Primitive(Primitive::Arc { center: (5.0, 5.0, 0.0), radius: 3.0, start_angle: 0.0, end_angle: PI / 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 2, invisible: false };
+        let circle = Entity { kind: Kind::Primitive(Primitive::Circle { center: (5.0, 5.0, 0.0), radius: 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 1, lineweight: None, invisible: false };
+        let arc = Entity { kind: Kind::Primitive(Primitive::Arc { center: (5.0, 5.0, 0.0), radius: 3.0, start_angle: 0.0, end_angle: PI / 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 2, lineweight: None, invisible: false };
         let drawing = Drawing { entities: vec![circle, arc], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 100.0);
         assert_eq!(paths.len(), 2);
@@ -1176,7 +1217,7 @@ mod tests {
             solid: true,
             complete: true,
         };
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 100.0);
         assert_eq!(paths.len(), 1);
         assert!(paths[0].d.starts_with('M') && paths[0].d.ends_with(" Z"), "{}", paths[0].d);
@@ -1197,7 +1238,7 @@ mod tests {
             h_align: 0,
             v_align: 0,
         };
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Text(text), layer: 1, colour: 2, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Text(text), layer: 1, colour: 2, lineweight: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let drawn = drawn(&drawing, 200.0, 100.0);
         assert_eq!(drawn.texts.len(), 1);
         let text = &drawn.texts[0];
@@ -1231,7 +1272,7 @@ mod tests {
 
     #[test]
     fn the_text_of_the_specification_reads_with_its_height_and_text() {
-        let (envelope, mut reader) = read_envelope(TEXT, 0, builtin_entity).expect("envelope");
+        let (envelope, mut reader) = read_envelope(TEXT, 0, builtin_entity, DwgVersion::R14).expect("envelope");
         assert_eq!(envelope.object_type, TYPE_TEXT);
         let text = read_text(&mut reader).expect("text");
         assert!(text.height > 0.0, "{text:?}");
@@ -1325,6 +1366,17 @@ mod tests {
             }
         }
 
+        fn rd(&mut self, value: f64) {
+            for byte in value.to_le_bytes() {
+                self.rc(byte);
+            }
+        }
+
+        fn dd(&mut self, value: f64) {
+            self.bb(3); // a full raw double follows
+            self.rd(value);
+        }
+
         fn rd2(&mut self, a: f64, b: f64) {
             for value in [a, b] {
                 for byte in value.to_le_bytes() {
@@ -1401,6 +1453,34 @@ mod tests {
         object_with_handles(object_type, data, |_| {})
     }
 
+    /// An R2000+ entity: the object data size comes before the handle, and the common fields carry the line weight.
+    fn object_r2000(object_type: i16, lineweight: u8, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        let mut fields = Writer::new();
+        data(&mut fields);
+        let mut body = Writer::new();
+        body.bs(object_type);
+        let size_at = body.bits.len();
+        body.rl(0); // patched below
+        body.raw(0, 4);
+        body.raw(1, 4);
+        body.rc(0x42);
+        body.bs(0); // extended data
+        body.bit(false); // no graphic
+        body.bb(2); // mode
+        body.bl(0); // reactors
+        body.bit(false); // no links
+        body.bs(7); // colour
+        body.bd(0.0); // linetype scale
+        body.bb(0); // linetype flags
+        body.bb(0); // plot style flags
+        body.bs(0); // invisible
+        body.rc(lineweight);
+        body.bits.extend(fields.bits.iter().copied());
+        let size = body.bits.len() as u32;
+        body.patch_rl(size_at, size);
+        packed(body)
+    }
+
     /// An object (not an entity): no entity fields and no graphic bit.
     fn object_data(object_type: i16, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
         let mut fields = Writer::new();
@@ -1439,7 +1519,7 @@ mod tests {
                 w.rc(0x42);
             },
         );
-        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true).expect("envelope");
+        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R14).expect("envelope");
         let insert = read_insert(&envelope, &mut reader).expect("insert");
         assert_eq!(insert.insertion, (10.0, 20.0));
         assert_eq!(insert.scale, (2.0, 3.0));
@@ -1459,7 +1539,7 @@ mod tests {
             w.bd3(1.0, 2.0, 0.0);
             w.text(""); // xref pathname
         });
-        let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity).expect("envelope");
+        let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
         assert_eq!(envelope.object_type, 0x31);
         let header = read_block_header(&mut reader).expect("header");
         assert_eq!(header.name, "B");
@@ -1489,7 +1569,7 @@ mod tests {
                 w.rc(0x42);
             },
         );
-        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true).expect("envelope");
+        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R14).expect("envelope");
         let insert = read_minsert(&envelope, &mut reader).expect("minsert");
         assert_eq!((insert.columns, insert.rows), (2, 3));
         assert_eq!((insert.column_spacing, insert.row_spacing), (10.0, 5.0));
@@ -1502,6 +1582,7 @@ mod tests {
             kind: Kind::Primitive(Primitive::Line { start: (0.0, 0.0, 0.0), end: (1.0, 0.0, 0.0) }),
             layer: 1,
             colour: 256,
+            lineweight: None,
             invisible: false,
         };
         let insert = Entity {
@@ -1517,6 +1598,7 @@ mod tests {
             }),
             layer: 1,
             colour: 256,
+            lineweight: None,
             invisible: false,
         };
         let drawing = Drawing {
@@ -1534,6 +1616,42 @@ mod tests {
             })
             .collect();
         assert_eq!(starts, [(10.0, 10.0), (20.0, 10.0), (10.0, 15.0), (20.0, 15.0)]);
+    }
+
+    #[test]
+    fn line_weights_follow_the_index_table_and_resolve_by_layer() {
+        let mut drawing = Drawing::default();
+        drawing.layers.insert(1, Layer { lineweight: Some(7), ..layer(1, 7) }); // 0.25 mm
+        let mut entity = line((0.0, 0.0, 0.0), (1.0, 0.0, 0.0));
+        assert_eq!(line_width(&entity, &drawing.layers), 1.0, "R13/R14 has no line weight");
+        entity.layer = 1;
+        entity.lineweight = Some(7);
+        assert!((line_width(&entity, &drawing.layers) - 0.25 * 96.0 / 25.4).abs() < 1e-9);
+        entity.lineweight = Some(29); // by layer
+        assert!((line_width(&entity, &drawing.layers) - 0.25 * 96.0 / 25.4).abs() < 1e-9);
+        entity.lineweight = Some(31); // default
+        assert!((line_width(&entity, &drawing.layers) - 0.25 * 96.0 / 25.4).abs() < 1e-9);
+        entity.lineweight = Some(0); // 0.00 mm stays a hairline
+        assert!(line_width(&entity, &drawing.layers) >= 0.05);
+    }
+
+    #[test]
+    fn an_r2000_line_reads_its_lineweight_and_its_z_flags() {
+        let bytes = object_r2000(TYPE_LINE, 7, |w| {
+            w.bit(true); // z is zero
+            w.rd(0.0); // start x
+            w.dd(10.0); // end x
+            w.rd(5.0); // start y
+            w.dd(10.0); // end y
+            w.bit(true); // thickness: none
+            w.bd3(0.0, 0.0, 1.0); // extrusion
+        });
+        let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R2000).expect("envelope");
+        assert_eq!(envelope.entity.as_ref().and_then(|entity| entity.lineweight), Some(7));
+        let primitive = read_primitive(&envelope, &mut reader).expect("data").expect("a line");
+        let Primitive::Line { start, end } = primitive else { panic!("a line") };
+        assert_eq!((start.0, start.1, start.2), (0.0, 5.0, 0.0));
+        assert_eq!((end.0, end.1, end.2), (10.0, 10.0, 0.0));
     }
 
     #[test]
@@ -1556,7 +1674,7 @@ mod tests {
             w.bs(0); // field length
             w.rc(0); // flags: visible
         });
-        let (_, mut reader) = read_envelope(&bytes, 0, |_| true).expect("envelope");
+        let (_, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R14).expect("envelope");
         let attrib = read_attrib(&mut reader).expect("attrib").expect("visible");
         assert_eq!(attrib.text, "Value");
         assert_eq!(attrib.height, 2.0);
@@ -1579,7 +1697,7 @@ mod tests {
             w.bs(0);
             w.rc(1); // flags: invisible
         });
-        let (_, mut reader) = read_envelope(&invisible, 0, |_| true).expect("envelope");
+        let (_, mut reader) = read_envelope(&invisible, 0, |_| true, DwgVersion::R14).expect("envelope");
         assert!(read_attrib(&mut reader).expect("attrib").is_none());
     }
 
@@ -1589,12 +1707,14 @@ mod tests {
             kind: Kind::Primitive(Primitive::Line { start: (0.0, 0.0, 0.0), end: (1.0, 0.0, 0.0) }),
             layer: 1,
             colour: 256,
+            lineweight: None,
             invisible: false,
         };
         let insert = Entity {
             kind: Kind::Insert(InsertEntity { insertion: (10.0, 10.0), scale: (2.0, 2.0), rotation: 0.0, block: 7, columns: 1, rows: 1, column_spacing: 0.0, row_spacing: 0.0 }),
             layer: 1,
             colour: 256,
+            lineweight: None,
             invisible: false,
         };
         let drawing = Drawing {
@@ -1635,7 +1755,7 @@ mod tests {
             w.bs(1); // predefined pattern
             w.bl(0); // seed points
         });
-        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true).expect("envelope");
+        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R14).expect("envelope");
         assert_eq!(envelope.object_type, 501);
         let hatch = read_hatch(&mut reader).expect("hatch");
         assert!(hatch.solid && hatch.complete);
@@ -1663,7 +1783,7 @@ mod tests {
             w.bd(10.0); // extents width
             w.text("Hi\\Pthere");
         });
-        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true).expect("envelope");
+        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R14).expect("envelope");
         assert_eq!(envelope.object_type, 500);
         let text = read_mtext(&mut reader).expect("mtext");
         assert_eq!((text.insertion, text.height, text.attachment), ((5.0, 10.0), 2.0, 1));

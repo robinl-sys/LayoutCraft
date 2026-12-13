@@ -2,6 +2,7 @@
 //! entities that draw lines, arcs and circles.
 
 use super::bits::BitReader;
+use super::container::DwgVersion;
 use super::crc::crc16;
 use crate::{Error, Result};
 
@@ -24,6 +25,8 @@ pub struct EntityFields {
     pub linetype_scale: f64,
     /// Bit 0 set: the entity is not shown.
     pub invisible: i16,
+    /// The R2000+ line weight byte (29/28 by layer, 30 by block, 31 default, else an index into the line weight table).
+    pub lineweight: Option<u8>,
 }
 
 /// The start of an object: what every object carries before its own data (chapters 20.1, 20.2 and 20.4.1).
@@ -38,6 +41,8 @@ pub struct ObjectEnvelope {
     pub reactors: i32,
     /// Present for entities only.
     pub entity: Option<EntityFields>,
+    /// The file version, which decides where the common entity fields sit.
+    pub version: DwgVersion,
 }
 
 /// Whether an object type number of the fixed table (chapter 20.3) is an entity. Types above 500 belong to classes (their class says).
@@ -46,7 +51,7 @@ pub fn builtin_entity(object_type: i16) -> bool {
 }
 
 /// The envelope of the object that starts at `offset` in the file, with the check value of the whole object verified.
-pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool) -> Result<(ObjectEnvelope, BitReader<'_>)> {
+pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, version: DwgVersion) -> Result<(ObjectEnvelope, BitReader<'_>)> {
     let start = usize::try_from(offset).map_err(|_| Error("DWG: an object offset outside the file".to_string()))?;
     let bytes = file.get(start..).ok_or_else(|| Error("DWG: an object offset outside the file".to_string()))?;
     let mut reader = BitReader::new(bytes);
@@ -61,6 +66,8 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool) 
     let mut reader = BitReader::new(&bytes[..total]);
     reader.ms()?;
     let object_type = reader.bs()?;
+    // R2000+ writes the object data size before the handle; R13/R14 after the graphic flag
+    let early_size = if version.r2000_plus() { Some(reader.rl()?) } else { None };
     let (_, handle) = reader.handle()?;
     // extended entity data: sizes and bytes, ended by a size of 0 (their content is not needed to draw)
     loop {
@@ -81,20 +88,35 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool) 
             reader.rc()?;
         }
     }
-    let data_bits = reader.rl()?;
+    let data_bits = match early_size {
+        Some(bits) => bits,
+        None => reader.rl()?,
+    };
     let (reactors, entity) = if entity {
         let mode = reader.bb()?;
         let reactors = reader.bl()?;
-        let linetype_by_layer = reader.bit()?;
-        let no_links = reader.bit()?;
-        let color = reader.bs()?;
-        let linetype_scale = reader.bd()?;
-        let invisible = reader.bs()?;
-        (reactors, Some(EntityFields { mode, linetype_by_layer, no_links, color, linetype_scale, invisible }))
+        let fields = if version.r2000_plus() {
+            let no_links = reader.bit()?;
+            let color = reader.bs()?;
+            let linetype_scale = reader.bd()?;
+            let _linetype_flags = reader.bb()?;
+            let _plotstyle_flags = reader.bb()?;
+            let invisible = reader.bs()?;
+            let lineweight = reader.rc()?;
+            EntityFields { mode, linetype_by_layer: false, no_links, color, linetype_scale, invisible, lineweight: Some(lineweight) }
+        } else {
+            let linetype_by_layer = reader.bit()?;
+            let no_links = reader.bit()?;
+            let color = reader.bs()?;
+            let linetype_scale = reader.bd()?;
+            let invisible = reader.bs()?;
+            EntityFields { mode, linetype_by_layer, no_links, color, linetype_scale, invisible, lineweight: None }
+        };
+        (reactors, Some(fields))
     } else {
         (reader.bl()?, None)
     };
-    Ok((ObjectEnvelope { length, object_type, handle, data_bits, reactors, entity }, reader))
+    Ok((ObjectEnvelope { length, object_type, handle, data_bits, reactors, entity, version }, reader))
 }
 
 /// A line, arc or circle in the drawing's units (WCS for a default extrusion).
@@ -107,23 +129,39 @@ pub enum Primitive {
 
 /// The entity data of a line, arc or circle (R13/R14), read from the reader that `read_envelope` returned; `None` for other types.
 pub fn read_primitive(envelope: &ObjectEnvelope, reader: &mut BitReader<'_>) -> Result<Option<Primitive>> {
+    let version = envelope.version;
     Ok(match envelope.object_type {
         TYPE_LINE => {
-            let start = reader.bd3()?;
-            let end = reader.bd3()?;
-            skip_thickness_and_extrusion(reader)?;
+            let (start, end) = if version.r2000_plus() {
+                // a "Z's are zero" bit, then raw x/y/z with defaults for the second point
+                let zero_z = reader.bit()?;
+                let start_x = reader.rd()?;
+                let end_x = reader.dd(start_x)?;
+                let start_y = reader.rd()?;
+                let end_y = reader.dd(start_y)?;
+                let (start_z, end_z) = if zero_z {
+                    (0.0, 0.0)
+                } else {
+                    let start_z = reader.rd()?;
+                    (start_z, reader.dd(start_z)?)
+                };
+                ((start_x, start_y, start_z), (end_x, end_y, end_z))
+            } else {
+                (reader.bd3()?, reader.bd3()?)
+            };
+            skip_thickness_and_extrusion(reader, version)?;
             Some(Primitive::Line { start, end })
         }
         TYPE_CIRCLE => {
             let center = reader.bd3()?;
             let radius = reader.bd()?;
-            let (_, extrusion) = thickness_and_extrusion(reader)?;
+            let (_, extrusion) = thickness_and_extrusion(reader, version)?;
             Some(Primitive::Circle { center, radius, extrusion })
         }
         TYPE_ARC => {
             let center = reader.bd3()?;
             let radius = reader.bd()?;
-            let (_, extrusion) = thickness_and_extrusion(reader)?;
+            let (_, extrusion) = thickness_and_extrusion(reader, version)?;
             let start_angle = reader.bd()?;
             let end_angle = reader.bd()?;
             Some(Primitive::Arc { center, radius, start_angle, end_angle, extrusion })
@@ -132,13 +170,21 @@ pub fn read_primitive(envelope: &ObjectEnvelope, reader: &mut BitReader<'_>) -> 
     })
 }
 
-/// BT (a bitdouble in R13/R14) and BE (a 3BD in R13/R14), chapters 2.8 and 2.10.
-fn thickness_and_extrusion(reader: &mut BitReader<'_>) -> Result<(f64, (f64, f64, f64))> {
-    Ok((reader.bd()?, reader.bd3()?))
+/// BT (a BD in R13/R14, a bit followed optionally by a BD in R2000+) and BE (3BD), chapters 2.8 and 2.10.
+fn thickness(reader: &mut BitReader<'_>, version: DwgVersion) -> Result<f64> {
+    if version.r2000_plus() && reader.bit()? {
+        Ok(0.0)
+    } else {
+        reader.bd()
+    }
 }
 
-fn skip_thickness_and_extrusion(reader: &mut BitReader<'_>) -> Result<()> {
-    thickness_and_extrusion(reader).map(|_| ())
+fn thickness_and_extrusion(reader: &mut BitReader<'_>, version: DwgVersion) -> Result<(f64, (f64, f64, f64))> {
+    Ok((thickness(reader, version)?, reader.bd3()?))
+}
+
+fn skip_thickness_and_extrusion(reader: &mut BitReader<'_>, version: DwgVersion) -> Result<()> {
+    thickness_and_extrusion(reader, version).map(|_| ())
 }
 
 #[cfg(test)]
@@ -163,7 +209,7 @@ mod tests {
     ];
 
     fn read(bytes: &[u8]) -> (ObjectEnvelope, Primitive, usize) {
-        let (envelope, mut reader) = read_envelope(bytes, 0, builtin_entity).expect("envelope");
+        let (envelope, mut reader) = read_envelope(bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
         let primitive = read_primitive(&envelope, &mut reader).expect("data").expect("a primitive");
         (envelope, primitive, reader.position())
     }
@@ -204,11 +250,11 @@ mod tests {
     fn a_changed_object_is_refused_and_other_types_give_no_primitive() {
         let mut bad = LINE;
         bad[20] ^= 0x01;
-        assert!(read_envelope(&bad, 0, builtin_entity).unwrap_err().0.contains("check value"));
-        assert!(read_envelope(&LINE, 1000, builtin_entity).is_err(), "an offset outside the data");
-        assert!(read_envelope(&LINE[..30], 0, builtin_entity).is_err(), "cut short");
+        assert!(read_envelope(&bad, 0, builtin_entity, DwgVersion::R14).unwrap_err().0.contains("check value"));
+        assert!(read_envelope(&LINE, 1000, builtin_entity, DwgVersion::R14).is_err(), "an offset outside the data");
+        assert!(read_envelope(&LINE[..30], 0, builtin_entity, DwgVersion::R14).is_err(), "cut short");
         // the same bytes read as a non-entity give no primitive (the type is not a line of a drawing we know to be an entity)
-        let (mut envelope, mut reader) = read_envelope(&CIRCLE, 0, builtin_entity).unwrap();
+        let (mut envelope, mut reader) = read_envelope(&CIRCLE, 0, builtin_entity, DwgVersion::R14).unwrap();
         envelope.object_type = 0x32;
         assert_eq!(read_primitive(&envelope, &mut reader).unwrap(), None);
     }
@@ -247,9 +293,9 @@ mod tests {
 
     #[test]
     fn the_layer_of_the_specification_reads_with_its_name() {
-        let (envelope, mut reader) = read_envelope(&LAYER, 0, builtin_entity).expect("envelope");
+        let (envelope, mut reader) = read_envelope(&LAYER, 0, builtin_entity, DwgVersion::R14).expect("envelope");
         assert_eq!((envelope.object_type, envelope.handle), (0x33, 0x99));
-        let layer = read_layer(&envelope, &mut reader).expect("layer");
+        let layer = read_layer(&envelope, &mut reader, DwgVersion::R14).expect("layer");
         assert_eq!(layer.name, "DEFPOINTS");
         assert!(!layer.frozen && !layer.locked);
     }
@@ -336,7 +382,7 @@ pub fn absolute_handle(own: u64, code: u8, value: u64) -> Option<u64> {
 /// The handle of the layer an entity is drawn on (R13/R14: the handle stream follows the object data).
 pub fn entity_layer(envelope: &ObjectEnvelope, file: &[u8], offset: u64) -> Result<u64> {
     let entity = envelope.entity.as_ref().ok_or_else(|| Error("DWG: an object that is not an entity has no layer".to_string()))?;
-    let (_, mut reader) = read_envelope(file, offset, |_| true)?;
+    let (_, mut reader) = read_envelope(file, offset, |_| true, envelope.version)?;
     // the handle stream starts where the object data ends (the size counts from after the length field)
     reader.skip_to(envelope.data_bits as usize + 16)?;
     if entity.mode == 0 {
@@ -359,6 +405,8 @@ pub struct Layer {
     pub locked: bool,
     /// The colour index as stored; negative when the layer is switched off.
     pub color: i16,
+    /// The R2000+ line weight index (0..23); `None` in R13/R14, which have no line weight.
+    pub lineweight: Option<u8>,
 }
 
 impl Layer {
@@ -367,15 +415,32 @@ impl Layer {
     }
 }
 
-pub fn read_layer(envelope: &ObjectEnvelope, reader: &mut BitReader<'_>) -> Result<Layer> {
+pub fn read_layer(envelope: &ObjectEnvelope, reader: &mut BitReader<'_>, version: DwgVersion) -> Result<Layer> {
     let name = reader.text()?;
     reader.bit()?; // the 64 flag
     reader.bs()?; // xref index + 1
     reader.bit()?; // depends on an xref
+    if version.r2000_plus() {
+        // the flags are one bitshort: frozen 1, on 2, frozen-new 4, locked 8, plotting 16, line weight bits 5-9
+        let values = reader.bs()?;
+        let on = values & 2 != 0;
+        let mut color = reader.bs()?;
+        if !on {
+            color = -color.abs();
+        }
+        return Ok(Layer {
+            handle: envelope.handle,
+            name,
+            frozen: values & 1 != 0,
+            locked: values & 8 != 0,
+            color,
+            lineweight: Some(((values >> 5) & 0x1F) as u8),
+        });
+    }
     let frozen = reader.bit()?;
     reader.bit()?; // the on flag: not reliable, the sign of the colour says whether the layer is off
     reader.bit()?; // frozen in new viewports
     let locked = reader.bit()?;
     let color = reader.bs()?;
-    Ok(Layer { handle: envelope.handle, name, frozen, locked, color })
+    Ok(Layer { handle: envelope.handle, name, frozen, locked, color, lineweight: None })
 }

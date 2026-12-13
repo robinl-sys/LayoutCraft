@@ -3,13 +3,23 @@
 use super::crc::crc16;
 use crate::{Error, Result};
 
-/// The versions this reader frames. R2000 and later use other layouts (and compression) and come in later stages.
+/// The versions this reader frames. R2000 uses the same container as R13/R14 (chapter 3) with R2000+ entity data;
+/// R2004 and later use another layout (and compression) and come in later stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DwgVersion {
     /// "AC1012"
     R13,
     /// "AC1014"
     R14,
+    /// "AC1015"
+    R2000,
+}
+
+impl DwgVersion {
+    /// Whether the R2000+ common entity data (line weight and the fields before it) applies.
+    pub fn r2000_plus(self) -> bool {
+        self == DwgVersion::R2000
+    }
 }
 
 /// One section-locator record of the file header: where a section starts and how long it is.
@@ -67,6 +77,7 @@ pub fn read_header(data: &[u8]) -> Result<DwgHeader> {
     let version = match data.get(..6) {
         Some(b"AC1012") => DwgVersion::R13,
         Some(b"AC1014") => DwgVersion::R14,
+        Some(b"AC1015") => DwgVersion::R2000,
         Some(other) if other.starts_with(b"AC10") => {
             return Err(error(format!("version {} is not read yet (only R13 and R14)", String::from_utf8_lossy(other))));
         }
@@ -226,8 +237,21 @@ mod tests {
         assert!(read_header(&EMPTY14_HEAD[..0x30]).is_err());
         assert!(read_header(b"not a drawing at all, only text").unwrap_err().0.contains("not a DWG"));
         let mut later = EMPTY14_HEAD;
-        later[..6].copy_from_slice(b"AC1015");
+        later[..6].copy_from_slice(b"AC1016");
         assert!(read_header(&later).unwrap_err().0.contains("not read yet"));
+        later[..6].copy_from_slice(b"AC1015");
+        // the header check covers the version bytes, so it has to be written again
+        let count = u32_le(&later, 0x15).unwrap() as usize;
+        let end = 0x19 + 9 * count;
+        let mask = match count {
+            3 => 0xA598,
+            4 => 0x8101,
+            5 => 0x3CC4,
+            _ => 0x8461,
+        };
+        let check = crc16(0, &later[..end]) ^ mask;
+        later[end..end + 2].copy_from_slice(&check.to_le_bytes());
+        assert_eq!(read_header(&later).unwrap().version, DwgVersion::R2000);
     }
 
     #[test]

@@ -3610,8 +3610,16 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.drag(end, end + egui::vec2((end.x - begin.x) / 2.0, 0.0));
         let after = size(&driver);
         assert!(after.x > before.x * 1.3 && after.y > before.y * 1.3, "{before:?} {after:?}: {}", driver.app.status);
-        let [moved_begin, _] = driver.app.end_handles(&group, driver.app.image_rect(driver.app.last_viewport)).unwrap();
+        let [moved_begin, end] = driver.app.end_handles(&group, driver.app.image_rect(driver.app.last_viewport)).unwrap();
         assert!(moved_begin.distance(begin) < 3.0, "the other end stays: {begin:?} {moved_begin:?}");
+        // with Shift held a slanted drag only scales: the line stays level
+        let longer = size(&driver);
+        driver.drag_holding(end, end + egui::vec2((end.x - moved_begin.x) / 4.0, 80.0), Modifiers::SHIFT);
+        let [still, level] = driver.app.end_handles(&group, driver.app.image_rect(driver.app.last_viewport)).unwrap();
+        assert!(size(&driver).x > longer.x * 1.1 && (level.y - still.y).abs() < 1.0, "{still:?} {level:?}: {}", driver.app.status);
+        // the height follows the length, so there is no handle for it in the middle of the top and bottom edges
+        assert!(!driver.app.offers_handle(&group, super::Handle::N) && !driver.app.offers_handle(&group, super::Handle::S));
+        assert!(driver.app.offers_handle(&group, super::Handle::E) && driver.app.offers_handle(&ids[0], super::Handle::N));
     }
 
     #[test]
@@ -9731,7 +9739,7 @@ impl LayoutCraftApp {
             if let Some(rect) = self.resize_rect(&selected_id) {
                 {
                     let screen_rect = self.scene_rect_to_screen(rect, image_rect);
-                    if let Some(handle) = Self::handle_at(screen_rect, pointer) {
+                    if let Some(handle) = Self::handle_at(screen_rect, pointer).filter(|handle| self.offers_handle(&selected_id, *handle)) {
                         self.drag = Some(DragState {
                             visio_id: selected_id.clone(),
                             mode: DragMode::Resize(handle),
@@ -9886,6 +9894,13 @@ impl LayoutCraftApp {
                 }
             }
         }
+        let pointer = match self.drag.as_ref().filter(|drag| drag.mode == DragMode::ShapeEnd).map(|drag| drag.visio_id.clone()) {
+            Some(id) => {
+                let begin = self.conn_end.as_ref().is_some_and(|state| state.begin);
+                self.shape_end_target(&id, begin, pointer)
+            }
+            None => pointer,
+        };
         if let Some(drag) = &mut self.drag {
             drag.end_pointer = pointer;
         }
@@ -15300,9 +15315,12 @@ impl eframe::App for LayoutCraftApp {
                             );
                         }
                         if resizable && Self::handles_fit(screen_rect) {
-                            hover_handle = response.hover_pos().and_then(|pointer| Self::handle_at(screen_rect, pointer));
+                            hover_handle = response.hover_pos().and_then(|pointer| Self::handle_at(screen_rect, pointer)).filter(|handle| self.offers_handle(&selected, *handle));
                             let ends = self.end_handles(&selected, image_rect);
-                            for (_, hit) in Self::handle_rects(screen_rect).into_iter().filter(|(_, hit)| ends.is_none_or(|ends| ends.iter().all(|end| end.distance(hit.center()) > HANDLE_SIZE))) {
+                            for (handle, hit) in Self::handle_rects(screen_rect).into_iter().filter(|(_, hit)| ends.is_none_or(|ends| ends.iter().all(|end| end.distance(hit.center()) > HANDLE_SIZE))) {
+                                if !self.offers_handle(&selected, handle) {
+                                    continue;
+                                }
                                 painter.rect_filled(
                                     hit,
                                     1.0,

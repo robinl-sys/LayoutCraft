@@ -1,7 +1,7 @@
 //! What a stencil shape shows beyond the resize frame: two round handles at the ends of a one-dimensional group (a rack switch
 //! is a line with its picture as height), which stretch and turn it, and the name of the port under the pointer. The points and
 //! the edit are the engine's; this file asks and draws.
-use super::{appearance, DragMode, DragState, LayoutCraftApp, ConnEndState, Tool, HANDLE_SIZE};
+use super::{appearance, ConnEndState, DragMode, DragState, Handle, LayoutCraftApp, Tool, HANDLE_SIZE};
 use eframe::egui;
 
 /// How near (screen px) a press must be to an end handle, and the pointer to a port to be told its name.
@@ -57,13 +57,31 @@ impl LayoutCraftApp {
         let start = egui::Rect::from_min_size(at, egui::Vec2::ZERO);
         self.drag = Some(DragState { visio_id: id.clone(), mode: DragMode::ShapeEnd, start_pointer: at, end_pointer: at, start_rect: start });
         self.preview = None;
-        self.status = format!("Dragging the {} of shape {id}: it stretches and turns about the other end.", if begin { "start" } else { "end" });
+        self.status = format!("Dragging the {} of shape {id}: it stretches and turns about the other end (Shift keeps its angle).", if begin { "start" } else { "end" });
         true
     }
 
-    /// The end of shape `id` was let go at `at` (scene px).
+    /// Where a dragged end goes (scene px): the snapped pointer, and with Shift held the nearest place on the line the shape lies
+    /// on, so that it is only scaled, not turned. It does not pass the other end, which would turn it round.
+    pub(super) fn shape_end_target(&mut self, id: &str, begin: bool, pointer: egui::Pos2) -> egui::Pos2 {
+        let at = self.snapped_point(pointer);
+        let Some(ends) = self.handles_of(id).ends.filter(|_| self.shift_down) else {
+            return at;
+        };
+        let (moved, fixed) = if begin { (ends[0], ends[1]) } else { (ends[1], ends[0]) };
+        let along = (moved - fixed).normalized();
+        fixed + along * (at - fixed).dot(along).max(0.0)
+    }
+
+    /// Whether shape `id` offers this resize handle. A shape with end handles has its height tied to its length, so the handles in
+    /// the middle of the top and bottom edges would do nothing.
+    pub(super) fn offers_handle(&mut self, id: &str, handle: Handle) -> bool {
+        !matches!(handle, Handle::N | Handle::S) || self.handles_of(id).ends.is_none()
+    }
+
+    /// The end of shape `id` was let go at `at` (scene px, from `shape_end_target`).
     pub(super) fn commit_shape_end(&mut self, ctx: &egui::Context, id: &str, begin: bool, at: egui::Pos2) {
-        let free = self.scene_to_page(self.snapped_point(at));
+        let free = self.scene_to_page(at);
         let result = self.engine.move_connector_end(self.page_index, id, begin, None, free);
         self.finish_edit(ctx, result, "Resized", Some(id.to_string()));
     }

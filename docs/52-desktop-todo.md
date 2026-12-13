@@ -83,7 +83,8 @@ commands exist; a new button changes those lists, so say so in the pull request.
 
 - Dynamic grid and AutoConnect: simpler than described in 43.
 - Task panes menu, comments pane (no replies, not docked), Shape Data window (one shape at a time, not docked), New (blank pages only, no templates), help
-  pane, snap and glue settings (no glue settings).
+  pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
+  are kept in the file but not glued to).
 - Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
   gives it), and not the shadow's colour and offset or the bevel's size.
 - Shape effects are one preset each, without settings.

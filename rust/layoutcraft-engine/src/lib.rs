@@ -27,6 +27,8 @@ mod webpage_template;
 
 /// A page's grid spacing and grid and ruler origins (`Engine::ruler_grid`, page op 42).
 pub use layoutcraft_vsdx::pageops::RulerGrid;
+/// The glue settings' bits, for hosts that show them.
+pub use layoutcraft_vsdx::gluesettings;
 /// A layer's Active / Snap / Glue switches (`Engine::layer_switches`).
 pub use layoutcraft_vsdx::pageops::LayerSwitches;
 use std::collections::BTreeMap;
@@ -1773,6 +1775,18 @@ impl Engine {
         Ok(editor.connectors(&connects).to_string())
     }
 
+    /// The drawing's glue settings (see `layoutcraft_vsdx::gluesettings`): what an end dropped with the pointer glues to.
+    pub fn glue_settings(&self) -> GlueSettings {
+        GlueSettings(self.package.as_ref().map_or(layoutcraft_vsdx::gluesettings::DEFAULT_GLUE, layoutcraft_vsdx::gluesettings::glue_settings))
+    }
+
+    /// Store the glue settings `bits` in the drawing (the Snap and Glue window). ONE undo step.
+    pub fn set_glue_settings(&mut self, bits: u32) -> Result<(), String> {
+        let package = self.package_ref()?;
+        let bytes = layoutcraft_vsdx::gluesettings::set_glue_settings(package, bits).map_err(|e| e.to_string())?;
+        self.commit(bytes)
+    }
+
     /// Move one end of `connector` (`begin` = the begin end): glued to `target` (connection point `site`, or the whole shape) or, with `None`, loose at `free`. ONE undo step.
     pub fn move_connector_end(&mut self, page: usize, connector: &str, begin: bool, target: Option<(&str, Option<usize>)>, free: (f64, f64)) -> Result<(), String> {
         let package = self.package_ref()?;
@@ -2716,6 +2730,25 @@ impl Engine {
         }
         let scene = scene_from_document_with_options(document, page, &media, SceneOptions { print: true, fit_text: true }).map_err(|e| e.to_string())?;
         layoutcraft_render::render_rgb(&scene, scale, [255, 255, 255])
+    }
+}
+
+/// A drawing's glue settings (`Engine::glue_settings`): the bits of `layoutcraft_vsdx::gluesettings`. A host asks it
+/// before it turns a pointer drop into glue; an explicit edit (`add_connector`, `move_connector_end`) glues as it is told.
+/// LayoutCraft glues to connection points and to a shape as a whole; guides, handles, vertices and geometry are kept
+/// in the file but not glued to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GlueSettings(pub u32);
+
+impl GlueSettings {
+    /// Whether a dropped end glues at all.
+    pub fn glues(self) -> bool {
+        self.0 & layoutcraft_vsdx::gluesettings::GLUE_OFF == 0
+    }
+
+    /// Whether a dropped end glues to a connection point within reach (else to the shape as a whole).
+    pub fn to_connection_points(self) -> bool {
+        self.glues() && self.0 & layoutcraft_vsdx::gluesettings::GLUE_TO_CONNECTION_POINTS != 0
     }
 }
 

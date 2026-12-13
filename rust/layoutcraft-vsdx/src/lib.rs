@@ -28,6 +28,7 @@ pub mod formula;
 pub mod fresh;
 pub mod geometry;
 pub mod groupedit;
+pub mod gluesettings;
 pub mod guides;
 pub mod connpoints;
 pub mod style_data;

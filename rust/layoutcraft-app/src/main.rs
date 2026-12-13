@@ -5946,6 +5946,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_dropped_end_follows_the_drawings_glue_settings() {
+        use layoutcraft_engine::gluesettings as bits;
+        let (mut driver, ids) = Driver::new();
+        // a connection point on the right edge of the second shape (x 6..8, y 3..5 in)
+        driver.app.engine.page_op(24, 0, 0, &format!("{}|1|0.5", ids[1])).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let ppi = driver.app.ppi();
+        let on_point = egui::pos2((8.0 * ppi) as f32, ((driver.app.page_height_in - 4.0) * ppi) as f32);
+        let target = |driver: &mut Driver| driver.app.connect_target(on_point).map(|(id, _, site)| (id, site));
+        let first = target(&mut driver);
+        assert!(first.as_ref().is_some_and(|(id, site)| *id == ids[1] && site.is_some()), "a new drawing glues to the point: {first:?}");
+        driver.app.engine.set_glue_settings(bits::GLUE_TO_GUIDES).unwrap();
+        assert_eq!(target(&mut driver), Some((ids[1].clone(), None)), "without connection points: the whole shape");
+        driver.app.engine.set_glue_settings(bits::GLUE_OFF | bits::GLUE_TO_CONNECTION_POINTS).unwrap();
+        assert_eq!(target(&mut driver), None, "glue off: the end stays loose");
+        // the window shows the setting and changes it in one undo step
+        driver.app.snap_open = true;
+        driver.frames(3);
+        let depth = driver.app.engine.undo_depth();
+        let at = *driver.texts("Connector ends attach where they are dropped").first().expect("the glue box");
+        driver.click(at.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.engine.glue_settings().glues(), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1);
+    }
+
+    #[test]
     fn copy_format_gives_a_line_the_ends_of_another_line() {
         let (mut driver, _ids) = Driver::new();
         let line = driver.app.engine.draw(0, 6, 1.0, 6.0, 3.0, 6.0).unwrap();
@@ -9354,11 +9382,20 @@ impl LayoutCraftApp {
     /// What a connector end at the scene point `at` glues to: the topmost shape under it (a group member included) at its connection
     /// point within reach; when that shape has none there, the nearest group around it that has one (the ports of a switch module are
     /// points of the module, under a member that holds its picture). Without a point in reach: the topmost shape as a whole, at `at`.
+    /// The drawing's glue settings (Snap and Attach) decide: with glue off nothing is glued, and without "connection points"
+    /// the end glues to the shape as a whole. A shape on a layer with Glue off is never glued to.
     fn connect_target(&mut self, at: egui::Pos2) -> Option<(String, egui::Pos2, Option<usize>)> {
+        let glue = self.engine.glue_settings();
+        if !glue.glues() {
+            return None;
+        }
         let picked = self.pick_shape_near(at)?;
         // a shape on a layer with Glue off is not glued to: the end stays loose
         if self.layer_state().no_glue.contains(&picked) {
             return None;
+        }
+        if !glue.to_connection_points() {
+            return Some((picked, at, None));
         }
         for id in self.group_chain(&picked) {
             if let (point, Some(site)) = self.nearest_site(&id, at) {
@@ -13425,12 +13462,16 @@ impl LayoutCraftApp {
         self.overview_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
     }
 
-    /// The Snap and Attach window: what dragged shapes snap to, and the grid. Changes apply at once; Esc closes.
+    /// The Snap and Attach window: what dragged shapes snap to, the grid, and what connector ends attach to (kept in the
+    /// drawing, one undo step each). Changes apply at once; Esc closes.
     fn draw_snap_window(&mut self, ctx: &egui::Context) {
         if !self.snap_open {
             return;
         }
         let mut open = true;
+        let before = self.engine.glue_settings().0;
+        let mut glue = before;
+        let has_drawing = self.engine.package.is_some();
         egui::Window::new("Snap and Attach").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.label("Dragged and drawn shapes snap to:");
             ui.checkbox(&mut self.snap_grid, "The grid");
@@ -13455,8 +13496,30 @@ impl LayoutCraftApp {
                     .response
                     .labelled_by(label.id);
             });
-            ui.label(egui::RichText::new("Connectors always attach to the shape or connection point they are dropped on.").small());
+            ui.separator();
+            ui.add_enabled_ui(has_drawing, |ui| {
+                use layoutcraft_engine::gluesettings as bits;
+                let mut on = glue & bits::GLUE_OFF == 0;
+                ui.checkbox(&mut on, "Connector ends attach where they are dropped").on_hover_text("Off: a dropped end stays loose");
+                glue = if on { glue & !bits::GLUE_OFF } else { glue | bits::GLUE_OFF };
+                ui.add_enabled_ui(on, |ui| {
+                    ui.label("Attach to:");
+                    let mut points = glue & bits::GLUE_TO_CONNECTION_POINTS != 0;
+                    ui.checkbox(&mut points, "Connection points").on_hover_text("Off: an end attaches to the shape as a whole, never to a point");
+                    glue = if points { glue | bits::GLUE_TO_CONNECTION_POINTS } else { glue & !bits::GLUE_TO_CONNECTION_POINTS };
+                    // kept in the file for other programs; LayoutCraft does not attach to these yet (said on the boxes)
+                    for (bit, name) in [(bits::GLUE_TO_GUIDES, "Ruler guides"), (bits::GLUE_TO_HANDLES, "Shape handles"), (bits::GLUE_TO_VERTICES, "Shape vertices"), (bits::GLUE_TO_GEOMETRY, "Shape outlines")] {
+                        let mut set = glue & bit != 0;
+                        ui.checkbox(&mut set, format!("{name} (kept in the file; not used here yet)")).on_hover_text("Saved with the drawing for other programs; LayoutCraft attaches only to connection points and whole shapes");
+                        glue = if set { glue | bit } else { glue & !bit };
+                    }
+                });
+            });
         });
+        if glue != before {
+            let result = self.engine.set_glue_settings(glue);
+            self.finish_edit(ctx, result, "Changed what connector ends attach to", self.selected.clone());
+        }
         self.snap_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
     }
 

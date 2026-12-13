@@ -3616,6 +3616,25 @@ fn a_connector_can_be_added_between_members_of_a_turned_group() {
 }
 
 #[test]
+fn ordering_a_data_row_only_the_master_has_writes_just_its_sort_key() {
+    use layoutcraft_vsdx::writer::{DataEdit, ShapeCellPatch};
+    let package = Package::open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/drawings/network/basic-network-diagram.vsdx")).unwrap();
+    let row_of = |p: &Package| import_document(p).unwrap().pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some("27")).unwrap().data.iter().find(|r| r.name == "AssetNumber").cloned().expect("the master's row");
+    let before = row_of(&package);
+    assert!(!shape_text(&package, "27").contains("N='AssetNumber'"), "the instance has no row of its own yet");
+    let sort = |key: &str| DataEdit { name: "AssetNumber".to_string(), sort_key: key.to_string(), sort_only: true, ..Default::default() };
+    let sorted = apply(&package, &[ShapeCellPatch::new("27".to_string()).data_edit(sort("0003"))]);
+    assert!(shape_text(&sorted, "27").contains("<Row N='AssetNumber'><Cell N='SortKey' V='0003'/></Row>"), "{}", shape_text(&sorted, "27"));
+    // the row still shows what the master gives it
+    let after = row_of(&sorted);
+    assert_eq!((&after.label, &after.value, after.r#type), (&before.label, &before.value, before.r#type));
+    // a second order replaces the key instead of adding a cell
+    let again = apply(&sorted, &[ShapeCellPatch::new("27".to_string()).data_edit(sort("0001"))]);
+    let xml = shape_text(&again, "27");
+    assert!(xml.contains("<Cell N='SortKey' V='0001'/>") && xml.matches("N='SortKey'").count() == 1, "{xml}");
+}
+
+#[test]
 fn a_data_row_only_the_master_has_is_removed_with_a_del_row_like_visio_does() {
     use layoutcraft_vsdx::writer::{data_sort_keys, DataEdit, ShapeCellPatch};
     let package = Package::open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/drawings/network/basic-network-diagram.vsdx")).unwrap();

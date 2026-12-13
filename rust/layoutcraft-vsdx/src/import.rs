@@ -2289,8 +2289,13 @@ fn text_block(node: &ResolvedShape, styles: &DocumentStyles, w_px: f64, h_px: f6
     let pin_y = numeric_cell(node.cells.get("TxtPinY")).unwrap_or(height / 2.0);
     let loc_x = numeric_cell(node.cells.get("TxtLocPinX")).unwrap_or(width / 2.0);
     let loc_y = numeric_cell(node.cells.get("TxtLocPinY")).unwrap_or(height / 2.0);
-    let x = pin_x - loc_x + left;
-    let y = pin_y - loc_y;
+    // Visio turns the block about its pin, while the box here is turned about its own centre: put the centre where the turn about
+    // the pin takes it (`text_rotation` is the clockwise screen angle in radians, a mirrored shape's the other way).
+    let mirrored = (cell_num(node, "FlipX").unwrap_or(0.0) != 0.0) ^ (cell_num(node, "FlipY").unwrap_or(0.0) != 0.0);
+    let turn = text_rotation(node).map_or(0.0, |screen| if mirrored { screen } else { -screen });
+    let (dx, dy) = (width / 2.0 - loc_x, height / 2.0 - loc_y);
+    let x = pin_x + dx * turn.cos() - dy * turn.sin() - width / 2.0 + left;
+    let y = pin_y + dx * turn.sin() + dy * turn.cos() - height / 2.0;
     let (bx, by) = (x * DPI, (h_in - (y + height)) * DPI + top * DPI);
     let (bw, bh) = (((width - left - right) * DPI).max(4.0), ((height - top - bottom) * DPI).max(4.0));
     // A flipped shape carries its text block with it (the text itself is not mirrored).
@@ -5038,6 +5043,16 @@ mod text_background_tests {
         assert_eq!(vertical_align(&node, &styles).as_deref(), Some("top"));
         node.cells.insert("VerticalAlign".to_string(), Cell { value: Some("2".to_string()), ..Default::default() });
         assert_eq!(vertical_align(&node, &styles).as_deref(), Some("bottom"), "the shape's own cell wins");
+    }
+
+    #[test]
+    fn a_turned_text_block_turns_about_its_pin() {
+        // a callout: the block is turned back a quarter turn about the middle of its right end
+        let cells = [("Width", "1"), ("Height", "2"), ("TxtWidth", "2"), ("TxtHeight", "1"), ("TxtPinX", "0.5"), ("TxtPinY", "0"), ("TxtLocPinX", "2"), ("TxtLocPinY", "0.5"), ("TxtAngle", "-1.5707963267949")];
+        let block = text_block(&shape(&cells), &DocumentStyles::default(), 96.0, 192.0);
+        let number = |key: &str| block[key].as_f64().unwrap();
+        let centre = (number("x") + number("w") / 2.0, number("y") + number("h") / 2.0);
+        assert!((centre.0 - 48.0).abs() < 1.0 && (centre.1 - 96.0).abs() < 1.0, "the block is centred on the shape: {centre:?}");
     }
 
     #[test]

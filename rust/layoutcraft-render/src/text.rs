@@ -304,5 +304,8 @@ mod stand_in_tests {
     fn segoe_without_ui_takes_the_room_of_calibri() {
         let width = |family| super::measure("SHAREPOINT SERVICE APPLICATIONS", family, 80.0, true, false);
         assert_eq!(width("Segoe"), width("Calibri"));
+        // nor does Windows carry the Office theme font Franklin Gothic Book
+        assert_eq!(width("Franklin Gothic Book"), width("Calibri"));
+        assert_eq!(width("Segoe Pro"), width("Calibri"));
     }
 }

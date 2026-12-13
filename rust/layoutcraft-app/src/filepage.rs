@@ -105,7 +105,7 @@ impl LayoutCraftApp {
         let mut action = None;
         let mut back = !self.focus_at_frame_start && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
-            action = Some(Action::SaveCopy);
+            action = Some(Action::Save);
         }
         let (open, saved) = (self.engine.export().is_some(), self.loaded_path.is_some());
         egui::Panel::left("file-commands").resizable(false).default_size(190.0).show(ui, |ui| {
@@ -120,6 +120,7 @@ impl LayoutCraftApp {
                 (true, "Check a file...", Action::CheckFile),
                 (true, "Open and Repair...", Action::OpenRepaired),
                 (saved, "Reload", Action::Reload),
+                (open, "Save", Action::Save),
                 (saved, "Save a copy", Action::SaveCopy),
                 (open, "Save as...", Action::SaveAs),
                 (open, "Export...", Action::Export),

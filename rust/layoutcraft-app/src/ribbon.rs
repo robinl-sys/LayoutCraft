@@ -245,7 +245,7 @@ pub enum Native {
     Painter,
     Undo,
     Redo,
-    SaveAs,
+    Save,
     Copy,
     Cut,
     Paste,
@@ -358,7 +358,7 @@ pub fn native(id: &str) -> Option<Native> {
     Some(match id {
         "undo" => Native::Undo,
         "redo" => Native::Redo,
-        "save" => Native::SaveAs,
+        "save" => Native::Save,
         "copy" => Native::Copy,
         "cut" => Native::Cut,
         "paste" => Native::Paste,

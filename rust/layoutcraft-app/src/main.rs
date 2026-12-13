@@ -1666,9 +1666,14 @@ const RULER_BANDS: egui::Vec2 = egui::vec2(34.0, 20.0);
 /// The least distance between two numbered marks of a ruler, logical px.
 const RULER_SPACING: f64 = 50.0;
 
-/// The unit the rulers count in: (units per inch of paper, name). Metric pages count in millimetres. A drawing with a
-/// scale is still counted on the paper, and the name says so.
-fn ruler_unit(page_size: &str) -> (f64, &'static str) {
+/// A length unit the rulers can count in: (name as the page names it, units per inch, metric).
+const RULER_UNITS: [(&str, f64, bool); 8] = [("in", 1.0, false), ("ft", 1.0 / 12.0, false), ("yd", 1.0 / 36.0, false), ("mi", 1.0 / 63_360.0, false), ("mm", 25.4, true), ("cm", 2.54, true), ("m", 0.0254, true), ("km", 0.000_025_4, true)];
+
+/// The unit the rulers count in: (units per inch of the drawing, name, whether the page is drawn to a scale). A page
+/// without a scale counts in inches, or millimetres when it is metric; a page drawn to a scale counts in its drawing unit
+/// (the unit of its DrawingScale cell: feet on a 1 in = 1 ft plan), inches or millimetres when that unit is not one of
+/// `RULER_UNITS`.
+fn ruler_unit(page_size: &str) -> (f64, &'static str, bool) {
     let size: serde_json::Value = serde_json::from_str(page_size).unwrap_or_default();
     let metric = size["metric"].as_bool() == Some(true);
     let scale = &size["scale"];
@@ -1676,12 +1681,23 @@ fn ruler_unit(page_size: &str) -> (f64, &'static str) {
         (Some(paper), Some(drawing)) => (paper - drawing).abs() > 1e-9 || scale["paperUnit"] != scale["drawingUnit"],
         _ => false,
     };
-    match (metric, scaled) {
-        (false, false) => (1.0, "in"),
-        (false, true) => (1.0, "in*"),
-        (true, false) => (25.4, "mm"),
-        (true, true) => (25.4, "mm*"),
+    let plain = if metric { (25.4, "mm", scaled) } else { (1.0, "in", scaled) };
+    if !scaled {
+        return plain;
     }
+    let unit = scale["drawingUnit"].as_str().unwrap_or("").to_ascii_lowercase();
+    RULER_UNITS.iter().find(|(name, _, _)| *name == unit).map_or(plain, |(name, per_inch, _)| (*per_inch, *name, true))
+}
+
+/// A ruler mark as its label: without the float noise of a step times a count (0.1 x 3), and without a trailing zero.
+fn mark_label(mark: f64) -> String {
+    let rounded = (mark * 1e6).round() / 1e6;
+    if rounded == 0.0 { "0".to_string() } else { rounded.to_string() }
+}
+
+/// Whether the ruler unit `name` is metric (its numbered marks step 1, 2, 5 times a power of ten).
+fn metric_unit(name: &str) -> bool {
+    RULER_UNITS.iter().any(|(unit, _, metric)| *unit == name && *metric)
 }
 
 /// The numbered marks between `from` and `to` (in the ruler's unit): multiples of the smallest step that keeps them
@@ -1690,7 +1706,7 @@ fn ruler_marks(from: f64, to: f64, px_per_unit: f64, metric: bool) -> Vec<f64> {
     if !(px_per_unit > 0.0) || !from.is_finite() || !to.is_finite() || to < from {
         return Vec::new();
     }
-    let steps: &[f64] = if metric { &[1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0] } else { &[0.125, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0] };
+    let steps: &[f64] = if metric { &[0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0] } else { &[0.125, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0] };
     let step = steps.iter().copied().find(|step| step * px_per_unit >= RULER_SPACING).unwrap_or_else(|| (RULER_SPACING / px_per_unit / 1000.0).ceil() * 1000.0);
     let first = (from / step).ceil() as i64;
     let last = (to / step).floor() as i64;
@@ -1722,7 +1738,20 @@ mod ruler_tests {
         let size = |metric: bool, drawing: f64| format!(r#"{{"metric":{metric},"scale":{{"paper":1.0,"paperUnit":"in","drawing":{drawing},"drawingUnit":"in"}}}}"#);
         assert_eq!(ruler_unit(&size(false, 1.0)).1, "in");
         assert!(ruler_unit(&size(true, 1.0)).0 > 25.0);
-        assert!(ruler_unit(&size(false, 12.0)).1.ends_with('*'));
+        // a 1 in = 1 ft plan counts in feet of the drawing, one twelfth of an inch each; a drawing unit the rulers do not know
+        // counts in inches
+        let plan = r#"{"metric":false,"scale":{"paper":1.0,"paperUnit":"in","drawing":12.0,"drawingUnit":"ft"}}"#;
+        assert_eq!(ruler_unit(plan), (1.0 / 12.0, "ft", true));
+        let odd = r#"{"metric":false,"scale":{"paper":1.0,"paperUnit":"in","drawing":12.0,"drawingUnit":"furlong"}}"#;
+        assert_eq!(ruler_unit(odd), (1.0, "in", true));
+        assert!(!ruler_unit(&size(false, 1.0)).2);
+    }
+
+    #[test]
+    fn labels_have_no_float_noise() {
+        assert_eq!(super::mark_label(0.1 * 3.0), "0.3");
+        assert_eq!(super::mark_label(-0.0), "0");
+        assert_eq!(super::mark_label(12.0), "12");
     }
 }
 
@@ -4916,6 +4945,21 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_rulers_count_feet_on_a_plan_drawn_one_inch_to_the_foot() {
+        let (mut driver, _) = scaled_driver();
+        driver.app.show_rulers = true;
+        driver.frames(4);
+        assert_eq!(driver.app.ruler_unit, (1.0 / 12.0, "ft", true));
+        assert!(!driver.texts("ft").is_empty(), "the corner names the unit");
+        // the top ruler's mark "1" stands where one foot (twelve inches of the drawing) is on screen
+        let canvas_top = driver.app.last_viewport.top();
+        let one = driver.texts("1").into_iter().find(|text| text.bottom() <= canvas_top + 1.0).expect("a mark at one foot");
+        let image_rect = driver.app.image_rect(driver.app.last_viewport);
+        let foot = driver.app.scene_to_screen(egui::pos2((12.0 * driver.app.ppi()) as f32, 0.0), image_rect).x;
+        assert!((one.left() - 2.0 - foot).abs() < 1.5, "mark at {} for a foot at {foot}", one.left() - 2.0);
+    }
+
+    #[test]
     fn a_shape_follows_the_pointer_on_a_page_drawn_to_a_scale() {
         let (mut driver, ids) = scaled_driver();
         // selecting the shape can change the room the drawing has, so the pointer positions are taken after it
@@ -6884,7 +6928,7 @@ struct LayoutCraftApp {
     guide_drag: Option<GuideDrag>,
     /// Rulers beside the canvas, and what they count in (read when the page is built).
     show_rulers: bool,
-    ruler_unit: (f64, &'static str),
+    ruler_unit: (f64, &'static str, bool),
     /// The Size and Position fields of the inspector.
     size_pos: SizePos,
     name_field: NameField,
@@ -7130,7 +7174,7 @@ impl LayoutCraftApp {
             selected_guide: None,
             guide_drag: None,
             show_rulers: true,
-            ruler_unit: (1.0, "in"),
+            ruler_unit: (1.0, "in", false),
             size_pos: SizePos::default(),
             name_field: NameField::default(),
             font_target: None,
@@ -11797,17 +11841,18 @@ impl LayoutCraftApp {
 
     /// The rulers beside the canvas, counting from the page's lower left corner (y up).
     fn draw_rulers(&self, ui: &egui::Ui, area: egui::Rect, canvas: egui::Rect, image_rect: egui::Rect) {
-        let (per_inch, unit) = self.ruler_unit;
-        let metric = per_inch > 1.0;
+        let (per_inch, unit, scaled) = self.ruler_unit;
+        let metric = metric_unit(unit);
         let origin = self.scene_origin();
         let scale = f64::from(self.view_scale());
-        // screen position of a ruler value, and the ruler value at a screen position
-        let page_h = self.page_height_in;
-        let x_at = |value: f64| f64::from(image_rect.min.x) + (value / per_inch * DPI - f64::from(origin.x)) * scale;
-        let y_at = |value: f64| f64::from(image_rect.min.y) + ((page_h - value / per_inch) * DPI - f64::from(origin.y)) * scale;
-        let x_value = |screen: f32| ((f64::from(screen - image_rect.min.x) / scale + f64::from(origin.x)) / DPI) * per_inch;
-        let y_value = |screen: f32| (page_h - (f64::from(screen - image_rect.min.y) / scale + f64::from(origin.y)) / DPI) * per_inch;
-        let px_per_unit = DPI * scale / per_inch;
+        // screen position of a ruler value, and the ruler value at a screen position: a value is in the drawing's own
+        // inches (scene px through `ppi`, which applies the drawing scale) times the unit
+        let (page_h, ppi) = (self.page_height_in, self.ppi());
+        let x_at = |value: f64| f64::from(image_rect.min.x) + (value / per_inch * ppi - f64::from(origin.x)) * scale;
+        let y_at = |value: f64| f64::from(image_rect.min.y) + ((page_h - value / per_inch) * ppi - f64::from(origin.y)) * scale;
+        let x_value = |screen: f32| ((f64::from(screen - image_rect.min.x) / scale + f64::from(origin.x)) / ppi) * per_inch;
+        let y_value = |screen: f32| (page_h - (f64::from(screen - image_rect.min.y) / scale + f64::from(origin.y)) / ppi) * per_inch;
+        let px_per_unit = ppi * scale / per_inch;
         let colours = appearance::chrome(ui.visuals().dark_mode);
         let (band, ink) = (colours.ruler, colours.ruler_ink);
         let font = egui::FontId::proportional(10.0);
@@ -11815,22 +11860,22 @@ impl LayoutCraftApp {
         let left = egui::Rect::from_min_max(egui::pos2(area.min.x, canvas.min.y), egui::pos2(canvas.min.x, canvas.max.y));
         ui.painter().rect_filled(egui::Rect::from_min_max(area.min, canvas.min), 0.0, band);
         ui.painter().text(area.min + RULER_BANDS / 2.0, egui::Align2::CENTER_CENTER, unit, font.clone(), ink);
-        let counts = if metric { "Millimetres" } else { "Inches" };
-        let scaled = if unit.ends_with('*') { " on the printed page: the drawing scale is not applied" } else { " from the page's lower left corner" };
+        let counts = match unit { "in" => "Inches", "ft" => "Feet", "yd" => "Yards", "mi" => "Miles", "mm" => "Millimetres", "cm" => "Centimetres", "m" => "Metres", _ => "Kilometres" };
+        let scaled = if scaled { " of the drawing (the page is drawn to a scale), from its lower left corner" } else { " from the page's lower left corner" };
         ui.interact(egui::Rect::from_min_max(area.min, canvas.min), egui::Id::unique("ruler-corner"), egui::Sense::hover()).on_hover_text(format!("{counts}{scaled}"));
         let painter = ui.painter_at(top);
         painter.rect_filled(top, 0.0, band);
         for mark in ruler_marks(x_value(top.min.x), x_value(top.max.x), px_per_unit, metric) {
             let x = x_at(mark) as f32;
             painter.vline(x, top.max.y - 6.0..=top.max.y, egui::Stroke::new(1.0, ink));
-            painter.text(egui::pos2(x + 2.0, top.min.y + 2.0), egui::Align2::LEFT_TOP, mark.to_string(), font.clone(), ink);
+            painter.text(egui::pos2(x + 2.0, top.min.y + 2.0), egui::Align2::LEFT_TOP, mark_label(mark), font.clone(), ink);
         }
         let painter = ui.painter_at(left);
         painter.rect_filled(left, 0.0, band);
         for mark in ruler_marks(y_value(left.max.y), y_value(left.min.y), px_per_unit, metric) {
             let y = y_at(mark) as f32;
             painter.hline(left.max.x - 6.0..=left.max.x, y, egui::Stroke::new(1.0, ink));
-            painter.text(egui::pos2(left.min.x + 2.0, y - 1.0), egui::Align2::LEFT_BOTTOM, mark.to_string(), font.clone(), ink);
+            painter.text(egui::pos2(left.min.x + 2.0, y - 1.0), egui::Align2::LEFT_BOTTOM, mark_label(mark), font.clone(), ink);
         }
     }
 

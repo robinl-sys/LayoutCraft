@@ -63,15 +63,16 @@ tests use as a test vector. No other reader's source code was consulted (AGENTS 
   its colour only: the pattern lines are not drawn. A hatch with an elliptical or spline edge is skipped rather than filled wrongly.
 - INSERT (20.4.9) with BLOCK (20.4.6) and the BLOCK HEADER (20.4.52): a block's entities are placed by the insert's insertion point,
   scale and rotation (the base point lands on the insertion point). Entities on layer 0 or with colour "by block" take the insert's
-  layer and colour; nested inserts are followed up to 16 deep. A non-uniform scale is approximated for radii and font sizes, and
-  MINSERT arrays and ATTRIB attributes are not drawn.
+  layer and colour; nested inserts are followed up to 16 deep. A non-uniform scale is approximated for radii and font sizes.
+- MINSERT (20.4.10) repeats the block in a grid along the insert's own axes (the spaces turn with it); a grid above 4096 cells is
+  skipped rather than filling the page. ATTRIB (20.4.4) instances are drawn as their text; an invisible attribute (flags bit 1) is
+  left out. ATTDEF is a block's template, not an instance, and is not drawn.
 - An OLE object's part may be the DWG itself or a compound file with the DWG in its `Contents` stream. When the reader succeeds, the
   paths and texts replace the OLE preview picture in the shape; when it does not (another version, another kind of object), the
   preview stays.
-- Not drawn yet: MINSERT arrays, ATTRIB attributes, line weights, R2000 and later. A polyline's bulges become SVG arcs; a line is
-  drawn 1 px wide whatever the file says.
-- Tests: the specification's R14 TEXT example, a synthetic solid hatch, MTEXT, INSERT and BLOCK HEADER, a block flattened through an
-  insert, and constructed entities for the fitting, the path commands and the colour table. Not yet tried on a real `.vsdx` that
+- Not drawn yet: line weights, R2000 and later. A polyline's bulges become SVG arcs; a line is drawn 1 px wide whatever the file says.
+- Tests: the specification's R14 TEXT example, a synthetic solid hatch, MTEXT, INSERT, MINSERT, ATTRIB and BLOCK HEADER, a block
+  flattened through an insert, a MINSERT grid, and constructed entities for the fitting, the path commands and the colour table. Not yet tried on a real `.vsdx` that
   embeds a DWG (no such fixture here), so the hook in `media.rs` is code, not a measurement.
 
 ## What is not done

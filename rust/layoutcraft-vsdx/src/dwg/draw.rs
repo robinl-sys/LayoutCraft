@@ -17,9 +17,11 @@ use std::f64::consts::{PI, TAU};
 /// The fixed object type of a layer table entry (specification chapter 20.4.54).
 const TYPE_LAYER: i16 = 0x33;
 /// BLOCK, ENDBLK and INSERT (specification 20.4.6, 20.4.7 and 20.4.9) and the block header (20.4.52).
+const TYPE_ATTRIB: i16 = 0x02;
 const TYPE_BLOCK: i16 = 0x04;
 const TYPE_ENDBLK: i16 = 0x05;
 const TYPE_INSERT: i16 = 0x07;
+const TYPE_MINSERT: i16 = 0x08;
 const TYPE_BLOCK_HEADER: i16 = 0x31;
 /// Every DWG version starts with these four characters and a version number (`AC1012`, `AC1014`, ...).
 const DWG_HEADER: &[u8] = b"AC10";
@@ -75,6 +77,11 @@ struct InsertEntity {
     rotation: f64,
     /// The handle of the BLOCK HEADER the insert names.
     block: u64,
+    /// MINSERT arrays the block in a grid; a plain INSERT is one column and one row.
+    columns: u32,
+    rows: u32,
+    column_spacing: f64,
+    row_spacing: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -190,8 +197,9 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
         let layer = entity_layer(&envelope, file, location.offset).unwrap_or(0);
         let colour = fields.color;
         let invisible = fields.invisible != 0;
-        if envelope.object_type == TYPE_INSERT {
-            if let Ok(insert) = read_insert(&envelope, &mut reader) {
+        if envelope.object_type == TYPE_INSERT || envelope.object_type == TYPE_MINSERT {
+            let parsed = if envelope.object_type == TYPE_INSERT { read_insert(&envelope, &mut reader) } else { read_minsert(&envelope, &mut reader) };
+            if let Ok(insert) = parsed {
                 let entity = Entity { kind: Kind::Insert(insert), layer, colour, invisible };
                 if let Some(name) = &current_block {
                     drawing.blocks.entry(name.clone()).or_default().push(entity);
@@ -204,6 +212,7 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
         let kind = match envelope.object_type {
             TYPE_LINE | TYPE_ARC | TYPE_CIRCLE => read_primitive(&envelope, &mut reader).ok().flatten().map(Kind::Primitive),
             TYPE_TEXT => read_text(&mut reader).ok().map(Kind::Text),
+            TYPE_ATTRIB => read_attrib(&mut reader).ok().flatten().map(Kind::Text),
             object_type if Some(object_type) == light_polyline => read_light_polyline(&mut reader).ok().map(Kind::Polyline),
             object_type if Some(object_type) == mtext => read_mtext(&mut reader).ok().map(Kind::MText),
             object_type if Some(object_type) == hatch => read_hatch(&mut reader).ok().map(Kind::Hatch),
@@ -386,10 +395,26 @@ fn flatten_entity(
     if let Kind::Insert(insert) = &entity.kind {
         let Some(header) = headers.get(&insert.block) else { return };
         let Some(block) = blocks.get(&header.name) else { return };
-        let composed = transform.compose(&insert_transform(insert, header.base));
+        let cells = u64::from(insert.columns.max(1)).saturating_mul(u64::from(insert.rows.max(1)));
+        // a damaged array count must not explode the page; 64 x 64 cells is already far beyond a drawing's use
+        if cells > 4096 {
+            return;
+        }
+        let local = insert_transform(insert, header.base);
         let inherited = Some((entity.layer, entity.colour));
-        for member in block {
-            flatten_entity(member, blocks, headers, composed, inherited, depth + 1, out);
+        let (sin, cos) = insert.rotation.sin_cos();
+        for row in 0..insert.rows.max(1) {
+            for column in 0..insert.columns.max(1) {
+                // the grid steps along the insert's own axes
+                let (x, y) = (f64::from(column) * insert.column_spacing, f64::from(row) * insert.row_spacing);
+                let mut cell = local;
+                cell.offset.0 += x * cos - y * sin;
+                cell.offset.1 += x * sin + y * cos;
+                let composed = transform.compose(&cell);
+                for member in block {
+                    flatten_entity(member, blocks, headers, composed, inherited, depth + 1, out);
+                }
+            }
         }
         return;
     }
@@ -464,7 +489,16 @@ fn transform_kind(kind: &Kind, transform: &Transform) -> Kind {
             Kind::Hatch(hatch)
         }
         // an INSERT is resolved by the caller; one that reaches here draws nothing
-        Kind::Insert(_) => Kind::Insert(InsertEntity { insertion: (0.0, 0.0), scale: (1.0, 1.0), rotation: 0.0, block: 0 }),
+        Kind::Insert(_) => Kind::Insert(InsertEntity {
+            insertion: (0.0, 0.0),
+            scale: (1.0, 1.0),
+            rotation: 0.0,
+            block: 0,
+            columns: 1,
+            rows: 1,
+            column_spacing: 0.0,
+            row_spacing: 0.0,
+        }),
     }
 }
 
@@ -859,7 +893,49 @@ fn read_insert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<'
     reader.skip_to(envelope.data_bits as usize + 16)?;
     let (code, value) = reader.handle()?;
     let block = absolute_handle(envelope.handle, code, value).ok_or_else(|| crate::Error("DWG: an insert without a block header".to_string()))?;
-    Ok(InsertEntity { insertion: (insertion.0, insertion.1), scale: (scale_x, scale_y), rotation, block })
+    Ok(InsertEntity { insertion: (insertion.0, insertion.1), scale: (scale_x, scale_y), rotation, block, columns: 1, rows: 1, column_spacing: 0.0, row_spacing: 0.0 })
+}
+
+/// MINSERT (specification 20.4.10), R13/R14 layout: an INSERT repeated in a grid of columns and rows.
+fn read_minsert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<'_>) -> Result<InsertEntity> {
+    let insertion = reader.bd3()?;
+    let scale_x = reader.bd()?;
+    let scale_y = reader.bd()?;
+    let _scale_z = reader.bd()?;
+    let rotation = reader.bd()?;
+    let _extrusion = reader.bd3()?;
+    let _has_attribs = reader.bit()?;
+    let columns = reader.bs()?.max(0) as u32;
+    let rows = reader.bs()?.max(0) as u32;
+    let column_spacing = reader.bd()?;
+    let row_spacing = reader.bd()?;
+    reader.skip_to(envelope.data_bits as usize + 16)?;
+    let (code, value) = reader.handle()?;
+    let block = absolute_handle(envelope.handle, code, value).ok_or_else(|| crate::Error("DWG: an insert without a block header".to_string()))?;
+    Ok(InsertEntity {
+        insertion: (insertion.0, insertion.1),
+        scale: (scale_x, scale_y),
+        rotation,
+        block,
+        columns: columns.max(1),
+        rows: rows.max(1),
+        column_spacing,
+        row_spacing,
+    })
+}
+
+/// ATTRIB (specification 20.4.4), R13/R14 layout: the common TEXT data, then the tag, the field length and the flags.
+/// `None` for an invisible attribute (flags bit 1).
+fn read_attrib(reader: &mut super::BitReader<'_>) -> Result<Option<TextEntity>> {
+    let text = read_text(reader)?;
+    let _tag = reader.text()?;
+    let _field_length = reader.bs()?;
+    let flags = reader.rc()?;
+    if flags & 1 != 0 {
+        Ok(None)
+    } else {
+        Ok(Some(text))
+    }
 }
 
 /// BLOCK HEADER (specification 20.4.52), R13/R14 layout: the name and base point, before the handle references.
@@ -1391,6 +1467,123 @@ mod tests {
     }
 
     #[test]
+    fn a_minsert_reads_its_grid_and_spacing() {
+        let bytes = object_with_handles(
+            8,
+            |w| {
+                w.bd3(40.0, 50.0, 0.0);
+                w.bd(1.0);
+                w.bd(1.0);
+                w.bd(1.0);
+                w.bd(0.0);
+                w.bd3(0.0, 0.0, 1.0);
+                w.bit(false); // no ATTRIBs
+                w.bs(2); // columns
+                w.bs(3); // rows
+                w.bd(10.0); // column spacing
+                w.bd(5.0); // row spacing
+            },
+            |w| {
+                w.raw(2, 4); // a hard pointer
+                w.raw(1, 4);
+                w.rc(0x42);
+            },
+        );
+        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true).expect("envelope");
+        let insert = read_minsert(&envelope, &mut reader).expect("minsert");
+        assert_eq!((insert.columns, insert.rows), (2, 3));
+        assert_eq!((insert.column_spacing, insert.row_spacing), (10.0, 5.0));
+        assert_eq!(insert.block, 0x42);
+    }
+
+    #[test]
+    fn a_minsert_repeats_its_block_in_a_grid() {
+        let line = Entity {
+            kind: Kind::Primitive(Primitive::Line { start: (0.0, 0.0, 0.0), end: (1.0, 0.0, 0.0) }),
+            layer: 1,
+            colour: 256,
+            invisible: false,
+        };
+        let insert = Entity {
+            kind: Kind::Insert(InsertEntity {
+                insertion: (10.0, 10.0),
+                scale: (1.0, 1.0),
+                rotation: 0.0,
+                block: 7,
+                columns: 2,
+                rows: 2,
+                column_spacing: 10.0,
+                row_spacing: 5.0,
+            }),
+            layer: 1,
+            colour: 256,
+            invisible: false,
+        };
+        let drawing = Drawing {
+            entities: vec![insert],
+            layers: BTreeMap::from([(1, layer(1, 7))]),
+            blocks: BTreeMap::from([("B".to_string(), vec![line])]),
+            headers: BTreeMap::from([(7, BlockRef { name: "B".to_string(), base: (0.0, 0.0) })]),
+        };
+        let flat = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
+        let starts: Vec<(f64, f64)> = flat
+            .iter()
+            .filter_map(|entity| match &entity.kind {
+                Kind::Primitive(Primitive::Line { start, .. }) => Some((start.0, start.1)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(starts, [(10.0, 10.0), (20.0, 10.0), (10.0, 15.0), (20.0, 15.0)]);
+    }
+
+    #[test]
+    fn an_attrib_reads_its_text_and_tag_and_an_invisible_one_is_left_out() {
+        let bytes = object(2, |w| {
+            w.bd(0.0); // elevation
+            w.rd2(5.0, 10.0);
+            w.rd2(0.0, 0.0);
+            w.bd3(0.0, 0.0, 1.0);
+            w.bd(0.0); // thickness
+            w.bd(0.0); // oblique
+            w.bd(0.0); // rotation
+            w.bd(2.0); // height
+            w.bd(1.0); // width factor
+            w.text("Value");
+            w.bs(0); // generation
+            w.bs(0); // horizontal alignment
+            w.bs(0); // vertical alignment
+            w.text("TAG");
+            w.bs(0); // field length
+            w.rc(0); // flags: visible
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, |_| true).expect("envelope");
+        let attrib = read_attrib(&mut reader).expect("attrib").expect("visible");
+        assert_eq!(attrib.text, "Value");
+        assert_eq!(attrib.height, 2.0);
+
+        let invisible = object(2, |w| {
+            w.bd(0.0);
+            w.rd2(5.0, 10.0);
+            w.rd2(0.0, 0.0);
+            w.bd3(0.0, 0.0, 1.0);
+            w.bd(0.0);
+            w.bd(0.0);
+            w.bd(0.0);
+            w.bd(2.0);
+            w.bd(1.0);
+            w.text("Hidden");
+            w.bs(0);
+            w.bs(0);
+            w.bs(0);
+            w.text("TAG");
+            w.bs(0);
+            w.rc(1); // flags: invisible
+        });
+        let (_, mut reader) = read_envelope(&invisible, 0, |_| true).expect("envelope");
+        assert!(read_attrib(&mut reader).expect("attrib").is_none());
+    }
+
+    #[test]
     fn an_insert_places_its_blocks_entities() {
         let line = Entity {
             kind: Kind::Primitive(Primitive::Line { start: (0.0, 0.0, 0.0), end: (1.0, 0.0, 0.0) }),
@@ -1399,7 +1592,7 @@ mod tests {
             invisible: false,
         };
         let insert = Entity {
-            kind: Kind::Insert(InsertEntity { insertion: (10.0, 10.0), scale: (2.0, 2.0), rotation: 0.0, block: 7 }),
+            kind: Kind::Insert(InsertEntity { insertion: (10.0, 10.0), scale: (2.0, 2.0), rotation: 0.0, block: 7, columns: 1, rows: 1, column_spacing: 0.0, row_spacing: 0.0 }),
             layer: 1,
             colour: 256,
             invisible: false,

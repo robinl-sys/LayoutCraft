@@ -129,18 +129,18 @@ behind each feature. Rows where all three hosts have the feature are left out.
 |---|---|---|---|---|
 | Line ends for new connectors | `set_connector_ends` | yes | no | `set_connector_ends` (2026-12-13) |
 | Quick style gallery | `apply_quick_style`, `quick_styles_json` | yes | no | `apply_quick_style` (2026-12-13) |
-| Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | no | no |
+| Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | no | `insert_container`, `fit_container`, `container_settings` (margin, grow, lock), `disband_container` (2026-12-13; growing one step at a time is not a tool) |
 | Lock a shape | style edit (op 10) `lock` | yes | yes | the `lock` key of `style_shapes`'s style object, named in its description since 2026-12-13 (it writes the lock cells; the MCP tools themselves do not check them) |
-| Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | no |
+| Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | `move_text_block` (2026-12-13) |
 | Edit points, fit curve | `page_op` 27, 29, 35 | yes | yes | no |
 | Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline` | no (only straight lines and the basic shapes) | yes | no |
 | Reverse connector ends | `reverse_ends` | yes | yes | `reverse_connector` (2026-12-13) |
-| Change Shape | `replace_shape` | yes | yes | no |
-| Comments | `comments_json`, page ops | yes | yes | no |
-| Ruler guides | `guides_json`, `page_op` 16 to 18 | yes | yes | no |
+| Change Shape | `replace_shape` | yes | yes | `change_shape` (2026-12-13) |
+| Comments | `comments_json`, page ops | yes | yes | `list_comments`, `add_comment`, `edit_comment`, `delete_comment` (2026-12-13) |
+| Ruler guides | `guides_json`, `page_op` 16 to 18 | yes | yes | `list_guides`, `add_guide`, `move_guide`, `delete_guide` (2026-12-13) |
 | Page breaks | `page_breaks_json` | yes | own copy of the rule in `web/shell.js` (`pageBreaks`) | no |
 | Print and print preview | `print_page_rgba`, PDF export | yes | through the browser's print | PDF export only |
-| Tidy Spacing | `tidy` | yes | no | no |
+| Tidy Spacing | `tidy` | yes | no | `tidy_spacing` (2026-12-13; our own rule, see above) |
 | Assign a background page | `page_op` | yes | partly | no (`add_border` makes one; `get_page` reports it) |
 | PNG export, copy as image | render to PNG | copy as image (whole page) | yes | no |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | no | yes |

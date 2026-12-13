@@ -986,6 +986,34 @@ impl Server {
                 self.engine.page_op(18, p, 0, &required_text(a, "id")?)?;
                 Ok("ok".into())
             }
+            "change_shape" => {
+                let p = self.page(a)?;
+                let (id, master) = (required_text(a, "id")?, required_text(a, "master")?);
+                if id.contains('|') || master.contains('|') {
+                    return Err("no shape or master has that id".into());
+                }
+                // the engine's stencil number: below 0 = a master of the drawing itself
+                let stencil = match a.get("stencil").filter(|v| !v.is_null()) {
+                    Some(v) => v.as_u64().and_then(|n| i32::try_from(n).ok()).ok_or("stencil must be the number of an open stencil")?,
+                    None => -1,
+                };
+                let new_id = self.engine.replace_shape(p, stencil, &format!("{id}|{master}"))?;
+                Ok(pretty(&json!({ "id": new_id })))
+            }
+            "tidy_spacing" => {
+                let p = self.page(a)?;
+                let moved = self.engine.tidy(p, &ids_of(a)?)?;
+                Ok(pretty(&json!({ "moved": moved })))
+            }
+            "move_text_block" => {
+                let p = self.page(a)?;
+                let id = required_text(a, "id")?;
+                if id.contains('|') {
+                    return Err("no shape has that id".into());
+                }
+                self.engine.page_op(41, p, 0, &format!("{id}|{}|{}", num(a, "dx")?, num(a, "dy")?))?;
+                Ok("ok".into())
+            }
             "undo" => Ok(if self.engine.undo()? { "undone" } else { "nothing to undo" }.into()),
             "redo" => Ok(if self.engine.redo()? { "redone" } else { "nothing to redo" }.into()),
             _ if self.tool_exists(name) => Err(format!("the tool {name} is not in the native server yet")),
@@ -1044,7 +1072,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 68);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 71);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1199,6 +1227,47 @@ mod tests {
         assert!(!call(&mut s, "delete_guide", json!({"id":guide})).0);
         let guides: Value = serde_json::from_str(&call(&mut s, "list_guides", json!({})).1).unwrap();
         assert_eq!(guides.as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn change_shape_tidy_spacing_and_the_text_block() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |text: &str| serde_json::from_str::<Value>(text).map(|v| id_text(&v["id"])).unwrap_or_default();
+        let shapes = |s: &mut Server| serde_json::from_str::<Value>(&call(s, "list_shapes", json!({})).1).unwrap().as_array().unwrap().clone();
+        // three shapes in a rough row with uneven gaps
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2,"text":"A"})).1);
+        let b = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":2.5,"y0":1.1,"x1":3.5,"y1":2.1})).1);
+        let c = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":6,"y0":0.9,"x1":7,"y1":1.9})).1);
+        let (err, text) = call(&mut s, "tidy_spacing", json!({"ids":[a.clone(), b.clone(), c.clone()]}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["moved"].as_u64().unwrap() > 0, "{text}");
+        let rows = shapes(&mut s);
+        let at = |id: &str| rows.iter().find(|r| id_text(&r["id"]) == id).map(|r| (r["x"].as_f64().unwrap(), r["y"].as_f64().unwrap())).unwrap();
+        let (pa, pb, pc) = (at(&a), at(&b), at(&c));
+        assert!(((pb.0 - pa.0) - (pc.0 - pb.0)).abs() < 1e-6, "even gaps: {pa:?} {pb:?} {pc:?}");
+        assert!((pa.1 - pb.1).abs() < 1e-6 && (pb.1 - pc.1).abs() < 1e-6, "one row: {pa:?} {pb:?} {pc:?}");
+        assert!(call(&mut s, "tidy_spacing", json!({"ids":[a.clone()]})).0, "one shape is refused");
+        // the text block moves inside the shape
+        let block = |s: &Server| {
+            let doc = s.engine.document().unwrap();
+            let shape = doc.pages[0].shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(a.as_str())).unwrap();
+            let tb = shape.text_box.as_ref().unwrap();
+            (tb["x"].as_f64().unwrap(), tb["y"].as_f64().unwrap())
+        };
+        let before = block(&s);
+        let (err, text) = call(&mut s, "move_text_block", json!({"id":a.clone(),"dx":0.25,"dy":0}));
+        assert!(!err, "{text}");
+        assert!(block(&s).0 > before.0, "the block moved right: {before:?} -> {:?}", block(&s));
+        // Change Shape with a master of the built-in stencil: a new shape in the old one's place
+        let stencil: Value = serde_json::from_str(&call(&mut s, "open_stencil", json!({})).1).unwrap();
+        let master = id_text(&stencil["masters"][1]["id"]);
+        let count = shapes(&mut s).len();
+        let (err, text) = call(&mut s, "change_shape", json!({"id":c.clone(),"stencil":stencil["stencil"],"master":master}));
+        assert!(!err, "{text}");
+        let replaced = id(&text);
+        let rows = shapes(&mut s);
+        assert_eq!(rows.len(), count, "one shape for one");
+        assert!(rows.iter().all(|r| id_text(&r["id"]) != c) && rows.iter().any(|r| id_text(&r["id"]) == replaced), "{rows:?}");
+        assert!(call(&mut s, "change_shape", json!({"id":"999","master":master})).0, "no such shape");
     }
 
     #[test]

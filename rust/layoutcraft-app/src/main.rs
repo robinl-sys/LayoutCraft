@@ -1938,10 +1938,28 @@ fn drop_guide(engine: &mut Engine, page: usize, drag: &GuideDrag, on_page: bool)
     Some(engine.page_op(op, page, usize::from(drag.vertical), &text).map(|_| verb))
 }
 
+/// How far an arrow key moves a guide (page inches; positive is right for a vertical guide, up for a horizontal one): the
+/// arrows along the guide's own axis only, with the steps of the shape nudge. `None` for any other key.
+fn guide_step(vertical: bool, key: egui::Key, shift: bool) -> Option<f64> {
+    let (dx, dy) = nudge_delta(key, shift)?;
+    let along = if vertical { dx } else { dy };
+    (along != 0.0).then_some(along)
+}
+
 #[cfg(test)]
 mod guide_tests {
     use super::{drop_guide, guide_lines, guide_near, GuideDrag};
     use layoutcraft_engine::Engine;
+
+    #[test]
+    fn arrows_move_a_guide_across_itself_only() {
+        use eframe::egui::Key;
+        assert!(super::guide_step(true, Key::ArrowRight, false).is_some_and(|step| step > 0.0));
+        assert!(super::guide_step(true, Key::ArrowUp, false).is_none(), "a vertical guide does not move up");
+        assert!(super::guide_step(false, Key::ArrowDown, false).is_some_and(|step| step < 0.0));
+        let (small, large) = (super::guide_step(false, Key::ArrowUp, false).unwrap(), super::guide_step(false, Key::ArrowUp, true).unwrap());
+        assert!(large > small, "Shift takes a larger step");
+    }
 
     #[test]
     fn a_guide_is_added_moved_and_deleted_by_where_it_is_dropped() {
@@ -3376,6 +3394,43 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.run(vec![button(to, false)]);
         driver.frames(3);
         assert_eq!(marks(&driver), 0, "gone after the drop");
+    }
+
+    #[test]
+    fn guides_are_added_chosen_and_moved_by_keyboard() {
+        let (mut driver, _) = Driver::new();
+        let guides = |driver: &Driver| driver.app.guides.clone();
+        // Alt+F9 opens Snap and Attach; its "Add vertical" adds a chosen guide through the middle of the view
+        driver.key(Key::F9, Modifiers::ALT);
+        assert!(driver.app.snap_open);
+        let add = *driver.texts("Add vertical").first().expect("the button");
+        let depth = driver.app.engine.undo_depth();
+        driver.click(add.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!((guides(&driver).len(), driver.app.engine.undo_depth()), (1, depth + 1), "{}", driver.app.status);
+        assert!(!driver.app.snap_open, "the window closes");
+        let (id, vertical, at) = guides(&driver)[0].clone();
+        assert!(vertical && driver.app.selected_guide.as_deref() == Some(id.as_str()));
+        // Right moves it right, Shift+Right further, Up not at all
+        driver.key(Key::ArrowRight, Modifiers::NONE);
+        let once = guides(&driver)[0].2;
+        assert!(once > at, "{once} after {at}: {}", driver.app.status);
+        driver.key(Key::ArrowRight, Modifiers::SHIFT);
+        let twice = guides(&driver)[0].2;
+        assert!(twice - once > once - at);
+        driver.key(Key::ArrowUp, Modifiers::NONE);
+        assert_eq!(guides(&driver)[0].2, twice);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 3, "one undo step a press");
+        assert_eq!(driver.app.selected_guide.as_deref(), Some(id.as_str()), "still chosen");
+        // "Choose next" picks a guide without the pointer; Delete removes it
+        driver.app.selected_guide = None;
+        driver.key(Key::F9, Modifiers::ALT);
+        let next = *driver.texts("Choose next").first().expect("the button");
+        driver.click(next.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.selected_guide.as_deref(), Some(id.as_str()));
+        driver.key(Key::Delete, Modifiers::NONE);
+        assert!(guides(&driver).is_empty(), "{}", driver.app.status);
     }
 
     #[test]
@@ -13044,6 +13099,66 @@ impl LayoutCraftApp {
         }
     }
 
+    /// Move guide `id` to `at` (page inches) and keep it chosen.
+    fn move_guide_to(&mut self, ctx: &egui::Context, id: &str, vertical: bool, at: f64) {
+        let page = self.page_index;
+        let drag = GuideDrag { id: Some(id.to_string()), vertical, at };
+        if let Some(result) = drop_guide(&mut self.engine, page, &drag, true) {
+            let selected = self.selected.clone();
+            match result {
+                Ok(verb) => {
+                    self.finish_edit(ctx, Ok(()), verb, selected);
+                    self.selected_guide = Some(id.to_string());
+                }
+                Err(error) => self.status = format!("Could not move the guide: {error}"),
+            }
+        }
+    }
+
+    /// Add a guide through the middle of the canvas (a vertical one when `vertical`) and choose it, so that the arrows move it.
+    fn add_guide_by_keyboard(&mut self, ctx: &egui::Context, vertical: bool) {
+        if !self.last_viewport.is_positive() || self.engine.document().is_none() {
+            self.status = "Open a drawing first.".to_string();
+            return;
+        }
+        let (x, y) = self.page_point(self.last_viewport.center(), self.image_rect(self.last_viewport));
+        let at = if vertical { x.clamp(0.0, self.page_width_in) } else { y.clamp(0.0, self.page_height_in) };
+        let before: Vec<String> = self.guides.iter().map(|guide| guide.0.clone()).collect();
+        let page = self.page_index;
+        let drag = GuideDrag { id: None, vertical, at };
+        let Some(result) = drop_guide(&mut self.engine, page, &drag, true) else { return };
+        let selected = self.selected.clone();
+        match result {
+            Ok(verb) => {
+                self.finish_edit(ctx, Ok(()), verb, selected);
+                self.show_guides = true;
+                self.selected = None;
+                self.extra_selected.clear();
+                self.selected_guide = self.guides.iter().find(|guide| !before.contains(&guide.0)).map(|guide| guide.0.clone());
+                self.status = "Added a guide: the arrow keys move it (Shift for larger steps), Delete removes it.".to_string();
+            }
+            Err(error) => self.status = format!("Could not add the guide: {error}"),
+        }
+    }
+
+    /// Choose the next guide of the page (after the chosen one, in page order), so that the arrows move it.
+    fn choose_next_guide(&mut self) {
+        if self.guides.is_empty() {
+            self.status = "This page has no guides.".to_string();
+            return;
+        }
+        let next = match self.selected_guide.as_ref().and_then(|id| self.guides.iter().position(|guide| &guide.0 == id)) {
+            Some(at) => (at + 1) % self.guides.len(),
+            None => 0,
+        };
+        self.selected = None;
+        self.extra_selected.clear();
+        self.show_guides = true;
+        let (id, vertical, at) = self.guides[next].clone();
+        self.selected_guide = Some(id);
+        self.status = format!("Guide {} of {} chosen ({} at {:.3} in): the arrow keys move it, Delete removes it.", next + 1, self.guides.len(), if vertical { "vertical" } else { "horizontal" }, at);
+    }
+
     fn delete_selected_guide(&mut self, ctx: &egui::Context) {
         let Some(id) = self.selected_guide.take() else {
             return;
@@ -13466,6 +13581,7 @@ impl LayoutCraftApp {
             return;
         }
         let mut open = true;
+        let mut guide_command: Option<u8> = None;
         let before = self.engine.glue_settings().0;
         let mut glue = before;
         let has_drawing = self.engine.package.is_some();
@@ -13481,6 +13597,18 @@ impl LayoutCraftApp {
             if ui.button("Ruler and grid of the page…").on_hover_text("The page's grid spacing and where the rulers count from, kept in the drawing").clicked() {
                 self.open_ruler_grid_window();
             }
+            ui.horizontal(|ui| {
+                ui.label("Guides:");
+                if ui.button("Add vertical").on_hover_text("A vertical guide through the middle of the view, chosen: the arrow keys move it").clicked() {
+                    guide_command = Some(0);
+                }
+                if ui.button("Add horizontal").on_hover_text("A horizontal guide through the middle of the view, chosen: the arrow keys move it").clicked() {
+                    guide_command = Some(1);
+                }
+                if ui.button("Choose next").on_hover_text("Choose the next guide of the page: the arrow keys move it, Delete removes it").clicked() {
+                    guide_command = Some(2);
+                }
+            });
             ui.horizontal(|ui| {
                 let label = ui.label("Grid spacing");
                 egui::ComboBox::from_id_salt("snap-grid-step")
@@ -13513,6 +13641,19 @@ impl LayoutCraftApp {
                 });
             });
         });
+        if let Some(command) = guide_command {
+            match command {
+                2 => self.choose_next_guide(),
+                kind => self.add_guide_by_keyboard(ctx, kind == 0),
+            }
+            // the window closes and the button lets go of the keyboard, so that the arrow keys go to the chosen guide
+            open = false;
+            ctx.memory_mut(|memory| {
+                if let Some(id) = memory.focused() {
+                    memory.surrender_focus(id);
+                }
+            });
+        }
         if glue != before {
             let result = self.engine.set_glue_settings(glue);
             self.finish_edit(ctx, result, "Changed what connector ends attach to", self.selected.clone());
@@ -13881,6 +14022,17 @@ impl eframe::App for LayoutCraftApp {
                 Some(ViewKey::ZoomIn) => action = Some(Action::ZoomIn),
                 Some(ViewKey::ZoomOut) => action = Some(Action::ZoomOut),
                 None => {}
+            }
+            // a chosen guide (and no shape) moves with the arrows across itself, one undo step a press
+            if self.selected.is_none() && !self.focus_at_frame_start {
+                if let Some((id, vertical, at)) = self.selected_guide.as_ref().and_then(|id| self.guides.iter().find(|guide| &guide.0 == id)).cloned() {
+                    let step = ctx.input(|input| {
+                        [egui::Key::ArrowLeft, egui::Key::ArrowRight, egui::Key::ArrowUp, egui::Key::ArrowDown].into_iter().find(|key| input.key_pressed(*key)).and_then(|key| guide_step(vertical, key, input.modifiers.shift))
+                    });
+                    if let Some(step) = step {
+                        self.move_guide_to(&ctx, &id, vertical, at + step);
+                    }
+                }
             }
             if self.selected.is_some() {
                 if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F2)) {

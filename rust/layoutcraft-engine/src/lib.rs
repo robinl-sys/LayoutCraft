@@ -172,6 +172,23 @@ fn as_package_bytes(bytes: Vec<u8>) -> Result<(Vec<u8>, Option<Conversion>), Str
     Ok((converted.vsdx, Some(Conversion { format: kind.describe(), notes: converted.notes })))
 }
 
+/// `seconds` since 1970-01-01 (UTC) as the date a comment carries, `YYYY-MM-DDTHH:MM:SS`. The host reads the clock (this
+/// crate also runs as WebAssembly, where it may not) and passes the seconds in.
+pub fn comment_date(seconds: i64) -> String {
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // days to a civil date (Howard Hinnant's public-domain algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
 /// A hash of the package bytes: what ties an undone state to the document it came from.
 pub fn fingerprint(bytes: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -2526,6 +2543,17 @@ impl Engine {
         }
         let scene = scene_from_document_with_options(document, page, &media, SceneOptions { print: true, fit_text: true }).map_err(|e| e.to_string())?;
         layoutcraft_render::render_rgb(&scene, scale, [255, 255, 255])
+    }
+}
+
+#[cfg(test)]
+mod comment_date_tests {
+    #[test]
+    fn dates_fall_on_the_calendar() {
+        assert_eq!(super::comment_date(0), "1970-01-01T00:00:00");
+        // a leap day, and the last second of a year
+        assert_eq!(super::comment_date(951_782_400), "2000-02-29T00:00:00");
+        assert_eq!(super::comment_date(1_767_225_599), "2025-12-31T23:59:59");
     }
 }
 

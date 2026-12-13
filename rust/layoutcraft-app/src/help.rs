@@ -82,7 +82,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+D", "Duplicate"),
             ("Delete or Backspace", "Delete the selection"),
             ("F2 or Ctrl+E", "Edit the text of the selected shape"), ("Type", "Add to the text of the one selected shape"), ("F2 or Ctrl+Enter while editing", "Keep the text and return to the shape"),
-            ("Ctrl+S", "Save a copy"), ("Ctrl+P", "Print"), ("Ctrl+B / Ctrl+I / Ctrl+U", "Bold / italic / underline"), ("Ctrl+Shift+> / Ctrl+Shift+<", "Larger / smaller font"), ("Ctrl+Shift+L / C / R / J", "Align text left / centre / right / justify"),
+            ("Ctrl+S", "Save (over the opened file)"), ("Ctrl+P", "Print"), ("Ctrl+B / Ctrl+I / Ctrl+U", "Bold / italic / underline"), ("Ctrl+Shift+> / Ctrl+Shift+<", "Larger / smaller font"), ("Ctrl+Shift+L / C / R / J", "Align text left / centre / right / justify"),
         ],
     ),
     (
@@ -110,6 +110,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Ctrl+1", "Pointer tool"),
             ("Ctrl+2", "Text tool (draw a text box)"), ("Ctrl+Shift+1", "Connection point tool"), ("Ctrl+3", "Connector tool"),
+            ("Ctrl+Shift+4", "Text block tool (move the text inside a shape)"),
             ("Ctrl+4 / Ctrl+5 / Ctrl+6 / Ctrl+7 / Ctrl+8 / Ctrl+9", "Draw with the pencil / freeform / line / arc / rectangle / ellipse"),
         ],
     ),

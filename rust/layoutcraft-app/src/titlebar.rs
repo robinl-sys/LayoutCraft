@@ -9,6 +9,9 @@
 //!
 //! `LAYOUTCRAFT_SYSTEM_TITLE_BAR=1` keeps the system's title bar (for a window manager that does not get along with undecorated windows);
 //! on macOS the system's title bar is always kept, as its window buttons sit at the left and are expected there.
+//!
+//! `LAYOUTCRAFT_TITLEBAR_LOG=<path>` appends the window's non-client messages, the hit-test result and the button's box to that file
+//! (issue #117): it is the diagnostic for comparing our title bar with the system's, and changes nothing else.
 
 use eframe::egui;
 
@@ -287,6 +290,7 @@ mod tests {
 mod native {
     use super::egui;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::io::Write;
     use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
     use std::sync::OnceLock;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -296,8 +300,8 @@ mod native {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnableMenuItem, GetCursorPos, GetSystemMenu, IsZoomed, PostMessageW, ShowWindow, TrackPopupMenu, HTMAXBUTTON, MF_BYCOMMAND,
         MF_ENABLED, MF_GRAYED, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SW_MAXIMIZE, SW_RESTORE, TPM_RETURNCMD,
-        TPM_RIGHTBUTTON, WM_MOUSEMOVE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-        WM_SYSCOMMAND,
+        TPM_RIGHTBUTTON, WM_ACTIVATE, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+        WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGED,
     };
 
     /// The window (0 until hooked), its egui context (to repaint on hover changes), and the maximise button in client pixels.
@@ -306,6 +310,8 @@ mod native {
     static BUTTON: [AtomicI32; 4] = [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)];
     static HOVERED: AtomicBool = AtomicBool::new(false);
     static PRESSED: AtomicBool = AtomicBool::new(false);
+    /// `LAYOUTCRAFT_TITLEBAR_LOG=<path>`: append the non-client messages and the hit test there (issue #117).
+    static LOG: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     const SUBCLASS_ID: usize = 0x4c43_5442; // any number of our own
 
     pub(super) fn attach(frame: &eframe::Frame, ctx: &egui::Context) {
@@ -358,7 +364,68 @@ mod native {
         }
     }
 
+    /// The name of the messages the log records; anything else is written with its number only.
+    fn message_name(message: u32) -> &'static str {
+        match message {
+            WM_ACTIVATE => "WM_ACTIVATE",
+            WM_MOUSEMOVE => "WM_MOUSEMOVE",
+            WM_NCACTIVATE => "WM_NCACTIVATE",
+            WM_NCCALCSIZE => "WM_NCCALCSIZE",
+            WM_NCHITTEST => "WM_NCHITTEST",
+            WM_NCLBUTTONDBLCLK => "WM_NCLBUTTONDBLCLK",
+            WM_NCLBUTTONDOWN => "WM_NCLBUTTONDOWN",
+            WM_NCLBUTTONUP => "WM_NCLBUTTONUP",
+            WM_NCMOUSELEAVE => "WM_NCMOUSELEAVE",
+            WM_NCMOUSEMOVE => "WM_NCMOUSEMOVE",
+            WM_SETCURSOR => "WM_SETCURSOR",
+            WM_SIZE => "WM_SIZE",
+            WM_SYSCOMMAND => "WM_SYSCOMMAND",
+            WM_WINDOWPOSCHANGED => "WM_WINDOWPOSCHANGED",
+            _ => "other",
+        }
+    }
+
+    /// Append one message to `LAYOUTCRAFT_TITLEBAR_LOG`, when it is set. Only the messages the snap layouts flyout (#117) can
+    /// depend on are written, so the file stays small; a pointer move is written only while it is over the maximise button.
+    fn log(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
+        let Some(path) = LOG.get_or_init(|| std::env::var_os("LAYOUTCRAFT_TITLEBAR_LOG").filter(|value| !value.is_empty()).map(std::path::PathBuf::from)).as_ref() else {
+            return;
+        };
+        let over = over_button(hwnd, lparam);
+        let interesting = matches!(
+            message,
+            WM_ACTIVATE
+                | WM_NCACTIVATE
+                | WM_NCCALCSIZE
+                | WM_NCHITTEST
+                | WM_NCLBUTTONDBLCLK
+                | WM_NCLBUTTONDOWN
+                | WM_NCLBUTTONUP
+                | WM_NCMOUSELEAVE
+                | WM_NCMOUSEMOVE
+                | WM_SETCURSOR
+                | WM_SIZE
+                | WM_SYSCOMMAND
+                | WM_WINDOWPOSCHANGED
+        ) || (message == WM_MOUSEMOVE && over);
+        if !interesting {
+            return;
+        }
+        let [left, top, right, bottom] = BUTTON.each_ref().map(|slot| slot.load(Ordering::Relaxed));
+        // SAFETY: a valid window
+        let zoomed = unsafe { IsZoomed(hwnd) } != 0;
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis()).unwrap_or(0);
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(
+                file,
+                "{at} {message:06x} {} wparam={wparam:#x} lparam={lparam:#x} over_button={over} zoomed={zoomed} button=[{left},{top},{right},{bottom}]",
+                message_name(message)
+            );
+        }
+    }
+
     unsafe extern "system" fn subclass(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        log(hwnd, message, wparam, lparam);
         let on_button = wparam == HTMAXBUTTON as WPARAM;
         match message {
             WM_NCHITTEST if over_button(hwnd, lparam) => return HTMAXBUTTON as LRESULT,

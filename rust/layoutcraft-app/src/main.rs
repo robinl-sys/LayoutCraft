@@ -5599,7 +5599,47 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(choose(&mut driver, "All connectors"), sorted(&[&line]));
         assert_eq!(choose(&mut driver, "All containers"), sorted(&[&made]));
         assert_eq!(choose(&mut driver, "All shapes"), sorted(&[&ids[0], &ids[1], &third, &made]));
-        assert_eq!(choose(&mut driver, "Select all"), sorted(&[&ids[0], &ids[1], &third, &made, &line]));
+        let all = sorted(&[&ids[0], &ids[1], &third, &made, &line]);
+        assert_eq!(choose(&mut driver, "Select all"), all);
+        // the keyboard shortcut picks the same objects, connectors included
+        driver.key(Key::A, CTRL);
+        let mut by_key = driver.app.all_selected();
+        by_key.sort();
+        assert_eq!(by_key, all, "Ctrl+A picks what Select all picks");
+    }
+
+    /// The right-click command puts a shape placed from a master back to the master's size and upright, keeping its pin.
+    #[test]
+    fn the_context_menu_resets_a_master_instance_to_its_master_size() {
+        let (mut driver, _ids) = Driver::new();
+        let built: serde_json::Value = serde_json::from_str(&driver.app.engine.stencil_builtin().unwrap()).unwrap();
+        let index = built["index"].as_u64().unwrap() as usize;
+        let master = built["masters"][0]["id"].as_str().unwrap().to_string();
+        let shape = driver.app.engine.stencil_drop(0, index, &master, 4.0, 3.0).unwrap();
+        driver.app.engine.edit(0, 3, &shape, 3.0, 2.0, 0.5, 0.5, 0).unwrap();
+        driver.app.engine.edit(0, 7, &shape, 0.6, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let at = driver.middle_of(&shape);
+        driver.run(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        driver.frames(3);
+        let item = *driver.texts("Reset to master size").first().expect("the command in the context menu");
+        driver.click(item.center(), Modifiers::NONE);
+        driver.frames(3);
+        let sheet: serde_json::Value = serde_json::from_str(&driver.app.engine.shape_sheet_json(0, &shape).unwrap()).unwrap();
+        let cell = |name: &str| {
+            sheet["cells"]
+                .as_array()
+                .and_then(|cells| cells.iter().find(|cell| cell["name"] == name))
+                .and_then(|cell| cell["value"].as_str())
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or_default()
+        };
+        assert!((cell("Width") - 1.5).abs() < 0.01, "the master's width: {} {sheet}", driver.app.status);
+        assert!(cell("Angle").abs() < 0.01, "upright: {} {sheet}", driver.app.status);
     }
 
     #[test]
@@ -10811,27 +10851,6 @@ impl LayoutCraftApp {
         self.canvas_keys = true;
     }
 
-    fn select_all(&mut self) {
-        let Some(scene) = self.scene.as_ref() else {
-            return;
-        };
-        let mut ids: Vec<String> = Vec::new();
-        for item in &scene.items {
-            if let SceneItem::Shape(shape) = item {
-                if let Some(id) = shape.visio_id.as_deref() {
-                    if self.doc_shape(id).is_some_and(|doc| doc.group.is_none()) && !ids.iter().any(|other| other == id) {
-                        ids.push(id.to_string());
-                    }
-                }
-            }
-        }
-        let mut ids = ids.into_iter();
-        self.selected = ids.next();
-        self.extra_selected = ids.collect();
-        self.status = format!("{} shape(s) selected", self.all_selected().len());
-        self.canvas_keys = true;
-    }
-
     /// An arrow key: move the selection by (dx, dy) inches (y up), one undo step; the web's `moveMembers`.
     fn nudge_selected(&mut self, ctx: &egui::Context, dx: f64, dy: f64) {
         let ids = self.all_selected();
@@ -14243,7 +14262,7 @@ impl eframe::App for LayoutCraftApp {
                     }
                 });
             } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::A)) {
-                self.select_all();
+                self.select_kind(Kind::All);
             } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Equals) || input.consume_key(egui::Modifiers::CTRL, egui::Key::Plus)) {
                 action = Some(Action::ZoomIn);
             } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Minus)) {
@@ -15120,6 +15139,7 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Paste", can_paste, Action::Paste);
                             pick(ui, "Duplicate", true, Action::Duplicate);
                             pick(ui, "Delete", true, Action::DeleteSelected);
+                            pick(ui, "Reset to master size", true, Action::ResetToMaster);
                             if is_container {
                                 ui.separator();
                                 pick(ui, "Select contents", true, Action::SelectContents);
@@ -16445,6 +16465,16 @@ impl LayoutCraftApp {
             Some(Action::EditText) => self.open_text_editor(),
             Some(Action::ApplyStyle) => self.apply_style(&ctx),
             Some(Action::Arrange(command)) => self.arrange(&ctx, command),
+            Some(Action::ResetToMaster) => {
+                let ids = self.all_selected();
+                let selected = self.selected.clone();
+                let result = if ids.is_empty() {
+                    Err("no shape is selected".to_string())
+                } else {
+                    self.engine.edit(self.page_index, 45, &ids.join("\n"), 0.0, 0.0, 0.0, 0.0, 0)
+                };
+                self.finish_edit(&ctx, result, "Reset to the master size", selected);
+            }
             Some(Action::NewDrawing) => {
                 if self.dirty {
                     self.pending_open = Some(PendingOpen::New(11.0, 8.5, false));
@@ -16672,6 +16702,8 @@ enum Action {
     InsertContainer,
     /// Select every object of one kind on the page.
     SelectKind(Kind),
+    /// Size and turn the selected shapes as a fresh drop of their master would, keeping their pins.
+    ResetToMaster,
     /// Take the lasso: the next drag selects what it encloses.
     Lasso,
     /// Choose a picture file and put it on the page.

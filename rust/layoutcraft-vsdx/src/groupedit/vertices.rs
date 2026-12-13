@@ -6,7 +6,12 @@
 //! Pin / Width / Height; Visio's own vertex editor refits the box. Here the box is refitted to the vertices (Pin, Width, Height, LocPin at the
 //! middle) and the geometry is written as one `MoveTo` and `LineTo` rows with `Width*fx` / `Height*fy` formulas, so a later resize of the
 //! shape in Visio scales the drawing. Only plain freeform shapes qualify: page level, no master, no turn or flip, rows of `MoveTo`, `LineTo`,
-//! `ArcTo` and `PolylineTo` only, a single Geometry section, no Begin / End cells.
+//! `ArcTo` and `PolylineTo` only, no Begin / End cells.
+//!
+//! Several Geometry sections (2026-12-13): each section is one outline of its own (a `MoveTo` and its segments). Their vertices are
+//! numbered one after the other, section by section in file order; an edit changes the outline its vertex belongs to, and the box is
+//! refitted to all of them, so the outlines it does not touch stay where they are on the page. Each section's rows are written back
+//! into that section (its IX); its own cells (NoFill, NoLine, NoShow) stay. A line (Begin / End cells) still has one section only.
 //!
 //! Arcs (step 276): an `ArcTo` row ends at its X / Y and bows by `A`, the signed sagitta (the arc's middle is the chord's middle moved by `A` along the right-hand
 //! normal of the direction start -> end; renderer: `circular_arc_points`). Each segment keeps its own bow (0 = straight). Moving a vertex keeps the bows (the cells
@@ -85,15 +90,49 @@ pub(super) fn polyline_points(text: &str, size: (f64, f64)) -> Option<Vec<(f64, 
     Some(numbers[2..].chunks(2).map(|p| (if xt == 0.0 { p[0] * size.0 } else { p[0] }, if yt == 0.0 { p[1] * size.1 } else { p[1] })).collect())
 }
 
-/// The vertices of the shape in page inches, the bow of each segment (one fewer than the vertices) and whether the outline is closed (last vertex = first).
-fn read_vertices(node: &ResolvedShape) -> Result<(Vec<(f64, f64)>, Vec<f64>, bool)> {
+/// One outline of a freeform: its Geometry section's IX, its vertices (page inches), the bow of each segment and whether it is closed.
+#[derive(Debug, Clone)]
+struct Path {
+    ix: String,
+    v: Vec<(f64, f64)>,
+    bows: Vec<f64>,
+    closed: bool,
+}
+
+/// Every Geometry section of the shape as an outline, in file order; a section without rows is left out.
+fn read_paths(node: &ResolvedShape) -> Result<Vec<Path>> {
     let (w, h) = (num(node, "Width").unwrap_or(0.0), num(node, "Height").unwrap_or(0.0));
     let frame = frame_of(node)?;
-    let mut sections = node.sections.iter().filter(|s| s.name == "Geometry");
-    let section = sections.next().ok_or_else(|| Error("the shape has no geometry of its own".to_string()))?;
-    if sections.next().is_some() {
-        return Err(Error("a shape with several geometry sections cannot be edited point by point yet".to_string()));
+    // a single mirror turns the arcs around: the bows are measured in the shape's own frame, the handles in the page
+    let orient = orientation(&frame);
+    let mut paths = Vec::new();
+    for (n, section) in node.sections.iter().filter(|s| s.name == "Geometry").enumerate() {
+        if section.rows.iter().all(|r| r.deleted) {
+            continue;
+        }
+        let (points, bows) = read_section(section, (w, h))?;
+        let closed = points.len() >= 4 && (points[0].0 - points[points.len() - 1].0).abs() < 1e-9 && (points[0].1 - points[points.len() - 1].1).abs() < 1e-9;
+        let ix = section.index.clone().unwrap_or_else(|| n.to_string());
+        paths.push(Path { ix, v: points.into_iter().map(|p| frame.to_parent(p)).collect(), bows: bows.into_iter().map(|b| b * orient).collect(), closed });
     }
+    if paths.is_empty() {
+        return Err(Error("the shape has no geometry of its own".to_string()));
+    }
+    Ok(paths)
+}
+
+/// The vertices of a shape with ONE outline in page inches, the bow of each segment (one fewer than the vertices) and whether the outline is closed (last vertex = first).
+fn read_vertices(node: &ResolvedShape) -> Result<(Vec<(f64, f64)>, Vec<f64>, bool)> {
+    let mut paths = read_paths(node)?;
+    if paths.len() > 1 {
+        return Err(Error("the shape has several outlines (geometry sections)".to_string()));
+    }
+    let path = paths.remove(0);
+    Ok((path.v, path.bows, path.closed))
+}
+
+/// The vertices of one Geometry section in the shape's own inches and the bow of each segment (in the shape's frame).
+fn read_section(section: &crate::shapes::Section, (w, h): (f64, f64)) -> Result<(Vec<(f64, f64)>, Vec<f64>)> {
     let mut points: Vec<(f64, f64)> = Vec::new();
     let mut bows: Vec<f64> = Vec::new();
     for row in section.rows.iter().filter(|r| !r.deleted) {
@@ -125,10 +164,19 @@ fn read_vertices(node: &ResolvedShape) -> Result<(Vec<(f64, f64)>, Vec<f64>, boo
     if points.len() < 2 {
         return Err(Error("the shape has fewer than two vertices".to_string()));
     }
-    let closed = points.len() >= 4 && (points[0].0 - points[points.len() - 1].0).abs() < 1e-9 && (points[0].1 - points[points.len() - 1].1).abs() < 1e-9;
-    // a single mirror turns the arcs around: the bows are measured in the shape's own frame, the handles in the page
-    let orient = orientation(&frame);
-    Ok((points.into_iter().map(|p| frame.to_parent(p)).collect(), bows.into_iter().map(|b| b * orient).collect(), closed))
+    Ok((points, bows))
+}
+
+/// Which outline vertex `index` (counted over all outlines) belongs to, and its number within that outline.
+fn locate(paths: &[Path], index: usize) -> Result<(usize, usize)> {
+    let mut at = index;
+    for (p, path) in paths.iter().enumerate() {
+        if at < path.v.len() {
+            return Ok((p, at));
+        }
+        at -= path.v.len();
+    }
+    Err(Error(format!("vertex {index} does not exist")))
 }
 
 /// -1 when exactly one of FlipX / FlipY is set (a mirror), else 1: the sign between a bow in the shape's frame and the same bow on the page.
@@ -214,10 +262,45 @@ pub(crate) fn describe_vertices(node: &ResolvedShape) -> serde_json::Value {
         let outline: Vec<[f64; 2]> = curve.samples(&curve.local_points(), 120).unwrap_or_default().iter().map(|p| { let q = curve.frame.to_parent(*p); [q.0, q.1] }).collect();
         return serde_json::json!({ "points": curve.page_points().iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(), "bows": Vec::<f64>::new(), "closed": false, "curve": true, "outline": outline });
     }
-    match read_vertices(node) {
-        Ok((points, bows, closed)) if points.len() <= 300 => serde_json::json!({ "points": points.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(), "bows": bows, "closed": closed }),
+    match read_paths(node) {
+        Ok(paths) if paths.len() == 1 && paths[0].v.len() <= 300 => {
+            let path = &paths[0];
+            serde_json::json!({ "points": path.v.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(), "bows": path.bows, "closed": path.closed })
+        }
+        Ok(paths) if paths.iter().map(|path| path.v.len()).sum::<usize>() <= 300 => {
+            // several outlines: the points of all of them in one list, `paths` says where each starts
+            let points: Vec<[f64; 2]> = paths.iter().flat_map(|path| path.v.iter().map(|p| [p.0, p.1])).collect();
+            serde_json::json!({ "points": points, "closed": false, "paths": paths_json(&paths) })
+        }
         _ => serde_json::Value::Null,
     }
+}
+
+/// `[{start, count, closed, bows}]` of every outline: `start` is the number of its first vertex in the one list of all vertices.
+fn paths_json(paths: &[Path]) -> serde_json::Value {
+    let mut start = 0;
+    let mut out = Vec::new();
+    for path in paths {
+        out.push(serde_json::json!({ "start": start, "count": path.v.len(), "closed": path.closed, "bows": path.bows }));
+        start += path.v.len();
+    }
+    serde_json::Value::Array(out)
+}
+
+/// The vertices of a freeform as one list (page inches), with `[{start, count, closed, bows}]` for each outline (Geometry section).
+pub fn freeform_paths(package: &Package, page_index: usize, id: &str) -> Result<(Vec<(f64, f64)>, serde_json::Value)> {
+    let editor = GroupEditor::open(package, page_index)?;
+    let node = plain_freeform(&editor, id)?;
+    if read_oval(node).is_ok() || (!is_one_d(node) && read_curve(node).is_ok()) {
+        let (points, closed) = freeform_vertices(package, page_index, id)?;
+        let count = points.len();
+        return Ok((points, serde_json::json!([{ "start": 0, "count": count, "closed": closed }])));
+    }
+    let paths = read_paths(node)?;
+    if is_one_d(node) && paths.len() > 1 {
+        return Err(Error("a line has one outline only".to_string()));
+    }
+    Ok((paths.iter().flat_map(|path| path.v.iter().copied()).collect(), paths_json(&paths)))
 }
 
 /// The vertices (page inches) and the closed flag of a freeform shape, for the UI's edit-points handles.
@@ -662,7 +745,23 @@ pub fn edit_vertices(package: &Package, page_index: usize, id: &str, edit: Verte
             _ => Err(Error("a curve only has movable points (its ends and control points)".to_string())),
         };
     }
-    let (mut v, mut bows, closed) = read_vertices(node)?;
+    let mut paths = read_paths(node)?;
+    if is_one_d(node) && paths.len() > 1 {
+        return Err(Error("a line with several geometry sections has no edit points here".to_string()));
+    }
+    // the outline the edit is in; its vertices and segments are numbered from 0 below
+    let (p, local) = locate(&paths, match edit {
+        VertexEdit::Move { index, .. } | VertexEdit::Delete { index } => index,
+        VertexEdit::Insert { after, .. } => after,
+        VertexEdit::Bulge { segment, .. } => segment,
+    })?;
+    let edit = match edit {
+        VertexEdit::Move { to, .. } => VertexEdit::Move { index: local, to },
+        VertexEdit::Delete { .. } => VertexEdit::Delete { index: local },
+        VertexEdit::Insert { at, .. } => VertexEdit::Insert { after: local, at },
+        VertexEdit::Bulge { bow, .. } => VertexEdit::Bulge { segment: local, bow },
+    };
+    let (mut v, mut bows, closed) = (std::mem::take(&mut paths[p].v), std::mem::take(&mut paths[p].bows), paths[p].closed);
     let last = v.len() - 1;
     let finite = |p: (f64, f64)| p.0.is_finite() && p.1.is_finite();
     match edit {
@@ -731,16 +830,20 @@ pub fn edit_vertices(package: &Package, page_index: usize, id: &str, edit: Verte
     if is_one_d(node) {
         return write_one_d(package, page_index, id, node, &v, &bows, closed);
     }
-    // the box encloses the curve, not only the vertices; it is refitted in the shape's OWN coordinates, so a turned or flipped shape keeps its turn and flips
+    paths[p].v = v;
+    paths[p].bows = bows;
+    // the box encloses the curves of every outline, not only the vertices; it is refitted in the shape's OWN coordinates, so a turned or flipped shape keeps its turn and flips
     let frame = frame_of(node)?;
-    let mut outline: Vec<(f64, f64)> = v.clone();
-    for (i, bow) in bows.iter().enumerate() {
-        if bow.abs() > 1e-9 {
-            outline.extend(arc_samples(v[i], v[i + 1], *bow, 48));
+    let mut outline: Vec<(f64, f64)> = Vec::new();
+    for path in &paths {
+        outline.extend(path.v.iter().copied());
+        for (i, bow) in path.bows.iter().enumerate() {
+            if bow.abs() > 1e-9 {
+                outline.extend(arc_samples(path.v[i], path.v[i + 1], *bow, 48));
+            }
         }
     }
     let outline: Vec<(f64, f64)> = outline.into_iter().map(|p| frame.from_parent(p)).collect();
-    let local: Vec<(f64, f64)> = v.iter().map(|p| frame.from_parent(*p)).collect();
     let orient = orientation(&frame);
     let (min_x, max_x) = outline.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
     let (min_y, max_y) = outline.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
@@ -750,18 +853,21 @@ pub fn edit_vertices(package: &Package, page_index: usize, id: &str, edit: Verte
     }
     let (w, h) = (w.max(0.0), h.max(0.0));
     let frac = |value: f64, min: f64, size: f64| if size < MIN_BOX { 0.0 } else { (value - min) / size };
-    let mut rows = Vec::new();
-    for (i, p) in local.iter().enumerate() {
-        let (fx, fy) = (frac(p.0, min_x, w), frac(p.1, min_y, h));
-        let arc = i > 0 && bows[i - 1].abs() > 1e-9;
-        let mut row = GeometryRow::new(if i == 0 { "MoveTo" } else if arc { "ArcTo" } else { "LineTo" }, (i + 1).to_string())
-            .with_formula("X", fmt(fx * w), format!("Width*{}", fmt(fx)))
-            .with_formula("Y", fmt(fy * h), format!("Height*{}", fmt(fy)));
-        if arc {
-            row = row.set("A", fmt(bows[i - 1] * orient));
+    let section_rows = |path: &Path| -> Vec<GeometryRow> {
+        let mut rows = Vec::new();
+        for (i, p) in path.v.iter().map(|p| frame.from_parent(*p)).enumerate() {
+            let (fx, fy) = (frac(p.0, min_x, w), frac(p.1, min_y, h));
+            let arc = i > 0 && path.bows[i - 1].abs() > 1e-9;
+            let mut row = GeometryRow::new(if i == 0 { "MoveTo" } else if arc { "ArcTo" } else { "LineTo" }, (i + 1).to_string())
+                .with_formula("X", fmt(fx * w), format!("Width*{}", fmt(fx)))
+                .with_formula("Y", fmt(fy * h), format!("Height*{}", fmt(fy)));
+            if arc {
+                row = row.set("A", fmt(path.bows[i - 1] * orient));
+            }
+            rows.push(row);
         }
-        rows.push(row);
-    }
+        rows
+    };
     // the new box has its LocPin in the middle; the pin moves so that every point stays where it is on the page
     let lin = frame.linear();
     let shift = (min_x + w / 2.0 - frame.loc.0, min_y + h / 2.0 - frame.loc.1);
@@ -773,8 +879,11 @@ pub fn edit_vertices(package: &Package, page_index: usize, id: &str, edit: Verte
         .set_cached("Height", fmt(h))
         .set_cached("LocPinX", fmt(w / 2.0))
         .set_cached("LocPinY", fmt(h / 2.0))
-        .geometry_rows("0", rows);
-    crate::writer::patch_page_cells(package, page_index, &[patch])
+        .geometry_rows(paths[0].ix.clone(), section_rows(&paths[0]));
+    // every other outline is rewritten too: the box changed, and its rows are fractions of it
+    let mut patches = vec![patch];
+    patches.extend(paths[1..].iter().map(|path| ShapeCellPatch::new(id).geometry_rows(path.ix.clone(), section_rows(path))));
+    crate::writer::patch_page_cells(package, page_index, &patches)
 }
 
 #[cfg(test)]
@@ -871,6 +980,64 @@ mod tests {
         let (v, closed) = freeform_vertices(&moved, 0, "7").unwrap();
         assert!(closed && near(v[0], (0.5, 0.5)) && near(v[3], (0.5, 0.5)));
         assert!(edit_vertices(&moved, 0, "7", VertexEdit::Delete { index: 1 }).is_err(), "a triangle cannot lose a corner");
+    }
+
+    /// A blank drawing with one shape (id 7) of two outlines: a closed square in Geometry section 0 (NoFill 0) and an open
+    /// zigzag in section 1 (NoFill 1), drawn in a 4 x 2 in box whose lower left corner is at (1, 1).
+    fn two_outlines() -> Package {
+        let blank = crate::fresh::write_blank_document(&crate::fresh::BlankOptions { width_in: 11.0, height_in: 8.5, metric: false, name: "Page-1".to_string() }).unwrap();
+        let package = Package::from_reader(std::io::Cursor::new(blank)).unwrap();
+        let rows = |points: &[(f64, f64)]| -> String {
+            points.iter().enumerate().map(|(i, p)| format!("<Row T='{}' IX='{}'><Cell N='X' V='{}' F='Width*{}'/><Cell N='Y' V='{}' F='Height*{}'/></Row>", if i == 0 { "MoveTo" } else { "LineTo" }, i + 1, p.0, p.0 / 4.0, p.1, p.1 / 2.0)).collect()
+        };
+        let square = rows(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
+        let zigzag = rows(&[(2.0, 0.0), (3.0, 2.0), (4.0, 0.0)]);
+        let shape = format!("<Shape ID='7' Type='Shape'><Cell N='PinX' V='3'/><Cell N='PinY' V='2'/><Cell N='Width' V='4'/><Cell N='Height' V='2'/><Cell N='LocPinX' V='2' F='Width*0.5'/><Cell N='LocPinY' V='1' F='Height*0.5'/><Cell N='Angle' V='0'/><Section N='Geometry' IX='0'><Cell N='NoFill' V='0'/><Cell N='NoLine' V='0'/>{square}</Section><Section N='Geometry' IX='1'><Cell N='NoFill' V='1'/><Cell N='NoLine' V='0'/>{zigzag}</Section></Shape>");
+        let part = package.pages().unwrap()[0].part.clone();
+        let mut xml = package.text(&part).unwrap().to_string();
+        let at = xml.rfind("</Shapes>").unwrap();
+        xml.insert_str(at, &shape);
+        Package::from_reader(std::io::Cursor::new(crate::writer::with_part(&package, &part, xml.into_bytes()).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn a_shape_of_several_outlines_has_edit_points_and_keeps_the_outlines_apart() {
+        let package = two_outlines();
+        let (points, paths) = freeform_paths(&package, 0, "7").unwrap();
+        assert_eq!(points.len(), 8, "five square points and three zigzag points: {points:?}");
+        assert_eq!((paths[0]["count"].as_u64(), paths[0]["closed"].as_bool(), paths[1]["start"].as_u64(), paths[1]["closed"].as_bool()), (Some(5), Some(true), Some(5), Some(false)));
+        let square: Vec<(f64, f64)> = points[..5].to_vec();
+        // the zigzag's peak (point 6 in the one list) goes up by 1 in: the box grows, the square stays where it is on the page
+        let raised = Package::from_reader(std::io::Cursor::new(edit_vertices(&package, 0, "7", VertexEdit::Move { index: 6, to: (4.0, 4.0) }).unwrap())).unwrap();
+        let (after, paths_after) = freeform_paths(&raised, 0, "7").unwrap();
+        assert_eq!(after.len(), 8);
+        for (old, new) in square.iter().zip(&after[..5]) {
+            assert!((old.0 - new.0).abs() < 1e-6 && (old.1 - new.1).abs() < 1e-6, "the square did not move: {old:?} -> {new:?}");
+        }
+        assert!((after[6].0 - 4.0).abs() < 1e-6 && (after[6].1 - 4.0).abs() < 1e-6, "the peak moved: {:?}", after[6]);
+        assert_eq!(paths_after[0]["closed"].as_bool(), Some(true), "the square is still closed");
+        let editor = GroupEditor::open(&raised, 0).unwrap();
+        let node = editor.roots.iter().find(|n| n.id == "7").unwrap();
+        assert!(num(node, "Height").unwrap() > 2.0, "the box takes the raised peak");
+        let sections: Vec<_> = node.sections.iter().filter(|s| s.name == "Geometry").collect();
+        assert_eq!(sections.len(), 2, "still two sections");
+        assert_eq!(sections[1].cells.get("NoFill").and_then(|c| c.value.as_deref()), Some("1"), "the section's own cells stay");
+        // deleting a corner of the square keeps it closed and leaves the zigzag alone; the zigzag refuses to go below two points
+        let fewer = Package::from_reader(std::io::Cursor::new(edit_vertices(&raised, 0, "7", VertexEdit::Delete { index: 2 }).unwrap())).unwrap();
+        let (left, paths_left) = freeform_paths(&fewer, 0, "7").unwrap();
+        assert_eq!((left.len(), paths_left[0]["count"].as_u64(), paths_left[0]["closed"].as_bool()), (7, Some(4), Some(true)));
+        let line = Package::from_reader(std::io::Cursor::new(edit_vertices(&fewer, 0, "7", VertexEdit::Delete { index: 5 }).unwrap())).unwrap();
+        assert!(edit_vertices(&line, 0, "7", VertexEdit::Delete { index: 5 }).is_err(), "an outline keeps two points");
+        // a point inserted on the last segment of the square stays in the square, not in the zigzag
+        let more = Package::from_reader(std::io::Cursor::new(edit_vertices(&raised, 0, "7", VertexEdit::Insert { after: 3, at: (1.0, 1.5) }).unwrap())).unwrap();
+        let (_, paths_more) = freeform_paths(&more, 0, "7").unwrap();
+        assert_eq!((paths_more[0]["count"].as_u64(), paths_more[1]["count"].as_u64()), (Some(6), Some(3)));
+        // the segment after the square's last point is not a segment: no point is inserted across two outlines
+        assert!(edit_vertices(&raised, 0, "7", VertexEdit::Insert { after: 4, at: (2.0, 1.0) }).is_err());
+        // describe lists the outlines too
+        let editor = GroupEditor::open(&package, 0).unwrap();
+        let described = describe_vertices(editor.roots.iter().find(|n| n.id == "7").unwrap());
+        assert_eq!(described["paths"].as_array().map(Vec::len), Some(2), "{described}");
     }
 
     #[test]

@@ -61,11 +61,11 @@ layers; guides; ungrouping imported groups.
 
 | Gap | Status | Notes |
 | --- | --- | --- |
-| In some imported drawings a glued connector end does not follow when its target is moved | Measured | Seen in all 4 samples tried (in three of them no tested end followed), with the same result on copies saved by Visio; a connector drawn in LayoutCraft followed |
+| A glued connector end whose other end is loose did not follow when its shape was moved | Fixed 2026-12-12 | The cause of the earlier report "in some imported drawings a glued end does not follow": the reroute after a move skipped every connector without two glued ends. Measured on local drawings before the fix: 7 of 1440 glued ends tried stayed behind, all on connectors with a loose end; after it, none. Tried: the first 25 connectors of the first 6 pages of each drawing, each glued shape moved once. Test: `a_glued_end_follows_its_shape_when_the_other_end_is_loose` |
 | A rotated connector cannot be edited | Code | `groupedit.rs` refuses it |
 | Ungrouping is refused for a group that is, or sits inside, an instance of a master | Code | |
 | Replacing a shape is refused for connectors and members of groups | Code | `replace.rs` |
-| Point editing is refused for shapes with several geometry sections and for some row types | Code | `groupedit/vertices.rs` |
+| Point editing is refused for some row types (and for a line with several geometry sections) | Code | `groupedit/vertices.rs`. Shapes with several geometry sections (a combined shape, say) have edit points since 2026-12-13: the points of every section in one list, each section one outline |
 | Some copy, turn and group operations are refused for connectors in turned or flipped groups | Code | |
 | Adding or removing lanes of an imported cross-functional chart | Unverified | |
 | `docProps/thumbnail` is not regenerated | Code | Nothing writes it when an opened drawing is edited |
@@ -117,7 +117,7 @@ setup are not carried over; connectors keep only their current route; the theme 
 
 Suggested order, from the items above:
 
-1. Make imported glued connectors follow moved shapes (section 3).
+1. Glued connector ends with a loose other end follow their shape since 2026-12-12 (section 3); check a larger set of drawings, and turned connectors, which are still left alone.
 2. Repeat the Visio acceptance run on files written by the Rust writer (section 1) and record it.
 3. Check the **unverified** rows, and remove or confirm them.
 4. Decide on a version 5 reader ([47](47-legacy-formats.md)).

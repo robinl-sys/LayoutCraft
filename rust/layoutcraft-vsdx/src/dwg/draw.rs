@@ -7,8 +7,8 @@
 //! `docs/64-dwg-reader.md`). The colour table is the published AutoCAD Color Index scheme: 1-9 are the named colours, 250-255
 //! the greys, and 10-249 are 24 hues in 15-degree steps with ten shades each.
 use super::{
-    builtin_entity, class_section, classes, entity_layer, object_map, read_envelope, read_header, read_layer, read_light_polyline, read_primitive,
-    Layer, LightPolyline, Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
+    absolute_handle, builtin_entity, class_section, classes, entity_layer, object_map, read_envelope, read_header, read_layer, read_light_polyline,
+    read_primitive, Layer, LightPolyline, Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
 };
 use crate::Result;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +16,11 @@ use std::f64::consts::{PI, TAU};
 
 /// The fixed object type of a layer table entry (specification chapter 20.4.54).
 const TYPE_LAYER: i16 = 0x33;
+/// BLOCK, ENDBLK and INSERT (specification 20.4.6, 20.4.7 and 20.4.9) and the block header (20.4.52).
+const TYPE_BLOCK: i16 = 0x04;
+const TYPE_ENDBLK: i16 = 0x05;
+const TYPE_INSERT: i16 = 0x07;
+const TYPE_BLOCK_HEADER: i16 = 0x31;
 /// Every DWG version starts with these four characters and a version number (`AC1012`, `AC1014`, ...).
 const DWG_HEADER: &[u8] = b"AC10";
 const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -39,6 +44,7 @@ enum Kind {
     Text(TextEntity),
     MText(MTextEntity),
     Hatch(Hatch),
+    Insert(InsertEntity),
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +66,21 @@ struct MTextEntity {
     height: f64,
     attachment: i16,
     text: String,
+}
+
+#[derive(Debug, Clone)]
+struct InsertEntity {
+    insertion: (f64, f64),
+    scale: (f64, f64),
+    rotation: f64,
+    /// The handle of the BLOCK HEADER the insert names.
+    block: u64,
+}
+
+#[derive(Debug, Clone)]
+struct BlockRef {
+    name: String,
+    base: (f64, f64),
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +113,10 @@ struct Entity {
 pub struct Drawing {
     entities: Vec<Entity>,
     layers: BTreeMap<u64, Layer>,
+    /// The entities of each block, by block name (the block definitions).
+    blocks: BTreeMap<String, Vec<Entity>>,
+    /// The BLOCK HEADER of each block by handle (what an INSERT names).
+    headers: BTreeMap<u64, BlockRef>,
 }
 
 /// One path to draw, in the box of the OLE shape (pixels, origin top-left). A path is stroked (a line, an arc, a circle, a
@@ -137,6 +162,8 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
     let (light_polyline, mtext, hatch) = (class_number("LWPOLYLINE"), class_number("MTEXT"), class_number("HATCH"));
     let is_entity = |object_type: i16| builtin_entity(object_type) || class_entities.contains(&object_type);
     let mut drawing = Drawing::default();
+    // entities are top-level until a BLOCK entity opens a definition, and so on until ENDBLK
+    let mut current_block: Option<String> = None;
     for location in &locations {
         let Ok((envelope, mut reader)) = read_envelope(file, location.offset, is_entity) else { continue };
         if envelope.object_type == TYPE_LAYER && envelope.entity.is_none() {
@@ -145,7 +172,35 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
             }
             continue;
         }
+        if envelope.object_type == TYPE_BLOCK_HEADER {
+            if let Ok(header) = read_block_header(&mut reader) {
+                drawing.headers.insert(envelope.handle, header);
+            }
+            continue;
+        }
+        if envelope.object_type == TYPE_BLOCK {
+            current_block = read_block_name(&mut reader).ok();
+            continue;
+        }
+        if envelope.object_type == TYPE_ENDBLK {
+            current_block = None;
+            continue;
+        }
         let Some(fields) = envelope.entity.as_ref() else { continue };
+        let layer = entity_layer(&envelope, file, location.offset).unwrap_or(0);
+        let colour = fields.color;
+        let invisible = fields.invisible != 0;
+        if envelope.object_type == TYPE_INSERT {
+            if let Ok(insert) = read_insert(&envelope, &mut reader) {
+                let entity = Entity { kind: Kind::Insert(insert), layer, colour, invisible };
+                if let Some(name) = &current_block {
+                    drawing.blocks.entry(name.clone()).or_default().push(entity);
+                } else {
+                    drawing.entities.push(entity);
+                }
+            }
+            continue;
+        }
         let kind = match envelope.object_type {
             TYPE_LINE | TYPE_ARC | TYPE_CIRCLE => read_primitive(&envelope, &mut reader).ok().flatten().map(Kind::Primitive),
             TYPE_TEXT => read_text(&mut reader).ok().map(Kind::Text),
@@ -155,14 +210,16 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
             _ => None,
         };
         if let Some(kind) = kind {
-            drawing.entities.push(Entity {
-                kind,
-                layer: entity_layer(&envelope, file, location.offset).unwrap_or(0),
-                colour: fields.color,
-                invisible: fields.invisible != 0,
-            });
+            let entity = Entity { kind, layer, colour, invisible };
+            if let Some(name) = &current_block {
+                drawing.blocks.entry(name.clone()).or_default().push(entity);
+            } else {
+                drawing.entities.push(entity);
+            }
         }
     }
+    // an INSERT names its block through the block header; the block's entities are flattened into the page here
+    drawing.entities = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
     Ok(drawing)
 }
 
@@ -174,8 +231,8 @@ pub fn read_drawn(file: &[u8], width: f64, height: f64) -> Result<Drawn> {
 /// The paths and texts of a drawing fitted into a `width` x `height` box (pixels, origin top-left). The drawing keeps its
 /// aspect ratio and is centred; a 1 px margin is left free.
 pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
-    let visible: Vec<&Entity> = drawing
-        .entities
+    let flattened = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
+    let visible: Vec<&Entity> = flattened
         .iter()
         .filter(|entity| !entity.invisible && drawing.layers.get(&entity.layer).is_none_or(Layer::visible))
         .collect();
@@ -233,6 +290,7 @@ pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
                     result.texts.push(drawn);
                 }
             }
+            Kind::Insert(_) => {}
             Kind::Hatch(hatch) => {
                 if hatch.complete {
                     if let Some(d) = hatch_path(hatch, &fit) {
@@ -255,6 +313,159 @@ pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
 /// The paths only, for the geometry tests.
 pub fn paths(drawing: &Drawing, width: f64, height: f64) -> Vec<Path> {
     drawn(drawing, width, height).paths
+}
+
+/// A block insert's placement: scale, then turn, then move (the block's base point lands on the insertion point).
+#[derive(Clone, Copy)]
+struct Transform {
+    offset: (f64, f64),
+    rotation: f64,
+    scale: (f64, f64),
+}
+
+impl Transform {
+    const IDENTITY: Self = Self { offset: (0.0, 0.0), rotation: 0.0, scale: (1.0, 1.0) };
+
+    fn point(&self, point: (f64, f64)) -> (f64, f64) {
+        let (sin, cos) = self.rotation.sin_cos();
+        let (x, y) = (point.0 * self.scale.0, point.1 * self.scale.1);
+        (self.offset.0 + x * cos - y * sin, self.offset.1 + x * sin + y * cos)
+    }
+
+    fn compose(&self, inner: &Self) -> Self {
+        Self { offset: self.point(inner.offset), rotation: self.rotation + inner.rotation, scale: (self.scale.0 * inner.scale.0, self.scale.1 * inner.scale.1) }
+    }
+
+    /// The scale a radius or a font size takes. A non-uniform insert scale is approximated by the average.
+    fn average_scale(&self) -> f64 {
+        ((self.scale.0.abs() + self.scale.1.abs()) / 2.0).max(1e-9)
+    }
+}
+
+fn insert_transform(insert: &InsertEntity, base: (f64, f64)) -> Transform {
+    let (sin, cos) = insert.rotation.sin_cos();
+    let (x, y) = (base.0 * insert.scale.0, base.1 * insert.scale.1);
+    let (turned_x, turned_y) = (x * cos - y * sin, x * sin + y * cos);
+    Transform { offset: (insert.insertion.0 - turned_x, insert.insertion.1 - turned_y), rotation: insert.rotation, scale: insert.scale }
+}
+
+/// Every entity of the drawing with the block inserts flattened into it, in the order they are drawn.
+fn flatten_all(entities: &[Entity], blocks: &BTreeMap<String, Vec<Entity>>, headers: &BTreeMap<u64, BlockRef>) -> Vec<Entity> {
+    let mut out = Vec::new();
+    for entity in entities {
+        flatten_entity(entity, blocks, headers, Transform::IDENTITY, None, 0, &mut out);
+    }
+    out
+}
+
+fn flatten_entity(
+    entity: &Entity,
+    blocks: &BTreeMap<String, Vec<Entity>>,
+    headers: &BTreeMap<u64, BlockRef>,
+    transform: Transform,
+    inherited: Option<(u64, i16)>,
+    depth: usize,
+    out: &mut Vec<Entity>,
+) {
+    // a block can name another block; a cycle is left out rather than followed forever
+    if depth > 16 {
+        return;
+    }
+    let mut entity = entity.clone();
+    // an entity on layer 0 or with colour "by block" takes the insert's layer and colour, as AutoCAD does
+    if entity.layer == 0 {
+        if let Some((layer, _)) = inherited {
+            entity.layer = layer;
+        }
+    }
+    if entity.colour == 0 {
+        if let Some((_, colour)) = inherited {
+            entity.colour = colour;
+        }
+    }
+    if let Kind::Insert(insert) = &entity.kind {
+        let Some(header) = headers.get(&insert.block) else { return };
+        let Some(block) = blocks.get(&header.name) else { return };
+        let composed = transform.compose(&insert_transform(insert, header.base));
+        let inherited = Some((entity.layer, entity.colour));
+        for member in block {
+            flatten_entity(member, blocks, headers, composed, inherited, depth + 1, out);
+        }
+        return;
+    }
+    entity.kind = transform_kind(&entity.kind, &transform);
+    out.push(entity);
+}
+
+fn transform_kind(kind: &Kind, transform: &Transform) -> Kind {
+    let average = transform.average_scale();
+    match kind {
+        Kind::Primitive(Primitive::Line { start, end }) => {
+            let (sx, sy) = transform.point((start.0, start.1));
+            let (ex, ey) = transform.point((end.0, end.1));
+            Kind::Primitive(Primitive::Line { start: (sx, sy, start.2), end: (ex, ey, end.2) })
+        }
+        Kind::Primitive(Primitive::Circle { center, radius, extrusion }) => {
+            let (cx, cy) = transform.point((center.0, center.1));
+            Kind::Primitive(Primitive::Circle { center: (cx, cy, center.2), radius: radius * average, extrusion: *extrusion })
+        }
+        Kind::Primitive(Primitive::Arc { center, radius, start_angle, end_angle, extrusion }) => {
+            let (cx, cy) = transform.point((center.0, center.1));
+            Kind::Primitive(Primitive::Arc {
+                center: (cx, cy, center.2),
+                radius: radius * average,
+                start_angle: start_angle + transform.rotation,
+                end_angle: end_angle + transform.rotation,
+                extrusion: *extrusion,
+            })
+        }
+        Kind::Polyline(polyline) => Kind::Polyline(LightPolyline {
+            closed: polyline.closed,
+            points: polyline.points.iter().map(|point| transform.point(*point)).collect(),
+            bulges: polyline.bulges.clone(),
+        }),
+        Kind::Text(text) => {
+            let mut text = text.clone();
+            text.insertion = transform.point(text.insertion);
+            text.alignment = transform.point(text.alignment);
+            text.height *= average;
+            text.rotation += transform.rotation;
+            Kind::Text(text)
+        }
+        Kind::MText(text) => {
+            let mut text = text.clone();
+            text.insertion = transform.point(text.insertion);
+            text.height *= average;
+            text.rect_width *= transform.scale.0;
+            Kind::MText(text)
+        }
+        Kind::Hatch(hatch) => {
+            let mut hatch = hatch.clone();
+            for boundary in &mut hatch.boundaries {
+                for edge in boundary {
+                    *edge = match edge {
+                        HatchEdge::Line(a, b) => HatchEdge::Line(transform.point(*a), transform.point(*b)),
+                        HatchEdge::Arc { center, radius, start, end, ccw } => HatchEdge::Arc {
+                            center: transform.point(*center),
+                            radius: *radius * average,
+                            start: *start + transform.rotation,
+                            end: *end + transform.rotation,
+                            ccw: *ccw,
+                        },
+                        HatchEdge::Polyline { points, bulges, closed } => HatchEdge::Polyline {
+                            points: points.iter().map(|point| transform.point(*point)).collect(),
+                            bulges: bulges.clone(),
+                            closed: *closed,
+                        },
+                        HatchEdge::Unsupported => HatchEdge::Unsupported,
+                    };
+                }
+            }
+            Kind::Hatch(hatch)
+        }
+        // an INSERT is resolved by the caller; one that reaches here draws nothing
+        Kind::Insert(_) => Kind::Insert(InsertEntity { insertion: (0.0, 0.0), scale: (1.0, 1.0), rotation: 0.0, block: 0 }),
+    }
 }
 
 fn stroke(d: String, colour: [u8; 3]) -> Path {
@@ -282,6 +493,7 @@ fn kind_points(kind: &Kind) -> Vec<(f64, f64)> {
             let (left, bottom, right, top) = mtext_box(text);
             points.extend([(left, bottom), (right, top)]);
         }
+        Kind::Insert(_) => {}
         Kind::Hatch(hatch) => {
             for boundary in &hatch.boundaries {
                 for edge in boundary {
@@ -630,6 +842,41 @@ fn hsv(hue: f64, saturation: f64, value: f64) -> [u8; 3] {
 
 // ---- reading the entity data -------------------------------------------------------------------------------------------------
 
+/// BLOCK (specification 20.4.6): the name of the block the following entities belong to.
+fn read_block_name(reader: &mut super::BitReader<'_>) -> Result<String> {
+    reader.text()
+}
+
+/// INSERT (specification 20.4.9), R13/R14 layout: placement and the handle of the block header.
+fn read_insert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<'_>) -> Result<InsertEntity> {
+    let insertion = reader.bd3()?;
+    let scale_x = reader.bd()?;
+    let scale_y = reader.bd()?;
+    let _scale_z = reader.bd()?;
+    let rotation = reader.bd()?;
+    let _extrusion = reader.bd3()?;
+    let _has_attribs = reader.bit()?;
+    reader.skip_to(envelope.data_bits as usize + 16)?;
+    let (code, value) = reader.handle()?;
+    let block = absolute_handle(envelope.handle, code, value).ok_or_else(|| crate::Error("DWG: an insert without a block header".to_string()))?;
+    Ok(InsertEntity { insertion: (insertion.0, insertion.1), scale: (scale_x, scale_y), rotation, block })
+}
+
+/// BLOCK HEADER (specification 20.4.52), R13/R14 layout: the name and base point, before the handle references.
+fn read_block_header(reader: &mut super::BitReader<'_>) -> Result<BlockRef> {
+    let name = reader.text()?;
+    let _64_flag = reader.bit()?;
+    let _xref_index = reader.bs()?;
+    let _xdep = reader.bit()?;
+    let _anonymous = reader.bit()?;
+    let _hasatts = reader.bit()?;
+    let _blkisxref = reader.bit()?;
+    let _xrefoverlaid = reader.bit()?;
+    let base = reader.bd3()?;
+    let _xref_name = reader.text()?;
+    Ok(BlockRef { name, base: (base.0, base.1) })
+}
+
 /// TEXT (specification 20.4.3), R13/R14 layout.
 fn read_text(reader: &mut super::BitReader<'_>) -> Result<TextEntity> {
     let _elevation = reader.bd()?;
@@ -790,7 +1037,7 @@ mod tests {
 
     #[test]
     fn a_line_is_fitted_into_the_box_without_its_aspect_ratio_changing() {
-        let drawing = Drawing { entities: vec![line((0.0, 0.0, 0.0), (10.0, 0.0, 0.0))], layers: BTreeMap::from([(1, layer(1, 7))]) };
+        let drawing = Drawing { entities: vec![line((0.0, 0.0, 0.0), (10.0, 0.0, 0.0))], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 50.0);
         assert_eq!(paths.len(), 1);
         assert!(paths[0].d.starts_with('M') && paths[0].d.contains(" L "), "{}", paths[0].d);
@@ -806,7 +1053,7 @@ mod tests {
     fn circles_and_arcs_use_svg_arc_commands() {
         let circle = Entity { kind: Kind::Primitive(Primitive::Circle { center: (5.0, 5.0, 0.0), radius: 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 1, invisible: false };
         let arc = Entity { kind: Kind::Primitive(Primitive::Arc { center: (5.0, 5.0, 0.0), radius: 3.0, start_angle: 0.0, end_angle: PI / 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 2, invisible: false };
-        let drawing = Drawing { entities: vec![circle, arc], layers: BTreeMap::from([(1, layer(1, 7))]) };
+        let drawing = Drawing { entities: vec![circle, arc], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 100.0);
         assert_eq!(paths.len(), 2);
         assert!(paths[0].d.matches('A').count() >= 2 && paths[0].d.ends_with(" Z"), "{}", paths[0].d);
@@ -822,6 +1069,7 @@ mod tests {
         let drawing = Drawing {
             entities: vec![line((0.0, 0.0, 0.0), (1.0, 0.0, 0.0)), hidden],
             layers: BTreeMap::from([(1, Layer { frozen: true, ..layer(1, 7) })]),
+            ..Default::default()
         };
         assert!(paths(&drawing, 100.0, 100.0).is_empty(), "a frozen layer draws nothing");
     }
@@ -852,7 +1100,7 @@ mod tests {
             solid: true,
             complete: true,
         };
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]) };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 100.0);
         assert_eq!(paths.len(), 1);
         assert!(paths[0].d.starts_with('M') && paths[0].d.ends_with(" Z"), "{}", paths[0].d);
@@ -873,7 +1121,7 @@ mod tests {
             h_align: 0,
             v_align: 0,
         };
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Text(text), layer: 1, colour: 2, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]) };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Text(text), layer: 1, colour: 2, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let drawn = drawn(&drawing, 200.0, 100.0);
         assert_eq!(drawn.texts.len(), 1);
         let text = &drawn.texts[0];
@@ -1016,6 +1264,15 @@ mod tests {
             }
         }
 
+        /// Patch a raw long (little-endian bytes, each MSB first, like `rl`).
+        fn patch_rl(&mut self, at: usize, value: u32) {
+            for (index, byte) in value.to_le_bytes().iter().enumerate() {
+                for bit in 0..8 {
+                    self.bits[at + index * 8 + bit] = (byte >> (7 - bit)) & 1 == 1;
+                }
+            }
+        }
+
         fn bytes(&self) -> Vec<u8> {
             let mut bytes = vec![0u8; self.bits.len().div_ceil(8)];
             for (index, bit) in self.bits.iter().enumerate() {
@@ -1028,7 +1285,19 @@ mod tests {
     }
 
     /// An entity object with its envelope, check value and data, the way the file stores one.
-    fn object(object_type: i16, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
+    fn packed(fields: Writer) -> Vec<u8> {
+        let body = fields.bytes();
+        let mut full = vec![(body.len() & 0xFF) as u8, ((body.len() >> 8) & 0xFF) as u8];
+        full.extend(body);
+        let check = super::super::crc16(0xC0C1, &full);
+        full.extend(check.to_le_bytes());
+        full
+    }
+
+    /// An entity object with its envelope, data and the handle references that follow it.
+    fn object_with_handles(object_type: i16, data: impl FnOnce(&mut Writer), handles: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        let mut fields = Writer::new();
+        data(&mut fields);
         let mut body = Writer::new();
         body.bs(object_type);
         body.raw(0, 4);
@@ -1036,7 +1305,8 @@ mod tests {
         body.rc(0x42);
         body.bs(0); // extended data
         body.bit(false); // no graphic
-        body.rl(0); // data bits
+        let data_bits_at = body.bits.len();
+        body.rl(0); // the object data size, patched below
         body.bb(2); // mode
         body.bl(0); // reactors
         body.bit(false); // linetype by layer
@@ -1044,13 +1314,111 @@ mod tests {
         body.bs(7); // colour
         body.bd(0.0); // linetype scale
         body.bs(0); // invisible
-        data(&mut body);
-        let data = body.bytes();
-        let mut full = vec![(data.len() & 0xFF) as u8, ((data.len() >> 8) & 0xFF) as u8];
-        full.extend(data);
-        let check = super::super::crc16(0xC0C1, &full);
-        full.extend(check.to_le_bytes());
-        full
+        body.bits.extend(fields.bits.iter().copied());
+        let data_bits = body.bits.len() as u32;
+        body.patch_rl(data_bits_at, data_bits);
+        handles(&mut body);
+        packed(body)
+    }
+
+    fn object(object_type: i16, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        object_with_handles(object_type, data, |_| {})
+    }
+
+    /// An object (not an entity): no entity fields and no graphic bit.
+    fn object_data(object_type: i16, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        let mut fields = Writer::new();
+        data(&mut fields);
+        let mut body = Writer::new();
+        body.bs(object_type);
+        body.raw(0, 4);
+        body.raw(1, 4);
+        body.rc(0x42);
+        body.bs(0); // extended data
+        let data_bits_at = body.bits.len();
+        body.rl(0); // the object data size, patched below
+        body.bl(0); // reactors
+        body.bits.extend(fields.bits.iter().copied());
+        let data_bits = body.bits.len() as u32;
+        body.patch_rl(data_bits_at, data_bits);
+        packed(body)
+    }
+
+    #[test]
+    fn an_insert_reads_its_placement_and_block_header() {
+        let bytes = object_with_handles(
+            7,
+            |w| {
+                w.bd3(10.0, 20.0, 0.0);
+                w.bd(2.0);
+                w.bd(3.0);
+                w.bd(1.0);
+                w.bd(0.5);
+                w.bd3(0.0, 0.0, 1.0);
+                w.bit(false); // no ATTRIBs
+            },
+            |w| {
+                w.raw(2, 4); // a hard pointer
+                w.raw(1, 4); // one byte
+                w.rc(0x42);
+            },
+        );
+        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true).expect("envelope");
+        let insert = read_insert(&envelope, &mut reader).expect("insert");
+        assert_eq!(insert.insertion, (10.0, 20.0));
+        assert_eq!(insert.scale, (2.0, 3.0));
+        assert!((insert.rotation - 0.5).abs() < 1e-9);
+        assert_eq!(insert.block, 0x42);
+    }
+
+    #[test]
+    fn a_block_header_reads_its_name_and_base_point() {
+        let bytes = object_data(0x31, |w| {
+            w.text("B");
+            w.bit(false); // 64 flag
+            w.bs(0); // xref index
+            for _ in 0..5 {
+                w.bit(false); // xdep, anonymous, hasatts, blkisxref, xrefoverlaid
+            }
+            w.bd3(1.0, 2.0, 0.0);
+            w.text(""); // xref pathname
+        });
+        let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity).expect("envelope");
+        assert_eq!(envelope.object_type, 0x31);
+        let header = read_block_header(&mut reader).expect("header");
+        assert_eq!(header.name, "B");
+        assert_eq!(header.base, (1.0, 2.0));
+    }
+
+    #[test]
+    fn an_insert_places_its_blocks_entities() {
+        let line = Entity {
+            kind: Kind::Primitive(Primitive::Line { start: (0.0, 0.0, 0.0), end: (1.0, 0.0, 0.0) }),
+            layer: 1,
+            colour: 256,
+            invisible: false,
+        };
+        let insert = Entity {
+            kind: Kind::Insert(InsertEntity { insertion: (10.0, 10.0), scale: (2.0, 2.0), rotation: 0.0, block: 7 }),
+            layer: 1,
+            colour: 256,
+            invisible: false,
+        };
+        let drawing = Drawing {
+            entities: vec![insert],
+            layers: BTreeMap::from([(1, layer(1, 7))]),
+            blocks: BTreeMap::from([("B".to_string(), vec![line])]),
+            headers: BTreeMap::from([(7, BlockRef { name: "B".to_string(), base: (0.0, 0.0) })]),
+        };
+        let flat = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
+        assert_eq!(flat.len(), 1);
+        match &flat[0].kind {
+            Kind::Primitive(Primitive::Line { start, end }) => {
+                assert_eq!((start.0, start.1), (10.0, 10.0));
+                assert_eq!((end.0, end.1), (12.0, 10.0));
+            }
+            other => panic!("the block's line, not {other:?}"),
+        }
     }
 
     #[test]

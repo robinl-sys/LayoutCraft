@@ -2112,6 +2112,10 @@ impl GroupEditor {
     /// the line weight in inches, the fill pattern and the first character size in points; each is
     /// `null` when the shape (or its master) does not state it.
     pub fn style_info(&self, id: &str) -> Result<serde_json::Value> {
+        // a colour cell's value when it is a colour of its own ("#rrggbb"), not a theme's or a formula's
+        fn literal_colour<'a>(node: &'a ResolvedShape, name: &str) -> Option<&'a str> {
+            node.cells.get(name).and_then(|cell| cell.value.as_deref()).filter(|value| value.len() == 7 && value.starts_with('#'))
+        }
         let chain = self.chain(id).ok_or_else(|| Error(format!("no shape {id}")))?;
         let node = chain[chain.len() - 1];
         let font_pt = node
@@ -2169,7 +2173,10 @@ impl GroupEditor {
             "linePattern": num(node, "LinePattern"),
             "lineWeight": num(node, "LineWeight"),
             "fillPattern": num(node, "FillPattern"),
+            "fillBack": literal_colour(node, "FillBkgnd"),
             "glow": num(node, "GlowSize").map(|v| v * 96.0),
+            "glowColor": literal_colour(node, "GlowColor"),
+            "glowTrans": num(node, "GlowColorTrans"),
             "softEdges": num(node, "SoftEdgesSize").map(|v| v * 96.0),
             "reflection": num(node, "ReflectionSize").map(|v| v > 0.001),
             "bevel": num(node, "BevelTopType"),

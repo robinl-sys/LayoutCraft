@@ -847,6 +847,33 @@ impl Server {
                 let layers: Vec<Value> = pg["layers"].as_array().map_or_else(Vec::new, |l| l.iter().map(|l| json!({ "name": l["name"], "visible": l["visible"] != json!(false), "locked": truthy(&l["locked"]) })).collect());
                 Ok(pretty(&json!({ "index": p, "name": names[p], "width": size["w"], "height": size["h"], "shapes": pg["shapes"].as_array().map_or(0, Vec::len), "connectors": pg["connectors"].as_array().map_or(0, Vec::len), "layers": layers, "background": background })))
             }
+            "apply_quick_style" => {
+                let p = self.page(a)?;
+                let ids = ids_of(a)?;
+                let styles: Value = serde_json::from_str(&self.engine.quick_styles_json()).map_err(|e| e.to_string())?;
+                let names: Vec<&str> = styles.as_array().map_or_else(Vec::new, |list| list.iter().filter_map(|s| s["name"].as_str()).collect());
+                let want = a.get("style").map(id_text).unwrap_or_default();
+                let index = names.iter().position(|n| n.eq_ignore_ascii_case(&want)).ok_or_else(|| format!("unknown quick style: {want} (one of {})", names.join(", ")))?;
+                self.engine.apply_quick_style(p, &ids, index)?;
+                Ok(format!("applied the {} quick style", names[index]))
+            }
+            "set_connector_ends" => {
+                // the ranges of the BeginArrow / EndArrow and BeginArrowSize / EndArrowSize cells (Visio ShapeSheet reference)
+                let mut ends = self.engine.connector_ends();
+                for (key, value, max) in [("beginArrow", &mut ends.begin, 45), ("endArrow", &mut ends.end, 45), ("beginSize", &mut ends.begin_size, 6), ("endSize", &mut ends.end_size, 6)] {
+                    if let Some(given) = a.get(key).filter(|v| !v.is_null()) {
+                        *value = given.as_u64().filter(|n| *n <= max).ok_or_else(|| format!("{key} must be a whole number from 0 to {max}"))? as u32;
+                    }
+                }
+                self.engine.set_connector_ends(ends);
+                Ok(pretty(&json!({ "beginArrow": ends.begin, "endArrow": ends.end, "beginSize": ends.begin_size, "endSize": ends.end_size })))
+            }
+            "reverse_connector" => {
+                let p = self.page(a)?;
+                let id = a.get("id").map(id_text).ok_or("id is required")?;
+                self.engine.reverse_ends(p, &id)?;
+                Ok("ok".into())
+            }
             "undo" => Ok(if self.engine.undo()? { "undone" } else { "nothing to undo" }.into()),
             "redo" => Ok(if self.engine.redo()? { "redone" } else { "nothing to redo" }.into()),
             _ if self.tool_exists(name) => Err(format!("the tool {name} is not in the native server yet")),
@@ -895,7 +922,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 53);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 56);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -946,6 +973,52 @@ mod tests {
         assert!(!err && text.starts_with("wrote out/a.drawio"), "{text}");
         assert!(root.join("out/a.drawio").exists());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn quick_styles_connector_ends_reversing_and_lock() {
+        let mut s = Server::new(std::env::temp_dir());
+        let shape = |s: &mut Server, x: f64| serde_json::from_str::<Value>(&call(s, "draw_shape", json!({"kind":"rectangle","x0":x,"y0":1,"x1":x + 2.0,"y1":2})).1).unwrap()["id"].clone();
+        let (a, b) = (shape(&mut s, 1.0), shape(&mut s, 5.0));
+        let fill = |s: &mut Server| serde_json::from_str::<Value>(&call(s, "list_shapes", json!({})).1).unwrap()[0]["fill"].clone();
+        let before = fill(&mut s);
+        let (err, text) = call(&mut s, "apply_quick_style", json!({"ids":[a.clone()],"style":"Dark"}));
+        assert!(!err, "{text}");
+        assert_ne!(fill(&mut s), before, "the quick style changed the fill");
+        let (err, text) = call(&mut s, "apply_quick_style", json!({"ids":[a.clone()],"style":"Neon"}));
+        assert!(err && text.contains("Plain"), "an unknown style names the ones there are: {text}");
+        // line ends for new connectors: a session choice, checked, and taken by the next connector
+        let (err, text) = call(&mut s, "set_connector_ends", json!({"beginArrow":13,"endArrow":0}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["beginArrow"] == 13, "{text}");
+        assert!(call(&mut s, "set_connector_ends", json!({"endSize":9})).0, "a size past 6 is refused");
+        let (err, text) = call(&mut s, "add_connector", json!({"from":{"id":a.clone()},"to":{"id":b.clone()}}));
+        assert!(!err, "{text}");
+        let line = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        let cell = |s: &Server, name: &str| -> String {
+            let sheet: Value = serde_json::from_str(&s.engine.shape_sheet_json(0, &line).unwrap()).unwrap();
+            sheet["cells"].as_array().unwrap().iter().find(|c| c["name"] == name).and_then(|c| c["value"].as_str()).unwrap_or("").to_string()
+        };
+        assert_eq!((cell(&s, "BeginArrow"), cell(&s, "EndArrow")), ("13".to_string(), "0".to_string()));
+        // reversing: the glued begin goes to the other shape
+        let begin_x = |s: &mut Server| -> f64 {
+            let all: Value = serde_json::from_str(&s.engine.connectors_json(0).unwrap()).unwrap();
+            all.as_array().unwrap().iter().find(|c| c["id"] == line.as_str()).unwrap()["begin"]["x"].as_f64().unwrap()
+        };
+        let was = begin_x(&mut s);
+        let (err, text) = call(&mut s, "reverse_connector", json!({"id":line.clone()}));
+        assert!(!err, "{text}");
+        assert!(begin_x(&mut s) > was + 1.0, "the begin is now at the right shape");
+        assert!(call(&mut s, "reverse_connector", json!({"id":a.clone()})).0, "a rectangle is not a connector");
+        // lock through style_shapes: the lock cells are set, and cleared again
+        let locks = |s: &Server| -> Vec<String> {
+            let sheet: Value = serde_json::from_str(&s.engine.shape_sheet_json(0, b.as_str().unwrap()).unwrap()).unwrap();
+            ["LockMoveX", "LockMoveY", "LockDelete"].iter().map(|n| sheet["cells"].as_array().unwrap().iter().find(|c| c["name"] == *n).and_then(|c| c["value"].as_str()).unwrap_or("0").to_string()).collect()
+        };
+        let (err, text) = call(&mut s, "style_shapes", json!({"ids":[b.clone()],"style":{"lock":true}}));
+        assert!(!err, "{text}");
+        assert!(locks(&s).iter().all(|v| v == "1"), "{:?}", locks(&s));
+        let (err, text) = call(&mut s, "style_shapes", json!({"ids":[b.clone()],"style":{"lock":false}}));
+        assert!(!err && locks(&s).iter().all(|v| v != "1"), "{text} {:?}", locks(&s));
     }
 
     #[test]

@@ -509,6 +509,23 @@ impl Engine {
         Ok(id)
     }
 
+    /// Draw a freeform curve from a stroke the pointer drew (page inches, y up): the stroke is thinned to 4 to 40 well
+    /// spread points (Douglas-Peucker, starting at 0.03 in and widening while more than 40 are left; topped up along the
+    /// stroke when fewer than 4), which `draw_curve` joins with a spline. A stroke shorter than 0.15 in is refused.
+    pub fn draw_stroke(&mut self, page: usize, stroke: &[(f64, f64)]) -> Result<String, String> {
+        let mut points: Vec<(f64, f64)> = Vec::with_capacity(stroke.len());
+        for &point in stroke {
+            if points.last().is_none_or(|last: &(f64, f64)| (last.0 - point.0).hypot(last.1 - point.1) > 1e-6) {
+                points.push(point);
+            }
+        }
+        let length: f64 = points.windows(2).map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1)).sum();
+        if points.len() < 2 || length < 0.15 {
+            return Err("drag a longer stroke to draw a curve".to_string());
+        }
+        self.draw_curve(page, &stroke_to_curve_points(&points))
+    }
+
     /// Draw a circular arc from `from` to `to`, bowed by `bow` inches (positive = to the right of the direction).
     pub fn draw_arc(&mut self, page: usize, from: (f64, f64), to: (f64, f64), bow: f64) -> Result<String, String> {
         let package = self.package_ref()?;
@@ -1484,6 +1501,66 @@ impl Engine {
         (root != id && !shapes.iter().any(|shape| shape.visio_id.as_deref() == Some(root))).then(|| root.to_string())
     }
 
+    /// Whether shape `inner` is `outer` or lies inside it (a member of the group `outer`, at any depth).
+    pub fn holds(&self, page: usize, outer: &str, inner: &str) -> bool {
+        let Some(shapes) = self.document.as_ref().and_then(|document| document.pages.get(page)).map(|page| &page.shapes) else { return false };
+        let mut at = inner.to_string();
+        for _ in 0..=shapes.len() {
+            if at == outer {
+                return true;
+            }
+            let parent = shapes
+                .iter()
+                .find(|shape| shape.visio_id.as_deref() == Some(at.as_str()))
+                .and_then(|shape| shape.group.as_ref()?.get("parentId")?.as_str().map(str::to_string));
+            match parent {
+                Some(parent) if parent != at => at = parent,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// The shape a click selects when it lands on `picked` (the topmost shape painted under the pointer) while `selected` is
+    /// the selection: the group comes first, and a click on a member of the selected group selects that member, one level
+    /// down at a time: the group-first mode of a group's `SelectMode` cell (value 1, the default of the style sheets; the
+    /// public ShapeSheet reference lists 0 group only, 1 group first, 2 members first). While a member is
+    /// selected, a click on another member of the same group selects that one, at the same depth. The answer may be a group
+    /// that is not a shape of its own on the page (no geometry, no text: see `group_of_part`); a host shows it by its parts.
+    /// A group's `SelectMode` cell (group only, members first) is not read yet: every group behaves as Visio's default,
+    /// group first.
+    pub fn click_target(&self, page: usize, picked: &str, selected: Option<&str>) -> Option<String> {
+        let shapes = &self.document.as_ref()?.pages.get(page)?.shapes;
+        let parent_of = |id: &str| -> Option<String> {
+            let shape = shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id))?;
+            let parent = shape.group.as_ref()?.get("parentId")?.as_str()?;
+            (parent != id).then(|| parent.to_string())
+        };
+        // `picked` and the groups around it, innermost first
+        let mut chain = vec![picked.to_string()];
+        let mut at = picked.to_string();
+        while let Some(parent) = parent_of(&at) {
+            if chain.contains(&parent) {
+                break;
+            }
+            chain.push(parent.clone());
+            at = parent;
+        }
+        let top = chain.last()?.clone();
+        let Some(selected) = selected else { return Some(top) };
+        // the innermost shape of the chain that is the selection or holds it
+        let mut around = Some(selected.to_string());
+        while let Some(one) = around {
+            if let Some(k) = chain.iter().position(|id| *id == one) {
+                // on the selection itself it stays; on the selected group it goes one level down; beside the selection,
+                // inside the same group, it takes the shape at the selection's depth
+                return Some(chain[k.saturating_sub(1)].clone());
+            }
+            around = parent_of(&one);
+        }
+        Some(top)
+    }
+
     /// `ids` followed by everything the containers and lists among them hold, nested ones included, each once.
     pub fn with_contents(&self, page: usize, ids: &[String]) -> Vec<String> {
         let mut all: Vec<String> = Vec::new();
@@ -1663,15 +1740,28 @@ impl Engine {
         }
     }
 
-    /// The vertices of a freeform shape, page inches y up, as `{points: [[x, y], ...], closed, paths}`; an error when the shape
-    /// has no editable points (not a freeform, or arcs it cannot move point by point). A shape with several outlines (Geometry
-    /// sections) lists the points of all of them one after the other; `paths` is `[{start, count, closed}]`, one for each outline,
-    /// and `closed` is true only for one closed outline. The point numbers are those the vertex edits (page ops 27-29, 34) take.
+    /// The vertices of a freeform shape, page inches y up, as `{points: [[x, y], ...], bows: [...], closed, paths}`; an error
+    /// when the shape has no editable points (not a freeform, or arcs it cannot move point by point). A shape with several
+    /// outlines (Geometry sections) lists the points of all of them one after the other; `paths` is `[{start, count, closed}]`,
+    /// one for each outline, and `closed` is true only for one closed outline. `bows[i]` is the bow of the segment from point i
+    /// to point i + 1 (0 = straight; see `arc_bow_through`), and null where no segment can be changed there: between two
+    /// outlines, and on an oval or a curve. The point and segment numbers are those the vertex edits (page ops 27-29, 34) take.
     pub fn freeform_points_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;
         let (points, paths) = layoutcraft_vsdx::groupedit::vertices::freeform_paths(package, page, id).map_err(|e| e.to_string())?;
         let closed = paths.as_array().is_some_and(|list| list.len() == 1 && list[0]["closed"].as_bool() == Some(true));
-        Ok(serde_json::json!({ "points": points, "closed": closed, "paths": paths }).to_string())
+        let list = paths.as_array().cloned().unwrap_or_default();
+        let mut bows = Vec::new();
+        for (at, path) in list.iter().enumerate() {
+            let count = path["count"].as_u64().unwrap_or(0) as usize;
+            for segment in 0..count.saturating_sub(1) {
+                bows.push(path["bows"].get(segment).cloned().unwrap_or(serde_json::Value::Null));
+            }
+            if at + 1 < list.len() {
+                bows.push(serde_json::Value::Null);
+            }
+        }
+        Ok(serde_json::json!({ "points": points, "bows": bows, "closed": closed, "paths": paths }).to_string())
     }
 
     /// The page-level connectors of `page` as JSON (route, ends, what each end is glued to).
@@ -2627,6 +2717,107 @@ impl Engine {
         let scene = scene_from_document_with_options(document, page, &media, SceneOptions { print: true, fit_text: true }).map_err(|e| e.to_string())?;
         layoutcraft_render::render_rgb(&scene, scale, [255, 255, 255])
     }
+}
+
+/// The bow of a quarter circle over a chord, as a share of the chord: the default arc of the Arc tool. A quarter circle over
+/// chord c has radius c / sqrt(2), and its sagitta r (1 - cos 45 deg) is 0.2071 c.
+pub const QUARTER_ARC_BOW: f64 = 0.207_106_781_186_547_5;
+
+/// The points of `stroke` that stay when every point closer than `tolerance` to the chord of its stretch is dropped
+/// (Douglas-Peucker); the ends always stay.
+fn thin_stroke(stroke: &[(f64, f64)], tolerance: f64) -> Vec<(f64, f64)> {
+    if stroke.len() < 3 {
+        return stroke.to_vec();
+    }
+    let (a, b) = (stroke[0], stroke[stroke.len() - 1]);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = dx.hypot(dy);
+    let (mut worst, mut at) = (-1.0_f64, 0);
+    for (i, p) in stroke.iter().enumerate().take(stroke.len() - 1).skip(1) {
+        let distance = if length < 1e-9 { (p.0 - a.0).hypot(p.1 - a.1) } else { ((p.0 - a.0) * dy - (p.1 - a.1) * dx).abs() / length };
+        if distance > worst {
+            worst = distance;
+            at = i;
+        }
+    }
+    if worst <= tolerance {
+        return vec![a, b];
+    }
+    let mut out = thin_stroke(&stroke[..=at], tolerance);
+    out.pop();
+    out.extend(thin_stroke(&stroke[at..], tolerance));
+    out
+}
+
+/// 4 to 40 well spread points of `stroke` for a spline: thinned, then topped up evenly along the stroke when fewer than 4.
+fn stroke_to_curve_points(stroke: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut tolerance = 0.03;
+    let mut points = thin_stroke(stroke, tolerance);
+    while points.len() > 40 {
+        tolerance *= 1.5;
+        points = thin_stroke(stroke, tolerance);
+    }
+    if points.len() >= 4 {
+        return points;
+    }
+    let mut lengths = vec![0.0];
+    for pair in stroke.windows(2) {
+        lengths.push(lengths[lengths.len() - 1] + (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1));
+    }
+    let total = lengths[lengths.len() - 1];
+    (0..4)
+        .map(|k| {
+            let target = total * f64::from(k) / 3.0;
+            let mut i = 1;
+            while i < lengths.len() - 1 && lengths[i] < target {
+                i += 1;
+            }
+            let span = if lengths[i] - lengths[i - 1] > 0.0 { lengths[i] - lengths[i - 1] } else { 1.0 };
+            let t = ((target - lengths[i - 1]) / span).clamp(0.0, 1.0);
+            (stroke[i - 1].0 + (stroke[i].0 - stroke[i - 1].0) * t, stroke[i - 1].1 + (stroke[i].1 - stroke[i - 1].1) * t)
+        })
+        .collect()
+}
+
+/// The bow of the arc from `a` to `b` that passes through `p` (page inches, y up), as edit points op 34 takes it: the signed
+/// distance of `p` from the chord's middle along the right-hand normal (dy, -dx) / chord of the direction a to b. 0 for a
+/// chord too short to bend.
+pub fn arc_bow_through(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let chord = dx.hypot(dy);
+    if chord < 1e-9 {
+        return 0.0;
+    }
+    (p.0 - (a.0 + b.0) / 2.0) * (dy / chord) + (p.1 - (a.1 + b.1) / 2.0) * (-dx / chord)
+}
+
+/// Points along the arc from `a` to `b` with bow `bow` (see `arc_bow_through`), `a` and `b` included; the two ends for a
+/// straight segment. For drawing an arc segment and finding it under the pointer.
+pub fn arc_points(a: (f64, f64), b: (f64, f64), bow: f64, steps: usize) -> Vec<(f64, f64)> {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let chord = dx.hypot(dy);
+    if chord < 1e-9 || bow.abs() < 1e-9 || !bow.is_finite() {
+        return vec![a, b];
+    }
+    let (nx, ny) = (dy / chord, -dx / chord);
+    let (mx, my) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    // the centre lies on the normal through the chord's middle, the bow's point on the circle
+    let h = (bow * bow - chord * chord / 4.0) / (2.0 * bow);
+    let centre = (mx + nx * h, my + ny * h);
+    let radius = (chord / 2.0).hypot(h);
+    let angle = |p: (f64, f64)| (p.1 - centre.1).atan2(p.0 - centre.0);
+    let tau = std::f64::consts::TAU;
+    let (start, end, middle) = (angle(a), angle(b), angle((mx + nx * bow, my + ny * bow)));
+    let ccw = (end - start).rem_euclid(tau);
+    // turn the way that passes the bow's point
+    let sweep = if (middle - start).rem_euclid(tau) <= ccw { ccw } else { ccw - tau };
+    let steps = steps.max(2);
+    (0..=steps)
+        .map(|k| {
+            let t = start + sweep * k as f64 / steps as f64;
+            (centre.0 + radius * t.cos(), centre.1 + radius * t.sin())
+        })
+        .collect()
 }
 
 #[cfg(test)]

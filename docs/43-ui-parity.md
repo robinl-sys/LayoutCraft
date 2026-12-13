@@ -96,7 +96,7 @@ nice to have. Effort is an estimate in hours.
 | Zoom and pan | Zoom slider, Fit Page to Window, Pan & Zoom button (S11); Ctrl+wheel zooms, plain wheel scrolls, Ctrl+Shift magnifier (click zoom in, right-click out, drag a rectangle) (S11). | Desktop: Ctrl+wheel zooms at the pointer, the wheel scrolls (Shift: sideways), middle button / Space / Pan tool move; Ctrl+= / Ctrl+-; zoom slider and menu; Ctrl+Shift magnifier (click zooms in, right click out, a dragged box fills the view, right drag pans); a Mouse wheel zooms option in the Zoom menu. Browser: wheel option (`wheelZoom`), Pan & Zoom pane. | Pan & Zoom pane. | P1 | 8-14 |
 | Task pane: Size & Position | View > Show > Task Panes > Size & Position: Width, Height, X, Y (pin position), Pin Pos, Angle; units typed in text; formulas (S12). | Desktop inspector: editable pin X and Y, width, height and angle (shapes of the page, not locked), in the page unit (in or mm). Browser: `paneSizePos`. | Choice of the reference point; typed units; formulas (P3); a dockable window. | P0 | 8-14 |
 | Task pane: Shape Data | Data entered per shape and shown in a window (View > Task Panes, Data > Show/Hide; S5). | Browser: Data panel (`dataBtn`). Desktop: a window for one selected shape (values, add, remove); a field's type (text, number, date, yes or no, list) and prompt can be set and changed, a field renamed (its label; the row name formulas use stays) and moved up or down (its `SortKey`, `Engine::move_data_row`), and a field hidden or shown. | Free list, duration and currency as types to choose (files with them keep them); several shapes at once; docking. | P1 | 10-16 |
-| Task pane: Pan & Zoom | Thumbnail of the page with a blue frame; drag the frame to pan, resize to zoom, has a slider (S11). | Browser `panePanZoom` (frame drag, wheel). Desktop none. | Port to desktop. | P2 | 6-10 |
+| Task pane: Pan & Zoom | Thumbnail of the page with a blue frame; drag the frame to pan, resize to zoom, has a slider (S11). | Browser `panePanZoom` (frame drag, wheel). Desktop since 2026-12-13: Page Overview window from View > Show (click or drag moves the view there, wheel and slider zoom); the frame cannot be resized to zoom. | Resizing the frame. | P3 | 2-4 |
 | Task pane: Layers | Layer Properties dialog with Visible, Print, Active, Lock, Snap, Glue, Color columns; Assign to Layer (S22). | Desktop inspector and Layers window: per layer Visible / Prints / Locked / Active / Snap / Glue checkboxes (A, S, G since 2026-12-13), colour, shape-on-layer checkbox, add and delete layer. Browser: layers panel. | Assign to Layer command in the Editing group. | P2 | 2-4 |
 | Task pane: Format Shape | Opened from the right-click menu or F3; tabs Fill & Line and Effects (Shadow, Reflection, Glow, 3-D Rotation) (S9, S1). | Desktop inspector "Style": fill, line colour, weight, pattern. Browser: Home > Shape Styles drop-down (fill, line, shadow). | Docked pane with tabs; text options; F3. | P1 | 14-22 |
 | Task pane: ShapeSheet | Developer > Shape Design > Show ShapeSheet for a shape, page or document (S14). | Browser `paneSheet` (read-only table from `shape_sheet_json`). Desktop: a read-only Shape Formulas window for one shape, the page or the document (since 2026-12-13). | See naming: we call it a formula table; read-only first. | P3 | 10-16 |
@@ -107,9 +107,9 @@ nice to have. Effort is an estimate in hours.
 ## 3. Ribbon parity
 
 Desktop: the ribbon leaves out the commands of the web ribbon that the app does not have, instead of showing them greyed
-(`is_built` in `rust/layoutcraft-app/src/ribbon.rs`). On 2026-12-12 these web commands were not built: the Arrange menu button
+(`is_built` in `rust/layoutcraft-app/src/ribbon.rs`). On 2026-12-13 these web commands were not built: the Arrange menu button
 (its commands are), the picture file picker (Insert > Picture is built), a second "Compare File", View > Print (File > Print
-is built), fixed page, the pan and zoom pane, the separate wheel zoom button (it is in the zoom menu), refit, tip delay and new
+is built), fixed page, the separate wheel zoom button (it is in the zoom menu), refit, tip delay and new
 window. The test `the_native_commands_are_commands_of_the_web_ribbon` lists the built ones; when it changes, change this list.
 
 Reading the table:
@@ -122,8 +122,8 @@ Reading the table:
 - A Visio command carries the source in the Src column; "unverified" means no cited page names it.
 - Prio is the parity priority from section 2. Rows that LayoutCraft has but Visio does not (Compare, AI assistant) are in 3.14.
 
-**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-12):** 126 rows. Desktop: 71 present, 28 partial,
-27 missing (2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
+**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-12):** 126 rows. Desktop: 73 present, 26 partial,
+27 missing (2026-12-13, after the Edit Points insert and bow and the drawing tools; 2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
 A row can bundle several related commands (for example six drawing tools), so these are row counts, not a count of every Visio
 button. `present` means the command is there, not that it behaves as in Visio: the notes say what a row leaves out, and
 [52](52-desktop-todo.md) lists the partial rows that are being worked on.
@@ -172,10 +172,10 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Tools: Text Block (Ctrl+Shift+4) | S5, S1 | Desktop: Home > Tools > Text Block, then drag inside a shape | partial | missing | Moves the text block inside a shape; Ctrl+Shift+4 picks the tool on the desktop since 2026-12-13 | P2 |
 | Tools: Connector (Ctrl+3) | S6, S1 | connectTool | present | present | Drag shape to shape; glue to connection point or whole shape | P0 |
 | Tools: Connection Point (Ctrl+Shift+1) | S1 | connPointTool | partial | present | Desktop: a click adds a point, a click on one chooses it and Delete removes it, a drag moves it; also on turned or flipped shapes and members of turned groups (since 2026-12-13, the engine's `shape_fraction`) | P1 |
-| Tools: Rectangle (Ctrl+8), Ellipse (Ctrl+9), Line (Ctrl+6), Arc (Ctrl+7), Freeform (Ctrl+5), Pencil (Ctrl+4) | S1 | drawTools | partial | present | Desktop: rectangle, rounded rectangle, ellipse, diamond, triangle, line and text box; no arc, freeform or pencil | P0 |
+| Tools: Rectangle (Ctrl+8), Ellipse (Ctrl+9), Line (Ctrl+6), Arc (Ctrl+7), Freeform (Ctrl+5), Pencil (Ctrl+4) | S1 | drawTools | present | present | Desktop (2026-12-13): all six, plus rounded rectangle, diamond, triangle and text box. Pencil: clicks set the corners, double-click or Enter ends the line, a click on the first corner closes a polygon, Esc cancels. Freeform: the dragged stroke is thinned by the engine (`draw_stroke`) into one curve. Arc: a drag gives the chord of a quarter circle (`QUARTER_ARC_BOW`). The browser shell still thins its stroke in its own JavaScript | P0 |
 | Tools: Crop (Ctrl+Shift+2) | S1 | - | missing | missing | Picture crop | P3 |
 | Tools: Pan (hand) | none in S11 | handTool | present | present | LayoutCraft addition; Visio's pan is wheel, Ctrl+Shift drag, Pan & Zoom (S11) | P3 |
-| Tools: Edit points / Fit curve | unverified | editPointsBtn, fitCurveBtn (desktop: Home > Tools > Shapes) | partial | present | Desktop: move and delete a point, fit an open polyline; inserting a point and the arc bow are not wired. A shape of several geometry sections (Combine) shows the points of every outline since 2026-12-13 | P2 |
+| Tools: Edit points / Fit curve | unverified | editPointsBtn, fitCurveBtn (desktop: Home > Tools > Shapes) | present | present | Desktop (2026-12-13): move and delete a point, click a line to add a point (op 28), drag a line to bend it into an arc, drag an arc's middle handle to change it, Delete on the chosen arc straightens it (op 34), fit an open polyline. A shape of several geometry sections (Combine) shows the points of every outline; a point is added and a segment bent only within one outline | P2 |
 | Shape Styles: quick style gallery | S9 | p:fillColor (menu); desktop: a quick styles gallery leads the Shape Styles menu | present | partial | The desktop's seven styles are LayoutCraft's own look, not Visio's gallery | P1 |
 | Shape Styles: Fill (colour, no fill, more colours) | S9 | p:fillColor | present | present | Desktop: swatches, none and More colours (a typed code or a picker) on the ribbon, and the inspector's Style panel | P0 |
 | Shape Styles: Line (colour, weight, dashes, arrows) | S9 | p:lineColor | present | present | Desktop: colour swatches and the Line ends menu (arrowheads and sizes) on the ribbon; weight and dash pattern in the inspector | P0 |
@@ -189,7 +189,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Arrange: Position > Flip Horizontal / Vertical | S19 | flipH flipV | present | present | | P0 |
 | Arrange: Bring to Front / Send to Back | S1 | zFront zBack | present | present | | P0 |
 | Arrange: Bring Forward / Send Backward | unverified | zFwd zBwd | present | present | | P1 |
-| Arrange: Group / Ungroup | S1 | grp ungrp | present | present | Grouped shapes are read-only for edits on desktop ("Grouped: read-only in this slice") | P0 |
+| Arrange: Group / Ungroup | S1 | grp ungrp | present | present | Desktop: a click selects the group, a second click the part under the pointer, which is then edited on its own: moving it and opening its text are tested; resize, turn and format use the same per-shape engine edits (`Engine::click_target`; the group-first mode, value 1, of the `SelectMode` cell in the public ShapeSheet reference). The other modes of the cell (group only, members first) are not read yet; nested groups are entered one level per click | P0 |
 | Arrange: same width / height / size | unverified | sameW sameH sameWH | present | present | To the shape selected first (the primary shape, as for Align); connectors and group members are left out | P2 |
 | Arrange: reverse connector ends | unverified | reverseEnds | present | present | | P2 |
 | Arrange: lock | unverified | lockShape | present | present | Desktop: Home > Arrange > Lock toggles position, size, rotation and delete protection; no options dialog | P2 |
@@ -198,7 +198,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Editing: Layers > Assign to Layer, Layer Properties | S22 | layersBtn | partial | present | Desktop: Layers window and inspector (visible, prints, locked, active, snap, glue, membership, rename, colour). Since 2026-12-13: shapes added to the page go onto the active layers; shapes on a layer with Snap off are not snapped to, with Glue off not glued to. Not measured in Visio: several active layers (a new shape goes onto each) and a shape on several layers (any layer with the switch off counts) | P2 |
 | Editing: Change Shape | unverified | changeShapeBtn | present | present | Desktop: the button, then a click in the Shapes panel, or the panel's context menu | P2 |
 | Editing: Find | unverified | findBtn | present | present | Desktop: finds and replaces on the current page | P2 |
-| Editing: Styles | unverified | stylesBtn | partial | present | Desktop: applies a style of the drawing to the selection, saves a new one (name, line and fill colour, weight, text colour, size, bold, italic) and deletes one made for the drawing; no base style or paragraph settings, no loading a style into the form to change it | P2 |
+| Editing: Styles | unverified | stylesBtn | partial | present | Desktop: applies a style of the drawing to the selection, saves a new one (name, line and fill colour, weight, text colour, size, bold, italic, the style it is based on) and deletes one made for the drawing. Since 2026-12-13 "Edit the chosen style" loads a style made for the drawing into the form to change it (a theme or index colour shows empty and stays; a style based on different styles for line, fill and text keeps them unless one base is chosen); no paragraph settings to change it | P2 |
 | Duplicate (Ctrl+D is a web shortcut) | S1 | dup | present | present | Not a Visio Home button (unverified) | P1 |
 | Delete | S1 (Delete key) | del | present | present | | P0 |
 
@@ -277,7 +277,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Show: Grid | S21 | showGrid | present | present | Desktop since 2026-12-13: a Ruler and Grid window (from Snap and Attach) keeps the page's grid spacing, grid origin and ruler zero in the drawing; a fixed spacing is the grid and snap step and the rulers count from the zero. Not yet: the grid origin, a different spacing up than across (both kept in the file), grid density for a variable grid | P1 |
 | Show: Guides | S26 snippet | showGuides | present | present | Desktop: drag from a ruler, move, drop on a ruler or press Delete; mouse only for creating and moving; no turned guides | P0 |
 | Show: Page Breaks | unverified | showBreaks | present | present | Desktop: View > Show > Page Breaks, same measured rule as the web shell | P2 |
-| Show: Task Panes menu | S12, S11 | paneShapes paneSizePos paneSheet panePanZoom | partial | present | Desktop: Shapes pane, Size and Position (goes to the inspector's fields), Shape Formulas and an Inspector switch from the ribbon (the inspector is closed until asked for, also by F3 and F8); no Pan & Zoom, not grouped in one menu | P0 |
+| Show: Task Panes menu | S12, S11 | paneShapes paneSizePos paneSheet panePanZoom | partial | present | Desktop: Shapes pane, Size and Position (goes to the inspector's fields), Shape Formulas, Page Overview and an Inspector switch from the ribbon (the inspector is closed until asked for, also by F3 and F8); not grouped in one menu | P0 |
 | Zoom: Zoom (dialog) | S11 | zl | present | present | Desktop: the Zoom menu (fixed levels, fit, page width) and a Custom zoom window for a typed percentage | P1 |
 | Zoom: Fit Page to Window (Ctrl+Shift+W) | S11, S1 | fit | present | present | | P0 |
 | Zoom: 100%, Page Width | unverified | zoom100 zoomWidth | present | present | | P2 |
@@ -343,7 +343,7 @@ Compare File (`compareBtn`: present on both), AI assistant info (`mcpInfo`: pres
 | Text editing: select a shape and type starts editing; Esc or a click outside ends; F2 toggles text edit and selection; Ctrl+A in text selects all text | S5, S1 | F2, Ctrl+E or typing on one selected shape open a text window (typed characters are added after the text); Ctrl+Enter or F2 applies, Esc discards; its "Selected characters" row makes the chosen characters bold, italic, underlined, or gives them a size, colour or font (one undo step each) | F2, type-to-edit unverified | Type-to-edit: P0 |
 | Text Block tool moves the text block independently | S5 | none | none | P2 |
 | Zoom: Ctrl+wheel; plain wheel scrolls | S11 | Ctrl+wheel zooms, wheel scrolls | wheel scrolls; `wheelZoom` option | Desktop matches |
-| Pan: Pan & Zoom window; scroll; Ctrl+Shift right-drag | S11 | middle button, Space-drag, Pan tool, Ctrl+Shift right-drag | same plus pane | P2 |
+| Pan: Pan & Zoom window; scroll; Ctrl+Shift right-drag | S11 | middle button, Space-drag, Pan tool, Ctrl+Shift right-drag, Page Overview window | same plus pane | P3 |
 | Tab / Shift+Tab cycle focus through shapes; Enter selects the focused shape | S1 | Tab / Shift+Tab select the next / previous shape once a shape is selected on the canvas | `tabThroughShapes` | Desktop: no keyboard way in without a selection (Ctrl+A first) |
 | Page change: Page Up / Page Down in full screen; Ctrl+Page Down next page | S1 | both | none | Desktop matches |
 
@@ -367,7 +367,7 @@ same action, `none` not bound. Browser column from `web/shell.js` and `web/keybo
 | Connection point tool | Ctrl+Shift+1 | Ctrl+Shift+1 | none | same on desktop |
 | Text block tool | Ctrl+Shift+4 | Ctrl+Shift+4 | none | same on desktop |
 | Crop tool | Ctrl+Shift+2 | none | none | none |
-| Pencil / Freeform / Line / Arc / Rectangle / Ellipse | Ctrl+4 / 5 / 6 / 7 / 8 / 9 | Ctrl+6 / 8 / 9 (line, rectangle, ellipse) | none | partial |
+| Pencil / Freeform / Line / Arc / Rectangle / Ellipse | Ctrl+4 / 5 / 6 / 7 / 8 / 9 | Ctrl+4 / 5 / 6 / 7 / 8 / 9 | none | same |
 | Format Painter | Ctrl+Shift+P | none | none | none |
 | Format Shape pane | F3 | F3 goes to the inspector's Style settings (no pane of its own) | none | partial |
 | Text dialog | F11 | none | none | none |

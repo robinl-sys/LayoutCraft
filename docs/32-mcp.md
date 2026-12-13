@@ -49,6 +49,9 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `apply_quick_style` | give shapes one quick style of the Shape Styles gallery (`Plain`, `Soft fill`, `Blue accent`, `Green accent`, `Orange accent`, `Shadow`, `Dark`): fill, line, text colour and shadow together, one undo step |
 | `set_connector_ends` | the line ends connectors made from now on get, for the session: `beginArrow` / `endArrow` 0-45, `beginSize` / `endSize` 0-6; not an edit; answers the ends in use |
 | `reverse_connector` | begin and end of a connector trade places, glue included; the line ends stay at their end of the line |
+| `insert_container`, `fit_container`, `container_settings`, `disband_container` | a container round shapes (returns its id); fit it round its members; read and change its margin (inches, 0-5), grow-as-needed and membership lock (one undo step for the changes of one call; answers the settings and the members); take it away and keep the members |
+| `list_comments`, `add_comment`, `edit_comment`, `delete_comment` | the drawing's comments; add one to a page or a shape (author defaults to "AI assistant", the date is now in UTC; returns its id); change its text; delete it |
+| `list_guides`, `add_guide`, `move_guide`, `delete_guide` | the ruler guides of a page; add a vertical guide at x or a horizontal one at y (inches; returns its id); move one; delete one |
 | `set_shape_name` | name a shape (Shape.Name); unique on the page (`.<shape id>` is added to a taken name); empty = automatic name; list_shapes shows `name` |
 | `set_alt_text` | alt text of a shape (Shape > Alt Text); an empty text removes it; list_shapes shows `altText` |
 | `set_hyperlinks`, `set_shape_data` | replace a shape's links (address, subAddress, description); write a Shape Data row |

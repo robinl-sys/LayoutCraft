@@ -41,16 +41,17 @@ const TABS = [
     ['Clipboard', ['paste', 'cut', 'copy', 'painter']],
     ['Font', [['Font', ['p:fontFamily', 'p:fontSize', 'p:bold', 'p:strike']]]],
     ['Paragraph', [['Paragraph', ['p:alignL', 'p:indLeft', 'p:lineSp']]]],
-    ['Tools', [['Shapes', ['drawTools']], 'connectTool', 'connPointTool', 'editPointsBtn', 'fitCurveBtn', 'handTool']],
+    ['Tools', ['connectTool', 'connPointTool', 'editPointsBtn', 'fitCurveBtn', 'handTool']],
     ['Shape Styles', [['Styles', ['p:fillColor', 'p:lineColor', 'p:shadow']]]],
     // an entry [label, [ids]] is a DROP-DOWN (round 12, Q6): one button that opens a menu holding those commands (every id and listener stays)
     ['Arrange', ['arrange', ['Size', ['sameW', 'sameH', 'sameWH']], ['Order', ['zFront', 'zFwd', 'zBwd', 'zBack']], 'grp', 'ungrp', ['Rotate', ['rotL', 'rotR', 'flipH', 'flipV', 'reverseEnds']], 'lockShape', ['Operations', ['opUnion', 'opCombine', 'opFragment', 'opIntersect', 'opSubtract', 'opJoin', 'opTrim']]]], // Visio: Align and Position live inside Arrange
     ['Editing', ['stylesBtn', 'changeShapeBtn', 'findBtn', 'layersBtn', 'dup', 'del']],
   ]],
   ['Insert', [['Pages', ['pageTools']], ['Illustrations', ['insertPicture', 'pictureFile']], ['Links', ['insertHyperlink']], ['Text', ['insertTextBox']]]],
-  // round 11 item 11: Visio's Draw tab (pen / ink tools) and Process tab (sub-process, diagram validation, SharePoint) have no commands here;
-  // the tabs stand in the order of the user's screenshots and say so, nothing is faked
-  ['Draw', [], 'Ink and touch drawing (pens, stroke eraser, lasso, ink to text) is not built. The shape tools are on Home > Tools.'],
+  // round 11 item 11: Visio's Process tab (sub-process, diagram validation, SharePoint) has no commands here; the tabs stand in the order
+  // of the user's screenshots and say so, nothing is faked. The Draw tab holds the drawing tools (one element: it left Home > Tools > Shapes
+  // for it, 2026-12-13); ink and touch drawing is not built.
+  ['Draw', [['Drawing Tools', ['drawTools']]], 'Ink and touch drawing (pens, stroke eraser, lasso, ink to text) is not built.'],
   ['Design', [['Page Setup', ['pageSetup', 'designOrientation', 'designSize']], ['Themes', [['Themes', ['themeGallery']]]], ['Variants', [['Variants', ['variantGallery']]]], ['Borders & Titles', ['borderStyle', 'borderTitle', 'borderApply', 'borderRemove']], ['Backgrounds', ['paperColor']]]],
   ['Data', [['Show/Hide', ['dataBtn']]]],
   ['Process', [['Verify', ['checkDiagram']]], 'Sub-process links and the SharePoint workflow commands are not built.'],

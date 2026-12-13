@@ -88,12 +88,6 @@
      "name": "Tools",
      "items": [
       {
-       "menu": "Shapes",
-       "ids": [
-        "drawTools"
-       ]
-      },
-      {
        "id": "connectTool"
       },
       {
@@ -247,8 +241,17 @@
   },
   {
    "name": "Draw",
-   "note": "Ink and touch drawing (pens, stroke eraser, lasso, ink to text) is not built. The shape tools are on Home > Tools.",
-   "groups": []
+   "note": "Ink and touch drawing (pens, stroke eraser, lasso, ink to text) is not built.",
+   "groups": [
+    {
+     "name": "Drawing Tools",
+     "items": [
+      {
+       "id": "drawTools"
+      }
+     ]
+    }
+   ]
   },
   {
    "name": "Design",

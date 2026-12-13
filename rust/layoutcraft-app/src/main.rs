@@ -10446,10 +10446,7 @@ impl LayoutCraftApp {
         if ids.is_empty() {
             return;
         }
-        if ids.iter().any(|id| self.doc_shape(id).is_some() && !self.can_act_on(id)) {
-            self.status = "A member of a group cannot be deleted alone: select the group.".to_string();
-            return;
-        }
+        // a part picked inside a group goes on its own (a group left with nothing to draw goes with it, `Engine::edit`)
         let ids = self.whole(&ids);
         let page = self.page_index;
         // op 6 deletes several shapes as ONE undo step (the web's deleteShapes); op 4 is the single-shape form

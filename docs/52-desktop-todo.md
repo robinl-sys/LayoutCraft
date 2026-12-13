@@ -63,9 +63,9 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   picks the tool (2026-12-13).
 - [x] P2 Tools: edit points and fit curve. Built 2026-12-12: Home > Tools > Shapes > Edit Points shows a freeform's points
   (the engine's op 27 moves one, op 29 deletes the chosen one, each one undo step); Fit Curve (op 35) smooths an open
-  polyline. Inserting a point (op 28) and the arc bow (op 34) are not wired to the app yet. Since 2026-12-13 a shape of
-  several geometry sections (a combined shape) has edit points too: one handle list over all its outlines, each edit stays
-  in its outline (`freeform_points_json` lists them in `paths`).
+  polyline. Since 2026-12-13 a click on a line adds a point (op 28) and a drag on a line, or on an arc's middle handle, bends
+  it (op 34); Delete on a chosen arc straightens it. A shape of several geometry sections (a combined shape) has edit points too: one handle list over
+  all its outlines, each edit stays in its outline (`freeform_points_json` lists them in `paths`; no segment joins two outlines).
 - [x] P2 View: page breaks. Built 2026-12-12: View > Show > Page Breaks draws dashed lines where the printer cuts the
   page into sheets. The engine's `page_breaks_json` carries the rule measured for the web shell (Visio, step 225):
   printable area over the print scale, from the page's bottom-left corner, and no cuts when the drawing fits one sheet.
@@ -128,18 +128,18 @@ behind each feature. Rows where all three hosts have the feature are left out.
 |---|---|---|---|---|
 | Line ends for new connectors | `set_connector_ends` | yes | no | `set_connector_ends` (2026-12-13) |
 | Quick style gallery | `apply_quick_style`, `quick_styles_json` | yes | no | `apply_quick_style` (2026-12-13) |
-| Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | no | no |
+| Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | no | `insert_container`, `fit_container`, `container_settings` (margin, grow, lock), `disband_container` (2026-12-13; growing one step at a time is not a tool) |
 | Lock a shape | style edit (op 10) `lock` | yes | yes | the `lock` key of `style_shapes`'s style object, named in its description since 2026-12-13 (it writes the lock cells; the MCP tools themselves do not check them) |
-| Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | no |
-| Edit points, fit curve | `page_op` 27, 29, 35 | yes | yes | no |
+| Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | `move_text_block` (2026-12-13) |
+| Edit points, fit curve | `page_op` 27, 28, 29, 34, 35 | yes | yes | no |
 | Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline`, `draw_stroke` | yes (Ctrl+7, Ctrl+5, Ctrl+4) | yes | no |
 | Reverse connector ends | `reverse_ends` | yes | yes | `reverse_connector` (2026-12-13) |
-| Change Shape | `replace_shape` | yes | yes | no |
-| Comments | `comments_json`, page ops | yes | yes | no |
-| Ruler guides | `guides_json`, `page_op` 16 to 18 | yes | yes | no |
+| Change Shape | `replace_shape` | yes | yes | `change_shape` (2026-12-13) |
+| Comments | `comments_json`, page ops | yes | yes | `list_comments`, `add_comment`, `edit_comment`, `delete_comment` (2026-12-13) |
+| Ruler guides | `guides_json`, `page_op` 16 to 18 | yes | yes | `list_guides`, `add_guide`, `move_guide`, `delete_guide` (2026-12-13) |
 | Page breaks | `page_breaks_json` | yes | own copy of the rule in `web/shell.js` (`pageBreaks`) | no |
 | Print and print preview | `print_page_rgba`, PDF export | yes | through the browser's print | PDF export only |
-| Tidy Spacing | `tidy` | yes | no | no |
+| Tidy Spacing | `tidy` | yes | no | `tidy_spacing` (2026-12-13; our own rule, see above) |
 | Assign a background page | `page_op` | yes | partly | no (`add_border` makes one; `get_page` reports it) |
 | PNG export, copy as image | render to PNG | copy as image (whole page) | yes | no |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | no | yes |

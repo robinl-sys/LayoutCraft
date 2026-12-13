@@ -2431,7 +2431,9 @@ fn sheet_groups(json: &str) -> Vec<SheetGroup> {
     let mut groups = Vec::new();
     let cells = list(&sheet["cells"]);
     if !cells.is_empty() {
-        groups.push(SheetGroup { title: "Shape".to_string(), rows: cells.iter().map(|cell| row("", cell)).collect() });
+        // the sheet's own cells: a shape's, or (`kind`) a page's or the document's
+        let title = sheet["kind"].as_str().unwrap_or("Shape").to_string();
+        groups.push(SheetGroup { title, rows: cells.iter().map(|cell| row("", cell)).collect() });
     }
     for section in list(&sheet["sections"]) {
         let mut title = section["name"].as_str().unwrap_or("Section").to_string();
@@ -2452,11 +2454,25 @@ fn sheet_groups(json: &str) -> Vec<SheetGroup> {
     groups
 }
 
+/// Whose cells the Shape Formulas window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum SheetScope {
+    /// The one selected shape.
+    #[default]
+    Shape,
+    /// The page shown.
+    Page,
+    /// The document.
+    Document,
+}
+
 /// The Shape Formulas window (read only) and what it last read.
 #[derive(Default)]
 struct SheetPane {
-    /// (page, shape, undo depth) the groups were read at.
-    key: Option<(usize, String, usize)>,
+    /// Whose cells are shown.
+    scope: SheetScope,
+    /// (scope, page, shape or empty, undo depth) the groups were read at.
+    key: Option<(SheetScope, usize, String, usize)>,
     groups: Vec<SheetGroup>,
 }
 
@@ -3346,6 +3362,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.run(vec![button(to, false)]);
         driver.frames(3);
         assert_eq!(marks(&driver), 0, "gone after the drop");
+    }
+
+    #[test]
+    fn the_formulas_window_shows_the_page_and_the_document_too() {
+        let (mut driver, _) = Driver::new();
+        driver.app.selected = None;
+        driver.app.sheet_pane = Some(SheetPane::default());
+        driver.frames(3);
+        let depth = driver.app.engine.undo_depth();
+        assert!(!driver.texts("Select one shape to see its formulas, or choose Page or Document.").is_empty(), "nothing selected: the shape view asks for one");
+        let choose = |driver: &mut Driver, label: &str| {
+            // the radio buttons of the window are the last texts of that name drawn
+            let at = *driver.texts(label).last().unwrap_or_else(|| panic!("nothing says {label:?}"));
+            driver.click(at.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        choose(&mut driver, "Page");
+        let pane = driver.app.sheet_pane.as_ref().expect("the window stays open");
+        assert_eq!(pane.scope, super::SheetScope::Page);
+        assert_eq!(pane.groups[0].title, "Page");
+        assert!(pane.groups[0].rows.iter().any(|row| row.0 == "PageWidth"), "{:?}", pane.groups[0]);
+        assert!(!driver.texts("Page Page-1 (read only)").is_empty());
+        choose(&mut driver, "Document");
+        let pane = driver.app.sheet_pane.as_ref().unwrap();
+        assert_eq!(pane.groups[0].title, "Document");
+        assert!(!driver.texts("The document (read only)").is_empty());
+        // read only: looking changed nothing
+        assert_eq!(driver.app.engine.undo_depth(), depth);
     }
 
     #[test]
@@ -4783,6 +4827,51 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn edit_points_add_a_point_on_a_line_bend_a_segment_and_straighten_it() {
+        let (mut driver, _ids) = Driver::new();
+        let polyline = driver.app.engine.draw_polyline(0, &[(1.0, 1.0), (4.0, 1.0), (4.0, 2.0)], false).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.app.selected = Some(polyline.clone());
+        driver.app.edit_points = true;
+        driver.frames(3);
+        let shape = |driver: &Driver| -> (Vec<(f64, f64)>, Vec<f64>) {
+            let value: serde_json::Value = serde_json::from_str(&driver.app.engine.freeform_points_json(0, &polyline).unwrap()).unwrap();
+            let points = value["points"].as_array().unwrap().iter().map(|point| (point[0].as_f64().unwrap(), point[1].as_f64().unwrap())).collect();
+            let bows = value["bows"].as_array().unwrap().iter().map(|bow| bow.as_f64().unwrap()).collect();
+            (points, bows)
+        };
+        let screen = |driver: &Driver, x: f64, y: f64| {
+            let image = driver.app.image_rect(driver.app.last_viewport);
+            driver.app.scene_rect_to_screen(egui::Rect::from_min_size(driver.app.page_to_scene((x, y)), egui::Vec2::ZERO), image).center()
+        };
+        // a click on the first line adds a point there, between its ends, in one undo step
+        let depth = driver.app.engine.undo_depth();
+        driver.click(screen(&driver, 2.0, 1.0), Modifiers::NONE);
+        let (points, _) = shape(&driver);
+        assert_eq!(points.len(), 4, "{}", driver.app.status);
+        assert!(points[1].0 > 1.5 && points[1].0 < 2.5 && (points[1].1 - 1.0).abs() < 0.05, "{points:?}");
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1);
+        // a drag from the middle of the last line bends it into an arc on the side the pointer went
+        let depth = driver.app.engine.undo_depth();
+        let from = screen(&driver, 3.0, 1.0);
+        driver.drag(from, screen(&driver, 3.0, 0.5));
+        let (points, bows) = shape(&driver);
+        assert_eq!(points.len(), 4, "bending adds no point");
+        assert!(bows[1].abs() > 0.2, "the segment is an arc now: {bows:?} {}", driver.app.status);
+        let (a, b) = (points[1], points[2]);
+        let middle = layoutcraft_engine::arc_points(a, b, bows[1], 2)[1];
+        assert!(middle.1 < 0.9, "the arc bows towards the pointer (below the line): {middle:?}");
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1);
+        // a click on the arc's middle handle chooses it; Delete makes it straight again
+        driver.click(screen(&driver, middle.0, middle.1), Modifiers::NONE);
+        assert!(driver.app.selected_bow.is_some(), "{}", driver.app.status);
+        driver.key(Key::Delete, Modifiers::NONE);
+        driver.frames(3);
+        let (points, bows) = shape(&driver);
+        assert!(bows[1].abs() < 1e-9 && points.len() == 4, "{bows:?} {}", driver.app.status);
+    }
+
+    #[test]
     fn edit_points_reach_every_outline_of_a_combined_shape() {
         let (mut driver, ids) = Driver::new();
         let made = driver.app.engine.group_op(0, 7, &ids.join("\n")).unwrap();
@@ -4800,6 +4889,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let old = points(&before);
         let cached = driver.app.edit_points_cache.as_ref().expect("handles").1.clone();
         assert_eq!(cached.len(), old.len(), "a handle for every point of both outlines");
+        // no segment joins the two outlines: nothing to add a point to or bend there
+        assert!(before["bows"][second - 1].is_null(), "{before}");
+        assert!(driver.app.edit_segments().iter().all(|(segment, _)| *segment != second - 1), "no segment from one outline to the next");
+        assert!(driver.app.edit_segments().iter().any(|(segment, _)| *segment == second), "the second outline's own segments are there");
         // drag the first point of the second outline to the right
         let image = driver.app.image_rect(driver.app.last_viewport);
         let from = driver.app.scene_rect_to_screen(egui::Rect::from_min_size(cached[second + 1].1, egui::Vec2::ZERO), image).center();
@@ -5834,6 +5927,40 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
+        let (mut driver, ids) = Driver::new();
+        let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, true);
+        driver.frames(3);
+        let x = |driver: &Driver, id: &str| driver.app.doc_shape(id).unwrap().x;
+        let at = driver.middle_of(&ids[0]);
+        // the first click takes the group, the second the part under the pointer
+        driver.click(at, Modifiers::NONE);
+        assert_eq!(driver.app.logical_selection().as_deref(), Some(group.as_str()));
+        driver.click(at, Modifiers::NONE);
+        assert_eq!(driver.app.selected.as_deref(), Some(ids[0].as_str()), "{}", driver.app.status);
+        assert_eq!(driver.app.logical_selection().as_deref(), Some(ids[0].as_str()), "the part on its own: press {:?} part {:?} status {}", driver.app.press_selection, driver.app.picked_part, driver.app.status);
+        // the picked part moves on its own; the other part stays
+        let (before, other) = (x(&driver, &ids[0]), x(&driver, &ids[1]));
+        driver.drag(at, at + vec2(0.0, 60.0) + vec2(80.0, 0.0));
+        assert!(x(&driver, &ids[0]) > before + 1.0, "the part moved: {}", driver.app.status);
+        assert!((x(&driver, &ids[1]) - other).abs() < 1e-6, "the other part stayed");
+        // its text can be edited now
+        driver.app.open_text_editor();
+        assert!(!driver.app.status.contains("read-only"), "{}", driver.app.status);
+        // with the group selected, a drag on a part moves the whole group
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.picked_part = None;
+        assert_eq!(driver.app.logical_selection().as_deref(), Some(group.as_str()));
+        let (first, second) = (x(&driver, &ids[0]), x(&driver, &ids[1]));
+        let at = driver.middle_of(&ids[1]);
+        driver.drag(at, at + vec2(-80.0, 0.0));
+        assert!(x(&driver, &ids[0]) < first - 1.0 && x(&driver, &ids[1]) < second - 1.0, "both parts moved: {}", driver.app.status);
+        assert_eq!(driver.app.logical_selection().as_deref(), Some(group.as_str()));
+    }
+
+    #[test]
     fn align_follows_the_shape_clicked_first_as_visio_does() {
         // Visio: "select the primary shape that you want the other shapes to align to", then Shift+select the others
         // (support page "Align and position shapes in a diagram"). The shape clicked first is the one that stays.
@@ -5929,6 +6056,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         press(&mut driver, "Make Letterhead an ordinary page");
         assert!(names(&driver).contains(&"Letterhead".to_string()), "{} {:?}", driver.app.status, names(&driver));
         assert_eq!(driver.app.engine.document().unwrap().pages[driver.app.page_index].name, "Letterhead", "and shown");
+    }
+
+    #[test]
+    fn a_layer_with_glue_and_snap_off_is_not_glued_or_snapped_to() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.page_op(7, 0, 0, "Walls").unwrap();
+        driver.app.engine.edit(0, 16, &ids[1], 0.0, 0.0, 0.0, 0.0, 1).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let middle = |driver: &mut Driver| LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(&ids[1]).unwrap()).center();
+        let at = middle(&mut driver);
+        assert!(driver.app.connect_target(at).is_some_and(|(id, _, _)| id == ids[1]), "glued to while Glue is on");
+        let boxes = driver.app.other_boxes().len();
+        // untick the layer's G box in the Layers window: one undo step
+        driver.app.layers_open = true;
+        driver.frames(4);
+        let depth = driver.app.engine.undo_depth();
+        let glue = driver.texts("G").into_iter().min_by(|a, b| a.left().total_cmp(&b.left())).expect("the G box");
+        driver.click(glue.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "{}", driver.app.status);
+        assert!(driver.app.connect_target(at).is_none(), "the end stays loose");
+        // Snap off as well: the shape is no longer offered to snap to
+        driver.app.engine.page_op(8, 0, 0, "|||||0").unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        assert_eq!(driver.app.other_boxes().len(), boxes - 1);
     }
 
     #[test]
@@ -6958,6 +7111,8 @@ enum DragMode {
     TextBlock,
     /// Drag point `index` of the selected freeform.
     Vertex(usize),
+    /// Edit Points: bends segment `n` (from vertex n to the next) into an arc through the pointer.
+    Bow(usize),
 }
 
 /// A connector end being dragged: which end, and where the other end stays (scene px).
@@ -7220,6 +7375,15 @@ struct TextEditor {
     range_font: String,
 }
 
+/// What `LayoutCraftApp::layer_cache` keeps for one page.
+#[derive(Clone)]
+struct LayerCache {
+    page: usize,
+    switches: Vec<layoutcraft_engine::LayerSwitches>,
+    no_glue: Vec<String>,
+    no_snap: Vec<String>,
+}
+
 struct LayoutCraftApp {
     /// New masters and unsaved stencils (`stencilsave.rs`).
     stencil_ui: stencilsave::State,
@@ -7262,6 +7426,12 @@ struct LayoutCraftApp {
     tool: Tool,
     /// More selected shapes (shift-click); `selected` stays the primary one.
     extra_selected: Vec<String>,
+    /// The selection when a drag on the page began: a drag that ends where it began is a click, which on a member of the group
+    /// selected then selects that member (`Engine::click_target`).
+    press_selection: Option<String>,
+    /// A part of a group without a shape of its own (`Engine::group_of_part`) that was picked on its own, by clicking the
+    /// group and then the part: while it is the selection, edits act on the part instead of standing for the whole group.
+    picked_part: Option<String>,
     drag: Option<DragState>,
     preview: Option<egui::Rect>,
     dirty: bool,
@@ -7409,6 +7579,11 @@ struct LayoutCraftApp {
     edit_points_cache: Option<((usize, String, usize), Vec<(usize, egui::Pos2)>, bool)>,
     /// The point last pressed in Edit Points: its shape and index.
     selected_vertex: Option<(String, usize)>,
+    /// The bow of each segment of the Edit Points shape (0 = straight), beside `edit_points_cache`; `None` where the step
+    /// from one point to the next is no segment that can be changed (between two outlines, on an oval or a curve).
+    edit_points_bows: Vec<Option<f64>>,
+    /// The arc segment whose middle handle was clicked: Delete straightens it.
+    selected_bow: Option<(String, usize)>,
     /// View > Page Breaks is on, and where the printer cuts the page (scene pixels: x from the left, y from the top).
     show_breaks: bool,
     page_breaks: (Vec<f32>, Vec<f32>),
@@ -7434,6 +7609,9 @@ struct LayoutCraftApp {
     last_live_delta: egui::Vec2,
     space_down: bool,
     routes_cache: std::cell::RefCell<Option<(usize, Vec<(String, Vec<egui::Pos2>)>)>>,
+    /// The layers' Active / Snap / Glue switches of the shown page and the shapes kept from glue and from snapping, until
+    /// the page is rebuilt (`Engine::layer_switches`, `Engine::shapes_kept_from`).
+    layer_cache: std::cell::RefCell<Option<LayerCache>>,
     rotating: Option<RotateState>,
     sites_cache: std::collections::HashMap<String, Vec<(usize, egui::Pos2)>>,
     connect_from_site: Option<usize>,
@@ -7543,6 +7721,8 @@ impl LayoutCraftApp {
             selected: None,
             tool: Tool::Select,
             extra_selected: Vec::new(),
+            press_selection: None,
+            picked_part: None,
             drag: None,
             preview: None,
             dirty: false,
@@ -7635,6 +7815,8 @@ impl LayoutCraftApp {
             edit_points: false,
             edit_points_cache: None,
             selected_vertex: None,
+            edit_points_bows: Vec::new(),
+            selected_bow: None,
             show_breaks: false,
             page_breaks: (Vec::new(), Vec::new()),
             page_setup_open: false,
@@ -7658,6 +7840,7 @@ impl LayoutCraftApp {
             last_live_delta: egui::Vec2::ZERO,
             space_down: false,
             routes_cache: Default::default(),
+            layer_cache: Default::default(),
             rotating: None,
             sites_cache: Default::default(),
             connect_from_site: None,
@@ -7950,6 +8133,7 @@ impl LayoutCraftApp {
         self.theme_cache = None;
         (self.theme_preview, self.theme_resting) = (None, None);
         *self.routes_cache.borrow_mut() = None;
+        *self.layer_cache.borrow_mut() = None;
         let (Some(package), Some(document)) = (self.engine.package.as_ref(), self.engine.document.as_ref())
         else {
             return;
@@ -8568,7 +8752,7 @@ impl LayoutCraftApp {
     fn whole(&self, ids: &[String]) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for id in ids {
-            let id = self.engine.group_of_part(self.page_index, id).unwrap_or_else(|| id.clone());
+            let id = self.stands_for(id);
             if !out.contains(&id) {
                 out.push(id);
             }
@@ -8579,6 +8763,57 @@ impl LayoutCraftApp {
     fn pick_shape(&self, scene_pointer: egui::Pos2) -> Option<String> {
         let id = self.pick_shape_raw(scene_pointer)?;
         Some(self.group_root(&id))
+    }
+
+    /// The shape an edit of `id` acts on: a part of a group without a shape of its own stands for that whole group, unless it
+    /// is the selection and was picked on its own (`picked_part`).
+    fn stands_for(&self, id: &str) -> String {
+        if self.picked_part.as_deref() == Some(id) && self.selected.as_deref() == Some(id) {
+            return id.to_string();
+        }
+        self.engine.group_of_part(self.page_index, id).unwrap_or_else(|| id.to_string())
+    }
+
+    /// What is selected as the user sees it: a group without a shape of its own is shown by one of its parts, and is the
+    /// selection unless that part was picked on its own.
+    fn logical_selection(&self) -> Option<String> {
+        self.selected.as_deref().map(|selected| self.stands_for(selected))
+    }
+
+    /// The shape to select for `logical` (a shape, or a group without a shape of its own) when the pointer is on `raw`, and
+    /// the part picked on its own when that is what it is.
+    fn shown_as(&self, logical: String, raw: &str) -> (String, Option<String>) {
+        if self.doc_shape(&logical).is_some() {
+            let part = self.engine.group_of_part(self.page_index, &logical).map(|_| logical.clone());
+            (logical, part)
+        } else {
+            // a group without a shape: shown by the part under the pointer, which stands for it
+            (self.group_root(raw), None)
+        }
+    }
+
+    /// What a press on the page drags: the selection when the pointer is on it (a selected group is dragged by any of its
+    /// parts, a selected part on its own), else the shape a click there would select.
+    fn press_target(&mut self, scene_pointer: egui::Pos2) -> Option<String> {
+        let raw = self.pick_shape_raw(scene_pointer)?;
+        let logical = self.logical_selection();
+        if let (Some(selected), Some(logical)) = (self.selected.clone(), logical.as_deref()) {
+            if self.engine.holds(self.page_index, logical, &raw) {
+                return Some(selected);
+            }
+        }
+        let target = self.engine.click_target(self.page_index, &raw, logical.as_deref())?;
+        let (shown, part) = self.shown_as(target, &raw);
+        self.picked_part = part;
+        Some(shown)
+    }
+
+    /// What a click (press and release without a move) selects when `before` was the selection: the group first, then,
+    /// clicked again, the part of it under the pointer (`Engine::click_target`), with the part picked on its own if it is one.
+    fn click_shape(&self, scene_pointer: egui::Pos2, before: Option<&str>) -> Option<(String, Option<String>)> {
+        let raw = self.pick_shape_raw(scene_pointer)?;
+        let target = self.engine.click_target(self.page_index, &raw, before)?;
+        Some(self.shown_as(target, &raw))
     }
 
     /// The topmost shape under the point, a member of a group included (what a connector glues to: Visio and the web glue to the shape itself).
@@ -8767,8 +9002,21 @@ impl LayoutCraftApp {
         (xs, ys)
     }
 
-    /// The boxes (x span, y span; page inches, y up) of the page's shapes that are not being moved.
+    /// The layer switches of the shown page and the shapes they keep from glue and snapping (cached until the page is rebuilt).
+    fn layer_state(&self) -> LayerCache {
+        if let Some(cache) = self.layer_cache.borrow().as_ref().filter(|cache| cache.page == self.page_index) {
+            return cache.clone();
+        }
+        let page = self.page_index;
+        let cache = LayerCache { page, switches: self.engine.layer_switches(page).unwrap_or_default(), no_glue: self.engine.shapes_kept_from(page, true), no_snap: self.engine.shapes_kept_from(page, false) };
+        *self.layer_cache.borrow_mut() = Some(cache.clone());
+        cache
+    }
+
+    /// The boxes (x span, y span; page inches, y up) of the page's shapes that are not being moved and that may be snapped
+    /// to (not on a layer with Snap off).
     fn other_boxes(&self) -> Vec<(Span, Span)> {
+        let no_snap = self.layer_state().no_snap;
         let page_h = self.page_height_in;
         let moving = self.all_selected();
         let Some(scene) = self.scene.as_ref() else {
@@ -8780,7 +9028,7 @@ impl LayoutCraftApp {
             .filter_map(|item| {
                 let SceneItem::Shape(shape) = item else { return None };
                 let id = shape.visio_id.as_deref()?;
-                if moving.iter().any(|m| m == id) || self.doc_shape(id).is_none_or(|doc| doc.group.is_some()) {
+                if moving.iter().any(|m| m == id) || no_snap.iter().any(|kept| kept == id) || self.doc_shape(id).is_none_or(|doc| doc.group.is_some()) {
                     return None;
                 }
                 let r = Self::selection_scene_rect(shape);
@@ -8971,6 +9219,10 @@ impl LayoutCraftApp {
     /// points of the module, under a member that holds its picture). Without a point in reach: the topmost shape as a whole, at `at`.
     fn connect_target(&mut self, at: egui::Pos2) -> Option<(String, egui::Pos2, Option<usize>)> {
         let picked = self.pick_shape_near(at)?;
+        // a shape on a layer with Glue off is not glued to: the end stays loose
+        if self.layer_state().no_glue.contains(&picked) {
+            return None;
+        }
         for id in self.group_chain(&picked) {
             if let (point, Some(site)) = self.nearest_site(&id, at) {
                 return Some((id, point, Some(site)));
@@ -9109,6 +9361,12 @@ impl LayoutCraftApp {
                 return;
             }
             self.selected_vertex = None;
+            if let Some((id, segment)) = self.edit_bow_handle_at(scene_pointer).or_else(|| self.edit_segment_at(scene_pointer).map(|(id, segment, _)| (id, segment))) {
+                let start = egui::Rect::from_min_size(scene_pointer, egui::Vec2::ZERO);
+                self.drag = Some(DragState { visio_id: id, mode: DragMode::Bow(segment), start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: start });
+                self.status = "Drag to bend the segment; release to keep the arc.".to_string();
+                return;
+            }
         }
         if self.press_connect_arrow(pointer, image_rect) {
             return;
@@ -9164,7 +9422,8 @@ impl LayoutCraftApp {
             self.preview = None;
             return;
         }
-        if let Some(id) = self.pick_shape(scene_pointer) {
+        self.press_selection = self.logical_selection();
+        if let Some(id) = self.press_target(scene_pointer) {
             if self.extra_selected.is_empty() {
                 self.selected = Some(id.clone());
             } else if self.selected.as_deref() != Some(id.as_str()) {
@@ -9179,13 +9438,6 @@ impl LayoutCraftApp {
             let Some(shape) = self.doc_shape(&id) else {
                 return;
             };
-            if shape.group.is_some() && !self.can_act_on(&id) {
-                self.status =
-                    "Grouped shapes are read-only in this slice; move the whole group later."
-                        .to_string();
-                self.drag = None;
-                return;
-            }
             let frame = egui::Rect::from_min_size(
                 egui::pos2(shape.x as f32, shape.y as f32),
                 egui::vec2(shape.w as f32, shape.h as f32),
@@ -9251,7 +9503,7 @@ impl LayoutCraftApp {
                 start_rect
             }
             DragMode::TextBlock => egui::Rect::from_min_size(drag.start_rect.min + (pointer - drag.start_pointer), drag.start_rect.size()),
-            DragMode::Vertex(_) => egui::Rect::from_min_size(pointer, egui::Vec2::ZERO),
+            DragMode::Vertex(_) | DragMode::Bow(_) => egui::Rect::from_min_size(pointer, egui::Vec2::ZERO),
             DragMode::Move => {
                 let raw = pointer - drag.start_pointer;
                 let (mut delta, mut found) = self.snapped_move(drag.start_rect, raw);
@@ -9274,7 +9526,7 @@ impl LayoutCraftApp {
                 }
             }
         };
-        self.preview = if matches!(drag.mode, DragMode::Vertex(_)) { None } else { Some(rect) };
+        self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_)) { None } else { Some(rect) };
         self.snap_guide = guides;
         // the connectors glued to the shapes being moved follow live (Engine::preview_move keeps its editor between calls)
         let move_start = match &self.drag {
@@ -9317,6 +9569,17 @@ impl LayoutCraftApp {
             self.preview = None;
             return;
         };
+        if let DragMode::Bow(segment) = drag.mode {
+            self.preview = None;
+            if drag.end_pointer.distance(drag.start_pointer) < 0.5 {
+                return;
+            }
+            let Some((a, b)) = self.edit_segment_ends(segment) else { return };
+            let bow = layoutcraft_engine::arc_bow_through(a, b, self.scene_to_page(drag.end_pointer));
+            let result = self.engine.page_op(34, self.page_index, 0, &format!("{}|{segment}|{bow}", drag.visio_id)).map(|_| ());
+            self.finish_edit(ctx, result, "Bent the segment", Some(drag.visio_id));
+            return;
+        }
         if let DragMode::Vertex(index) = drag.mode {
             self.preview = None;
             if drag.end_pointer.distance(drag.start_pointer) < 0.5 {
@@ -9389,6 +9652,14 @@ impl LayoutCraftApp {
         let changed = (rect.min - drag.start_rect.min).length() > 0.4
             || (rect.size() - drag.start_rect.size()).length() > 0.4;
         if !changed {
+            // a press and release without a move on a shape is a click: the group first, then the part under the pointer
+            if drag.mode == DragMode::Move && self.extra_selected.is_empty() {
+                let before = self.press_selection.take();
+                if let Some((selected, part)) = self.click_shape(drag.start_pointer, before.as_deref()) {
+                    self.selected = Some(selected);
+                    self.picked_part = part;
+                }
+            }
             return;
         }
         if let DragMode::Resize(handle) = drag.mode {
@@ -9398,7 +9669,7 @@ impl LayoutCraftApp {
         let verb = match drag.mode {
             DragMode::Move => "Moved",
             DragMode::Resize(_) => "Resized",
-            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::TextBlock | DragMode::Vertex(_) => "Drew",
+            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) => "Drew",
         };
         let resized = matches!(drag.mode, DragMode::Resize(_));
         self.commit_rect(ctx, &drag.visio_id, rect, verb, resized);
@@ -9473,7 +9744,7 @@ impl LayoutCraftApp {
         let ax = if fx == 0.0 { 1.0 } else if fx == 1.0 { 0.0 } else { 0.5 };
         let ay = if fy == 0.0 { 0.0 } else if fy == 1.0 { 1.0 } else { 0.5 };
         // a part that stands for its whole group resizes the group
-        let target = self.engine.group_of_part(self.page_index, id).unwrap_or_else(|| id.to_string());
+        let target = self.stands_for(id);
         let result = self.engine.edit(self.page_index, 3, &target, w, h, ax, ay, 0);
         self.finish_edit(ctx, result, "Resized", Some(id.to_string()));
     }
@@ -9976,10 +10247,6 @@ impl LayoutCraftApp {
         let Some(shape) = self.doc_shape(&id) else {
             return;
         };
-        if shape.group.is_some() {
-            self.status = "Grouped shapes are read-only in this slice.".to_string();
-            return;
-        }
         let text = self
             .scene_shape(&id)
             .and_then(editor_text)
@@ -10647,7 +10914,7 @@ impl LayoutCraftApp {
             ribbon::Native::EditPoints => {
                 self.edit_points = !on;
                 self.selected_vertex = None;
-                self.status = if self.edit_points { "Edit Points: drag a point; Delete removes the chosen one." } else { "Edit Points off" }.to_string();
+                self.status = if self.edit_points { "Edit Points: drag a point; Delete removes the chosen one. Click a line to add a point, drag it to bend it into an arc." } else { "Edit Points off" }.to_string();
             }
             ribbon::Native::FitCurve => *action = Some(Action::FitCurve),
             ribbon::Native::PageBreaks => self.show_breaks = !self.show_breaks,
@@ -11019,6 +11286,7 @@ impl LayoutCraftApp {
             })
             .unwrap_or_default();
         let closed = value.as_ref().and_then(|value| value["closed"].as_bool()).unwrap_or(false);
+        self.edit_points_bows = value.as_ref().and_then(|value| value["bows"].as_array()).map(|list| list.iter().map(serde_json::Value::as_f64).collect()).unwrap_or_default();
         self.edit_points_cache = Some((key, points, closed));
     }
 
@@ -11026,6 +11294,101 @@ impl LayoutCraftApp {
     fn edit_point_at(&self, at: egui::Pos2) -> Option<(String, usize)> {
         let ((_, id, _), points, _) = self.edit_points_cache.as_ref()?;
         points.iter().find(|(_, point)| point.distance(at) <= 8.0).map(|(index, _)| (id.clone(), *index))
+    }
+
+    /// A scene point (px, y down) in page inches (y up).
+    fn scene_to_page(&self, point: egui::Pos2) -> (f64, f64) {
+        (f64::from(point.x) / self.ppi(), self.page_height_in - f64::from(point.y) / self.ppi())
+    }
+
+    /// A page point (inches, y up) on the scene (px, y down).
+    fn page_to_scene(&self, point: (f64, f64)) -> egui::Pos2 {
+        egui::pos2((point.0 * self.ppi()) as f32, ((self.page_height_in - point.1) * self.ppi()) as f32)
+    }
+
+    /// The ends of segment `segment` of the Edit Points shape, page inches (a closed shape repeats its first point at the
+    /// end, so its last segment closes it).
+    fn edit_segment_ends(&self, segment: usize) -> Option<((f64, f64), (f64, f64))> {
+        let (_, points, _) = self.edit_points_cache.as_ref()?;
+        let point = |index: usize| points.iter().find(|(at, _)| *at == index).map(|(_, p)| self.scene_to_page(*p));
+        Some((point(segment)?, point(segment + 1)?))
+    }
+
+    /// The segments of the Edit Points shape as (segment, scene points along it); arcs as their curve.
+    fn edit_segments(&self) -> Vec<(usize, Vec<egui::Pos2>)> {
+        let Some((_, points, _)) = self.edit_points_cache.as_ref() else { return Vec::new() };
+        (0..points.len().saturating_sub(1))
+            .filter_map(|segment| {
+                let (a, b) = self.edit_segment_ends(segment)?;
+                // no segment between two outlines, and none to change on an oval or a curve
+                let bow = self.edit_points_bows.get(segment).copied().flatten()?;
+                Some((segment, layoutcraft_engine::arc_points(a, b, bow, 24).into_iter().map(|p| self.page_to_scene(p)).collect()))
+            })
+            .collect()
+    }
+
+    /// The segment of the Edit Points shape under `at` (scene px, within 7 screen px), with the nearest point on it.
+    fn edit_segment_at(&self, at: egui::Pos2) -> Option<(String, usize, egui::Pos2)> {
+        let ((_, id, _), ..) = self.edit_points_cache.as_ref()?;
+        let reach = 7.0 / self.view_scale().max(0.01);
+        let mut best: Option<(usize, egui::Pos2, f32)> = None;
+        for (segment, line) in self.edit_segments() {
+            for pair in line.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                let along = b - a;
+                let t = if along.length_sq() < 1e-6 { 0.0 } else { ((at - a).dot(along) / along.length_sq()).clamp(0.0, 1.0) };
+                let near = a + along * t;
+                let distance = near.distance(at);
+                if distance <= reach && best.is_none_or(|(_, _, d)| distance < d) {
+                    best = Some((segment, near, distance));
+                }
+            }
+        }
+        best.map(|(segment, near, _)| (id.clone(), segment, near))
+    }
+
+    /// The middle handle of an arc segment of the Edit Points shape under `at` (scene px).
+    fn edit_bow_handle_at(&self, at: egui::Pos2) -> Option<(String, usize)> {
+        let ((_, id, _), ..) = self.edit_points_cache.as_ref()?;
+        let reach = 8.0 / self.view_scale().max(0.01);
+        self.edit_bow_handles().into_iter().find(|(_, handle)| handle.distance(at) <= reach).map(|(segment, _)| (id.clone(), segment))
+    }
+
+    /// The middle of every arc segment of the Edit Points shape (scene px), where its bow handle sits.
+    fn edit_bow_handles(&self) -> Vec<(usize, egui::Pos2)> {
+        self.edit_segments().into_iter().filter(|(segment, _)| self.edit_points_bows.get(*segment).copied().flatten().is_some_and(|bow| bow.abs() > 1e-9)).map(|(segment, line)| (segment, line[line.len() / 2])).collect()
+    }
+
+    /// A click with Edit Points on: on a point it chooses the point, on an arc's middle handle the arc (Delete removes the
+    /// point, or straightens the arc), on a segment it inserts a point there (one undo step). False when the click is on
+    /// none of them.
+    fn edit_points_click(&mut self, ctx: &egui::Context, at: egui::Pos2) -> bool {
+        if let Some(vertex) = self.edit_point_at(at) {
+            self.selected_vertex = Some(vertex);
+            self.selected_bow = None;
+            self.status = "Point chosen: drag it, or Delete removes it.".to_string();
+            return true;
+        }
+        if let Some(handle) = self.edit_bow_handle_at(at) {
+            self.selected_bow = Some(handle);
+            self.selected_vertex = None;
+            self.status = "Arc chosen: drag its handle to bend it, or Delete straightens it.".to_string();
+            return true;
+        }
+        let Some((id, segment, near)) = self.edit_segment_at(at) else { return false };
+        let (x, y) = self.scene_to_page(near);
+        let result = self.engine.page_op(28, self.page_index, 0, &format!("{id}|{segment}|{x}|{y}")).map(|_| ());
+        self.selected_vertex = result.is_ok().then(|| (id.clone(), segment + 1));
+        self.selected_bow = None;
+        self.finish_edit(ctx, result, "Added a point", Some(id));
+        true
+    }
+
+    /// Straighten the chosen arc of the selected freeform (one undo step).
+    fn straighten_selected_bow(&mut self, ctx: &egui::Context) {
+        let Some((id, segment)) = self.selected_bow.take() else { return };
+        let result = self.engine.page_op(34, self.page_index, 0, &format!("{id}|{segment}|0")).map(|_| ());
+        self.finish_edit(ctx, result, "Straightened the segment", Some(id));
     }
 
     /// Delete the chosen point of the selected freeform (one undo step).
@@ -12187,6 +12550,7 @@ impl LayoutCraftApp {
             .map(|shape| shape.layers.clone())
             .unwrap_or_default();
         let has_selection = self.selected.is_some();
+        let switches = self.layer_state().switches;
         if layers.is_empty() {
             ui.label(egui::RichText::new("This page has no layers.").small().weak());
         }
@@ -12201,11 +12565,16 @@ impl LayoutCraftApp {
             // wrapped: a long layer name must not widen the inspector
             ui.horizontal_wrapped(|ui| {
                 let (mut visible, mut print, mut locked) = (layer.visible, layer.print, layer.locked);
+                let own = switches.iter().find(|s| s.index == layer.index).copied();
+                let (mut active, mut snap, mut glue) = own.map_or((false, true, true), |s| (s.active, s.snap, s.glue));
                 let a = ui.checkbox(&mut visible, "V").on_hover_text("Visible");
                 let b = ui.checkbox(&mut print, "P").on_hover_text("Prints");
                 let c = ui.checkbox(&mut locked, "L").on_hover_text("Locked");
-                if a.changed() || b.changed() || c.changed() {
-                    *action = Some(Action::LayerOp(8, layer.index as usize, format!("|{}|{}|{}", visible as u8, print as u8, locked as u8)));
+                let d = ui.checkbox(&mut active, "A").on_hover_text("Active: shapes added to the page go onto this layer");
+                let e = ui.checkbox(&mut snap, "S").on_hover_text("Snap: other shapes snap to the shapes on this layer");
+                let f = ui.checkbox(&mut glue, "G").on_hover_text("Glue: connectors glue to the shapes on this layer");
+                if a.changed() || b.changed() || c.changed() || d.changed() || e.changed() || f.changed() {
+                    *action = Some(Action::LayerOp(8, layer.index as usize, format!("|{}|{}|{}|{}|{}|{}", visible as u8, print as u8, locked as u8, active as u8, snap as u8, glue as u8)));
                 }
                 let mut on_layer = selected_layers.contains(&layer.index);
                 let was = on_layer;
@@ -12638,30 +13007,49 @@ impl LayoutCraftApp {
         }
     }
 
-    /// The Shape Formulas window: the cells of the one selected shape with their values and formulas. Read only.
+    /// The Shape Formulas window: the cells of the one selected shape, of the page or of the document, with their values
+    /// and formulas. Read only.
     fn draw_sheet_pane(&mut self, ctx: &egui::Context) {
         let Some(mut pane) = self.sheet_pane.take() else {
             return;
         };
         let page = self.page_index;
         let selection = self.all_selected();
-        let key = match &selection[..] {
-            [one] => Some((page, one.clone(), self.engine.undo_depth())),
-            _ => None,
+        let depth = self.engine.undo_depth();
+        let key = match (pane.scope, &selection[..]) {
+            (SheetScope::Shape, [one]) => Some((SheetScope::Shape, page, one.clone(), depth)),
+            (SheetScope::Shape, _) => None,
+            (scope, _) => Some((scope, page, String::new(), depth)),
         };
         if pane.key != key {
-            pane.groups = key.as_ref().and_then(|(page, shape, _)| self.engine.shape_sheet_json(*page, shape).ok()).map(|json| sheet_groups(&json)).unwrap_or_default();
+            let json = match &key {
+                Some((SheetScope::Shape, page, shape, _)) => self.engine.shape_sheet_json(*page, shape).ok(),
+                Some((SheetScope::Page, page, ..)) => self.engine.page_sheet_json(*page).ok(),
+                Some((SheetScope::Document, ..)) => self.engine.document_sheet_json().ok(),
+                None => None,
+            };
+            pane.groups = json.map(|json| sheet_groups(&json)).unwrap_or_default();
             pane.key = key;
         }
+        let page_name = self.page_names().get(page).cloned().unwrap_or_else(|| format!("Page {}", page + 1));
         let mut open = true;
         egui::Window::new("Shape Formulas").open(&mut open).collapsible(true).default_width(460.0).show(ctx, |ui| {
-            let Some((_, shape, _)) = &pane.key else {
-                ui.label("Select one shape to see its formulas.");
+            ui.horizontal(|ui| {
+                for (scope, name) in [(SheetScope::Shape, "Shape"), (SheetScope::Page, "Page"), (SheetScope::Document, "Document")] {
+                    ui.radio_value(&mut pane.scope, scope, name);
+                }
+            });
+            let Some((scope, _, shape, _)) = &pane.key else {
+                ui.label("Select one shape to see its formulas, or choose Page or Document.");
                 return;
             };
-            ui.label(format!("Shape {shape} (read only)"));
+            ui.label(match scope {
+                SheetScope::Shape => format!("Shape {shape} (read only)"),
+                SheetScope::Page => format!("Page {page_name} (read only)"),
+                SheetScope::Document => "The document (read only)".to_string(),
+            });
             if pane.groups.is_empty() {
-                ui.label("The cells of this shape cannot be read.");
+                ui.label("These cells cannot be read.");
             }
             egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                 for (at, group) in pane.groups.iter().enumerate() {
@@ -13101,6 +13489,8 @@ impl eframe::App for LayoutCraftApp {
             }
             if self.edit_points && self.selected_vertex.is_some() && (ctx.input(|input| input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace))) {
                 self.delete_selected_vertex(&ctx);
+            } else if self.edit_points && self.selected_bow.is_some() && (ctx.input(|input| input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace))) {
+                self.straighten_selected_bow(&ctx);
             } else if self.tool == Tool::ConnectionPoint {
                 // Delete is the tool's: it never removes shapes while it is held
                 if ctx.input(|input| input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace)) {
@@ -13365,10 +13755,7 @@ impl eframe::App for LayoutCraftApp {
                         if let Some(shape) = self.doc_shape(&selected) {
                             ui.add_space(4.0);
                             if shape.group.is_some() {
-                                ui.colored_label(
-                                    appearance::chrome(ui.visuals().dark_mode).warning,
-                                    "Grouped: read-only in this slice",
-                                );
+                                ui.label("Part of a group (click the group again to pick another part)");
                             } else if shape.rot.abs() >= 1e-6 {
                                 ui.label("Rotated: move only, resize disabled");
                             }
@@ -14121,12 +14508,34 @@ impl eframe::App for LayoutCraftApp {
                             }
                         }
                     }
+                } else if response.clicked()
+                    && self.drag.is_none()
+                    && !self.panning
+                    && !dropped_now
+                    && self.edit_points
+                    && response.interact_pointer_pos().filter(|pointer| image_rect.contains(*pointer)).is_some_and(|pointer| {
+                        let scene = self.screen_to_scene(pointer, image_rect);
+                        self.edit_points_click(&ctx, scene)
+                    })
+                {
+                    // the click went to Edit Points (a point or arc chosen, or a point added)
                 } else if response.clicked() && self.drag.is_none() && !self.panning && !dropped_now {
                     self.extra_selected.clear();
                     if let Some(pointer) = response.interact_pointer_pos() {
                         if image_rect.contains(pointer) {
                             let scene_pointer = self.screen_to_scene(pointer, image_rect);
-                            self.selected = self.pick_connector(scene_pointer).or_else(|| self.pick_shape(scene_pointer));
+                            match self.pick_connector(scene_pointer) {
+                                Some(connector) => {
+                                    self.selected = Some(connector);
+                                    self.picked_part = None;
+                                }
+                                None => {
+                                    let before = self.logical_selection();
+                                    let (selected, part) = self.click_shape(scene_pointer, before.as_deref()).unzip();
+                                    self.selected = selected;
+                                    self.picked_part = part.flatten();
+                                }
+                            }
                         } else {
                             self.selected = None;
                         }
@@ -14249,6 +14658,20 @@ impl eframe::App for LayoutCraftApp {
                             let box_ = egui::Rect::from_center_size(screen, egui::Vec2::splat(7.0));
                             painter.rect_filled(box_, 1.0, if chosen { appearance::mark::SELECTED } else { egui::Color32::WHITE });
                             painter.rect_stroke(box_, 1.0, egui::Stroke::new(1.0, appearance::mark::SELECTED), egui::StrokeKind::Inside);
+                        }
+                    }
+                    let screen = |p: egui::Pos2| self.scene_rect_to_screen(egui::Rect::from_min_size(p, egui::Vec2::ZERO), image_rect).min;
+                    // an arc's handle sits at its middle: a round one, filled when chosen
+                    for (segment, at) in self.edit_bow_handles() {
+                        let chosen = self.selected_bow.as_ref().is_some_and(|(_, chosen)| *chosen == segment);
+                        painter.circle(screen(at), 4.5, if chosen { appearance::mark::SELECTED } else { egui::Color32::WHITE }, egui::Stroke::new(1.0, appearance::mark::SELECTED));
+                    }
+                    // a segment being bent follows the pointer as an arc
+                    if let Some(DragState { mode: DragMode::Bow(segment), end_pointer, .. }) = &self.drag {
+                        if let Some((a, b)) = self.edit_segment_ends(*segment) {
+                            let bow = layoutcraft_engine::arc_bow_through(a, b, self.scene_to_page(*end_pointer));
+                            let line: Vec<egui::Pos2> = layoutcraft_engine::arc_points(a, b, bow, 24).into_iter().map(|p| screen(self.page_to_scene(p))).collect();
+                            painter.add(egui::Shape::line(line, egui::Stroke::new(2.0, appearance::mark::BAND)));
                         }
                     }
                 }

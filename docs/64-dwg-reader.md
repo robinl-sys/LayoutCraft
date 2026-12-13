@@ -70,11 +70,14 @@ tests use as a test vector. No other reader's source code was consulted (AGENTS 
 - An OLE object's part may be the DWG itself or a compound file with the DWG in its `Contents` stream. When the reader succeeds, the
   paths and texts replace the OLE preview picture in the shape; when it does not (another version, another kind of object), the
   preview stays.
-- Not drawn yet: line weights, R2000 and later. A polyline's bulges become SVG arcs; a line is drawn 1 px wide whatever the file says.
+- Not drawn yet: line weights, R2000 and later. **R13/R14 files do not store a line weight at all**: the specification puts the
+  entity `Lineweight` byte and the layer's lineweight bits under R2000+, so every line here is drawn 1 px. Reading line weights
+  therefore needs the R2000+ container (page map, compression, encryption) and the R2000+ entity data, a separate stage. A
+  polyline's bulges become SVG arcs.
 - Tests: the specification's R14 TEXT example, a synthetic solid hatch, MTEXT, INSERT, MINSERT, ATTRIB and BLOCK HEADER, a block
   flattened through an insert, a MINSERT grid, and constructed entities for the fitting, the path commands and the colour table. Not yet tried on a real `.vsdx` that
   embeds a DWG (no such fixture here), so the hook in `media.rs` is code, not a measurement.
 
 ## What is not done
-Text, hatches, block inserts, line weights, header variables, a picture of the whole DWG, R2000 and later (other layouts, compression,
+Line weights, header variables, a picture of the whole DWG, R2000 and later (other layouts, compression,
 encryption); the drawn embedded DWG has not been compared with Visio.

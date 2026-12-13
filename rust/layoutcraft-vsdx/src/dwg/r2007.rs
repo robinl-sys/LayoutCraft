@@ -1,15 +1,17 @@
-//! The R2007 (AC1021) meta data: the Reed-Solomon encoded file header, its compressed-header descriptor and the R21
-//! decompressor that expands that descriptor (stages 1 and 2). The page/section maps are a later stage; see
-//! `docs/64-dwg-reader.md`.
+//! The R2007 (AC1021) container: the Reed-Solomon encoded file header, its compressed-header descriptor, the R21
+//! decompressor, and the page and section maps that lead to the sections (stages 1 to 3). The objects are a later stage;
+//! see `docs/64-dwg-reader.md`.
 //!
 //! Evidence (AGENTS rule 14): the public "Open Design Specification for .dwg files" of the Open Design Alliance, chapters
-//! 5.2 (meta data and the RS-encoded file header), 5.13 (Reed-Solomon: system pages are (255, 239), factor 3) and 5.10
-//! (the R21 decompression, which the header data uses). An intact AC1021 file written by another product was used to
-//! check the decompressor against its stored header size and file size.
+//! 5.1 to 5.4 (the file header, page map and section map), 5.10 (the R21 decompression) and 5.13 (Reed-Solomon: system
+//! pages are (255, 239), section pages (255, 251)). An intact AC1021 file written by another product was used to check
+//! the decompressor against its stored header size and file size, and the maps and section bytes against their stored
+//! sizes, names and block checks.
 //!
 //! The RS data is read **without error correction**: an intact file stores the 239 data bytes of every codeword first, so
 //! they can be taken out of the interleaved stream directly. Correcting a damaged page is a later stage.
 use crate::{Error, Result};
+use std::collections::BTreeMap;
 
 /// The version string of an R2007 file.
 pub fn is_r2007(data: &[u8]) -> bool {
@@ -35,6 +37,10 @@ fn u32_at(bytes: &[u8], at: usize) -> Result<u32> {
 
 fn u64_at(bytes: &[u8], at: usize) -> Result<u64> {
     bytes.get(at..at + 8).map_or_else(|| Err(error("cut short")), |slice| Ok(u64::from_le_bytes(slice.try_into().unwrap())))
+}
+
+fn i64_at(bytes: &[u8], at: usize) -> Result<i64> {
+    bytes.get(at..at + 8).map_or_else(|| Err(error("cut short")), |slice| Ok(i64::from_le_bytes(slice.try_into().unwrap())))
 }
 
 /// The file header as far as the meta data goes: the descriptor of the compressed header, and that compressed header.
@@ -64,17 +70,26 @@ impl Header {
     }
 }
 
-/// Take the systematic data bytes out of an interleaved RS(255, 239) stream (factor `blocks`).
-fn rs_data_interleaved(encoded: &[u8], blocks: usize, k: usize) -> Result<Vec<u8>> {
+/// Take the `out_len` systematic data bytes out of `blocks` interleaved RS(255, `data_len`) codewords.
+///
+/// The codewords are interleaved byte by byte: the first data byte of every codeword, then the second, and so on. The
+/// last codeword may be partial. Parity is skipped (an intact file needs no correction); checking it is a later stage.
+fn rs_data(encoded: &[u8], out_len: usize, blocks: usize, data_len: usize) -> Result<Vec<u8>> {
     let needed = blocks.checked_mul(255).ok_or_else(|| error("an RS block count overflows"))?;
     if encoded.len() < needed {
-        return Err(error("the RS-encoded header is cut short"));
+        return Err(error("the RS-encoded data is cut short"));
     }
-    let mut out = Vec::with_capacity(blocks * k);
+    if data_len > 255 || out_len > blocks.checked_mul(data_len).ok_or_else(|| error("an RS block count overflows"))? {
+        return Err(error("the RS-encoded data has the wrong size"));
+    }
+    let mut out = Vec::with_capacity(out_len);
+    let mut remaining = out_len;
     for block in 0..blocks {
-        for index in 0..k {
-            out.push(encoded[blocks * index + block]);
+        let size = remaining.min(data_len);
+        for index in 0..size {
+            out.push(encoded[block + index * blocks]);
         }
+        remaining -= size;
     }
     Ok(out)
 }
@@ -85,7 +100,7 @@ pub fn read_header(data: &[u8]) -> Result<Header> {
         return Err(error("not an R2007 file"));
     }
     let encoded = data.get(0x80..0x80 + HEADER_ENCODED).ok_or_else(|| error("the RS-encoded header is cut short"))?;
-    let decoded = rs_data_interleaved(encoded, HEADER_BLOCKS, SYSTEM_K)?;
+    let decoded = rs_data(encoded, HEADER_BLOCKS * SYSTEM_K, HEADER_BLOCKS, SYSTEM_K)?;
     let compressed_len = u32_at(&decoded, 0x18)? as i32;
     let length = compressed_len.unsigned_abs() as usize;
     let compressed = decoded.get(0x20..0x20 + length).ok_or_else(|| error("the compressed header is cut short"))?.to_vec();
@@ -99,17 +114,377 @@ pub fn read_header(data: &[u8]) -> Result<Header> {
     })
 }
 
-/// Decompress one R21 (R2007) block (chapter 5.10) to at most `out_len` bytes.
+/// The file data starts here; the page maps' offsets are relative to it (chapter 5.1).
+const DATA_START: usize = 0x480;
+/// A system page (a page map or the section map) is a run of RS(255, 239) codewords (chapter 5.13).
+const SYSTEM_PAGE_DATA: usize = 239;
+/// A section page whose section encoding is 4 is a run of RS(255, 251) codewords (chapter 5.4).
+const SECTION_PAGE_DATA: usize = 251;
+/// The section encoding that Reed-Solomon encodes each page.
+const ENCODING_RS: u64 = 4;
+
+/// The file-header metadata of chapter 5.2 after R21 decompression (0x110 bytes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Metadata {
+    pub header_size: u64,
+    pub file_size: u64,
+    pub pages_map_crc_compressed: u64,
+    pub pages_map_correction: u64,
+    pub pages_map_crc_seed: u64,
+    pub map2_offset: u64,
+    pub map2_id: u64,
+    pub pages_map_offset: u64,
+    pub pages_map_id: u64,
+    pub header2_offset: u64,
+    pub pages_map_size_compressed: u64,
+    pub pages_map_size_uncompressed: u64,
+    pub pages_amount: u64,
+    pub pages_max_id: u64,
+    pub pages_map_crc_uncompressed: u64,
+    pub sections_amount: u64,
+    pub sections_map_crc_uncompressed: u64,
+    pub sections_map_size_compressed: u64,
+    pub sections_map2_id: u64,
+    pub sections_map_id: u64,
+    pub sections_map_size_uncompressed: u64,
+    pub sections_map_crc_compressed: u64,
+    pub sections_map_correction: u64,
+    pub sections_map_crc_seed: u64,
+    pub stream_version: u64,
+    pub crc_seed: u64,
+    pub crc_seed_encoded: u64,
+    pub random_seed: u64,
+    pub header_crc: u64,
+}
+
+impl Metadata {
+    fn read(data: &[u8]) -> Result<Self> {
+        Ok(Self {
+            header_size: u64_at(data, 0x00)?,
+            file_size: u64_at(data, 0x08)?,
+            pages_map_crc_compressed: u64_at(data, 0x10)?,
+            pages_map_correction: u64_at(data, 0x18)?,
+            pages_map_crc_seed: u64_at(data, 0x20)?,
+            map2_offset: u64_at(data, 0x28)?,
+            map2_id: u64_at(data, 0x30)?,
+            pages_map_offset: u64_at(data, 0x38)?,
+            pages_map_id: u64_at(data, 0x40)?,
+            header2_offset: u64_at(data, 0x48)?,
+            pages_map_size_compressed: u64_at(data, 0x50)?,
+            pages_map_size_uncompressed: u64_at(data, 0x58)?,
+            pages_amount: u64_at(data, 0x60)?,
+            pages_max_id: u64_at(data, 0x68)?,
+            pages_map_crc_uncompressed: u64_at(data, 0x80)?,
+            sections_amount: u64_at(data, 0xa0)?,
+            sections_map_crc_uncompressed: u64_at(data, 0xa8)?,
+            sections_map_size_compressed: u64_at(data, 0xb0)?,
+            sections_map2_id: u64_at(data, 0xb8)?,
+            sections_map_id: u64_at(data, 0xc0)?,
+            sections_map_size_uncompressed: u64_at(data, 0xc8)?,
+            sections_map_crc_compressed: u64_at(data, 0xd0)?,
+            sections_map_correction: u64_at(data, 0xd8)?,
+            sections_map_crc_seed: u64_at(data, 0xe0)?,
+            stream_version: u64_at(data, 0xe8)?,
+            crc_seed: u64_at(data, 0xf0)?,
+            crc_seed_encoded: u64_at(data, 0xf8)?,
+            random_seed: u64_at(data, 0x100)?,
+            header_crc: u64_at(data, 0x108)?,
+        })
+    }
+}
+
+impl Header {
+    /// The decompressed file-header metadata (chapter 5.2).
+    pub fn metadata(&self) -> Result<Metadata> {
+        Metadata::read(&self.decompress()?)
+    }
+}
+
+/// One page of the file by page id: where it starts (relative to [`DATA_START`]) and its stored size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Page {
+    pub address: u64,
+    pub size: u64,
+}
+
+/// One page of a section's local map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SectionPage {
+    /// The page's logical offset in the decompressed section.
+    pub offset: u64,
+    /// The page's full uncompressed size; the last page may be shorter (`decompressed_size`).
+    pub size: u64,
+    /// The page's id in the file's page map.
+    pub page: u64,
+    pub decompressed_size: u64,
+    pub compressed_size: u64,
+    pub checksum: u64,
+    pub crc: u64,
+    /// A gap in the section, filled with zeroes; it has no stored page.
+    pub empty: bool,
+}
+
+/// One section of the file: the object data, the handles, the classes and so on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub name: String,
+    /// The section's total decompressed size.
+    pub size: u64,
+    /// The largest page size the writer used for the section.
+    pub max_page: u64,
+    pub encryption: u64,
+    pub hash: u64,
+    pub encoding: u64,
+    pub pages: Vec<SectionPage>,
+}
+
+/// The parts of an R2007 file the reader needs before it can look at the objects.
+#[derive(Debug, Clone)]
+pub struct Package {
+    pub metadata: Metadata,
+    pub pages: BTreeMap<u64, Page>,
+    pub sections: Vec<Section>,
+}
+
+/// Read the metadata, the page map and the section map of an R2007 file (chapters 5.1 to 5.4).
+pub fn load(data: &[u8]) -> Result<Package> {
+    let header = read_header(data)?;
+    let metadata = header.metadata()?;
+    let pages = read_page_map(data, &metadata)?;
+    let sections = read_sections(data, &metadata, &pages)?;
+    Ok(Package { metadata, pages, sections })
+}
+
+impl Package {
+    pub fn section(&self, name: &str) -> Option<&Section> {
+        self.sections.iter().find(|section| section.name == name)
+    }
+
+    /// The decompressed bytes of the named section, or `None` when the file has no such section.
+    pub fn section_bytes(&self, data: &[u8], name: &str) -> Result<Option<Vec<u8>>> {
+        let Some(section) = self.section(name) else { return Ok(None) };
+        let mut out = Vec::new();
+        for page in &section.pages {
+            if page.empty {
+                let zeros = to_usize(page.decompressed_size)?;
+                out.resize(out.len().checked_add(zeros).ok_or_else(|| error("a section is too large"))?, 0);
+                continue;
+            }
+            let record = self.pages.get(&page.page).ok_or_else(|| error(format!("no page {} for section {}", page.page, section.name)))?;
+            let at = DATA_START.checked_add(to_usize(record.address)?).ok_or_else(|| error("a page offset overflows"))?;
+            let size = to_usize(record.size)?;
+            let end = at.checked_add(size).ok_or_else(|| error("a section page is cut short"))?;
+            let raw = data.get(at..end).ok_or_else(|| error("a section page is cut short"))?;
+            let compressed = to_usize(page.compressed_size)?;
+            let decompressed = to_usize(page.decompressed_size)?;
+            let bytes = if section.encoding == ENCODING_RS {
+                let aligned = compressed.checked_add(7).ok_or_else(|| error("a section page size overflows"))? & !7;
+                let blocks = aligned.div_ceil(SECTION_PAGE_DATA);
+                let decoded_len = blocks.checked_mul(SECTION_PAGE_DATA).ok_or_else(|| error("a section page size overflows"))?;
+                let decoded = rs_data(raw, decoded_len, blocks, SECTION_PAGE_DATA)?;
+                let source = decoded.get(..compressed).ok_or_else(|| error("a section page is cut short"))?;
+                expand_page(source, compressed, decompressed)?
+            } else {
+                let source = raw.get(..compressed).ok_or_else(|| error("a section page is cut short"))?;
+                expand_page(source, compressed, decompressed)?
+            };
+            out.extend_from_slice(&bytes);
+        }
+        Ok(Some(out))
+    }
+}
+
+/// The page map of chapter 5.3: a sequence of `size | id` pairs, the address accumulating from the first pair.
+fn read_page_map(data: &[u8], metadata: &Metadata) -> Result<BTreeMap<u64, Page>> {
+    let map = page_buffer(
+        data,
+        metadata.pages_map_offset,
+        metadata.pages_map_size_compressed,
+        metadata.pages_map_size_uncompressed,
+        metadata.pages_map_correction,
+        SYSTEM_PAGE_DATA,
+    )?;
+    parse_page_records(&map, data.len())
+}
+
+fn parse_page_records(map: &[u8], file_len: usize) -> Result<BTreeMap<u64, Page>> {
+    if !map.len().is_multiple_of(16) {
+        return Err(error("the page map ends in a partial record"));
+    }
+    let mut pages = BTreeMap::new();
+    let mut address = 0u64;
+    for record in map.as_chunks::<16>().0 {
+        let size = i64_at(record, 0)?;
+        let id = i64_at(record, 8)?;
+        if size < 0 {
+            return Err(error("a page has a negative size"));
+        }
+        let size = size as u64;
+        let end = address.checked_add(size).ok_or_else(|| error("a page address overflows"))?;
+        if end.checked_add(DATA_START as u64).is_none_or(|end| end > file_len as u64) {
+            return Err(error("a page lies past the end of the file"));
+        }
+        // A negative page id marks a copy of a page; the page map index is its absolute value.
+        pages.insert(id.unsigned_abs(), Page { address, size });
+        address = end;
+    }
+    Ok(pages)
+}
+
+/// The section map of chapter 5.4, kept in the page named by `SectionsMapId`.
+fn read_sections(data: &[u8], metadata: &Metadata, pages: &BTreeMap<u64, Page>) -> Result<Vec<Section>> {
+    let record = pages.get(&metadata.sections_map_id).ok_or_else(|| error("no page for the section map"))?;
+    let map = page_buffer(
+        data,
+        record.address,
+        metadata.sections_map_size_compressed,
+        metadata.sections_map_size_uncompressed,
+        metadata.sections_map_correction,
+        SYSTEM_PAGE_DATA,
+    )?;
+    parse_section_map(&map)
+}
+
+fn parse_section_map(map: &[u8]) -> Result<Vec<Section>> {
+    let mut sections = Vec::new();
+    let mut at = 0usize;
+    while at < map.len() {
+        let size = take_u64(map, &mut at)?;
+        let max_page = take_u64(map, &mut at)?;
+        let encryption = take_u64(map, &mut at)?;
+        let hash = take_u64(map, &mut at)?;
+        let name_len = take_i64(map, &mut at)?;
+        let _unknown = take_u64(map, &mut at)?;
+        let encoding = take_u64(map, &mut at)?;
+        let page_count = take_u64(map, &mut at)?;
+        if name_len < 0 {
+            return Err(error("a section name has a negative length"));
+        }
+        let name_len = to_usize(name_len as u64)?;
+        let end = at.checked_add(name_len).ok_or_else(|| error("a section name is cut short"))?;
+        let name_bytes = map.get(at..end).ok_or_else(|| error("a section name is cut short"))?;
+        at = end;
+        let name = utf16_name(name_bytes)?;
+        if name.is_empty() {
+            // The empty trailer ends the map.
+            break;
+        }
+        let page_count = to_usize(page_count)?;
+        if page_count > (map.len() - at) / 56 {
+            return Err(error("the section page list is cut short"));
+        }
+        let mut pages = Vec::with_capacity(page_count);
+        let mut offset = 0u64;
+        for _ in 0..page_count {
+            let page_offset = take_u64(map, &mut at)?;
+            let page_size = take_i64(map, &mut at)?;
+            let page_id = take_i64(map, &mut at)?;
+            let decompressed_size = take_u64(map, &mut at)?;
+            let compressed_size = take_u64(map, &mut at)?;
+            let checksum = take_u64(map, &mut at)?;
+            let crc = take_u64(map, &mut at)?;
+            if page_size < 0 {
+                return Err(error("a section page has a negative size"));
+            }
+            if offset < page_offset {
+                // A gap is a page of zeroes that the writer did not store.
+                pages.push(SectionPage {
+                    offset,
+                    size: page_offset - offset,
+                    page: 0,
+                    decompressed_size: page_offset - offset,
+                    compressed_size: 0,
+                    checksum: 0,
+                    crc: 0,
+                    empty: true,
+                });
+            } else if offset > page_offset {
+                return Err(error("a section page overlaps the one before it"));
+            }
+            pages.push(SectionPage {
+                offset: page_offset,
+                size: page_size as u64,
+                page: page_id.unsigned_abs(),
+                decompressed_size,
+                compressed_size,
+                checksum,
+                crc,
+                empty: false,
+            });
+            offset = page_offset.checked_add(decompressed_size).ok_or_else(|| error("a section offset overflows"))?;
+        }
+        sections.push(Section { name, size, max_page, encryption, hash, encoding, pages });
+    }
+    Ok(sections)
+}
+
+/// The bytes of one section page after its page-level RS decoding and R21 decompression.
+fn expand_page(source: &[u8], compressed: usize, decompressed: usize) -> Result<Vec<u8>> {
+    if compressed == decompressed {
+        return source.get(..decompressed).map(<[u8]>::to_vec).ok_or_else(|| error("a section page is cut short"));
+    }
+    let out = decompress_r21(source, decompressed)?;
+    if out.len() != decompressed {
+        return Err(error("a section page decompressed to the wrong size"));
+    }
+    Ok(out)
+}
+
+/// The decompressed bytes of one system page: its RS-encoded run at `DATA_START + offset`, then R21.
+fn page_buffer(data: &[u8], offset: u64, compressed: u64, uncompressed: u64, correction: u64, data_len: usize) -> Result<Vec<u8>> {
+    let compressed = to_usize(compressed)?;
+    let uncompressed = to_usize(uncompressed)?;
+    let correction = to_usize(correction)?;
+    let aligned = compressed.checked_add(7).ok_or_else(|| error("a system page size overflows"))? & !7;
+    let total = aligned.checked_mul(correction).ok_or_else(|| error("a system page size overflows"))?;
+    let blocks = total.div_ceil(data_len);
+    let length = blocks.checked_mul(255).ok_or_else(|| error("a system page size overflows"))?;
+    let at = DATA_START.checked_add(to_usize(offset)?).ok_or_else(|| error("a system page offset overflows"))?;
+    let end = at.checked_add(length).ok_or_else(|| error("a system page is cut short"))?;
+    let encoded = data.get(at..end).ok_or_else(|| error("a system page is cut short"))?;
+    let decoded = rs_data(encoded, total, blocks, data_len)?;
+    let source = decoded.get(..compressed).ok_or_else(|| error("a system page is cut short"))?;
+    let out = decompress_r21(source, uncompressed)?;
+    if out.len() != uncompressed {
+        return Err(error("a system page decompressed to the wrong size"));
+    }
+    Ok(out)
+}
+
+fn take_u64(bytes: &[u8], at: &mut usize) -> Result<u64> {
+    let value = u64_at(bytes, *at)?;
+    *at = at.checked_add(8).ok_or_else(|| error("a record is cut short"))?;
+    Ok(value)
+}
+
+fn take_i64(bytes: &[u8], at: &mut usize) -> Result<i64> {
+    let value = i64_at(bytes, *at)?;
+    *at = at.checked_add(8).ok_or_else(|| error("a record is cut short"))?;
+    Ok(value)
+}
+
+fn utf16_name(bytes: &[u8]) -> Result<String> {
+    if !bytes.len().is_multiple_of(2) {
+        return Err(error("a section name has an odd length"));
+    }
+    let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+    let name = String::from_utf16(&units).map_err(|_| error("a section name is not valid UTF-16"))?;
+    Ok(name.replace('\0', ""))
+}
+
+fn to_usize(value: u64) -> Result<usize> {
+    usize::try_from(value).map_err(|_| error("a size is too large for this machine"))
+}
+
+/// Decompress one R21 (R2007) block (chapter 5.10) to at most `max_len` bytes.
 ///
 /// The block is an LZ77 stream: a literal run, then a back-reference, then again. A run of literals is stored in
 /// 32-byte chunks whose four 8-byte blocks are in reverse order, with a table of copy shapes for the remainder of 1 to
 /// 31 bytes; this is why the literal copy is not a plain `copy_from_slice`. A back-reference copies forward from the
-/// already decompressed output, so overlapping copies repeat the preceding bytes.
-pub fn decompress_r21(source: &[u8], out_len: usize) -> Result<Vec<u8>> {
-    let mut out = vec![0u8; out_len];
-    let written = Reader::new(source).run(&mut out)?;
-    out.truncate(written);
-    Ok(out)
+/// already decompressed output, so overlapping copies repeat the preceding bytes. The output grows as the stream is
+/// read, and a stream that would pass `max_len` is refused.
+pub fn decompress_r21(source: &[u8], max_len: usize) -> Result<Vec<u8>> {
+    Reader::new(source).run(max_len)
 }
 
 /// A cursor over one R21 block, with the pending literal or back-reference length and offset.
@@ -138,14 +513,15 @@ impl<'a> Reader<'a> {
         Ok(byte)
     }
 
-    fn run(mut self, out: &mut [u8]) -> Result<usize> {
+    fn run(mut self, max_len: usize) -> Result<Vec<u8>> {
         let Some(first) = self.source.first().copied() else {
             return Err(error("the R21 block is empty"));
         };
         self.op_code = first;
         self.at = 1;
+        let mut out = Vec::new();
         if self.at >= self.end {
-            return Ok(0);
+            return Ok(out);
         }
         // A first opcode of 0x2? carries the length of the first continuation in its fourth byte.
         if self.op_code >> 4 == 2 {
@@ -153,20 +529,25 @@ impl<'a> Reader<'a> {
             self.at = 4;
             self.length = usize::from(marker & 0x07);
         }
-        let mut dest = 0;
+        let mut dest = 0usize;
         while self.at < self.end {
             if self.length == 0 {
                 self.read_literal_length()?;
             }
-            copy_literals(self.source, self.at, out, dest, self.length)?;
+            let end = dest.checked_add(self.length).ok_or_else(|| error("the R21 data expands too far"))?;
+            if end > max_len {
+                return Err(error("the R21 data expands past its size"));
+            }
+            out.resize(end, 0);
+            copy_literals(self.source, self.at, &mut out, dest, self.length)?;
             self.at += self.length;
-            dest += self.length;
+            dest = end;
             if self.at >= self.end {
                 break;
             }
-            dest = self.copy_matches(out, dest)?;
+            dest = self.copy_matches(&mut out, dest, max_len)?;
         }
-        Ok(dest)
+        Ok(out)
     }
 
     /// The length of a literal run: the opcode plus 8, extended at 0x17 and by 16-bit words at 0xff.
@@ -190,16 +571,17 @@ impl<'a> Reader<'a> {
     }
 
     /// Copy a back-reference from the output, then the next one when the stream does not end there.
-    fn copy_matches(&mut self, out: &mut [u8], mut dest: usize) -> Result<usize> {
+    fn copy_matches(&mut self, out: &mut Vec<u8>, mut dest: usize, max_len: usize) -> Result<usize> {
         self.length = 0;
         self.op_code = self.byte()?;
         self.read_match()?;
         loop {
             let from = dest.checked_sub(self.offset).ok_or_else(|| error("the R21 back-reference is out of range"))?;
             let end = dest.checked_add(self.length).ok_or_else(|| error("the R21 data expands too far"))?;
-            if end > out.len() {
+            if end > max_len {
                 return Err(error("the R21 data expands past its size"));
             }
+            out.resize(end, 0);
             // Byte by byte, so that an overlapping match repeats the bytes it has just written.
             for index in 0..self.length {
                 out[dest + index] = out[from + index];
@@ -561,8 +943,119 @@ mod tests {
         assert_eq!(data.len(), HEADER_DATA);
         assert_eq!(u32_at(&data, 0).expect("header size"), 0x70);
         assert_eq!(u64::from(u32_at(&data, 0x08).expect("file size")), file.len() as u64);
-        let hash = data.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3));
-        assert_eq!(hash, 0x16e1_a975_0867_ff0c);
+        assert_eq!(hash(&data), 0x16e1_a975_0867_ff0c);
+    }
+
+    fn hash(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3))
+    }
+
+    #[test]
+    fn the_system_page_data_is_taken_out_of_the_interleaved_rs_stream() {
+        // Two full codewords and two bytes of a third; parity is a marker that the decoder must not return.
+        let blocks = 3;
+        let total = 2 * SYSTEM_PAGE_DATA + 2;
+        let data: Vec<u8> = (0..total).map(|index| (index % 251) as u8).collect();
+        let mut encoded = vec![0xee; blocks * 255];
+        for (index, byte) in data.iter().enumerate() {
+            encoded[index / SYSTEM_PAGE_DATA + (index % SYSTEM_PAGE_DATA) * blocks] = *byte;
+        }
+        assert_eq!(rs_data(&encoded, total, blocks, SYSTEM_PAGE_DATA).expect("data"), data);
+        assert!(rs_data(&encoded[..blocks * 255 - 1], total, blocks, SYSTEM_PAGE_DATA).is_err());
+    }
+
+    #[test]
+    fn the_page_map_records_give_each_page_an_address_and_a_size() {
+        let mut map = Vec::new();
+        for (size, id) in [(0x140i64, 39i64), (0x200, -2), (0x20, 40)] {
+            map.extend_from_slice(&size.to_le_bytes());
+            map.extend_from_slice(&id.to_le_bytes());
+        }
+        let pages = parse_page_records(&map, DATA_START + 0x360).expect("records");
+        assert_eq!(pages.get(&39), Some(&Page { address: 0, size: 0x140 }));
+        assert_eq!(pages.get(&2), Some(&Page { address: 0x140, size: 0x200 }), "a negative id is its absolute value");
+        assert_eq!(pages.get(&40), Some(&Page { address: 0x340, size: 0x20 }));
+        assert!(parse_page_records(&map, DATA_START + 0x35f).is_err(), "a page past the file");
+        assert!(parse_page_records(&map[..15], DATA_START + 0x360).is_err(), "a partial record");
+        map[..8].copy_from_slice(&(-1i64).to_le_bytes());
+        assert!(parse_page_records(&map, DATA_START + 0x360).is_err(), "a negative size");
+    }
+
+    #[test]
+    fn the_section_map_names_sections_and_their_pages() {
+        let name: Vec<u16> = "AcDb:Test".encode_utf16().collect();
+        let mut map = Vec::new();
+        for value in [0x123u64, 0x100, 0, 0xbeef, (name.len() * 2) as u64, 0, 4, 2] {
+            map.extend_from_slice(&value.to_le_bytes());
+        }
+        for unit in &name {
+            map.extend_from_slice(&unit.to_le_bytes());
+        }
+        // The first page starts at 0; the second at 0x180, so a gap of 0x80 must become a zero page.
+        for value in [0u64, 0x100, 7, 0x100, 0x90, 0x11, 0x22, 0x180, 0x100, 8, 0x40, 0x30, 0, 0] {
+            map.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in [0u64, 0, 0, 0, 0, 0, 4, 0] {
+            map.extend_from_slice(&value.to_le_bytes());
+        }
+        let sections = parse_section_map(&map).expect("section map");
+        assert_eq!(sections.len(), 1);
+        let section = &sections[0];
+        assert_eq!((section.name.as_str(), section.size, section.max_page, section.encoding), ("AcDb:Test", 0x123, 0x100, 4));
+        assert_eq!(section.pages.len(), 3);
+        assert_eq!(section.pages[0], SectionPage { offset: 0, size: 0x100, page: 7, decompressed_size: 0x100, compressed_size: 0x90, checksum: 0x11, crc: 0x22, empty: false });
+        assert!(section.pages[1].empty);
+        assert_eq!((section.pages[1].offset, section.pages[1].decompressed_size), (0x100, 0x80));
+        assert_eq!((section.pages[2].offset, section.pages[2].page, section.pages[2].decompressed_size), (0x180, 8, 0x40));
+    }
+
+    #[test]
+    fn a_system_page_is_rs_decoded_and_decompressed() {
+        // A one-record page map: eight-byte size, eight-byte id. Its 16-byte literal run is stored with the halves swapped.
+        let mut map = Vec::new();
+        map.extend_from_slice(&8i64.to_le_bytes());
+        map.extend_from_slice(&1i64.to_le_bytes());
+        let mut compressed = vec![0x08];
+        compressed.extend_from_slice(&map[8..16]);
+        compressed.extend_from_slice(&map[0..8]);
+        let mut encoded = vec![0u8; 255];
+        encoded[..compressed.len()].copy_from_slice(&compressed);
+        let mut file = vec![0u8; DATA_START];
+        file.extend_from_slice(&encoded);
+        let page = page_buffer(&file, 0, compressed.len() as u64, 16, 1, SYSTEM_PAGE_DATA).expect("system page");
+        assert_eq!(page, map);
+        assert!(page_buffer(&file[..file.len() - 1], 0, compressed.len() as u64, 16, 1, SYSTEM_PAGE_DATA).is_err(), "cut short");
+    }
+
+    /// The same real AC1021 file: its page and section maps, and the decoded section bytes that the next stage reads.
+    #[cfg(private_fixtures)]
+    #[test]
+    fn a_real_ac1021_file_page_and_section_maps_read() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1021/sample_AC1021.dwg");
+        let Ok(file) = std::fs::read(path) else { return };
+        let package = load(&file).expect("package");
+        assert_eq!((package.metadata.header_size, package.metadata.file_size), (0x70, file.len() as u64));
+        assert_eq!(package.pages.len(), 37);
+        for id in [3u64, 9, 35, 39, 40] {
+            assert!(package.pages.contains_key(&id), "page {id}");
+        }
+        for name in ["AcDb:AcDbObjects", "AcDb:Handles", "AcDb:Classes", "AcDb:Header", "AcDb:Preview", "AcDb:AppInfo"] {
+            assert!(package.section(name).is_some(), "section {name}");
+        }
+        assert_eq!(package.section("AcDb:AcDbObjects").expect("section").pages.len(), 21);
+
+        let handles = package.section_bytes(&file, "AcDb:Handles").expect("read").expect("section");
+        assert_eq!((handles.len(), hash(&handles)), (2_988, 0x9e56_3b46_0079_9bfe));
+        // The R2007 handles section uses the same block map as R2004; every block's check value matches.
+        let map = crate::dwg::container::object_map_entries(&handles).expect("object map");
+        assert_eq!(map.len(), 925);
+        let objects = package.section_bytes(&file, "AcDb:AcDbObjects").expect("read").expect("section");
+        assert_eq!((objects.len(), hash(&objects)), (1_365_372, 0x6f7a_0221_22a1_15fc));
+        assert!(map.iter().all(|entry| entry.offset < objects.len() as u64), "every object lies in the objects section");
+        let info = package.section_bytes(&file, "AcDb:AppInfo").expect("read").expect("section");
+        assert_eq!((info.len(), hash(&info)), (718, 0x5095_2a89_3af6_53e7));
+        let summary = package.section_bytes(&file, "AcDb:SummaryInfo").expect("read").expect("section");
+        assert_eq!((summary.len(), hash(&summary)), (76, 0x785b_8b20_8f03_06e0));
     }
 
     #[test]

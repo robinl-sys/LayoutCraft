@@ -125,7 +125,24 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   refused, and a real AC1021 file written by another product (private validation material, not committed): its header
   decompresses to 0x110 bytes whose stored header size is 0x70 and whose stored file size equals the file's length.
 
+## Stage 11: the R2007 page and section maps
+- `r2007::load` reads the decompressed metadata (chapter 5.2) and the page map at `0x480 + PagesMapOffset`: a run of
+  `size | id` pairs whose addresses accumulate from the data start; a negative id is indexed by its absolute value.
+  Both maps are system pages: RS(255, 239) codewords with the metadata's correction factor, then R21 (chapters 5.13
+  and 5.10).
+- The section map (the page named by `SectionsMapId`) lists each section's name, total size, maximum page size,
+  encryption/hash and encoding, then its pages. Encoding 4 stores each page as RS(255, 251) codewords; a page whose
+  compressed and decompressed sizes differ is R21-compressed; a gap in a section's page offsets becomes a zero page.
+- `Package::section_bytes` decodes a section by name. `load` returns the metadata, the page records and the sections.
+- Tests: synthetic system-page RS data with a partial last codeword, page records (addresses, negative ids, refused
+  negative sizes, overruns and partial records), a section map with a name and a gap page, and a synthetic system page
+  (RS then R21). On the real AC1021 file the 37 page records and all 12 named sections read, the decoded
+  `AcDb:Handles`, `AcDb:AcDbObjects`, `AcDb:AppInfo` and `AcDb:SummaryInfo` bytes are pinned by length and hash, and the
+  handles section passes the shared object-map block check with 925 entries whose offsets lie inside
+  `AcDb:AcDbObjects`.
+
 ## What is not done
-The R2007 page and section maps and their objects; the 64-bit CRCs of the header data and pages; R2010 and later; gradient
-fills (approximated by their first colour); header variables, a picture of the whole DWG; the drawn embedded DWG has not
-been compared with Visio. AC1021 files still use the OLE preview picture.
+The R2007 objects (the handle map, object data and classes decode; the object loop and entity layouts are not yet run
+on them); the 64-bit CRCs of the header data and pages; R2010 and later; gradient fills (approximated by their first
+colour); header variables, a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio.
+AC1021 files still use the OLE preview picture.

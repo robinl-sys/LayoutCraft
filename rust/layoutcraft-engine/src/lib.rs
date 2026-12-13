@@ -1624,12 +1624,15 @@ impl Engine {
         }
     }
 
-    /// The vertices of a freeform shape, page inches y up, as `{points: [[x, y], ...], closed}`; an error when the shape
-    /// has no editable points (not a freeform, or arcs it cannot move point by point).
+    /// The vertices of a freeform shape, page inches y up, as `{points: [[x, y], ...], closed, paths}`; an error when the shape
+    /// has no editable points (not a freeform, or arcs it cannot move point by point). A shape with several outlines (Geometry
+    /// sections) lists the points of all of them one after the other; `paths` is `[{start, count, closed}]`, one for each outline,
+    /// and `closed` is true only for one closed outline. The point numbers are those the vertex edits (page ops 27-29, 34) take.
     pub fn freeform_points_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;
-        let (points, closed) = layoutcraft_vsdx::groupedit::vertices::freeform_vertices(package, page, id).map_err(|e| e.to_string())?;
-        Ok(serde_json::json!({ "points": points, "closed": closed }).to_string())
+        let (points, paths) = layoutcraft_vsdx::groupedit::vertices::freeform_paths(package, page, id).map_err(|e| e.to_string())?;
+        let closed = paths.as_array().is_some_and(|list| list.len() == 1 && list[0]["closed"].as_bool() == Some(true));
+        Ok(serde_json::json!({ "points": points, "closed": closed, "paths": paths }).to_string())
     }
 
     /// The page-level connectors of `page` as JSON (route, ends, what each end is glued to).

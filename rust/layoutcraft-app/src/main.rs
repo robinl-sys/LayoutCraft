@@ -4392,6 +4392,44 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn edit_points_reach_every_outline_of_a_combined_shape() {
+        let (mut driver, ids) = Driver::new();
+        let made = driver.app.engine.group_op(0, 7, &ids.join("\n")).unwrap();
+        let combined = serde_json::from_str::<Vec<String>>(&made).unwrap().remove(0);
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.app.selected = Some(combined.clone());
+        driver.app.edit_points = true;
+        driver.frames(3);
+        let read = |driver: &Driver| serde_json::from_str::<serde_json::Value>(&driver.app.engine.freeform_points_json(0, &combined).unwrap()).unwrap();
+        let before = read(&driver);
+        let paths = before["paths"].as_array().cloned().unwrap_or_default();
+        assert_eq!(paths.len(), 2, "two outlines: {before}");
+        let second = paths[1]["start"].as_u64().unwrap() as usize;
+        let points = |value: &serde_json::Value| -> Vec<(f64, f64)> { value["points"].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect() };
+        let old = points(&before);
+        let cached = driver.app.edit_points_cache.as_ref().expect("handles").1.clone();
+        assert_eq!(cached.len(), old.len(), "a handle for every point of both outlines");
+        // drag the first point of the second outline to the right
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let from = driver.app.scene_rect_to_screen(egui::Rect::from_min_size(cached[second + 1].1, egui::Vec2::ZERO), image).center();
+        let to = from + vec2(30.0, 0.0);
+        let depth = driver.app.engine.undo_depth();
+        driver.run(vec![Event::PointerMoved(from)]);
+        driver.run(vec![Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+        for step in 1..=6 {
+            driver.run(vec![Event::PointerMoved(from + (to - from) * (step as f32 / 6.0))]);
+        }
+        driver.run(vec![Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one step: {}", driver.app.status);
+        let new = points(&read(&driver));
+        assert!(new[second + 1].0 > old[second + 1].0 + 0.1, "the point of the second outline moved: {:?} -> {:?}", old[second + 1], new[second + 1]);
+        for (a, b) in old[..second].iter().zip(&new[..second]) {
+            assert!((a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6, "the first outline stays: {a:?} -> {b:?}");
+        }
+    }
+
+    #[test]
     fn edit_points_move_and_delete_a_freeform_point_in_one_step_each() {
         let (mut driver, _ids) = Driver::new();
         let polyline = driver.app.engine.draw_polyline(0, &[(1.0, 1.0), (3.0, 2.0), (5.0, 1.0), (7.0, 2.0)], false).unwrap();

@@ -65,7 +65,7 @@ layers; guides; ungrouping imported groups.
 | A rotated connector cannot be edited | Code | `groupedit.rs` refuses it |
 | Ungrouping is refused for a group that is, or sits inside, an instance of a master | Code | |
 | Replacing a shape is refused for connectors and members of groups | Code | `replace.rs` |
-| Point editing is refused for shapes with several geometry sections and for some row types | Code | `groupedit/vertices.rs` |
+| Point editing is refused for some row types (and for a line with several geometry sections) | Code | `groupedit/vertices.rs`. Shapes with several geometry sections (a combined shape, say) have edit points since 2026-12-13: the points of every section in one list, each section one outline |
 | Some copy, turn and group operations are refused for connectors in turned or flipped groups | Code | |
 | Adding or removing lanes of an imported cross-functional chart | Unverified | |
 | `docProps/thumbnail` is not regenerated | Code | Nothing writes it when an opened drawing is edited |

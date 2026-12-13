@@ -661,6 +661,51 @@ pub fn delete_layer(package: &Package, index: usize, layer: u32) -> Result<Vec<u
     write_package_edit(package, extras, &[])
 }
 
+// ---- page and document sheets (read only) ------------------------------------------------------------------------------
+// The cells of a page live in the `PageSheet` element of its `Page` entry in pages.xml, those of the document in the
+// `DocumentSheet` element of document.xml ([MS-VSDX] PageSheet_Type / DocumentSheet_Type): the same `Cell` and `Section`
+// children as a shape, read with the shape's readers.
+
+/// A sheet element's cells and sections as `{kind, name, cells: [{name, value, formula, unit}], sections: [...]}`, the
+/// shape of `GroupEditor::shape_sheet` (every section is the sheet's own).
+fn sheet_json(kind: &str, name: &str, sheet: Option<roxmltree::Node<'_, '_>>) -> serde_json::Value {
+    let cell_json = |name: &str, c: &crate::shapes::Cell| serde_json::json!({"name": name, "value": c.value, "formula": c.formula, "unit": c.unit});
+    let (cells, sections) = match sheet {
+        Some(node) => (crate::shapes::shape_cells(node), crate::shapes::shape_sections(node)),
+        None => (Default::default(), Vec::new()),
+    };
+    let sections: Vec<serde_json::Value> = sections
+        .iter()
+        .map(|sec| {
+            serde_json::json!({
+                "name": sec.name, "index": sec.index, "fromMaster": false,
+                "cells": sec.cells.iter().map(|(k, c)| cell_json(k, c)).collect::<Vec<_>>(),
+                "rows": sec.rows.iter().map(|r| serde_json::json!({ "name": r.name, "index": r.index, "type": r.row_type, "cells": r.cells.iter().map(|(k, c)| cell_json(k, c)).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::json!({ "kind": kind, "name": name, "cells": cells.iter().map(|(k, c)| cell_json(k, c)).collect::<Vec<_>>(), "sections": sections })
+}
+
+/// The PageSheet of shown page `index` (read only).
+pub fn page_sheet(package: &Package, index: usize) -> Result<serde_json::Value> {
+    let pages = Pages::load(package)?;
+    let entry = pages.get(index)?;
+    let doc = roxmltree::Document::parse(&pages.xml).map_err(|e| Error(format!("pages.xml: {e}")))?;
+    let page = doc.descendants().find(|n| n.has_tag_name("Page") && n.attribute("ID") == Some(entry.id.as_str())).ok_or_else(|| Error(format!("page {index} is not in pages.xml")))?;
+    let sheet = page.children().find(|n| n.is_element() && n.tag_name().name() == "PageSheet");
+    Ok(sheet_json("Page", &entry.name, sheet))
+}
+
+/// The DocumentSheet of the drawing (read only).
+pub fn document_sheet(package: &Package) -> Result<serde_json::Value> {
+    let xml = package.text("visio/document.xml")?;
+    let doc = roxmltree::Document::parse(xml).map_err(|e| Error(format!("document.xml: {e}")))?;
+    let sheet = doc.descendants().find(|n| n.is_element() && n.tag_name().name() == "DocumentSheet");
+    let name = sheet.and_then(|n| n.attribute("Name").or_else(|| n.attribute("NameU"))).unwrap_or("Document").to_string();
+    Ok(sheet_json("Document", &name, sheet))
+}
+
 // ---- background pages ------------------------------------------------------------------------------------------------
 // Visio (probe-background-page.ps1): a background page is a `Page` with `Background='1'`, and Visio writes the background
 // pages FIRST in pages.xml; a page shows one beneath itself through `BackPage='<ID of the background page>'`. Clearing the
@@ -1291,4 +1336,23 @@ pub fn set_print_setup(package: &Package, index: usize, setup: &PrintSetup) -> R
     put(&mut entry, "CenterY", if setup.center.1 { 1.0 } else { 0.0 }, 0.0)?;
     xml.replace_range(page.start..page.end, &entry);
     edit_pages_xml(package, xml, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_and_document_sheets_list_their_own_cells() {
+        let blank = crate::fresh::write_blank_document(&crate::fresh::BlankOptions { width_in: 11.0, height_in: 8.5, metric: false, name: "Page-1".to_string() }).unwrap();
+        let package = Package::from_reader(std::io::Cursor::new(blank)).unwrap();
+        let page = page_sheet(&package, 0).unwrap();
+        assert_eq!(page["kind"], "Page");
+        let cell = |name: &str| page["cells"].as_array().unwrap().iter().find(|c| c["name"] == name).and_then(|c| c["value"].as_str()).and_then(|v| v.parse::<f64>().ok()).unwrap_or_else(|| panic!("{name}: {page}"));
+        assert!(cell("PageWidth") > cell("PageHeight"), "the 11 x 8.5 page is wider than high");
+        assert!(page_sheet(&package, 5).is_err(), "no such page");
+        let document = document_sheet(&package).unwrap();
+        assert_eq!(document["kind"], "Document");
+        assert!(!document["cells"].as_array().unwrap().is_empty(), "{document}");
+    }
 }

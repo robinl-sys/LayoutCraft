@@ -62,8 +62,9 @@ Found by searching the Rust crates and the browser shell for what the editor's c
 
 - **Re-layout** (layered auto-layout of a page or the selection, top-down or left-to-right, groups as units). There is no auto-layout in the engine, the app, the shell or the MCP tools.
 - **Autosave** of the open drawing in the browser's local storage and its restore at the next start.
-- **The editor's own JSON file** (Export JSON and Import JSON of `*.layoutcraft.json`, [13](13-document-schema.md)). The Rust model reads and writes the JSON (`Document::from_json`, the MCP resource `layoutcraft://model`),
-  but neither the app nor the shell opens or saves such a file.
+- **The editor's own JSON file** (Export JSON and Import JSON of `*.layoutcraft.json`, [13](13-document-schema.md)). The Rust model reads and writes the JSON (`Document::from_json`, the MCP resource `layoutcraft://model`).
+  The desktop app has opened and saved it since 2026-12-13 (File > Open model JSON / Save model JSON; the file is the model, not the package,
+  so pictures and masters are not in it). The browser shell has no such command.
 
 The list comes from the commands of the editor's command switch and its file helpers; the inspector and the canvas were not compared screen by screen. Features that other documents list as gaps of the Rust side
 ([07](07-known-gaps.md), [34](34-desktop-build.md)) are not repeated here.

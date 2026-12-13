@@ -229,6 +229,38 @@ impl Engine {
         Ok(())
     }
 
+    /// Open a document model's JSON (LayoutCraft's own model file) as a new drawing. The model does not carry the package:
+    /// picture bytes, master definitions and parts a drawing keeps only in its package are not loaded. The returned notice
+    /// says what was left out.
+    pub fn open_model_json(&mut self, bytes: &[u8]) -> Result<String, String> {
+        self.not_while_editing_a_master()?;
+        let document = Document::from_slice(bytes).map_err(|error| format!("This is not a LayoutCraft model file: {error}"))?;
+        document.validate().map_err(|error| error.to_string())?;
+        let (pages, pictures) = (document.pages.len(), document.media.len());
+        let package = layoutcraft_vsdx::fresh::write_fresh_document(&document).map_err(|error| error.to_string())?;
+        self.open(package)?;
+        let mut notice = format!("The model file kept {pages} page(s)");
+        if pictures > 0 {
+            notice.push_str(&format!("; its {pictures} picture reference(s) have no image bytes"));
+        }
+        notice.push_str("; master definitions and package-only parts are not in the model file.");
+        Ok(notice)
+    }
+
+    /// What a model JSON file cannot carry from the open drawing: `(pictures, masters)`, the references it keeps but the
+    /// bytes and definitions it does not. `None` when no drawing is open.
+    pub fn model_json_losses(&self) -> Option<(usize, usize)> {
+        let document = self.document.as_ref()?;
+        let pictures = document.media.len();
+        let masters = self
+            .masters_json()
+            .ok()
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .and_then(|value| value.as_array().map(Vec::len))
+            .unwrap_or(0);
+        Some((pictures, masters))
+    }
+
     /// What the user has to know about the drawing just opened, for the host to show: that it was converted from an old
     /// format, which shapes could not be read, and which pages had to be given a height.
     pub fn open_notice(&self) -> Option<String> {

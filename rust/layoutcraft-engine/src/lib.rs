@@ -2133,6 +2133,18 @@ impl Engine {
         editor.shape_sheet(id).map(|v| v.to_string()).ok_or_else(|| format!("no shape {id}"))
     }
 
+    /// The PageSheet of `page` as JSON, in the form of `shape_sheet_json` with `kind` "Page". Read-only.
+    pub fn page_sheet_json(&self, page: usize) -> Result<String, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        layoutcraft_vsdx::pageops::page_sheet(package, page).map(|v| v.to_string()).map_err(|e| e.to_string())
+    }
+
+    /// The DocumentSheet as JSON, in the form of `shape_sheet_json` with `kind` "Document". Read-only.
+    pub fn document_sheet_json(&self) -> Result<String, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        layoutcraft_vsdx::pageops::document_sheet(package).map(|v| v.to_string()).map_err(|e| e.to_string())
+    }
+
     /// The theme gallery with the drawing's current theme, variant and per-page themes as JSON. Read-only.
     pub fn themes_json(&self) -> Result<String, String> {
         let current = self.package.as_ref().and_then(|package| {

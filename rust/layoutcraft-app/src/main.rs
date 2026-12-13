@@ -2261,7 +2261,9 @@ fn sheet_groups(json: &str) -> Vec<SheetGroup> {
     let mut groups = Vec::new();
     let cells = list(&sheet["cells"]);
     if !cells.is_empty() {
-        groups.push(SheetGroup { title: "Shape".to_string(), rows: cells.iter().map(|cell| row("", cell)).collect() });
+        // the sheet's own cells: a shape's, or (`kind`) a page's or the document's
+        let title = sheet["kind"].as_str().unwrap_or("Shape").to_string();
+        groups.push(SheetGroup { title, rows: cells.iter().map(|cell| row("", cell)).collect() });
     }
     for section in list(&sheet["sections"]) {
         let mut title = section["name"].as_str().unwrap_or("Section").to_string();
@@ -2282,11 +2284,25 @@ fn sheet_groups(json: &str) -> Vec<SheetGroup> {
     groups
 }
 
+/// Whose cells the Shape Formulas window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum SheetScope {
+    /// The one selected shape.
+    #[default]
+    Shape,
+    /// The page shown.
+    Page,
+    /// The document.
+    Document,
+}
+
 /// The Shape Formulas window (read only) and what it last read.
 #[derive(Default)]
 struct SheetPane {
-    /// (page, shape, undo depth) the groups were read at.
-    key: Option<(usize, String, usize)>,
+    /// Whose cells are shown.
+    scope: SheetScope,
+    /// (scope, page, shape or empty, undo depth) the groups were read at.
+    key: Option<(SheetScope, usize, String, usize)>,
     groups: Vec<SheetGroup>,
 }
 
@@ -3168,6 +3184,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.run(vec![button(to, false)]);
         driver.frames(3);
         assert_eq!(marks(&driver), 0, "gone after the drop");
+    }
+
+    #[test]
+    fn the_formulas_window_shows_the_page_and_the_document_too() {
+        let (mut driver, _) = Driver::new();
+        driver.app.selected = None;
+        driver.app.sheet_pane = Some(SheetPane::default());
+        driver.frames(3);
+        let depth = driver.app.engine.undo_depth();
+        assert!(!driver.texts("Select one shape to see its formulas, or choose Page or Document.").is_empty(), "nothing selected: the shape view asks for one");
+        let choose = |driver: &mut Driver, label: &str| {
+            // the radio buttons of the window are the last texts of that name drawn
+            let at = *driver.texts(label).last().unwrap_or_else(|| panic!("nothing says {label:?}"));
+            driver.click(at.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        choose(&mut driver, "Page");
+        let pane = driver.app.sheet_pane.as_ref().expect("the window stays open");
+        assert_eq!(pane.scope, super::SheetScope::Page);
+        assert_eq!(pane.groups[0].title, "Page");
+        assert!(pane.groups[0].rows.iter().any(|row| row.0 == "PageWidth"), "{:?}", pane.groups[0]);
+        assert!(!driver.texts("Page Page-1 (read only)").is_empty());
+        choose(&mut driver, "Document");
+        let pane = driver.app.sheet_pane.as_ref().unwrap();
+        assert_eq!(pane.groups[0].title, "Document");
+        assert!(!driver.texts("The document (read only)").is_empty());
+        // read only: looking changed nothing
+        assert_eq!(driver.app.engine.undo_depth(), depth);
     }
 
     #[test]
@@ -11918,30 +11962,49 @@ impl LayoutCraftApp {
         }
     }
 
-    /// The Shape Formulas window: the cells of the one selected shape with their values and formulas. Read only.
+    /// The Shape Formulas window: the cells of the one selected shape, of the page or of the document, with their values
+    /// and formulas. Read only.
     fn draw_sheet_pane(&mut self, ctx: &egui::Context) {
         let Some(mut pane) = self.sheet_pane.take() else {
             return;
         };
         let page = self.page_index;
         let selection = self.all_selected();
-        let key = match &selection[..] {
-            [one] => Some((page, one.clone(), self.engine.undo_depth())),
-            _ => None,
+        let depth = self.engine.undo_depth();
+        let key = match (pane.scope, &selection[..]) {
+            (SheetScope::Shape, [one]) => Some((SheetScope::Shape, page, one.clone(), depth)),
+            (SheetScope::Shape, _) => None,
+            (scope, _) => Some((scope, page, String::new(), depth)),
         };
         if pane.key != key {
-            pane.groups = key.as_ref().and_then(|(page, shape, _)| self.engine.shape_sheet_json(*page, shape).ok()).map(|json| sheet_groups(&json)).unwrap_or_default();
+            let json = match &key {
+                Some((SheetScope::Shape, page, shape, _)) => self.engine.shape_sheet_json(*page, shape).ok(),
+                Some((SheetScope::Page, page, ..)) => self.engine.page_sheet_json(*page).ok(),
+                Some((SheetScope::Document, ..)) => self.engine.document_sheet_json().ok(),
+                None => None,
+            };
+            pane.groups = json.map(|json| sheet_groups(&json)).unwrap_or_default();
             pane.key = key;
         }
+        let page_name = self.page_names().get(page).cloned().unwrap_or_else(|| format!("Page {}", page + 1));
         let mut open = true;
         egui::Window::new("Shape Formulas").open(&mut open).collapsible(true).default_width(460.0).show(ctx, |ui| {
-            let Some((_, shape, _)) = &pane.key else {
-                ui.label("Select one shape to see its formulas.");
+            ui.horizontal(|ui| {
+                for (scope, name) in [(SheetScope::Shape, "Shape"), (SheetScope::Page, "Page"), (SheetScope::Document, "Document")] {
+                    ui.radio_value(&mut pane.scope, scope, name);
+                }
+            });
+            let Some((scope, _, shape, _)) = &pane.key else {
+                ui.label("Select one shape to see its formulas, or choose Page or Document.");
                 return;
             };
-            ui.label(format!("Shape {shape} (read only)"));
+            ui.label(match scope {
+                SheetScope::Shape => format!("Shape {shape} (read only)"),
+                SheetScope::Page => format!("Page {page_name} (read only)"),
+                SheetScope::Document => "The document (read only)".to_string(),
+            });
             if pane.groups.is_empty() {
-                ui.label("The cells of this shape cannot be read.");
+                ui.label("These cells cannot be read.");
             }
             egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                 for (at, group) in pane.groups.iter().enumerate() {

@@ -1,6 +1,6 @@
-//! The R2007 (AC1021) container: the Reed-Solomon encoded file header, its compressed-header descriptor, the R21
-//! decompressor, and the page and section maps that lead to the sections (stages 1 to 3). The objects are a later stage;
-//! see `docs/64-dwg-reader.md`.
+//! The R2007 (AC1021) container and objects: the Reed-Solomon encoded file header, its compressed-header descriptor, the
+//! R21 decompressor, the page and section maps that lead to the sections, and the object map/objects/classes sections
+//! (stages 1 to 4). See `docs/64-dwg-reader.md`.
 //!
 //! Evidence (AGENTS rule 14): the public "Open Design Specification for .dwg files" of the Open Design Alliance, chapters
 //! 5.1 to 5.4 (the file header, page map and section map), 5.10 (the R21 decompression) and 5.13 (Reed-Solomon: system

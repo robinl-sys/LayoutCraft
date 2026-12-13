@@ -171,7 +171,7 @@ pub struct Drawn {
     pub texts: Vec<Text>,
 }
 
-/// Read the lines, arcs, circles, light polylines, texts and hatches of an R13/R14 DWG.
+/// Read the lines, arcs, circles, light polylines, texts and hatches of a DWG (R13 to R2007).
 pub fn read(file: &[u8]) -> Result<Drawing> {
     if r2007::is_r2007(file) {
         let package = r2007::load(file)?;
@@ -191,7 +191,7 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
     parse_objects(file, &locations, &class_list, header.version)
 }
 
-/// The objects of a drawing, whether they come from an R13-R2000 file or from the AcDbObjects section of an R2004 file.
+/// The objects of a drawing, whether they come from an R13-R2000 file or from the AcDbObjects section of an R2004 or R2007 file.
 fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassDefinition], version: DwgVersion) -> Result<Drawing> {
     let class_entities: BTreeSet<i16> = class_list.iter().filter(|class| class.is_entity()).map(|class| class.number).collect();
     let class_number = |name: &str| class_list.iter().find(|class| class.dxf_name.eq_ignore_ascii_case(name)).map(|class| class.number);

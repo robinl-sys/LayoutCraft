@@ -657,6 +657,8 @@ fn row_key(row: &SectionRow) -> Option<String> {
 pub(crate) fn refresh_geometry_for_size(sections: &mut [Section], width: f64, height: f64) {
     let factor = |formula: &str, name: &str| -> Option<f64> {
         let f: String = formula.chars().filter(|c| !c.is_whitespace()).collect();
+        // `GUARD(Width*0.5)`: the guard holds the formula against edits, its value follows the size all the same
+        let f = f.strip_prefix("GUARD(").and_then(|inner| inner.strip_suffix(')')).unwrap_or(&f);
         if f == name {
             return Some(1.0);
         }
@@ -665,7 +667,7 @@ pub(crate) fn refresh_geometry_for_size(sections: &mut [Section], width: f64, he
             f.strip_prefix(&format!("{name}/")).and_then(|k| k.parse::<f64>().ok()).filter(|k| k.abs() > 1e-12).map(|k| 1.0 / k)
         })
     };
-    for section in sections.iter_mut().filter(|s| s.name == "Geometry" || s.name == "Connection") {
+    for section in sections.iter_mut().filter(|s| s.name == "Geometry" || s.name == "Connection" || s.name == "Control") {
         for row in section.rows.iter_mut() {
             for cell in row.cells.values_mut() {
                 let Some(formula) = cell.formula.as_deref() else { continue };

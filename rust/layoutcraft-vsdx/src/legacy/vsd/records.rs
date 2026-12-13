@@ -77,6 +77,37 @@ pub(super) fn zero_terminated(bytes: &[u8], version: u8) -> String {
     }
 }
 
+/// The formula of cell number `cell` when it is a multiple of the shape's size, also inside `GUARD`: a position that follows the
+/// shape when it is resized (connection points, control handles). A block is `length u32, 2, cell number, 0x75, reference u32`
+/// (`Width` or `Height`), a number (`0x20, f64` or the integer `0x62, u16`), `0x05` (times), for `GUARD` then
+/// `0x80, 0x41 0x00 0x00 0x40`, and `0xfe`.
+pub(super) fn size_multiple(data: &[u8], cell: u8) -> Option<String> {
+    const PLAIN: &[u8] = &[0x05, BLOCK_END];
+    const GUARDED: &[u8] = &[0x05, 0x80, 0x41, 0x00, 0x00, 0x40, BLOCK_END];
+    (0..data.len().saturating_sub(14)).find_map(|at| {
+        if data[at + 4] != 2 || data[at + 5] != cell || data[at + 6] != 0x75 {
+            return None;
+        }
+        let length = Reader::at(data, at).u32()? as usize;
+        let name = match Reader::at(data, at + 7).u32()? {
+            0x6000_0002 => "Width",
+            0x6000_0003 => "Height",
+            _ => return None,
+        };
+        let (factor, after) = match data[at + 11] {
+            0x20 => (Reader::at(data, at + 12).f64()?, at + 20),
+            TOKEN_INTEGER => (f64::from(Reader::at(data, at + 12).u16()?), at + 14),
+            _ => return None,
+        };
+        let product = format!("{name}*{factor}");
+        match data.get(after..at.checked_add(length)?)? {
+            PLAIN => Some(product),
+            GUARDED => Some(format!("GUARD({product})")),
+            _ => None,
+        }
+    })
+}
+
 /// The literal string a formula block gives cell number `cell`, if there is one. A block is
 /// `length u32, 2, cell number, 0x60, characters, the characters, terminator, 0xfe`.
 pub(super) fn block_string(data: &[u8], cell: u8, version: u8) -> Option<String> {
@@ -146,4 +177,38 @@ pub(super) fn shape_data_formula(data: &[u8]) -> Option<String> {
 pub(super) fn point_formula(function: &str, args: &[f64]) -> String {
     let list: Vec<String> = args.iter().map(|&v| super::super::drawing::number(v)).collect();
     format!("{function}({})", list.join(","))
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    /// A formula block of cell 0: a reference to `Width` (2) or `Height` (3), then `tokens`.
+    fn block(reference: u8, tokens: &[u8]) -> Vec<u8> {
+        let mut out = vec![2, 0, 0x75, reference, 0, 0, 0x60];
+        out.extend_from_slice(tokens);
+        out.push(BLOCK_END);
+        let mut whole = (out.len() as u32 + 4).to_le_bytes().to_vec();
+        whole.extend(out);
+        whole.extend([0; 4]);
+        whole
+    }
+
+    #[test]
+    fn a_position_that_is_a_multiple_of_the_size_keeps_its_formula() {
+        let mut number = vec![0x20];
+        number.extend(0.25f64.to_le_bytes());
+        number.push(0x05);
+        assert_eq!(size_multiple(&block(2, &number), 0).as_deref(), Some("Width*0.25"));
+        assert_eq!(size_multiple(&block(3, &[TOKEN_INTEGER, 1, 0, 0x05]), 0).as_deref(), Some("Height*1"));
+        assert_eq!(size_multiple(&block(3, &[TOKEN_INTEGER, 0, 0, 0x05, 0x80, 0x41, 0, 0, 0x40]), 0).as_deref(), Some("GUARD(Height*0)"));
+        // another cell, a longer formula and cut bytes give none
+        assert_eq!(size_multiple(&block(2, &number), 1), None);
+        number.push(0x03);
+        assert_eq!(size_multiple(&block(2, &number), 0), None);
+        let whole = block(2, &[TOKEN_INTEGER, 1, 0, 0x05]);
+        for length in 0..whole.len() - 4 {
+            assert_eq!(size_multiple(&whole[..length], 0), None, "{length}");
+        }
+    }
 }

@@ -116,6 +116,24 @@ fn frame_patch(id: &str, frame: &Frame) -> ShapeCellPatch {
         .set("LocPinY", fmt(frame.loc.1))
 }
 
+/// The cached end points of a one-dimensional shape go where its box goes on a turn: `to` maps a point of the
+/// parent's axes. Without this the end handles stay where the shape was.
+fn follow_ends(node: &ResolvedShape, mut patch: ShapeCellPatch, to: impl Fn((f64, f64)) -> (f64, f64)) -> ShapeCellPatch {
+    for (xn, yn) in [("BeginX", "BeginY"), ("EndX", "EndY")] {
+        if let (Some(x), Some(y)) = (num(node, xn), num(node, yn)) {
+            let (x, y) = to((x, y));
+            patch = patch.set_cached(xn, fmt(x)).set_cached(yn, fmt(y));
+        }
+    }
+    patch
+}
+
+/// `point` turned by `angle` (radians) about `centre`.
+fn turned_about(point: (f64, f64), centre: (f64, f64), angle: f64) -> (f64, f64) {
+    let ((s, c), dx, dy) = (angle.sin_cos(), point.0 - centre.0, point.1 - centre.1);
+    (centre.0 + c * dx - s * dy, centre.1 + s * dx + c * dy)
+}
+
 fn num(node: &ResolvedShape, name: &str) -> Option<f64> {
     node.cells
         .get(name)
@@ -966,6 +984,27 @@ impl GroupEditor {
             .ok_or_else(|| Error(format!("page {page_index} does not exist")))?;
         let tree = package.page_shapes(&page.part)?;
         Ok(Self { roots: catalog.resolve(&tree)?, shift: Default::default() })
+    }
+
+    /// What a UI draws on a selected or hovered shape of the page besides its frame: the Begin / End points of a
+    /// one-dimensional group that is stretched and turned by them (`ends`, else null), and the named control handles
+    /// (`ports`: a stencil switch names each port this way). Page inches, y up.
+    pub fn shape_handles(&self, id: &str) -> serde_json::Value {
+        let root = self.roots.iter().find(|node| node.id == id);
+        let ends = root.filter(|node| turnable_one_d(node)).map(|node| [[num(node, "BeginX"), num(node, "BeginY")], [num(node, "EndX"), num(node, "EndY")]]);
+        let rows = self.chain(id).and_then(|chain| chain.last().copied()).map_or(&[][..], |node| node.sections.as_slice());
+        let ports: Vec<serde_json::Value> = rows
+            .iter()
+            .filter(|section| section.name == "Control")
+            .flat_map(|section| section.rows.iter())
+            .filter_map(|row| {
+                let text = |name: &str| row.cells.get(name).and_then(|cell| cell.value.as_deref());
+                let name = text("Prompt").filter(|name| !name.trim().is_empty())?;
+                let (x, y) = self.world_point(id, (text("X")?.parse().ok()?, text("Y")?.parse().ok()?))?;
+                Some(serde_json::json!({ "x": x, "y": y, "name": name }))
+            })
+            .collect();
+        serde_json::json!({ "ends": ends, "ports": ports })
     }
 
     /// Every shape of the page with its frame, for a UI: id, parent id, whether it is a group,
@@ -2485,7 +2524,8 @@ impl GroupEditor {
     /// stored angle is relative to the ancestors, normalised to [0, 2 pi).
     pub fn rotate_member(&self, id: &str, world_angle: f64) -> Result<Vec<ShapeCellPatch>> {
         let chain = self.chain(id).ok_or_else(|| Error(format!("no shape {id}")))?;
-        frame_of(chain[chain.len() - 1])?;
+        let member = chain[chain.len() - 1];
+        let frame = frame_of(member)?;
         // The member's page direction is `L * (cos a, sin a)` with `L` the maps of its ancestors (turns and mirrors): the
         // stored angle is that of `L^-1 * (cos w, sin w)`, so a mirrored group turns its members the other way round.
         let inverse = linear_inverse(parent_linear(&chain));
@@ -2494,7 +2534,8 @@ impl GroupEditor {
         let turn = std::f64::consts::TAU;
         let local = y.atan2(x).rem_euclid(turn);
         let local = if turn - local < 1e-12 { 0.0 } else { local };
-        Ok(vec![ShapeCellPatch::new(id).set("Angle", fmt(local))])
+        let patch = ShapeCellPatch::new(id).set("Angle", fmt(local));
+        Ok(vec![follow_ends(member, patch, |p| turned_about(p, frame.pin, local - frame.angle))])
     }
 
     /// Move member `id` by a page-space delta (inches). With `refit`, the parent
@@ -2986,14 +3027,14 @@ fn add_instance_size_overrides(patch: &mut ShapeCellPatch, node: &ResolvedShape,
     let mut refreshed = node.sections.clone();
     refresh_geometry_for_size(&mut refreshed, size.0, size.1);
     for (before, after) in node.sections.iter().zip(refreshed.iter()) {
-        if after.name != "Geometry" && after.name != "Connection" {
+        if after.name != "Geometry" && after.name != "Connection" && after.name != "Control" {
             continue;
         }
         // Visio does NOT merge partial Connection rows of an instance with the master's (probe of step 243: an instance written with only the changed rows
         // has just those rows, and a connector glued to a later point loses its glue): when any point moves with the size, the whole section is written
         // out, every row with every cell, the way Visio saves an instance.
-        let whole = after.name == "Connection"
-            && before.rows.iter().zip(after.rows.iter()).any(|(b, a)| a.cells.iter().any(|(name, cell)| {
+        let whole = (after.name == "Connection" || after.name == "Control")
+            &&before.rows.iter().zip(after.rows.iter()).any(|(b, a)| a.cells.iter().any(|(name, cell)| {
                 let old = b.cells.get(name).and_then(|c| c.value.as_deref());
                 cell.formula.is_some() && cell.value.as_deref().is_some_and(|v| old.and_then(|o| o.parse::<f64>().ok()) != v.parse::<f64>().ok())
             }));
@@ -3017,7 +3058,8 @@ fn add_instance_size_overrides(patch: &mut ShapeCellPatch, node: &ResolvedShape,
                     section: after.name.clone(),
                     // a Connection section has no IX (Visio writes `<Section N='Connection'>`): with IX='0' Visio does not merge the rows with the master's
                     section_index: if after.name == "Geometry" { after.index.clone().unwrap_or_else(|| "0".to_string()) } else { String::new() },
-                    row_index: row_after.index.clone().unwrap_or_default(),
+                    // control rows have a name, not an index
+                    row_index: row_after.index.clone().or_else(|| row_after.name.clone()).unwrap_or_default(),
                     row_type: row_after.row_type.clone(),
                     cells: changed,
                 });

@@ -55,8 +55,8 @@ Not read in version 5: shape data and some text block settings of floor plan dim
 
 ## What is not
 
-* Binary: **formulas** (only literal strings, curve point lists and connector glue are read), so edited shapes scale plainly;
-  glue that a connector only inherits from its master, and glue of other cells (control handles, alignment); user cells, hyperlinks, controls, actions, guides' behaviour; document properties.
+* Binary: **formulas** (only literal strings, curve point lists, connector glue and the size multiples below are read), so edited shapes scale plainly;
+  glue that a connector only inherits from its master, and glue of other cells (control handles, alignment); control handles whose position is not a size multiple, and all of them before version 11; user cells, hyperlinks, actions, guides' behaviour; document properties.
 * Binary: **text fields** become the value saved in the file, formatted here as general or 0-3 decimal numbers, with units, or as
   `yyyy-mm-dd` dates. Other format pictures are approximated.
 * Both: macros, embedded OLE objects, links to external data. The conversion notes name what was found and dropped.
@@ -146,6 +146,18 @@ them damaged fuzzer files), one damaged compound file, one fuzzer file that is n
 An instance whose geometry sections all start an outline does not take the master's other sections: in the `.vsdx` copies
 of 165 sample drawings Visio marks them deleted (seen on one map, 4 sections; about 51,000 sections of instances without
 geometry of their own are inherited).
+
+## Positions that follow the size (2026-12-13, version 11)
+
+Connection points (`0x99`) and control handles (`0xaa`) are read with the formulas of X and Y when they are a multiple of
+`Width` or `Height`, also inside `GUARD`: `75`, reference u32 (`0x60000002` width, `0x60000003` height), `20` f64 or `62` u16,
+`05`, for `GUARD` `80 41 00 00 40`, `fe`. Without them a stencil drawn to a scale (1:10) kept its ports at the unshrunk places
+when dropped on an unscaled page. A control record is X, Y, XDyn, YDyn as cells, then XCon, YCon, CanGlue as bytes; the prompt
+is the string formula of cell 8; rows are named `Row_<id>`.
+
+Compared with Visio dropping every master of 24 third-party stencils (private) on an unscaled page: 3,709 of 3,709 connection
+points within 0.002 in. On one master, the file saved after our drop, opened in Visio, gave the same 56 connection points and
+56 of its 57 control handles; the 57th, whose position depends on the text height, is left out.
 
 ## File version 5: measured on the samples (2026-12-01)
 

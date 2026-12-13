@@ -51,6 +51,7 @@ const PARAGRAPH: u32 = 0x95;
 const FOREIGN_TYPE: u32 = 0x98;
 const CONNECTION_POINT: u32 = 0x99;
 const CONTROL: u32 = 0xaa;
+const ACTION: u32 = 0xa9;
 const TRANSFORM: u32 = 0x9b;
 const TEXT_TRANSFORM: u32 = 0x9c;
 const TRANSFORM_1D: u32 = 0x9d;
@@ -125,6 +126,7 @@ struct Raw {
     ole: Vec<u8>,
     pending: Vec<PendingCurve>,
     links: Links,
+    label: super::label::Label,
 }
 
 #[derive(Default)]
@@ -606,11 +608,19 @@ impl Builder {
             }
             EVENTS => {
                 raw.links.events(body);
+                if version >= 11 {
+                    raw.label.misc(body);
+                }
                 // the same record starts with the miscellaneous switches (found by saving shapes that differ in one cell)
                 if let Some(flags) = r.u8() {
                     sheet.number("NonPrinting", (flags & 0x02 != 0) as u8 as f64);
                     sheet.number("HideText", (flags & 0x20 != 0) as u8 as f64);
                 }
+            }
+            ACTION if version >= 11 => raw.label.actions(id, body),
+            TEXT_TRANSFORM if version >= 11 => {
+                raw.label.text_block(body);
+                cells(sheet, &mut r, &["TxtPinX", "TxtPinY", "TxtWidth", "TxtHeight", "TxtLocPinX", "TxtLocPinY", "TxtAngle"]);
             }
             TEXT_TRANSFORM => cells(sheet, &mut r, &["TxtPinX", "TxtPinY", "TxtWidth", "TxtHeight", "TxtLocPinX", "TxtLocPinY", "TxtAngle"]),
             PAGE_PROPERTIES => cells(sheet, &mut r, &["PageWidth", "PageHeight", "ShdwOffsetX", "ShdwOffsetY", "PageScale", "DrawingScale"]),
@@ -675,6 +685,8 @@ impl Builder {
                 let follows = row.cells.iter().filter(|cell| (cell.name == "X" || cell.name == "Y") && cell.formula.is_some()).count() == 2;
                 if section.rows.len() < MAX_ROWS && follows {
                     section.rows.push(row);
+                } else if raw.label.loose_handles.len() < MAX_ROWS {
+                    raw.label.loose_handles.push(row);
                 }
             }
             CHARACTER => self.character(raw, id, body),
@@ -1522,6 +1534,7 @@ fn finish_shape(raw: &mut Raw, version: u8, drawing: &mut Drawing) {
         number_rows(&mut raw.shape);
     }
     raw.shape.text = text_pieces(raw, version, drawing);
+    std::mem::take(&mut raw.label).finish(&mut raw.shape.sheet);
 }
 
 /// A container's page sheet and its shapes nested into their groups, bottom shape first.

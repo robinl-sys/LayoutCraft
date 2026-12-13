@@ -790,6 +790,13 @@ impl Engine {
             }
             // Op 7 turns a shape about its pin to the absolute angle `a` (radians).
             7 => editor.rotate_member(&id, a),
+            // Op 43 runs the right-click switch `row` of a shape (`id`, newline, row); op 44 puts its shown label at the page
+            // point (`a`, `b`).
+            43 => {
+                let (target, row) = id.split_once(char::from(10u8)).ok_or_else(|| "switch: expected id, newline, row".to_string())?;
+                editor.toggle_action(target, row)
+            }
+            44 => editor.move_label(&id, (a, b)),
             1 => editor.resize_group(&id, (a, b), (c, d)),
             2 => editor.move_member(&id, (a, b), flag != 0),
             3 => editor.resize_member(&id, (a, b), (c, d), flag != 0),
@@ -812,7 +819,7 @@ impl Engine {
             let connects = moved.connects(&part).map_err(|e| e.to_string())?;
             // Only an operation that can change a shape's frame reroutes the glued connectors; text, format, layer and shape data edits and
             // deletes (4, 6: glued ends stay where they are) leave every route alone.
-            let reroute = !matches!(op, 4 | 6 | 8 | 10 | 13 | 16 | 17 | 18 | 39);
+            let reroute = !matches!(op, 4 | 6 | 8 | 10 | 13 | 16 | 17 | 18 | 39 | 43 | 44);
             // nothing is glued to a shape this edit wrote (or to one inside it) and no connector is one of them: no route can change, so the page
             // is not opened again for it
             let glue_touched = || {

@@ -3568,6 +3568,48 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_shape_label_is_switched_on_by_its_action_and_moved_by_its_diamond() {
+        let (mut driver, ids) = Driver::new();
+        let id = ids[0].clone();
+        let row = |section: &str, row: &str, cells: &[(&str, &str, &str)]| layoutcraft_vsdx::writer::RowOverride {
+            section: section.to_string(),
+            section_index: String::new(),
+            row_index: row.to_string(),
+            row_type: None,
+            cells: cells.iter().map(|(n, v, f)| (n.to_string(), v.to_string(), f.to_string())).collect(),
+        };
+        // what a network stencil has: a switch that flips itself, a hidden text that follows it, and a handle the text is on
+        let labelled = layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone())
+            .row_override(row("Actions", "Row_1", &[("Menu", "Show label", "IF(Actions.Row_1.Action,\"Hide label\",\"Show label\")"), ("Action", "0", "NOT(Actions.Row_1.Action)")]))
+            .row_override(row("Control", "Row_2", &[("X", "0.5", ""), ("Y", "-0.3", "")]))
+            .set_with_formula("HideText", "1", "NOT(Actions.Row_1.Action)")
+            .set_with_formula("TxtPinX", "0.5", "LOC(PNT(Controls.Row_2,Controls.Row_2.Y))")
+            .set_with_formula("TxtPinY", "-0.3", "LOC(PNT(Controls.Row_2,Controls.Row_2.Y))");
+        let package = layoutcraft_vsdx::Package::from_bytes(&driver.app.engine.bytes).unwrap();
+        let bytes = layoutcraft_vsdx::patch_page_cells(&package, 0, &[labelled]).unwrap();
+        driver.app.engine.open(bytes).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), true);
+        driver.app.selected = Some(id.clone());
+        driver.frames(3);
+        let off = driver.app.handles_of(&id);
+        assert_eq!((off.actions, off.label), (vec![("Row_1".to_string(), "Show label".to_string())], None));
+        driver.app.run_switch(&driver.ctx.clone(), &id, "Row_1");
+        driver.frames(3);
+        let on = driver.app.handles_of(&id);
+        assert_eq!(on.actions[0].1, "Hide label", "{}", driver.app.status);
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let held = driver.app.scene_to_screen(on.label.expect("a label handle"), image);
+        // the diamond moves the label and leaves the shape where it is
+        let shape = driver.at(&id);
+        driver.drag(held, held + egui::vec2(60.0, 40.0));
+        let moved = driver.app.handles_of(&id).label.unwrap();
+        let delta = moved - on.label.unwrap();
+        assert!(delta.x > 20.0 && delta.y > 10.0 && driver.at(&id) == shape, "{delta:?}: {}", driver.app.status);
+        driver.app.run_switch(&driver.ctx.clone(), &id, "Row_1");
+        assert_eq!(driver.app.handles_of(&id).label, None);
+    }
+
+    #[test]
     fn a_stencil_line_group_is_stretched_by_its_end_handle_and_names_its_ports() {
         let (mut driver, ids) = Driver::new();
         let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
@@ -7430,6 +7472,8 @@ enum DragMode {
     ConnEnd,
     /// Drag one end of the selected one-dimensional group (`App::conn_end` says which): it stretches and turns.
     ShapeEnd,
+    /// The diamond that moves a shape's label.
+    Label,
     /// Drag a shape's text block inside it (`App::preview` is the block's box).
     TextBlock,
     /// Drag point `index` of the selected freeform.
@@ -9739,7 +9783,7 @@ impl LayoutCraftApp {
                     }
                 }
             }
-            if self.press_end_handle(pointer, image_rect) {
+            if self.press_label_handle(pointer, image_rect) || self.press_end_handle(pointer, image_rect) {
                 return;
             }
             if let Some((_, handle, centre)) = self.rotate_handle_screen(&selected_id, image_rect) {
@@ -9838,7 +9882,7 @@ impl LayoutCraftApp {
                 }
                 egui::Rect::from_two_pos(self.snapped_point(drag.start_pointer), self.snapped_point(pointer))
             }
-            DragMode::Connect | DragMode::Marquee | DragMode::ConnEnd | DragMode::ShapeEnd => egui::Rect::from_two_pos(drag.start_pointer, pointer),
+            DragMode::Connect | DragMode::Marquee | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label => egui::Rect::from_two_pos(drag.start_pointer, pointer),
             DragMode::Lasso => {
                 if self.lasso.last().is_none_or(|last| last.distance(pointer) >= 2.0) {
                     self.lasso.push(pointer);
@@ -9884,7 +9928,7 @@ impl LayoutCraftApp {
                 }
             }
         };
-        self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::ShapeEnd) { None } else { Some(rect) };
+        self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::ShapeEnd | DragMode::Label) { None } else { Some(rect) };
         self.snap_guide = guides;
         // the connectors glued to the shapes being moved follow live (Engine::preview_move keeps its editor between calls)
         let move_start = match &self.drag {
@@ -9960,6 +10004,10 @@ impl LayoutCraftApp {
             if let Some(state) = self.conn_end.take() {
                 self.commit_shape_end(ctx, &drag.visio_id, state.begin, drag.end_pointer);
             }
+            return;
+        }
+        if drag.mode == DragMode::Label {
+            self.commit_label(ctx, &drag.visio_id, drag.start_pointer, drag.end_pointer);
             return;
         }
         let Some(rect) = self.preview.take() else {
@@ -10040,7 +10088,7 @@ impl LayoutCraftApp {
         let verb = match drag.mode {
             DragMode::Move => "Moved",
             DragMode::Resize(_) => "Resized",
-            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) => "Drew",
+            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) => "Drew",
         };
         let resized = matches!(drag.mode, DragMode::Resize(_));
         self.commit_rect(ctx, &drag.visio_id, rect, verb, resized);
@@ -14961,9 +15009,21 @@ impl eframe::App for LayoutCraftApp {
                 let is_container = self.selected_container().is_some();
                 let lock = self.selected_container().and_then(|(id, _)| self.engine.container_lock(self.page_index, &id));
                 let can_paste = self.engine.clipboard_count() > 0;
+                let switches = self.selected.clone().map(|id| (self.handles_of(&id).actions, id));
+                let mut switched = None;
                 if !magnifier {
                     response.context_menu(|ui| {
                         if has_selection {
+                            // what the shape itself offers comes first, as its menu text reads now
+                            if let Some((actions, id)) = switches.as_ref().filter(|(actions, _)| !actions.is_empty()) {
+                                for (row, name) in actions {
+                                    if ui.button(name).clicked() {
+                                        switched = Some((id.clone(), row.clone()));
+                                        ui.close();
+                                    }
+                                }
+                                ui.separator();
+                            }
                             let mut pick = |ui: &mut egui::Ui, label: &str, enabled: bool, command: Action| {
                                 if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
                                     action = Some(command);
@@ -15036,6 +15096,9 @@ impl eframe::App for LayoutCraftApp {
                             }
                         }
                     });
+                }
+                if let Some((id, row)) = switched {
+                    self.run_switch(ui.ctx(), &id, &row);
                 }
                 let mut dropped_now = false;
                 if let Some(label) = &self.pane_drag {

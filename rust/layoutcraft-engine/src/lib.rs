@@ -2500,6 +2500,13 @@ impl Engine {
         Ok(editor.describe().to_string())
     }
 
+    /// The end points and port names of shape `id` as JSON (`GroupEditor::shape_handles`). Read-only.
+    pub fn shape_handles_json(&self, page: usize, id: &str) -> Result<String, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        Ok(editor.shape_handles(id).to_string())
+    }
+
     /// The format values of shape `id` as JSON. Read-only.
     pub fn style_info_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;

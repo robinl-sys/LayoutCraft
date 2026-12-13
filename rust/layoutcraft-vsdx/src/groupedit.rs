@@ -968,6 +968,27 @@ impl GroupEditor {
         Ok(Self { roots: catalog.resolve(&tree)?, shift: Default::default() })
     }
 
+    /// What a UI draws on a selected or hovered shape of the page besides its frame: the Begin / End points of a
+    /// one-dimensional group that is stretched and turned by them (`ends`, else null), and the named control handles
+    /// (`ports`: a stencil switch names each port this way). Page inches, y up.
+    pub fn shape_handles(&self, id: &str) -> serde_json::Value {
+        let root = self.roots.iter().find(|node| node.id == id);
+        let ends = root.filter(|node| turnable_one_d(node)).map(|node| [[num(node, "BeginX"), num(node, "BeginY")], [num(node, "EndX"), num(node, "EndY")]]);
+        let rows = self.chain(id).and_then(|chain| chain.last().copied()).map_or(&[][..], |node| node.sections.as_slice());
+        let ports: Vec<serde_json::Value> = rows
+            .iter()
+            .filter(|section| section.name == "Control")
+            .flat_map(|section| section.rows.iter())
+            .filter_map(|row| {
+                let text = |name: &str| row.cells.get(name).and_then(|cell| cell.value.as_deref());
+                let name = text("Prompt").filter(|name| !name.trim().is_empty())?;
+                let (x, y) = self.world_point(id, (text("X")?.parse().ok()?, text("Y")?.parse().ok()?))?;
+                Some(serde_json::json!({ "x": x, "y": y, "name": name }))
+            })
+            .collect();
+        serde_json::json!({ "ends": ends, "ports": ports })
+    }
+
     /// Every shape of the page with its frame, for a UI: id, parent id, whether it is a group,
     /// the frame in its parent's coordinates (inches, y up) and whether it can be edited
     /// (flipped shapes cannot). `angle` is in radians.

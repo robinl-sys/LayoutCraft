@@ -29,6 +29,7 @@ mod options;
 mod ribbon;
 mod settings;
 mod staging;
+mod stencilhandles;
 mod stencilsave;
 mod svgimport;
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]
@@ -3564,6 +3565,53 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         let last = driver.texts("Select \u{25be}");
         assert!(last.len() == 1 && last[0].right() <= driver.width, "Home fits the window: its last button is inside it: {last:?}");
+    }
+
+    #[test]
+    fn a_stencil_line_group_is_stretched_by_its_end_handle_and_names_its_ports() {
+        let (mut driver, ids) = Driver::new();
+        let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
+        let info: serde_json::Value = serde_json::from_str(&driver.app.engine.group_info_json(0).unwrap()).unwrap();
+        let node = info.as_array().unwrap().iter().find(|node| node["id"] == group.as_str()).unwrap().clone();
+        let number = |name: &str, at: usize| node[name][at].as_f64().unwrap();
+        let (left, bottom, width) = (number("pin", 0) - number("loc", 0), number("pin", 1) - number("loc", 1), number("size", 0));
+        // made into what a rack stencil is: a line from the lower left to the lower right corner, with a named handle on it
+        let line = layoutcraft_vsdx::writer::ShapeCellPatch::new(group.clone())
+            .set("BeginX", left.to_string())
+            .set("BeginY", bottom.to_string())
+            .set("EndX", (left + width).to_string())
+            .set("EndY", bottom.to_string())
+            .row_override(layoutcraft_vsdx::writer::RowOverride {
+                section: "Control".to_string(),
+                section_index: String::new(),
+                row_index: "Row_1".to_string(),
+                row_type: None,
+                cells: [("X", "1"), ("Y", "1"), ("Prompt", "Console Port#1")].iter().map(|(n, v)| (n.to_string(), v.to_string(), String::new())).collect(),
+            });
+        let package = layoutcraft_vsdx::Package::from_bytes(&driver.app.engine.bytes).unwrap();
+        let bytes = layoutcraft_vsdx::patch_page_cells(&package, 0, &[line]).unwrap();
+        driver.app.engine.open(bytes).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), true);
+        driver.app.selected = Some(group.clone());
+        driver.frames(3);
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let [begin, end] = driver.app.end_handles(&group, image).expect("two end handles");
+        assert!(end.x > begin.x && (end.y - begin.y).abs() < 1.0);
+        let port = driver.app.handles_of(&group).ports[0].0;
+        let port = driver.app.scene_to_screen(port, image);
+        assert_eq!(driver.app.port_name_at(port, image).as_deref(), Some("Console Port#1"));
+        // the end handle is dragged half as far again: the group gets longer and, evenly, higher
+        let size = |driver: &Driver| {
+            let info: serde_json::Value = serde_json::from_str(&driver.app.engine.group_info_json(0).unwrap()).unwrap();
+            let node = info.as_array().unwrap().iter().find(|node| node["id"] == group.as_str()).unwrap();
+            egui::vec2(node["size"][0].as_f64().unwrap() as f32, node["size"][1].as_f64().unwrap() as f32)
+        };
+        let before = size(&driver);
+        driver.drag(end, end + egui::vec2((end.x - begin.x) / 2.0, 0.0));
+        let after = size(&driver);
+        assert!(after.x > before.x * 1.3 && after.y > before.y * 1.3, "{before:?} {after:?}: {}", driver.app.status);
+        let [moved_begin, _] = driver.app.end_handles(&group, driver.app.image_rect(driver.app.last_viewport)).unwrap();
+        assert!(moved_begin.distance(begin) < 3.0, "the other end stays: {begin:?} {moved_begin:?}");
     }
 
     #[test]
@@ -7354,6 +7402,8 @@ enum DragMode {
     Lasso,
     /// Drag one end of the selected connector (`App::conn_end` says which): glue it to a shape / connection point, or leave it loose.
     ConnEnd,
+    /// Drag one end of the selected one-dimensional group (`App::conn_end` says which): it stretches and turns.
+    ShapeEnd,
     /// Drag a shape's text block inside it (`App::preview` is the block's box).
     TextBlock,
     /// Drag point `index` of the selected freeform.
@@ -7870,6 +7920,7 @@ struct LayoutCraftApp {
     layer_cache: std::cell::RefCell<Option<LayerCache>>,
     rotating: Option<RotateState>,
     sites_cache: std::collections::HashMap<String, Vec<(usize, egui::Pos2)>>,
+    handles_cache: std::collections::HashMap<String, stencilhandles::ShapeHandles>,
     connect_from_site: Option<usize>,
     stencil_autoopen_done: bool,
     stencils: Vec<StencilEntry>,
@@ -8103,6 +8154,7 @@ impl LayoutCraftApp {
             layer_cache: Default::default(),
             rotating: None,
             sites_cache: Default::default(),
+            handles_cache: Default::default(),
             connect_from_site: None,
             stencil_autoopen_done: false,
             stencils: Vec::new(),
@@ -8378,6 +8430,7 @@ impl LayoutCraftApp {
     fn build_page(&mut self, ctx: &egui::Context, reset_view: bool) {
         let _timer = Timer::new("build_page (whole)", 0.0);
         self.sites_cache.clear();
+        self.handles_cache.clear();
         self.struck_cache = None;
         self.locked_shapes.clear();
         if let Some(pane) = self.sheet_pane.as_mut() {
@@ -9660,6 +9713,9 @@ impl LayoutCraftApp {
                     }
                 }
             }
+            if self.press_end_handle(pointer, image_rect) {
+                return;
+            }
             if let Some((_, handle, centre)) = self.rotate_handle_screen(&selected_id, image_rect) {
                 if (handle - pointer).length() <= 9.0 {
                     let rot0 = self.doc_shape(&selected_id).map_or(0.0, |shape| shape.rot.to_radians());
@@ -9756,7 +9812,7 @@ impl LayoutCraftApp {
                 }
                 egui::Rect::from_two_pos(self.snapped_point(drag.start_pointer), self.snapped_point(pointer))
             }
-            DragMode::Connect | DragMode::Marquee | DragMode::ConnEnd => egui::Rect::from_two_pos(drag.start_pointer, pointer),
+            DragMode::Connect | DragMode::Marquee | DragMode::ConnEnd | DragMode::ShapeEnd => egui::Rect::from_two_pos(drag.start_pointer, pointer),
             DragMode::Lasso => {
                 if self.lasso.last().is_none_or(|last| last.distance(pointer) >= 2.0) {
                     self.lasso.push(pointer);
@@ -9802,7 +9858,7 @@ impl LayoutCraftApp {
                 }
             }
         };
-        self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_)) { None } else { Some(rect) };
+        self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::ShapeEnd) { None } else { Some(rect) };
         self.snap_guide = guides;
         // the connectors glued to the shapes being moved follow live (Engine::preview_move keeps its editor between calls)
         let move_start = match &self.drag {
@@ -9865,6 +9921,12 @@ impl LayoutCraftApp {
             let text = format!("{}|{}|{}|{}", drag.visio_id, index, f64::from(drag.end_pointer.x) / ppi, self.page_height_in - f64::from(drag.end_pointer.y) / ppi);
             let result = self.engine.page_op(27, self.page_index, 0, &text).map(|_| ());
             self.finish_edit(ctx, result, "Moved the point", Some(drag.visio_id));
+            return;
+        }
+        if drag.mode == DragMode::ShapeEnd {
+            if let Some(state) = self.conn_end.take() {
+                self.commit_shape_end(ctx, &drag.visio_id, state.begin, drag.end_pointer);
+            }
             return;
         }
         let Some(rect) = self.preview.take() else {
@@ -9945,7 +10007,7 @@ impl LayoutCraftApp {
         let verb = match drag.mode {
             DragMode::Move => "Moved",
             DragMode::Resize(_) => "Resized",
-            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) => "Drew",
+            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) => "Drew",
         };
         let resized = matches!(drag.mode, DragMode::Resize(_));
         self.commit_rect(ctx, &drag.visio_id, rect, verb, resized);
@@ -15091,7 +15153,7 @@ impl eframe::App for LayoutCraftApp {
                     }
                 }
                 // a connector end being dragged: a line from the other end to the pointer; connectors of moved shapes follow live
-                if let (Some(state), Some(DragState { mode: DragMode::ConnEnd, end_pointer, .. })) = (&self.conn_end, &self.drag) {
+                if let (Some(state), Some(DragState { mode: DragMode::ConnEnd | DragMode::ShapeEnd, end_pointer, .. })) = (&self.conn_end, &self.drag) {
                     let (from, to) = (self.scene_to_screen(state.fixed, image_rect), self.scene_to_screen(*end_pointer, image_rect));
                     painter.line_segment([from, to], egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED));
                 }
@@ -15239,7 +15301,8 @@ impl eframe::App for LayoutCraftApp {
                         }
                         if resizable && Self::handles_fit(screen_rect) {
                             hover_handle = response.hover_pos().and_then(|pointer| Self::handle_at(screen_rect, pointer));
-                            for (_, hit) in Self::handle_rects(screen_rect) {
+                            let ends = self.end_handles(&selected, image_rect);
+                            for (_, hit) in Self::handle_rects(screen_rect).into_iter().filter(|(_, hit)| ends.is_none_or(|ends| ends.iter().all(|end| end.distance(hit.center()) > HANDLE_SIZE))) {
                                 painter.rect_filled(
                                     hit,
                                     1.0,
@@ -15325,6 +15388,7 @@ impl eframe::App for LayoutCraftApp {
                 }
                 self.show_connect_arrows(&response, &painter, image_rect);
                 self.show_connection_points(&response, &painter, image_rect);
+                self.show_stencil_handles(&response, &painter, image_rect);
                 if let (Some(DragState { mode: DragMode::Draw(kind), start_pointer, end_pointer, .. }), Some(rect)) = (&self.drag, self.preview) {
                     let stroke = egui::Stroke::new(2.0, appearance::mark::BAND);
                     let screen = |p: egui::Pos2| self.scene_rect_to_screen(egui::Rect::from_min_size(p, egui::Vec2::ZERO), image_rect).min;

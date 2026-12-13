@@ -13,12 +13,19 @@ pub enum DwgVersion {
     R14,
     /// "AC1015"
     R2000,
+    /// "AC1018"
+    R2004,
 }
 
 impl DwgVersion {
     /// Whether the R2000+ common entity data (line weight and the fields before it) applies.
     pub fn r2000_plus(self) -> bool {
-        self == DwgVersion::R2000
+        matches!(self, DwgVersion::R2000 | DwgVersion::R2004)
+    }
+
+    /// Whether the R2004+ object headers (the XDic flag, the ENC colour) apply.
+    pub fn r2004_plus(self) -> bool {
+        self == DwgVersion::R2004
     }
 }
 
@@ -173,7 +180,11 @@ fn modular_char(data: &[u8], at: &mut usize, signed: bool) -> Result<i64> {
 
 /// The object map (chapter 23.1): every object's handle and where it starts in the file. The map is cut into blocks of at most 2032 bytes.
 pub fn object_map(data: &[u8], header: &DwgHeader) -> Result<Vec<ObjectLocation>> {
-    let map = section_bytes(data, header, 2)?;
+    object_map_entries(section_bytes(data, header, 2)?)
+}
+
+/// The entries of an object-map block stream, as stored in the map section (R13-R15 and R2004).
+pub(crate) fn object_map_entries(map: &[u8]) -> Result<Vec<ObjectLocation>> {
     let mut out = Vec::new();
     let mut at = 0usize;
     loop {

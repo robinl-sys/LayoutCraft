@@ -1,9 +1,10 @@
-//! The R2004 (AC1018) container (stage 1): the encrypted file header, the section page map, the section map and the
-//! per-page decompression. Object data inside the sections comes in a later stage; see `docs/64-dwg-reader.md`.
+//! The R2004 (AC1018) container: the encrypted file header, the section page map, the section map, the per-page
+//! decompression, and the object map/objects/classes sections the drawing reader uses. See `docs/64-dwg-reader.md`.
 //!
 //! Evidence (AGENTS rule 14): the public "Open Design Specification for .dwg files" of the Open Design Alliance, chapters
 //! 4.1 (file header and its XOR mask), 4.2 (the page checksum), 4.3 to 4.5 (system pages and the two maps), 4.6 (the
 //! masked data page header) and 4.7 (the R2004 LZ77 compression).
+use super::ObjectLocation;
 use crate::{Error, Result};
 use std::collections::BTreeMap;
 
@@ -70,7 +71,23 @@ pub struct Package {
     pub sections: Vec<Section>,
 }
 
+/// What an R2004 file's object sections hold: the object map, the object data, and the class table.
+pub struct Objects {
+    pub map: Vec<ObjectLocation>,
+    /// The AcDb:AcDbObjects section; the map's offsets are relative to its first byte.
+    pub objects: Vec<u8>,
+    pub classes: Vec<u8>,
+}
+
 impl Package {
+    /// The object map, the object data and the classes of the file.
+    pub fn objects(&self, data: &[u8]) -> Result<Objects> {
+        let handles = self.section_bytes(data, "AcDb:Handles")?.ok_or_else(|| error("no AcDb:Handles section"))?;
+        let objects = self.section_bytes(data, "AcDb:AcDbObjects")?.ok_or_else(|| error("no AcDb:AcDbObjects section"))?;
+        let classes = self.section_bytes(data, "AcDb:Classes")?.unwrap_or_default();
+        Ok(Objects { map: super::container::object_map_entries(&handles)?, objects, classes })
+    }
+
     pub fn section(&self, name: &str) -> Option<&Section> {
         self.sections.iter().find(|section| section.name == name)
     }

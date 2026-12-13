@@ -1,6 +1,6 @@
 //! Drawing an embedded DWG (issue #297): the lines, arcs, circles, light polylines, texts, hatches and block inserts the reader
-//! handles, with their layer colours and, for R2000, line weights, fitted into the frame of the OLE shape that holds the file.
-//! R2004 and later are not read yet; the OLE preview picture is used instead when this cannot read the file.
+//! handles, with their layer colours and, for R2000 and R2004, line weights, fitted into the frame of the OLE shape that
+//! holds the file. R2007 and later are not read yet; the OLE preview picture is used instead when this cannot read the file.
 //!
 //! Evidence (AGENTS rule 14): the public "Open Design Specification for .dwg files" of the Open Design Alliance, chapter 20.4
 //! (TEXT 20.4.3, MTEXT 20.4.46, HATCH 20.4.75) for the entity data, and chapter 2 for the bit-coded types (see `mod.rs` and
@@ -8,9 +8,10 @@
 //! the greys, and 10-249 are 24 hues in 15-degree steps with ten shades each.
 use super::{
     absolute_handle, builtin_entity, class_section, classes, entity_layer, object_map, read_envelope, read_header, read_layer, read_light_polyline,
-    read_primitive, Layer, LightPolyline, Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
+    read_primitive, ClassDefinition, Layer, LightPolyline, ObjectLocation, Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
 };
 use super::DwgVersion;
+use super::r2004;
 use crate::Result;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
@@ -115,6 +116,8 @@ struct Entity {
     colour: i16,
     /// The R2000+ line weight byte (29/28 by layer, 30 by block, 31 default, else a table index); `None` in R13/R14.
     lineweight: Option<u8>,
+    /// An R2004+ true colour.
+    rgb: Option<[u8; 3]>,
     invisible: bool,
 }
 
@@ -164,9 +167,20 @@ pub struct Drawn {
 
 /// Read the lines, arcs, circles, light polylines, texts and hatches of an R13/R14 DWG.
 pub fn read(file: &[u8]) -> Result<Drawing> {
+    if r2004::is_r2004(file) {
+        let package = r2004::load(file)?;
+        let objects = package.objects(file)?;
+        let class_list = classes(&objects.classes).unwrap_or_default();
+        return parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2004);
+    }
     let header = read_header(file)?;
     let locations = object_map(file, &header)?;
     let class_list = class_section(file, &header).and_then(classes).unwrap_or_default();
+    parse_objects(file, &locations, &class_list, header.version)
+}
+
+/// The objects of a drawing, whether they come from an R13-R2000 file or from the AcDbObjects section of an R2004 file.
+fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassDefinition], version: DwgVersion) -> Result<Drawing> {
     let class_entities: BTreeSet<i16> = class_list.iter().filter(|class| class.is_entity()).map(|class| class.number).collect();
     let class_number = |name: &str| class_list.iter().find(|class| class.dxf_name.eq_ignore_ascii_case(name)).map(|class| class.number);
     let (light_polyline, mtext, hatch) = (class_number("LWPOLYLINE"), class_number("MTEXT"), class_number("HATCH"));
@@ -174,10 +188,10 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
     let mut drawing = Drawing::default();
     // entities are top-level until a BLOCK entity opens a definition, and so on until ENDBLK
     let mut current_block: Option<String> = None;
-    for location in &locations {
-        let Ok((envelope, mut reader)) = read_envelope(file, location.offset, is_entity, header.version) else { continue };
+    for location in locations {
+        let Ok((envelope, mut reader)) = read_envelope(file, location.offset, is_entity, version) else { continue };
         if envelope.object_type == TYPE_LAYER && envelope.entity.is_none() {
-            if let Ok(layer) = read_layer(&envelope, &mut reader, header.version) {
+            if let Ok(layer) = read_layer(&envelope, &mut reader, version) {
                 drawing.layers.insert(layer.handle, layer);
             }
             continue;
@@ -200,11 +214,12 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
         let layer = entity_layer(&envelope, file, location.offset).unwrap_or(0);
         let colour = fields.color;
         let lineweight = fields.lineweight;
+        let rgb = fields.rgb;
         let invisible = fields.invisible != 0;
         if envelope.object_type == TYPE_INSERT || envelope.object_type == TYPE_MINSERT {
             let parsed = if envelope.object_type == TYPE_INSERT { read_insert(&envelope, &mut reader) } else { read_minsert(&envelope, &mut reader) };
             if let Ok(insert) = parsed {
-                let entity = Entity { kind: Kind::Insert(insert), layer, colour, lineweight, invisible };
+                let entity = Entity { kind: Kind::Insert(insert), layer, colour, lineweight, rgb, invisible };
                 if let Some(name) = &current_block {
                     drawing.blocks.entry(name.clone()).or_default().push(entity);
                 } else {
@@ -215,15 +230,22 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
         }
         let kind = match envelope.object_type {
             TYPE_LINE | TYPE_ARC | TYPE_CIRCLE => read_primitive(&envelope, &mut reader).ok().flatten().map(Kind::Primitive),
-            TYPE_TEXT => read_text(&mut reader, header.version).ok().map(Kind::Text),
-            TYPE_ATTRIB => read_attrib(&mut reader, header.version).ok().flatten().map(Kind::Text),
+            TYPE_TEXT => read_text(&mut reader, version).ok().map(Kind::Text),
+            TYPE_ATTRIB => read_attrib(&mut reader, version).ok().flatten().map(Kind::Text),
             object_type if Some(object_type) == light_polyline => read_light_polyline(&mut reader).ok().map(Kind::Polyline),
             object_type if Some(object_type) == mtext => read_mtext(&mut reader).ok().map(Kind::MText),
-            object_type if Some(object_type) == hatch => read_hatch(&mut reader).ok().map(Kind::Hatch),
+            object_type if Some(object_type) == hatch => {
+                if version.r2004_plus() {
+                    // the R2004+ hatch starts with gradient fields before the common data
+                    None
+                } else {
+                    read_hatch(&mut reader).ok().map(Kind::Hatch)
+                }
+            }
             _ => None,
         };
         if let Some(kind) = kind {
-            let entity = Entity { kind, layer, colour, lineweight, invisible };
+            let entity = Entity { kind, layer, colour, lineweight, rgb, invisible };
             if let Some(name) = &current_block {
                 drawing.blocks.entry(name.clone()).or_default().push(entity);
             } else {
@@ -858,6 +880,14 @@ fn clean_mtext(text: &str) -> String {
 
 fn colour(entity: &Entity, layers: &BTreeMap<u64, Layer>) -> [u8; 3] {
     let layer = layers.get(&entity.layer);
+    if let Some(rgb) = entity.rgb {
+        return rgb;
+    }
+    if matches!(entity.colour, 0 | 256) {
+        if let Some(rgb) = layer.and_then(|layer| layer.rgb) {
+            return rgb;
+        }
+    }
     let index = match entity.colour {
         0 | 256 => layer.map_or(7, |layer| if layer.color.abs() == 0 { 7 } else { layer.color.abs() }),
         value if value > 0 => value,
@@ -1209,11 +1239,11 @@ mod tests {
     use crate::dwg::DwgVersion;
 
     fn layer(handle: u64, color: i16) -> Layer {
-        Layer { handle, name: String::new(), frozen: false, locked: false, color, lineweight: None }
+        Layer { handle, name: String::new(), frozen: false, locked: false, color, lineweight: None, rgb: None }
     }
 
     fn line(start: (f64, f64, f64), end: (f64, f64, f64)) -> Entity {
-        Entity { kind: Kind::Primitive(Primitive::Line { start, end }), layer: 1, colour: 256, lineweight: None, invisible: false }
+        Entity { kind: Kind::Primitive(Primitive::Line { start, end }), layer: 1, colour: 256, lineweight: None, rgb: None, invisible: false }
     }
 
     #[test]
@@ -1232,8 +1262,8 @@ mod tests {
 
     #[test]
     fn circles_and_arcs_use_svg_arc_commands() {
-        let circle = Entity { kind: Kind::Primitive(Primitive::Circle { center: (5.0, 5.0, 0.0), radius: 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 1, lineweight: None, invisible: false };
-        let arc = Entity { kind: Kind::Primitive(Primitive::Arc { center: (5.0, 5.0, 0.0), radius: 3.0, start_angle: 0.0, end_angle: PI / 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 2, lineweight: None, invisible: false };
+        let circle = Entity { kind: Kind::Primitive(Primitive::Circle { center: (5.0, 5.0, 0.0), radius: 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 1, lineweight: None, rgb: None, invisible: false };
+        let arc = Entity { kind: Kind::Primitive(Primitive::Arc { center: (5.0, 5.0, 0.0), radius: 3.0, start_angle: 0.0, end_angle: PI / 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 2, lineweight: None, rgb: None, invisible: false };
         let drawing = Drawing { entities: vec![circle, arc], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 100.0);
         assert_eq!(paths.len(), 2);
@@ -1281,7 +1311,7 @@ mod tests {
             solid: true,
             complete: true,
         };
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 100.0);
         assert_eq!(paths.len(), 1);
         assert!(paths[0].d.starts_with('M') && paths[0].d.ends_with(" Z"), "{}", paths[0].d);
@@ -1302,7 +1332,7 @@ mod tests {
             h_align: 0,
             v_align: 0,
         };
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Text(text), layer: 1, colour: 2, lineweight: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Text(text), layer: 1, colour: 2, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let drawn = drawn(&drawing, 200.0, 100.0);
         assert_eq!(drawn.texts.len(), 1);
         let text = &drawn.texts[0];
@@ -1555,6 +1585,100 @@ mod tests {
         object_r2000_with_handles(object_type, lineweight, data, |_| {})
     }
 
+    /// An R2004+ entity: like R2000 but with the XDic missing flag and the ENC colour.
+    fn object_r2004_with_colour(object_type: i16, lineweight: u8, colour: impl FnOnce(&mut Writer), data: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        let mut fields = Writer::new();
+        data(&mut fields);
+        let mut body = Writer::new();
+        body.bs(object_type);
+        let size_at = body.bits.len();
+        body.rl(0);
+        body.raw(0, 4);
+        body.raw(1, 4);
+        body.rc(0x42);
+        body.bs(0); // extended data
+        body.bit(false); // no graphic
+        body.bb(2); // mode
+        body.bl(0); // reactors
+        body.bit(false); // XDic missing flag
+        body.bit(false); // no links
+        colour(&mut body);
+        body.bd(0.0); // linetype scale
+        body.bb(0); // linetype flags
+        body.bb(0); // plot style flags
+        body.bs(0); // invisible
+        body.rc(lineweight);
+        body.bits.extend(fields.bits.iter().copied());
+        let size = body.bits.len() as u32;
+        body.patch_rl(size_at, size);
+        packed(body)
+    }
+
+    /// An R2004+ object (not an entity), with the XDic missing flag before its data.
+    fn object_data_r2004(object_type: i16, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        let mut fields = Writer::new();
+        data(&mut fields);
+        let mut body = Writer::new();
+        body.bs(object_type);
+        let size_at = body.bits.len();
+        body.rl(0);
+        body.raw(0, 4);
+        body.raw(1, 4);
+        body.rc(0x42);
+        body.bs(0); // extended data
+        body.bl(0); // reactors
+        body.bit(false); // XDic missing flag
+        body.bits.extend(fields.bits.iter().copied());
+        let size = body.bits.len() as u32;
+        body.patch_rl(size_at, size);
+        packed(body)
+    }
+
+    #[test]
+    fn a_r2004_entity_reads_the_xdic_flag_and_a_true_colour() {
+        let bytes = object_r2004_with_colour(
+            TYPE_LINE,
+            7,
+            |w| {
+                w.bs(-32768); // the complex-colour flag
+                w.bs(0x1234); // the RGB value in the last 24 bits
+            },
+            |w| {
+                w.bit(true); // z zero
+                w.rd(0.0);
+                w.dd(10.0);
+                w.rd(5.0);
+                w.dd(10.0);
+                w.bit(true); // thickness: none
+                w.bd3(0.0, 0.0, 1.0);
+            },
+        );
+        let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R2004).expect("envelope");
+        let fields = envelope.entity.as_ref().expect("an entity");
+        assert_eq!(fields.lineweight, Some(7));
+        assert_eq!(fields.rgb, Some([0x00, 0x12, 0x34]));
+        let _ = read_primitive(&envelope, &mut reader).expect("line");
+    }
+
+    #[test]
+    fn a_r2004_layer_reads_its_cmc_colour() {
+        let bytes = object_data_r2004(0x33, |w| {
+            w.text("L");
+            w.bit(false); // 64 flag
+            w.bs(0); // xref index
+            w.bit(false); // depends on an xref
+            w.bs(0xE2); // on, and line weight index 7
+            w.bs(0); // the CMC index
+            w.rl(0x12_3456); // RGB
+            w.rc(0); // no colour names
+        });
+        let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R2004).expect("envelope");
+        let layer = read_layer(&envelope, &mut reader, DwgVersion::R2004).expect("layer");
+        assert_eq!(layer.lineweight, Some(7));
+        assert_eq!(layer.rgb, Some([0x12, 0x34, 0x56]));
+        assert!(layer.visible());
+    }
+
     /// An object (not an entity): no entity fields and no graphic bit.
     fn object_data(object_type: i16, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
         let mut fields = Writer::new();
@@ -1657,6 +1781,7 @@ mod tests {
             layer: 1,
             colour: 256,
             lineweight: None,
+            rgb: None,
             invisible: false,
         };
         let insert = Entity {
@@ -1673,6 +1798,7 @@ mod tests {
             layer: 1,
             colour: 256,
             lineweight: None,
+            rgb: None,
             invisible: false,
         };
         let drawing = Drawing {
@@ -1836,6 +1962,7 @@ mod tests {
             layer: 1,
             colour: 256,
             lineweight: None,
+            rgb: None,
             invisible: false,
         };
         let insert = Entity {
@@ -1843,6 +1970,7 @@ mod tests {
             layer: 1,
             colour: 256,
             lineweight: None,
+            rgb: None,
             invisible: false,
         };
         let drawing = Drawing {

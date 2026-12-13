@@ -27,6 +27,8 @@ pub struct EntityFields {
     pub invisible: i16,
     /// The R2000+ line weight byte (29/28 by layer, 30 by block, 31 default, else an index into the line weight table).
     pub lineweight: Option<u8>,
+    /// An R2004+ true colour (the ENC complex-colour form); the index is then ignored.
+    pub rgb: Option<[u8; 3]>,
 }
 
 /// The start of an object: what every object carries before its own data (chapters 20.1, 20.2 and 20.4.1).
@@ -96,27 +98,53 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
         let mode = reader.bb()?;
         let reactors = reader.bl()?;
         let fields = if version.r2000_plus() {
+            if version.r2004_plus() {
+                // the XDic missing flag is part of the R2004+ object header
+                let _xdic_missing = reader.bit()?;
+            }
             let no_links = reader.bit()?;
-            let color = reader.bs()?;
+            let (color, rgb) = read_colour(&mut reader, version)?;
             let linetype_scale = reader.bd()?;
             let _linetype_flags = reader.bb()?;
             let _plotstyle_flags = reader.bb()?;
             let invisible = reader.bs()?;
             let lineweight = reader.rc()?;
-            EntityFields { mode, linetype_by_layer: false, no_links, color, linetype_scale, invisible, lineweight: Some(lineweight) }
+            EntityFields { mode, linetype_by_layer: false, no_links, color, linetype_scale, invisible, lineweight: Some(lineweight), rgb }
         } else {
             let linetype_by_layer = reader.bit()?;
             let no_links = reader.bit()?;
             let color = reader.bs()?;
             let linetype_scale = reader.bd()?;
             let invisible = reader.bs()?;
-            EntityFields { mode, linetype_by_layer, no_links, color, linetype_scale, invisible, lineweight: None }
+            EntityFields { mode, linetype_by_layer, no_links, color, linetype_scale, invisible, lineweight: None, rgb: None }
         };
         (reactors, Some(fields))
     } else {
-        (reader.bl()?, None)
+        let reactors = reader.bl()?;
+        // an object (not an entity) also carries the R2004+ XDic missing flag after its reactors
+        if version.r2004_plus() {
+            let _xdic_missing = reader.bit()?;
+        }
+        (reactors, None)
     };
     Ok((ObjectEnvelope { length, object_type, handle, data_bits, reactors, entity, version }, reader))
+}
+
+/// The entity colour: a CMC bit-short before R2004, the ENC form (flags, optional RGB and transparency) in R2004+.
+fn read_colour(reader: &mut BitReader<'_>, version: DwgVersion) -> Result<(i16, Option<[u8; 3]>)> {
+    if !version.r2004_plus() {
+        return Ok((reader.bs()?, None));
+    }
+    let number = reader.bs()? as u16;
+    let mut rgb = None;
+    if number & 0x8000 != 0 {
+        let value = reader.bs()? as u32;
+        rgb = Some([(value >> 16) as u8, (value >> 8) as u8, value as u8]);
+    }
+    if number & 0x2000 != 0 {
+        let _transparency = reader.bl()?;
+    }
+    Ok(((number & 0x1FFF) as i16, rgb))
 }
 
 /// A line, arc or circle in the drawing's units (WCS for a default extrusion).
@@ -407,6 +435,8 @@ pub struct Layer {
     pub color: i16,
     /// The R2000+ line weight index (0..23); `None` in R13/R14, which have no line weight.
     pub lineweight: Option<u8>,
+    /// An R2004+ true colour from the CMC form.
+    pub rgb: Option<[u8; 3]>,
 }
 
 impl Layer {
@@ -424,7 +454,21 @@ pub fn read_layer(envelope: &ObjectEnvelope, reader: &mut BitReader<'_>, version
         // the flags are one bitshort: frozen 1, on 2, frozen-new 4, locked 8, plotting 16, line weight bits 5-9
         let values = reader.bs()?;
         let on = values & 2 != 0;
-        let mut color = reader.bs()?;
+        let (mut color, rgb) = if version.r2004_plus() {
+            // the R2004+ layer colour is CMC: a zero index, an RGB value and a flags byte with optional names
+            let _index = reader.bs()?;
+            let value = reader.rl()?;
+            let flags = reader.rc()?;
+            if flags & 1 != 0 {
+                let _name = reader.text()?;
+            }
+            if flags & 2 != 0 {
+                let _book = reader.text()?;
+            }
+            (7, Some([(value >> 16) as u8, (value >> 8) as u8, value as u8]))
+        } else {
+            (reader.bs()?, None)
+        };
         if !on {
             color = -color.abs();
         }
@@ -435,6 +479,7 @@ pub fn read_layer(envelope: &ObjectEnvelope, reader: &mut BitReader<'_>, version
             locked: values & 8 != 0,
             color,
             lineweight: Some(((values >> 5) & 0x1F) as u8),
+            rgb,
         });
     }
     let frozen = reader.bit()?;
@@ -442,5 +487,5 @@ pub fn read_layer(envelope: &ObjectEnvelope, reader: &mut BitReader<'_>, version
     reader.bit()?; // frozen in new viewports
     let locked = reader.bit()?;
     let color = reader.bs()?;
-    Ok(Layer { handle: envelope.handle, name, frozen, locked, color, lineweight: None })
+    Ok(Layer { handle: envelope.handle, name, frozen, locked, color, lineweight: None, rgb: None })
 }

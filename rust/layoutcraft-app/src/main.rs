@@ -2397,7 +2397,9 @@ fn sheet_groups(json: &str) -> Vec<SheetGroup> {
     let mut groups = Vec::new();
     let cells = list(&sheet["cells"]);
     if !cells.is_empty() {
-        groups.push(SheetGroup { title: "Shape".to_string(), rows: cells.iter().map(|cell| row("", cell)).collect() });
+        // the sheet's own cells: a shape's, or (`kind`) a page's or the document's
+        let title = sheet["kind"].as_str().unwrap_or("Shape").to_string();
+        groups.push(SheetGroup { title, rows: cells.iter().map(|cell| row("", cell)).collect() });
     }
     for section in list(&sheet["sections"]) {
         let mut title = section["name"].as_str().unwrap_or("Section").to_string();
@@ -2418,11 +2420,25 @@ fn sheet_groups(json: &str) -> Vec<SheetGroup> {
     groups
 }
 
+/// Whose cells the Shape Formulas window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum SheetScope {
+    /// The one selected shape.
+    #[default]
+    Shape,
+    /// The page shown.
+    Page,
+    /// The document.
+    Document,
+}
+
 /// The Shape Formulas window (read only) and what it last read.
 #[derive(Default)]
 struct SheetPane {
-    /// (page, shape, undo depth) the groups were read at.
-    key: Option<(usize, String, usize)>,
+    /// Whose cells are shown.
+    scope: SheetScope,
+    /// (scope, page, shape or empty, undo depth) the groups were read at.
+    key: Option<(SheetScope, usize, String, usize)>,
     groups: Vec<SheetGroup>,
 }
 
@@ -3312,6 +3328,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.run(vec![button(to, false)]);
         driver.frames(3);
         assert_eq!(marks(&driver), 0, "gone after the drop");
+    }
+
+    #[test]
+    fn the_formulas_window_shows_the_page_and_the_document_too() {
+        let (mut driver, _) = Driver::new();
+        driver.app.selected = None;
+        driver.app.sheet_pane = Some(SheetPane::default());
+        driver.frames(3);
+        let depth = driver.app.engine.undo_depth();
+        assert!(!driver.texts("Select one shape to see its formulas, or choose Page or Document.").is_empty(), "nothing selected: the shape view asks for one");
+        let choose = |driver: &mut Driver, label: &str| {
+            // the radio buttons of the window are the last texts of that name drawn
+            let at = *driver.texts(label).last().unwrap_or_else(|| panic!("nothing says {label:?}"));
+            driver.click(at.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        choose(&mut driver, "Page");
+        let pane = driver.app.sheet_pane.as_ref().expect("the window stays open");
+        assert_eq!(pane.scope, super::SheetScope::Page);
+        assert_eq!(pane.groups[0].title, "Page");
+        assert!(pane.groups[0].rows.iter().any(|row| row.0 == "PageWidth"), "{:?}", pane.groups[0]);
+        assert!(!driver.texts("Page Page-1 (read only)").is_empty());
+        choose(&mut driver, "Document");
+        let pane = driver.app.sheet_pane.as_ref().unwrap();
+        assert_eq!(pane.groups[0].title, "Document");
+        assert!(!driver.texts("The document (read only)").is_empty());
+        // read only: looking changed nothing
+        assert_eq!(driver.app.engine.undo_depth(), depth);
     }
 
     #[test]
@@ -5877,6 +5921,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_layer_with_glue_and_snap_off_is_not_glued_or_snapped_to() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.page_op(7, 0, 0, "Walls").unwrap();
+        driver.app.engine.edit(0, 16, &ids[1], 0.0, 0.0, 0.0, 0.0, 1).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let middle = |driver: &mut Driver| LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(&ids[1]).unwrap()).center();
+        let at = middle(&mut driver);
+        assert!(driver.app.connect_target(at).is_some_and(|(id, _, _)| id == ids[1]), "glued to while Glue is on");
+        let boxes = driver.app.other_boxes().len();
+        // untick the layer's G box in the Layers window: one undo step
+        driver.app.layers_open = true;
+        driver.frames(4);
+        let depth = driver.app.engine.undo_depth();
+        let glue = driver.texts("G").into_iter().min_by(|a, b| a.left().total_cmp(&b.left())).expect("the G box");
+        driver.click(glue.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "{}", driver.app.status);
+        assert!(driver.app.connect_target(at).is_none(), "the end stays loose");
+        // Snap off as well: the shape is no longer offered to snap to
+        driver.app.engine.page_op(8, 0, 0, "|||||0").unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        assert_eq!(driver.app.other_boxes().len(), boxes - 1);
+    }
+
+    #[test]
     fn a_layer_can_be_renamed() {
         let (mut driver, _) = Driver::new();
         driver.app.engine.page_op(7, 0, 0, "Wiring").unwrap();
@@ -7165,6 +7235,15 @@ struct TextEditor {
     range_font: String,
 }
 
+/// What `LayoutCraftApp::layer_cache` keeps for one page.
+#[derive(Clone)]
+struct LayerCache {
+    page: usize,
+    switches: Vec<layoutcraft_engine::LayerSwitches>,
+    no_glue: Vec<String>,
+    no_snap: Vec<String>,
+}
+
 struct LayoutCraftApp {
     /// New masters and unsaved stencils (`stencilsave.rs`).
     stencil_ui: stencilsave::State,
@@ -7380,6 +7459,9 @@ struct LayoutCraftApp {
     last_live_delta: egui::Vec2,
     space_down: bool,
     routes_cache: std::cell::RefCell<Option<(usize, Vec<(String, Vec<egui::Pos2>)>)>>,
+    /// The layers' Active / Snap / Glue switches of the shown page and the shapes kept from glue and from snapping, until
+    /// the page is rebuilt (`Engine::layer_switches`, `Engine::shapes_kept_from`).
+    layer_cache: std::cell::RefCell<Option<LayerCache>>,
     rotating: Option<RotateState>,
     sites_cache: std::collections::HashMap<String, Vec<(usize, egui::Pos2)>>,
     connect_from_site: Option<usize>,
@@ -7604,6 +7686,7 @@ impl LayoutCraftApp {
             last_live_delta: egui::Vec2::ZERO,
             space_down: false,
             routes_cache: Default::default(),
+            layer_cache: Default::default(),
             rotating: None,
             sites_cache: Default::default(),
             connect_from_site: None,
@@ -7897,6 +7980,7 @@ impl LayoutCraftApp {
         self.theme_cache = None;
         (self.theme_preview, self.theme_resting) = (None, None);
         *self.routes_cache.borrow_mut() = None;
+        *self.layer_cache.borrow_mut() = None;
         let (Some(package), Some(document)) = (self.engine.package.as_ref(), self.engine.document.as_ref())
         else {
             return;
@@ -8714,8 +8798,21 @@ impl LayoutCraftApp {
         (xs, ys)
     }
 
-    /// The boxes (x span, y span; page inches, y up) of the page's shapes that are not being moved.
+    /// The layer switches of the shown page and the shapes they keep from glue and snapping (cached until the page is rebuilt).
+    fn layer_state(&self) -> LayerCache {
+        if let Some(cache) = self.layer_cache.borrow().as_ref().filter(|cache| cache.page == self.page_index) {
+            return cache.clone();
+        }
+        let page = self.page_index;
+        let cache = LayerCache { page, switches: self.engine.layer_switches(page).unwrap_or_default(), no_glue: self.engine.shapes_kept_from(page, true), no_snap: self.engine.shapes_kept_from(page, false) };
+        *self.layer_cache.borrow_mut() = Some(cache.clone());
+        cache
+    }
+
+    /// The boxes (x span, y span; page inches, y up) of the page's shapes that are not being moved and that may be snapped
+    /// to (not on a layer with Snap off).
     fn other_boxes(&self) -> Vec<(Span, Span)> {
+        let no_snap = self.layer_state().no_snap;
         let page_h = self.page_height_in;
         let moving = self.all_selected();
         let Some(scene) = self.scene.as_ref() else {
@@ -8727,7 +8824,7 @@ impl LayoutCraftApp {
             .filter_map(|item| {
                 let SceneItem::Shape(shape) = item else { return None };
                 let id = shape.visio_id.as_deref()?;
-                if moving.iter().any(|m| m == id) || self.doc_shape(id).is_none_or(|doc| doc.group.is_some()) {
+                if moving.iter().any(|m| m == id) || no_snap.iter().any(|kept| kept == id) || self.doc_shape(id).is_none_or(|doc| doc.group.is_some()) {
                     return None;
                 }
                 let r = Self::selection_scene_rect(shape);
@@ -8924,6 +9021,10 @@ impl LayoutCraftApp {
     /// points of the module, under a member that holds its picture). Without a point in reach: the topmost shape as a whole, at `at`.
     fn connect_target(&mut self, at: egui::Pos2) -> Option<(String, egui::Pos2, Option<usize>)> {
         let picked = self.pick_shape_near(at)?;
+        // a shape on a layer with Glue off is not glued to: the end stays loose
+        if self.layer_state().no_glue.contains(&picked) {
+            return None;
+        }
         for id in self.group_chain(&picked) {
             if let (point, Some(site)) = self.nearest_site(&id, at) {
                 return Some((id, point, Some(site)));
@@ -12064,6 +12165,7 @@ impl LayoutCraftApp {
             .map(|shape| shape.layers.clone())
             .unwrap_or_default();
         let has_selection = self.selected.is_some();
+        let switches = self.layer_state().switches;
         if layers.is_empty() {
             ui.label(egui::RichText::new("This page has no layers.").small().weak());
         }
@@ -12078,11 +12180,16 @@ impl LayoutCraftApp {
             // wrapped: a long layer name must not widen the inspector
             ui.horizontal_wrapped(|ui| {
                 let (mut visible, mut print, mut locked) = (layer.visible, layer.print, layer.locked);
+                let own = switches.iter().find(|s| s.index == layer.index).copied();
+                let (mut active, mut snap, mut glue) = own.map_or((false, true, true), |s| (s.active, s.snap, s.glue));
                 let a = ui.checkbox(&mut visible, "V").on_hover_text("Visible");
                 let b = ui.checkbox(&mut print, "P").on_hover_text("Prints");
                 let c = ui.checkbox(&mut locked, "L").on_hover_text("Locked");
-                if a.changed() || b.changed() || c.changed() {
-                    *action = Some(Action::LayerOp(8, layer.index as usize, format!("|{}|{}|{}", visible as u8, print as u8, locked as u8)));
+                let d = ui.checkbox(&mut active, "A").on_hover_text("Active: shapes added to the page go onto this layer");
+                let e = ui.checkbox(&mut snap, "S").on_hover_text("Snap: other shapes snap to the shapes on this layer");
+                let f = ui.checkbox(&mut glue, "G").on_hover_text("Glue: connectors glue to the shapes on this layer");
+                if a.changed() || b.changed() || c.changed() || d.changed() || e.changed() || f.changed() {
+                    *action = Some(Action::LayerOp(8, layer.index as usize, format!("|{}|{}|{}|{}|{}|{}", visible as u8, print as u8, locked as u8, active as u8, snap as u8, glue as u8)));
                 }
                 let mut on_layer = selected_layers.contains(&layer.index);
                 let was = on_layer;
@@ -12517,30 +12624,49 @@ impl LayoutCraftApp {
         }
     }
 
-    /// The Shape Formulas window: the cells of the one selected shape with their values and formulas. Read only.
+    /// The Shape Formulas window: the cells of the one selected shape, of the page or of the document, with their values
+    /// and formulas. Read only.
     fn draw_sheet_pane(&mut self, ctx: &egui::Context) {
         let Some(mut pane) = self.sheet_pane.take() else {
             return;
         };
         let page = self.page_index;
         let selection = self.all_selected();
-        let key = match &selection[..] {
-            [one] => Some((page, one.clone(), self.engine.undo_depth())),
-            _ => None,
+        let depth = self.engine.undo_depth();
+        let key = match (pane.scope, &selection[..]) {
+            (SheetScope::Shape, [one]) => Some((SheetScope::Shape, page, one.clone(), depth)),
+            (SheetScope::Shape, _) => None,
+            (scope, _) => Some((scope, page, String::new(), depth)),
         };
         if pane.key != key {
-            pane.groups = key.as_ref().and_then(|(page, shape, _)| self.engine.shape_sheet_json(*page, shape).ok()).map(|json| sheet_groups(&json)).unwrap_or_default();
+            let json = match &key {
+                Some((SheetScope::Shape, page, shape, _)) => self.engine.shape_sheet_json(*page, shape).ok(),
+                Some((SheetScope::Page, page, ..)) => self.engine.page_sheet_json(*page).ok(),
+                Some((SheetScope::Document, ..)) => self.engine.document_sheet_json().ok(),
+                None => None,
+            };
+            pane.groups = json.map(|json| sheet_groups(&json)).unwrap_or_default();
             pane.key = key;
         }
+        let page_name = self.page_names().get(page).cloned().unwrap_or_else(|| format!("Page {}", page + 1));
         let mut open = true;
         egui::Window::new("Shape Formulas").open(&mut open).collapsible(true).default_width(460.0).show(ctx, |ui| {
-            let Some((_, shape, _)) = &pane.key else {
-                ui.label("Select one shape to see its formulas.");
+            ui.horizontal(|ui| {
+                for (scope, name) in [(SheetScope::Shape, "Shape"), (SheetScope::Page, "Page"), (SheetScope::Document, "Document")] {
+                    ui.radio_value(&mut pane.scope, scope, name);
+                }
+            });
+            let Some((scope, _, shape, _)) = &pane.key else {
+                ui.label("Select one shape to see its formulas, or choose Page or Document.");
                 return;
             };
-            ui.label(format!("Shape {shape} (read only)"));
+            ui.label(match scope {
+                SheetScope::Shape => format!("Shape {shape} (read only)"),
+                SheetScope::Page => format!("Page {page_name} (read only)"),
+                SheetScope::Document => "The document (read only)".to_string(),
+            });
             if pane.groups.is_empty() {
-                ui.label("The cells of this shape cannot be read.");
+                ui.label("These cells cannot be read.");
             }
             egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                 for (at, group) in pane.groups.iter().enumerate() {

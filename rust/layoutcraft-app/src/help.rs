@@ -110,6 +110,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Ctrl+1", "Pointer tool"),
             ("Ctrl+2", "Text tool (draw a text box)"), ("Ctrl+Shift+1", "Connection point tool"), ("Ctrl+3", "Connector tool"),
+            ("Ctrl+Shift+4", "Text block tool (move the text inside a shape)"),
             ("Ctrl+6 / Ctrl+8 / Ctrl+9", "Draw a line / rectangle / ellipse"),
         ],
     ),

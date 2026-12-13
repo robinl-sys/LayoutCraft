@@ -1,6 +1,6 @@
-//! Drawing an embedded DWG (issue #297): the lines, arcs, circles, light polylines, texts and hatches the reader handles,
-//! with their layer colours, fitted into the frame of the OLE shape that holds the file. Block inserts, line weights and
-//! R2000 and later are not drawn yet; the OLE preview picture is used instead when this cannot read the file.
+//! Drawing an embedded DWG (issue #297): the lines, arcs, circles, light polylines, texts, hatches and block inserts the reader
+//! handles, with their layer colours and, for R2000, line weights, fitted into the frame of the OLE shape that holds the file.
+//! R2004 and later are not read yet; the OLE preview picture is used instead when this cannot read the file.
 //!
 //! Evidence (AGENTS rule 14): the public "Open Design Specification for .dwg files" of the Open Design Alliance, chapter 20.4
 //! (TEXT 20.4.3, MTEXT 20.4.46, HATCH 20.4.75) for the entity data, and chapter 2 for the bit-coded types (see `mod.rs` and
@@ -10,6 +10,7 @@ use super::{
     absolute_handle, builtin_entity, class_section, classes, entity_layer, object_map, read_envelope, read_header, read_layer, read_light_polyline,
     read_primitive, Layer, LightPolyline, Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
 };
+use super::DwgVersion;
 use crate::Result;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
@@ -200,12 +201,6 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
         let colour = fields.color;
         let lineweight = fields.lineweight;
         let invisible = fields.invisible != 0;
-        // the R2000+ TEXT, MTEXT, INSERT, MINSERT and ATTRIB layouts differ (DataFlags and other fields); they are a later stage
-        if header.version.r2000_plus()
-            && matches!(envelope.object_type, TYPE_TEXT | TYPE_ATTRIB | TYPE_INSERT | TYPE_MINSERT)
-        {
-            continue;
-        }
         if envelope.object_type == TYPE_INSERT || envelope.object_type == TYPE_MINSERT {
             let parsed = if envelope.object_type == TYPE_INSERT { read_insert(&envelope, &mut reader) } else { read_minsert(&envelope, &mut reader) };
             if let Ok(insert) = parsed {
@@ -220,16 +215,10 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
         }
         let kind = match envelope.object_type {
             TYPE_LINE | TYPE_ARC | TYPE_CIRCLE => read_primitive(&envelope, &mut reader).ok().flatten().map(Kind::Primitive),
-            TYPE_TEXT => read_text(&mut reader).ok().map(Kind::Text),
-            TYPE_ATTRIB => read_attrib(&mut reader).ok().flatten().map(Kind::Text),
+            TYPE_TEXT => read_text(&mut reader, header.version).ok().map(Kind::Text),
+            TYPE_ATTRIB => read_attrib(&mut reader, header.version).ok().flatten().map(Kind::Text),
             object_type if Some(object_type) == light_polyline => read_light_polyline(&mut reader).ok().map(Kind::Polyline),
-            object_type if Some(object_type) == mtext => {
-                if header.version.r2000_plus() {
-                    None
-                } else {
-                    read_mtext(&mut reader).ok().map(Kind::MText)
-                }
-            }
+            object_type if Some(object_type) == mtext => read_mtext(&mut reader).ok().map(Kind::MText),
             object_type if Some(object_type) == hatch => read_hatch(&mut reader).ok().map(Kind::Hatch),
             _ => None,
         };
@@ -923,13 +912,35 @@ fn read_block_name(reader: &mut super::BitReader<'_>) -> Result<String> {
 
 /// INSERT (specification 20.4.9), R13/R14 layout: placement and the handle of the block header.
 fn read_insert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<'_>) -> Result<InsertEntity> {
-    let insertion = reader.bd3()?;
-    let scale_x = reader.bd()?;
-    let scale_y = reader.bd()?;
-    let _scale_z = reader.bd()?;
-    let rotation = reader.bd()?;
-    let _extrusion = reader.bd3()?;
-    let _has_attribs = reader.bit()?;
+    let (insertion, scale_x, scale_y, rotation) = if envelope.version.r2000_plus() {
+        let insertion = reader.bd3()?;
+        let flags = reader.bb()?;
+        let (x, y) = match flags {
+            0b11 => (1.0, 1.0),
+            0b01 => (1.0, reader.dd(1.0)?),
+            0b10 => {
+                let x = reader.rd()?;
+                (x, x)
+            }
+            _ => {
+                let x = reader.rd()?;
+                (x, reader.dd(x)?)
+            }
+        };
+        let rotation = reader.bd()?;
+        let _extrusion = reader.bd3()?;
+        let _has_attribs = reader.bit()?;
+        (insertion, x, y, rotation)
+    } else {
+        let insertion = reader.bd3()?;
+        let x = reader.bd()?;
+        let y = reader.bd()?;
+        let _z = reader.bd()?;
+        let rotation = reader.bd()?;
+        let _extrusion = reader.bd3()?;
+        let _has_attribs = reader.bit()?;
+        (insertion, x, y, rotation)
+    };
     reader.skip_to(envelope.data_bits as usize + 16)?;
     let (code, value) = reader.handle()?;
     let block = absolute_handle(envelope.handle, code, value).ok_or_else(|| crate::Error("DWG: an insert without a block header".to_string()))?;
@@ -938,13 +949,35 @@ fn read_insert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<'
 
 /// MINSERT (specification 20.4.10), R13/R14 layout: an INSERT repeated in a grid of columns and rows.
 fn read_minsert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<'_>) -> Result<InsertEntity> {
-    let insertion = reader.bd3()?;
-    let scale_x = reader.bd()?;
-    let scale_y = reader.bd()?;
-    let _scale_z = reader.bd()?;
-    let rotation = reader.bd()?;
-    let _extrusion = reader.bd3()?;
-    let _has_attribs = reader.bit()?;
+    let (insertion, scale_x, scale_y, rotation) = if envelope.version.r2000_plus() {
+        let insertion = reader.bd3()?;
+        let flags = reader.bb()?;
+        let (x, y) = match flags {
+            0b11 => (1.0, 1.0),
+            0b01 => (1.0, reader.dd(1.0)?),
+            0b10 => {
+                let x = reader.rd()?;
+                (x, x)
+            }
+            _ => {
+                let x = reader.rd()?;
+                (x, reader.dd(x)?)
+            }
+        };
+        let rotation = reader.bd()?;
+        let _extrusion = reader.bd3()?;
+        let _has_attribs = reader.bit()?;
+        (insertion, x, y, rotation)
+    } else {
+        let insertion = reader.bd3()?;
+        let x = reader.bd()?;
+        let y = reader.bd()?;
+        let _z = reader.bd()?;
+        let rotation = reader.bd()?;
+        let _extrusion = reader.bd3()?;
+        let _has_attribs = reader.bit()?;
+        (insertion, x, y, rotation)
+    };
     let columns = reader.bs()?.max(0) as u32;
     let rows = reader.bs()?.max(0) as u32;
     let column_spacing = reader.bd()?;
@@ -966,8 +999,8 @@ fn read_minsert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<
 
 /// ATTRIB (specification 20.4.4), R13/R14 layout: the common TEXT data, then the tag, the field length and the flags.
 /// `None` for an invisible attribute (flags bit 1).
-fn read_attrib(reader: &mut super::BitReader<'_>) -> Result<Option<TextEntity>> {
-    let text = read_text(reader)?;
+fn read_attrib(reader: &mut super::BitReader<'_>, version: DwgVersion) -> Result<Option<TextEntity>> {
+    let text = read_text(reader, version)?;
     let _tag = reader.text()?;
     let _field_length = reader.bs()?;
     let flags = reader.rc()?;
@@ -993,8 +1026,30 @@ fn read_block_header(reader: &mut super::BitReader<'_>) -> Result<BlockRef> {
     Ok(BlockRef { name, base: (base.0, base.1) })
 }
 
-/// TEXT (specification 20.4.3), R13/R14 layout.
-fn read_text(reader: &mut super::BitReader<'_>) -> Result<TextEntity> {
+/// TEXT (specification 20.4.3), R13/R14 and R2000+ layouts.
+fn read_text(reader: &mut super::BitReader<'_>, version: DwgVersion) -> Result<TextEntity> {
+    if version.r2000_plus() {
+        // a byte of flags says which of the optional fields are present
+        let flags = reader.rc()?;
+        let _elevation = if flags & 0x01 == 0 { reader.rd()? } else { 0.0 };
+        let insertion = reader.rd2()?;
+        let alignment = if flags & 0x02 == 0 {
+            (reader.dd(insertion.0)?, reader.dd(insertion.1)?)
+        } else {
+            insertion
+        };
+        let _extrusion = reader.bd3()?;
+        let _thickness = thickness(reader, version)?;
+        let _oblique = if flags & 0x04 == 0 { reader.rd()? } else { 0.0 };
+        let rotation = if flags & 0x08 == 0 { reader.rd()? } else { 0.0 };
+        let height = reader.rd()?;
+        let width_factor = if flags & 0x10 == 0 { reader.rd()? } else { 1.0 };
+        let text = reader.text()?;
+        let _generation = if flags & 0x20 == 0 { reader.bs()? } else { 0 };
+        let h_align = if flags & 0x40 == 0 { reader.bs()? } else { 0 };
+        let v_align = if flags & 0x80 == 0 { reader.bs()? } else { 0 };
+        return Ok(TextEntity { insertion, alignment, height, rotation, width_factor, text, h_align, v_align });
+    }
     let _elevation = reader.bd()?;
     let insertion = reader.rd2()?;
     let alignment = reader.rd2()?;
@@ -1009,6 +1064,15 @@ fn read_text(reader: &mut super::BitReader<'_>) -> Result<TextEntity> {
     let h_align = reader.bs()?;
     let v_align = reader.bs()?;
     Ok(TextEntity { insertion, alignment, height, rotation, width_factor, text, h_align, v_align })
+}
+
+/// BT: a BD in R13/R14, a bit followed optionally by a BD in R2000+ (specification 2.10).
+fn thickness(reader: &mut super::BitReader<'_>, version: DwgVersion) -> Result<f64> {
+    if version.r2000_plus() && reader.bit()? {
+        Ok(0.0)
+    } else {
+        reader.bd()
+    }
 }
 
 /// MTEXT (specification 20.4.46), R13/R14 layout (the fields before the style handle).
@@ -1274,7 +1338,7 @@ mod tests {
     fn the_text_of_the_specification_reads_with_its_height_and_text() {
         let (envelope, mut reader) = read_envelope(TEXT, 0, builtin_entity, DwgVersion::R14).expect("envelope");
         assert_eq!(envelope.object_type, TYPE_TEXT);
-        let text = read_text(&mut reader).expect("text");
+        let text = read_text(&mut reader, DwgVersion::R14).expect("text");
         assert!(text.height > 0.0, "{text:?}");
         assert_eq!(text.text, "this is text");
     }
@@ -1454,7 +1518,12 @@ mod tests {
     }
 
     /// An R2000+ entity: the object data size comes before the handle, and the common fields carry the line weight.
-    fn object_r2000(object_type: i16, lineweight: u8, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
+    fn object_r2000_with_handles(
+        object_type: i16,
+        lineweight: u8,
+        data: impl FnOnce(&mut Writer),
+        handles: impl FnOnce(&mut Writer),
+    ) -> Vec<u8> {
         let mut fields = Writer::new();
         data(&mut fields);
         let mut body = Writer::new();
@@ -1478,7 +1547,12 @@ mod tests {
         body.bits.extend(fields.bits.iter().copied());
         let size = body.bits.len() as u32;
         body.patch_rl(size_at, size);
+        handles(&mut body);
         packed(body)
+    }
+
+    fn object_r2000(object_type: i16, lineweight: u8, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        object_r2000_with_handles(object_type, lineweight, data, |_| {})
     }
 
     /// An object (not an entity): no entity fields and no graphic bit.
@@ -1655,6 +1729,60 @@ mod tests {
     }
 
     #[test]
+    fn a_r2000_text_reads_its_data_flags_and_raw_fields() {
+        let bytes = object_r2000(TYPE_TEXT, 7, |w| {
+            w.rc(0); // every optional field is present
+            w.rd(0.0); // elevation
+            w.rd2(5.0, 10.0);
+            w.dd(5.0); // alignment x
+            w.dd(10.0); // alignment y
+            w.bd3(0.0, 0.0, 1.0); // extrusion
+            w.bit(false);
+            w.bd(0.0); // thickness: a bit then a BD
+            w.rd(0.0); // oblique
+            w.rd(0.5); // rotation
+            w.rd(2.0); // height
+            w.rd(1.0); // width factor
+            w.text("R2000");
+            w.bs(0); // generation
+            w.bs(0); // horizontal alignment
+            w.bs(0); // vertical alignment
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R2000).expect("envelope");
+        let text = read_text(&mut reader, DwgVersion::R2000).expect("text");
+        assert_eq!(text.text, "R2000");
+        assert!((text.height - 2.0).abs() < 1e-9);
+        assert!((text.rotation - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_r2000_insert_reads_the_scale_variants() {
+        let bytes = object_r2000_with_handles(
+            TYPE_INSERT,
+            7,
+            |w| {
+                w.bd3(1.0, 2.0, 0.0);
+                w.bb(0b10); // the x scale is an RD and y = z = x
+                w.rd(2.0);
+                w.bd(0.5);
+                w.bd3(0.0, 0.0, 1.0);
+                w.bit(false); // no ATTRIBs
+            },
+            |w| {
+                w.raw(2, 4);
+                w.raw(1, 4);
+                w.rc(0x42);
+            },
+        );
+        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R2000).expect("envelope");
+        let insert = read_insert(&envelope, &mut reader).expect("insert");
+        assert_eq!(insert.insertion, (1.0, 2.0));
+        assert_eq!(insert.scale, (2.0, 2.0));
+        assert!((insert.rotation - 0.5).abs() < 1e-9);
+        assert_eq!(insert.block, 0x42);
+    }
+
+    #[test]
     fn an_attrib_reads_its_text_and_tag_and_an_invisible_one_is_left_out() {
         let bytes = object(2, |w| {
             w.bd(0.0); // elevation
@@ -1675,7 +1803,7 @@ mod tests {
             w.rc(0); // flags: visible
         });
         let (_, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R14).expect("envelope");
-        let attrib = read_attrib(&mut reader).expect("attrib").expect("visible");
+        let attrib = read_attrib(&mut reader, DwgVersion::R14).expect("attrib").expect("visible");
         assert_eq!(attrib.text, "Value");
         assert_eq!(attrib.height, 2.0);
 
@@ -1698,7 +1826,7 @@ mod tests {
             w.rc(1); // flags: invisible
         });
         let (_, mut reader) = read_envelope(&invisible, 0, |_| true, DwgVersion::R14).expect("envelope");
-        assert!(read_attrib(&mut reader).expect("attrib").is_none());
+        assert!(read_attrib(&mut reader, DwgVersion::R14).expect("attrib").is_none());
     }
 
     #[test]

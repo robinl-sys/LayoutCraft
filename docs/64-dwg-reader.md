@@ -85,11 +85,12 @@ tests use as a test vector. No other reader's source code was consulted (AGENTS 
   by a BD. ARC, CIRCLE, LWPOLYLINE and HATCH keep their layouts and are read as before.
 - The published line weight table (0.00 to 2.11 mm) gives the width at 96 dpi. By-layer takes the layer's value, by-block the
   insert's, and the default is 0.25 mm. R13/R14 has no line weight: those drawings keep the 1 px hairline.
-- The R2000+ TEXT, MTEXT, INSERT, MINSERT and ATTRIB layouts differ (DataFlags and other fields); those entities are skipped in an
-  R2000 file until a later stage. R2004 and later are still refused.
+- The R2000+ TEXT and ATTRIB read their DataFlags (which optional fields are present) and RD fields; INSERT and MINSERT read the
+  four scale variants; MTEXT keeps the same fields before its handle stream (the R2000+ linespacing fields after it are not needed
+  for drawing). R2004 and later are still refused.
 - Tests: a synthetic R2000 entity with its line weight and LINE points, and the width/index mapping. There is no real R2000 file in
   this tree, so the R2000 header/object-map path is code, not a measurement.
 
 ## What is not done
-The R2000+ TEXT, MTEXT, INSERT, MINSERT and ATTRIB data, R2004 and later (other layouts, compression, encryption), header
-variables, a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio.
+R2004 and later (other layouts, compression, encryption), header variables, a picture of the whole DWG; the drawn embedded DWG
+has not been compared with Visio.

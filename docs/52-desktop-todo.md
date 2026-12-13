@@ -61,7 +61,7 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   moves and keeps its size, in the shape's own axes (turned or mirrored shapes follow the pointer), in one undo step.
   The engine writes the `TextXForm` cells (`page_op` 41, `layoutcraft-vsdx`'s `text_block_patches`). Ctrl+Shift+4
   picks the tool (2026-12-13).
-- [x] P2 Tools: edit points and fit curve. Built 2026-12-12: Home > Tools > Shapes > Edit Points shows a freeform's points
+- [x] P2 Tools: edit points and fit curve. Built 2026-12-12: Home > Tools > Shapes > Edit Points (Home > Tools > Points since 2026-12-13) shows a freeform's points
   (the engine's op 27 moves one, op 29 deletes the chosen one, each one undo step); Fit Curve (op 35) smooths an open
   polyline. Since 2026-12-13 a click on a line adds a point (op 28) and a drag on a line, or on an arc's middle handle, bends
   it (op 34); Delete on a chosen arc straightens it. A shape of several geometry sections (a combined shape) has edit points too: one handle list over
@@ -75,6 +75,10 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
 - [x] P2 Options: customise the ribbon and the quick toolbar. Built 2026-12-12: File > Options lists the quick access
   toolbar's commands (add, remove, move up or down, up to ten) and a checkbox per ribbon command; the choices are kept
   in `qat.txt` and `ribbon-hidden.txt` in the settings folder. No Advanced or language settings.
+- [x] P2 Ribbon: the Draw tab. Built 2026-12-13: the drawing tools (rectangle to pencil, freeform and arc) moved from
+  Home > Tools > Shapes to Draw > Drawing Tools, in `web/ribbon.js` so both hosts show them there; on the desktop Edit
+  Points and Fit Curve stay on Home > Tools in a Points drop-down. Each tool's button carries its name and whether it is
+  in use for assistive technology. Ink and touch drawing (pens, eraser, lasso) is not built.
 
 The ribbon tests in `rust/layoutcraft-app/src/ribbon.rs` list which commands are not built and which desktop-only
 commands exist; a new button changes those lists, so say so in the pull request.

@@ -81,7 +81,8 @@ The native ribbon is built from the shell's ribbon (`ribbon-web.json`) and maps 
 action there today (command id, by tab and group):
 
 - **File**: Export (`copyImgBtn`)
-- **Home**: Clipboard (`painter`); Font (`p:fontFamily`, `p:fontSize`, `p:bold`, `p:strike`); Paragraph (`p:alignL`, `p:indLeft`, `p:lineSp`); Tools (`drawTools`, `connPointTool`, `editPointsBtn`, `fitCurveBtn`); Shape Styles (`p:fillColor`, `p:lineColor`, `p:shadow`); Arrange (`arrange`, `sameW`, `sameH`, `sameWH`, `reverseEnds`, `lockShape`, `opUnion`, `opCombine`, `opFragment`, `opIntersect`, `opSubtract`, `opJoin`, `opTrim`); Editing (`stylesBtn`, `changeShapeBtn`, `findBtn`, `layersBtn`)
+- **Home**: Clipboard (`painter`); Font (`p:fontFamily`, `p:fontSize`, `p:bold`, `p:strike`); Paragraph (`p:alignL`, `p:indLeft`, `p:lineSp`); Tools (`connPointTool`, `editPointsBtn`, `fitCurveBtn`); Shape Styles (`p:fillColor`, `p:lineColor`, `p:shadow`); Arrange (`arrange`, `sameW`, `sameH`, `sameWH`, `reverseEnds`, `lockShape`, `opUnion`, `opCombine`, `opFragment`, `opIntersect`, `opSubtract`, `opJoin`, `opTrim`); Editing (`stylesBtn`, `changeShapeBtn`, `findBtn`, `layersBtn`)
+- **Draw**: Drawing Tools (`drawTools`; on Home > Tools until 2026-12-13)
 - **Insert**: Pages (`pageTools`); Illustrations (`insertPicture`, `pictureFile`); Links (`insertHyperlink`)
 - **Design**: Page Setup (`designOrientation`, `designSize`); Themes (`themeGallery`); Variants (`variantGallery`); Backgrounds (`paperColor`)
 - **Data**: Show/Hide (`dataBtn`)

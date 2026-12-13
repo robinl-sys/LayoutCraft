@@ -2835,6 +2835,8 @@ mod app_frame_tests {
         title: Option<String>,
         /// The commands to the window since the test last took them.
         commands: Vec<egui::ViewportCommand>,
+        /// The controls the last frame named for assistive technology (after `ctx.enable_accesskit()`): name, box, selected.
+        named: Vec<(String, egui::Rect, bool)>,
     }
 
     impl Driver {
@@ -2851,7 +2853,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             }
             app.baseline = app.engine.document().cloned();
             app.build_page(&ctx, true);
-            let mut driver = Driver { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0, modifiers: Modifiers::NONE, width: 1400.0, drawn: Vec::new(), title: None, commands: Vec::new() };
+            let mut driver = Driver { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0, modifiers: Modifiers::NONE, width: 1400.0, drawn: Vec::new(), title: None, commands: Vec::new(), named: Vec::new() };
             driver.frames(3);
             (driver, ids)
         }
@@ -2876,6 +2878,17 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
                 }
             }
             self.commands.extend(commands.iter().cloned());
+            if let Some(update) = &output.platform_output.accesskit_update {
+                self.named = update
+                    .nodes
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        let (label, bounds) = (node.label()?, node.bounds()?);
+                        let rect = egui::Rect::from_min_max(pos2(bounds.x0 as f32, bounds.y0 as f32), pos2(bounds.x1 as f32, bounds.y1 as f32));
+                        Some((label.to_string(), rect, node.is_selected() == Some(true)))
+                    })
+                    .collect();
+            }
             // nothing paints here: the texture changes of the frame are not applied, so the output must not be dropped
             std::mem::forget(output);
         }
@@ -2889,6 +2902,11 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
                     _ => None,
                 })
                 .collect()
+        }
+
+        /// The boxes and selected states of the controls named `wanted` for assistive technology (needs `ctx.enable_accesskit()`).
+        fn named(&self, wanted: &str) -> Vec<(egui::Rect, bool)> {
+            self.named.iter().filter(|(name, ..)| name == wanted).map(|(_, rect, selected)| (*rect, *selected)).collect()
         }
 
         /// Where the page's lower left corner is on the screen.
@@ -3462,6 +3480,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.extra_selected = vec![ids[1].clone()];
         let both = driver.app.selection_picture_region().unwrap();
         assert!(both[2] * both[3] > region[2] * region[3]);
+    }
+
+    #[test]
+    fn the_draw_tab_holds_the_drawing_tools_with_names() {
+        let (mut driver, _) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let tab = |driver: &Driver, name: &str| driver.app.ribbon.tabs.iter().position(|tab| tab.name == name).unwrap();
+        driver.app.ribbon_tab = tab(&driver, "Draw");
+        driver.frames(3);
+        assert!(driver.texts("Drawing Tools").len() == 1, "the group's name under the tools");
+        for name in ["Rectangle", "Ellipse", "Line", "Pencil (click the corners)", "Freeform (drag a curve)", "Arc"] {
+            assert_eq!(driver.named(name).len(), 1, "one button named {name:?} on the Draw tab");
+        }
+        // a click picks the tool, and its button says it is the one in use
+        let (pencil, chosen) = driver.named("Pencil (click the corners)")[0];
+        assert!(!chosen);
+        driver.click(pencil.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.tool == super::Tool::Draw(super::DRAW_PENCIL), "the Pencil is the tool now: {}", driver.app.status);
+        assert!(driver.named("Pencil (click the corners)")[0].1, "the Pencil button is selected now");
+        // the tools left Home: no second set of buttons there
+        driver.app.ribbon_tab = tab(&driver, "Home");
+        driver.frames(3);
+        assert!(driver.named("Pencil (click the corners)").is_empty() && driver.texts("Shapes \u{25be}").is_empty());
+        assert!(!driver.texts("Points \u{25be}").is_empty(), "Edit Points and Fit Curve stay on Home > Tools");
+        assert!(!driver.texts("Select \u{25be}").is_empty(), "Home still fits: its last group is shown");
     }
 
     #[test]
@@ -4999,7 +5043,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         let choose = |driver: &mut Driver, label: &str| {
             if driver.texts(label).is_empty() {
-                let menu = *driver.texts("Shapes \u{25be}").first().expect("the Shapes menu");
+                let menu = *driver.texts("Points \u{25be}").first().expect("the Points menu on Home > Tools");
                 driver.click(menu.center(), Modifiers::NONE);
                 driver.frames(3);
             }
@@ -5049,7 +5093,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.build_page(&driver.ctx.clone(), false);
         driver.app.selected = Some(polyline);
         driver.frames(3);
-        let menu = *driver.texts("Shapes \u{25be}").first().expect("the Shapes menu");
+        let menu = *driver.texts("Points \u{25be}").first().expect("the Points menu on Home > Tools");
         driver.click(menu.center(), Modifiers::NONE);
         driver.frames(3);
         let depth = driver.app.engine.undo_depth();
@@ -10794,6 +10838,11 @@ impl LayoutCraftApp {
                     Some(texture) => ui.add(egui::Button::image(egui::Image::new(egui::load::SizedTexture::new(texture.id(), egui::vec2(18.0, 18.0)))).selected(selected)),
                     None => ui.add(egui::Button::new(*name).selected(selected)),
                 };
+                // an icon only: the tool's name and whether it is the one in use, for assistive technology
+                ui.ctx().accesskit_node_builder(response.id, |node| {
+                    node.set_label(*name);
+                    node.set_selected(selected);
+                });
                 if response.on_hover_text(*name).clicked() {
                     self.tool = if selected { Tool::Select } else { Tool::Draw(kind as i32) };
                 }

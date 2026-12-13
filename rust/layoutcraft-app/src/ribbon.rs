@@ -81,15 +81,11 @@ impl Ribbon {
         }
         let tools = ribbon.tabs.iter_mut().find(|tab| tab.name == "Home").and_then(|tab| tab.groups.iter_mut().find(|group| group.name == "Tools"));
         if let Some(tools) = tools {
-            // the two point commands go into the Shapes drop-down, so Home keeps its width
-            tools.items.retain(|item| !matches!(item, Item::Command { id } if id == "editPointsBtn" || id == "fitCurveBtn"));
-            let shapes = tools.items.iter_mut().find_map(|item| match item {
-                Item::Menu { menu, ids } if menu == "Shapes" => Some(ids),
-                _ => None,
-            });
-            if let Some(ids) = shapes {
-                ids.push("editPointsBtn".to_string());
-                ids.push("fitCurveBtn".to_string());
+            // the two point commands share one drop-down, so Home keeps its width (the drawing tools are on the Draw tab)
+            let points: Vec<String> = ["editPointsBtn", "fitCurveBtn"].into_iter().filter(|id| tools.items.iter().any(|item| matches!(item, Item::Command { id: have } if have == id))).map(str::to_string).collect();
+            tools.items.retain(|item| !matches!(item, Item::Command { id } if points.contains(id)));
+            if !points.is_empty() {
+                tools.items.push(Item::Menu { menu: "Points".to_string(), ids: points });
             }
             tools.items.push(Item::Command { id: "textBlockTool".to_string() });
         }

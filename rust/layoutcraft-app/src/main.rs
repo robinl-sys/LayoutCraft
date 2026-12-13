@@ -2102,6 +2102,20 @@ fn wheel_view(zoom: f32, pan: egui::Vec2, pointer: egui::Vec2, factor: f32, scro
     }
 }
 
+/// The frame of the Page Overview: the part of the page the canvas shows (the canvas `viewport`, the page drawn at
+/// `zoom` and moved by `pan`, `texture` px large), in a thumbnail `thumb` of the whole page, clipped to it.
+fn overview_frame(texture: egui::Vec2, zoom: f32, pan: egui::Vec2, viewport: egui::Rect, thumb: egui::Rect) -> egui::Rect {
+    let page = egui::Rect::from_center_size(viewport.center() + pan, texture * zoom);
+    let to_thumb = |at: egui::Pos2| thumb.min + (at - page.min) / zoom * (thumb.width() / texture.x.max(1e-6));
+    egui::Rect::from_min_max(to_thumb(viewport.min), to_thumb(viewport.max)).intersect(thumb)
+}
+
+/// The pan that puts the point `at` of the Page Overview's thumbnail `thumb` in the middle of the canvas, at `zoom`.
+fn overview_pan(texture: egui::Vec2, zoom: f32, thumb: egui::Rect, at: egui::Pos2) -> egui::Vec2 {
+    let on_page = (at - thumb.min) * (texture.x / thumb.width().max(1e-6));
+    (texture / 2.0 - on_page) * zoom
+}
+
 /// One click of the magnifier zooms by this factor.
 const MAGNIFY_STEP: f32 = 1.5;
 
@@ -3776,6 +3790,36 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.selected = Some(ids[1].clone());
         driver.frames(3);
         assert!(driver.app.data_pane.as_ref().is_some_and(|pane| pane.changing.is_none() && pane.new_prompt.is_empty()));
+    }
+
+    #[test]
+    fn the_page_overview_frames_the_view_and_moves_it() {
+        let (mut driver, _) = Driver::new();
+        let tab = *driver.texts("View").first().expect("the View tab");
+        driver.click(tab.center(), Modifiers::NONE);
+        driver.frames(2);
+        let at = *driver.texts("Page Overview").first().expect("the ribbon command");
+        driver.click(at.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.overview_open);
+        let thumb = driver.app.overview_thumb;
+        assert!(thumb.is_positive(), "the window shows the page");
+        // zoomed in, the frame is a part of the page; a click on another part moves the view there
+        driver.app.zoom *= 4.0;
+        driver.frames(3);
+        let frame = |app: &LayoutCraftApp| crate::overview_frame(app.texture_size, app.zoom, app.pan, app.last_viewport, thumb);
+        let before = frame(&driver.app);
+        assert!(before.area() < thumb.area() / 2.0, "zoomed in, the frame shows a part: {before:?} in {thumb:?}");
+        let target = thumb.lerp_inside(vec2(0.2, 0.25));
+        assert!(!before.contains(target));
+        driver.click(target, Modifiers::NONE);
+        driver.frames(3);
+        let after = frame(&driver.app);
+        assert!(after.contains(target), "the view moved to the click: {after:?}, {target:?}");
+        assert!((after.center() - target).length() < 2.0, "{after:?} is centred on {target:?}");
+        driver.run(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+        driver.frames(2);
+        assert!(!driver.app.overview_open, "Esc closes it");
     }
 
     #[test]
@@ -7382,6 +7426,10 @@ struct LayoutCraftApp {
     focus_at_frame_start: bool,
     /// The Snap and Attach window is open.
     snap_open: bool,
+    /// The Page Overview window is open.
+    overview_open: bool,
+    /// Where the Page Overview drew its thumbnail last (for tests).
+    overview_thumb: egui::Rect,
     /// A plain mouse wheel zooms instead of scrolling.
     wheel_zooms: bool,
     /// The zoom window, while it is open.
@@ -7653,6 +7701,8 @@ impl LayoutCraftApp {
             help_shortcuts_open: false,
             focus_at_frame_start: false,
             snap_open: false,
+            overview_open: false,
+            overview_thumb: egui::Rect::NOTHING,
             wheel_zooms: false,
             zoom_draft: None,
             colour_draft: None,
@@ -10684,6 +10734,7 @@ impl LayoutCraftApp {
             || (native == ribbon::Native::SnapShapes && self.snap_shapes)
             || (native == ribbon::Native::SnapGuides && self.snap_guides)
             || (native == ribbon::Native::ShowGrid && self.show_grid)
+            || (native == ribbon::Native::PageOverview && self.overview_open)
             || (native == ribbon::Native::ShowRulers && self.show_rulers)
             || (native == ribbon::Native::ShowGuides && self.show_guides)
             || (native == ribbon::Native::ConnectArrows && self.connect_arrows)
@@ -10719,6 +10770,7 @@ impl LayoutCraftApp {
                     self.status = "Select the shape to change first.".to_string();
                 }
             }
+            ribbon::Native::PageOverview => self.overview_open = !self.overview_open,
             ribbon::Native::SnapGrid => self.snap_grid = !self.snap_grid,
             ribbon::Native::SnapShapes => self.snap_shapes = !self.snap_shapes,
             ribbon::Native::SnapGuides => self.snap_guides = !self.snap_guides,
@@ -11339,7 +11391,7 @@ impl LayoutCraftApp {
             // the tool is taken where the button is drawn
             N::ConnectionPoint => Action::Fit,
             // the snap switches, the grid step and Lock are state, handled where the button is drawn
-            N::SnapGrid | N::SnapShapes | N::SnapGuides | N::GridStep | N::ShowGrid | N::ShowRulers | N::ShowGuides | N::ConnectArrows | N::Inspector | N::Lock | N::BackgroundPage | N::PaperColour | N::TextBlock | N::EditPoints | N::FitCurve | N::PageBreaks => Action::Fit,
+            N::SnapGrid | N::SnapShapes | N::SnapGuides | N::GridStep | N::ShowGrid | N::ShowRulers | N::ShowGuides | N::ConnectArrows | N::Inspector | N::Lock | N::BackgroundPage | N::PaperColour | N::TextBlock | N::EditPoints | N::FitCurve | N::PageBreaks | N::PageOverview => Action::Fit,
             N::ReverseEnds => Action::ReverseEnds,
         }
     }
@@ -12994,6 +13046,59 @@ impl LayoutCraftApp {
         if cancel || !open || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.zoom_draft = None;
         }
+    }
+
+    /// The Page Overview window: the whole page small, with a frame round the part the canvas shows. A click or drag moves
+    /// the view there, the wheel zooms, and the slider sets the zoom. Esc closes.
+    fn draw_overview_window(&mut self, ctx: &egui::Context) {
+        if !self.overview_open {
+            return;
+        }
+        let mut open = true;
+        let raster_scale = self.raster_scale;
+        egui::Window::new("Page Overview").open(&mut open).collapsible(false).resizable(false).default_width(240.0).show(ctx, |ui| {
+            let Some(texture) = self.texture.as_ref().map(|t| t.id()).filter(|_| self.texture_size.x > 0.0 && self.texture_size.y > 0.0) else {
+                ui.label("Open a drawing to see its page here.");
+                return;
+            };
+            let size = self.texture_size;
+            let scale = (220.0 / size.x).min(180.0 / size.y);
+            let (thumb, response) = ui.allocate_exact_size(size * scale, egui::Sense::click_and_drag());
+            let response = response.on_hover_text("Click or drag to move the view; turn the wheel to zoom");
+            self.overview_thumb = thumb;
+            let painter = ui.painter_at(thumb);
+            painter.image(texture, thumb, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+            let chrome = appearance::chrome(ui.visuals().dark_mode);
+            painter.rect_stroke(thumb, 0.0, egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color), egui::StrokeKind::Inside);
+            if let Some(at) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
+                self.pan = overview_pan(size, self.zoom, thumb, thumb.clamp(at));
+                self.fit_pending = false;
+                self.fit_width_pending = false;
+            }
+            if response.hovered() {
+                let factor = ui.input(|input| if input.smooth_scroll_delta.y.abs() > 0.0 { (1.0 + input.smooth_scroll_delta.y / 400.0).clamp(0.5, 2.0) } else { input.zoom_delta() });
+                if (factor - 1.0).abs() > 1e-4 {
+                    // zoom round the middle of the view, as the frame shrinks or grows in place
+                    let zoom = (self.zoom * factor).clamp(0.05, 16.0);
+                    self.pan *= zoom / self.zoom;
+                    self.zoom = zoom;
+                    self.fit_pending = false;
+                }
+            }
+            if self.last_viewport.is_positive() {
+                let frame = overview_frame(size, self.zoom, self.pan, self.last_viewport, thumb);
+                painter.rect_stroke(frame, 0.0, egui::Stroke::new(2.0, chrome.accent), egui::StrokeKind::Inside);
+            }
+            let mut percent = zoom_percent(self.zoom, raster_scale);
+            if ui.add(egui::Slider::new(&mut percent, 5.0..=400.0).logarithmic(true).integer().suffix(" %").text("Zoom")).changed() {
+                let zoom = zoom_for_percent(percent, raster_scale);
+                self.pan *= zoom / self.zoom;
+                self.zoom = zoom;
+                self.fit_pending = false;
+                self.fit_width_pending = false;
+            }
+        });
+        self.overview_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
     }
 
     /// The Snap and Attach window: what dragged shapes snap to, and the grid. Changes apply at once; Esc closes.
@@ -15221,6 +15326,7 @@ impl eframe::App for LayoutCraftApp {
         self.draw_links(&ctx);
         self.draw_stencil_dialogs(&ctx);
         self.draw_snap_window(&ctx);
+        self.draw_overview_window(&ctx);
         self.draw_container_window(&ctx);
         self.draw_background_window(&ctx);
         self.draw_paper_window(&ctx);

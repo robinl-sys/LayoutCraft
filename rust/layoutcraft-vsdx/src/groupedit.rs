@@ -1421,7 +1421,16 @@ impl GroupEditor {
             if is_group(node) || num(node, "Angle").unwrap_or(0.0).abs() > EPS {
                 continue;
             }
-            let (Some((from_id, from_n)), Some((to_id, to_n))) = (self.glued_point(connects, &node.id, "Begin"), self.glued_point(connects, &node.id, "End")) else { continue };
+            let (from_glue, to_glue) = (self.glued_point(connects, &node.id, "Begin"), self.glued_point(connects, &node.id, "End"));
+            // One end glued, the other loose: the glued end follows its shape and the loose end stays where it is, as when such a
+            // connector is drawn (`add_connector_between`). Before, such a connector was skipped and its glued end stayed behind.
+            // Only after an edit that names what it changed: a reroute of the whole page leaves such connectors as they were.
+            if from_glue.is_none() || to_glue.is_none() {
+                let Some(patch) = changed.and_then(|_| self.follow_one_glued_end(node, off, from_glue, to_glue, &touched)) else { continue };
+                patches.push(patch);
+                continue;
+            }
+            let (Some((from_id, from_n)), Some((to_id, to_n))) = (from_glue, to_glue) else { continue };
             if !touched(&node.id) && !touched(from_id) && !touched(to_id) {
                 continue;
             }
@@ -1489,6 +1498,84 @@ impl GroupEditor {
         }
         self.refresh_hops(&mut patches, &rerouted, jump);
         patches
+    }
+
+    /// The patch for a connector with exactly one glued end (`from_glue` for the begin, `to_glue` for the end) after an edit: the
+    /// glued end goes to its connection point, or to the point of the shape nearest to the loose end, and the stored route is the
+    /// straight line between the ends, which the scene draws at right angles (the form `add_connector_between` and
+    /// `move_connector_end` write). A connector the file says must not be rerouted (`ConFixedCode` 2 or 3) keeps the shape of its
+    /// stored route. `None` when nothing changes or the glue is not understood.
+    fn follow_one_glued_end(
+        &self,
+        node: &ResolvedShape,
+        off: (f64, f64),
+        from_glue: Option<(&str, Option<usize>)>,
+        to_glue: Option<(&str, Option<usize>)>,
+        touched: &dyn Fn(&str) -> bool,
+    ) -> Option<ShapeCellPatch> {
+        let (glue, begin_glued) = match (from_glue, to_glue) {
+            (Some(glue), None) => (glue, true),
+            (None, Some(glue)) => (glue, false),
+            _ => return None,
+        };
+        if !touched(&node.id) && !touched(glue.0) {
+            return None;
+        }
+        let cell = |name: &str| num(node, name);
+        let (begin_old, end_old) = ((cell("BeginX")? + off.0, cell("BeginY")? + off.1), (cell("EndX")? + off.0, cell("EndY")? + off.1));
+        let loose = if begin_glued { end_old } else { begin_old };
+        let glued = match glue.1 {
+            Some(n) => self.site(glue.0, n)?.0.point,
+            None => {
+                let (sites, _) = self.sites_of(glue.0)?;
+                sites.iter().map(|s| s.point).min_by(|p, q| {
+                    let d = |r: &(f64, f64)| (r.0 - loose.0).powi(2) + (r.1 - loose.1).powi(2);
+                    d(p).total_cmp(&d(q))
+                })?
+            }
+        };
+        // A glued end still on its connection point (or, glued to the whole shape, on one of the shape's points) stays: the edit
+        // did not take its shape away from it.
+        let old = if begin_glued { begin_old } else { end_old };
+        let on = |p: (f64, f64)| (p.0 - old.0).abs() < 1e-3 && (p.1 - old.1).abs() < 1e-3;
+        let still_on = match glue.1 {
+            Some(_) => on(glued),
+            None => self.sites_of(glue.0).is_some_and(|(sites, _)| sites.iter().any(|s| on(s.point))),
+        };
+        if still_on {
+            return None;
+        }
+        let (begin, end) = if begin_glued { (glued, loose) } else { (loose, glued) };
+        if (begin.0 - begin_old.0).abs() < 1e-6 && (begin.1 - begin_old.1).abs() < 1e-6 && (end.0 - end_old.0).abs() < 1e-6 && (end.1 - end_old.1).abs() < 1e-6 {
+            return None;
+        }
+        let route = match stored_base_route(node) {
+            Some((stored, _, _)) if matches!(num(node, "ConFixedCode").map(|code| code.round() as i32), Some(2 | 3)) => {
+                keep_stored_route(&stored.iter().map(|p| (p.0 + off.0, p.1 + off.1)).collect::<Vec<_>>(), begin, end).unwrap_or_else(|| vec![begin, end])
+            }
+            _ => vec![begin, end],
+        };
+        let (w, h) = (end.0 - begin.0, end.1 - begin.1);
+        let rows: Vec<GeometryRow> = route
+            .iter()
+            .enumerate()
+            .map(|(i, p)| GeometryRow::new(if i == 0 { "MoveTo" } else { "LineTo" }, (i + 1).to_string()).set("X", fmt(p.0 - begin.0)).set("Y", fmt(p.1 - begin.1)))
+            .collect();
+        let rows = without_inherited_tail(node, rows);
+        Some(
+            ShapeCellPatch::new(node.id.clone())
+                .set_cached("BeginX", fmt(begin.0 - off.0))
+                .set_cached("BeginY", fmt(begin.1 - off.1))
+                .set_cached("EndX", fmt(end.0 - off.0))
+                .set_cached("EndY", fmt(end.1 - off.1))
+                .set_cached("PinX", fmt(begin.0 + w / 2.0 - off.0))
+                .set_cached("PinY", fmt(begin.1 + h / 2.0 - off.1))
+                .set_cached("Width", fmt(w))
+                .set_cached("Height", fmt(h))
+                .set_cached("LocPinX", fmt(w / 2.0))
+                .set_cached("LocPinY", fmt(h / 2.0))
+                .geometry_rows("0", rows),
+        )
     }
 
     /// Redraw the hops of every connector whose route changed, whose old route had hops, or that

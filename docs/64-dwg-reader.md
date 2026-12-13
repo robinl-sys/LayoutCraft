@@ -99,12 +99,13 @@ tests use as a test vector. No other reader's source code was consulted (AGENTS 
   the class table comes from `AcDb:Classes`. R2004+ common entity data adds the XDic missing flag and the ENC colour form
   (ACI, complex RGB or by-layer/block), and layers carry their CMC colour. The entity layouts otherwise follow the R2000+
   forms; the map and object loop are shared with the R13-R2000 path.
-- R2004+ HATCH starts with gradient fields before the common hatch data, so hatches are skipped in an AC1018 file for now.
-  R2007 and later are still refused.
+- R2004+ HATCH reads its gradient prefix (the flag, angle, tint, colour stops and gradient name) before the common hatch
+  data. A gradient fill is drawn as a solid fill of its first colour; the gradient itself is not rendered. Hatches with an
+  elliptical or spline boundary edge are still skipped. R2007 and later are still refused.
 - Tests: the container (header mask/fields, decompression, page map with a gap, masked page header) and synthetic R2004
   entity/layer objects (the XDic flag, ENC true colour and CMC layer colour). There is no real R2004 file in this tree, so
   the end-to-end path is code, not a measurement.
 
 ## What is not done
-R2004+ hatches, R2007 and later, header variables, a picture of the whole DWG; the drawn embedded DWG has not been compared
-with Visio.
+Gradient fills (approximated by their first colour), R2007 and later, header variables, a picture of the whole DWG; the drawn
+embedded DWG has not been compared with Visio.

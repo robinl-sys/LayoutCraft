@@ -96,6 +96,8 @@ struct BlockRef {
 struct Hatch {
     boundaries: Vec<Vec<HatchEdge>>,
     solid: bool,
+    /// The first colour of an R2004+ gradient fill, when the hatch has one.
+    gradient: Option<[u8; 3]>,
     /// False when a boundary used an edge kind this stage cannot draw (an ellipse or a spline): the hatch is skipped whole.
     complete: bool,
 }
@@ -234,14 +236,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
             TYPE_ATTRIB => read_attrib(&mut reader, version).ok().flatten().map(Kind::Text),
             object_type if Some(object_type) == light_polyline => read_light_polyline(&mut reader).ok().map(Kind::Polyline),
             object_type if Some(object_type) == mtext => read_mtext(&mut reader).ok().map(Kind::MText),
-            object_type if Some(object_type) == hatch => {
-                if version.r2004_plus() {
-                    // the R2004+ hatch starts with gradient fields before the common data
-                    None
-                } else {
-                    read_hatch(&mut reader).ok().map(Kind::Hatch)
-                }
-            }
+            object_type if Some(object_type) == hatch => read_hatch(&mut reader, version).ok().map(Kind::Hatch),
             _ => None,
         };
         if let Some(kind) = kind {
@@ -335,9 +330,9 @@ pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
                             d,
                             stroke: None,
                             width: 0.0,
-                            fill: Some(colour),
+                            fill: Some(hatch.gradient.unwrap_or(colour)),
                             // a pattern hatch is approximated by a light fill; a solid one is its own colour
-                            fill_opacity: if hatch.solid { 1.0 } else { 0.25 },
+                            fill_opacity: if hatch.solid || hatch.gradient.is_some() { 1.0 } else { 0.25 },
                         });
                     }
                 }
@@ -1121,7 +1116,28 @@ fn read_mtext(reader: &mut super::BitReader<'_>) -> Result<MTextEntity> {
 }
 
 /// HATCH (specification 20.4.75), the common part of the R13/R14 layout (no R2004 gradient fields).
-fn read_hatch(reader: &mut super::BitReader<'_>) -> Result<Hatch> {
+fn read_hatch(reader: &mut super::BitReader<'_>, version: DwgVersion) -> Result<Hatch> {
+    // the R2004+ gradient description comes before the common hatch data
+    let mut gradient = None;
+    if version.r2004_plus() {
+        let _is_gradient = reader.bl()?;
+        let _reserved = reader.bl()?;
+        let _angle = reader.bd()?;
+        let _shift = reader.bd()?;
+        let _single_colour = reader.bl()?;
+        let _tint = reader.bd()?;
+        let colours = reader.bl()?;
+        for index in 0..colours.max(0) {
+            let _unknown_double = reader.bd()?;
+            let _unknown_short = reader.bs()?;
+            let rgb = reader.bl()? as u32;
+            if index == 0 {
+                gradient = Some([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]);
+            }
+            let _ignored = reader.rc()?;
+        }
+        let _name = reader.text()?;
+    }
     let _elevation = reader.bd()?;
     let _extrusion = reader.bd3()?;
     let _name = reader.text()?;
@@ -1203,7 +1219,7 @@ fn read_hatch(reader: &mut super::BitReader<'_>) -> Result<Hatch> {
         boundaries.push(edges);
         if !complete {
             // one unsupported edge makes the whole hatch unsafe to fill
-            return Ok(Hatch { boundaries: Vec::new(), solid, complete: false });
+            return Ok(Hatch { boundaries: Vec::new(), solid, gradient, complete: false });
         }
     }
     let _style = reader.bs()?;
@@ -1230,7 +1246,7 @@ fn read_hatch(reader: &mut super::BitReader<'_>) -> Result<Hatch> {
     for _ in 0..seed_count.max(0) {
         let _ = reader.rd2()?;
     }
-    Ok(Hatch { boundaries, solid, complete: true })
+    Ok(Hatch { boundaries, solid, gradient, complete: true })
 }
 
 #[cfg(test)]
@@ -1309,6 +1325,7 @@ mod tests {
         let hatch = Hatch {
             boundaries: vec![vec![HatchEdge::Polyline { points: vec![(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0)], bulges: Vec::new(), closed: true }]],
             solid: true,
+            gradient: None,
             complete: true,
         };
         let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
@@ -1614,6 +1631,10 @@ mod tests {
         packed(body)
     }
 
+    fn object_r2004(object_type: i16, lineweight: u8, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        object_r2004_with_colour(object_type, lineweight, |w| w.bs(7), data)
+    }
+
     /// An R2004+ object (not an entity), with the XDic missing flag before its data.
     fn object_data_r2004(object_type: i16, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
         let mut fields = Writer::new();
@@ -1632,6 +1653,37 @@ mod tests {
         let size = body.bits.len() as u32;
         body.patch_rl(size_at, size);
         packed(body)
+    }
+
+    #[test]
+    fn a_r2004_hatch_reads_its_gradient_prefix() {
+        let bytes = object_r2004(501, 7, |w| {
+            w.bl(1); // a gradient fill
+            w.bl(0); // reserved
+            w.bd(0.0); // angle
+            w.bd(0.0); // shift
+            w.bl(0); // not single colour
+            w.bd(0.0); // tint
+            w.bl(1); // one gradient colour
+            w.bd(0.0); // unknown double
+            w.bs(0); // unknown short
+            w.bl(0x12_3456); // RGB
+            w.rc(0); // ignored byte
+            w.text("GRADIENT"); // gradient name
+            w.bd(0.0); // z
+            w.bd3(0.0, 0.0, 1.0);
+            w.text("SOLID");
+            w.bit(true); // solid fill
+            w.bit(false); // not associative
+            w.bl(0); // no boundaries
+            w.bs(0); // style
+            w.bs(1); // pattern type
+            w.bl(0); // seed points
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R2004).expect("envelope");
+        let hatch = read_hatch(&mut reader, DwgVersion::R2004).expect("hatch");
+        assert!(hatch.solid && hatch.complete);
+        assert_eq!(hatch.gradient, Some([0x12, 0x34, 0x56]));
     }
 
     #[test]
@@ -2013,7 +2065,7 @@ mod tests {
         });
         let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R14).expect("envelope");
         assert_eq!(envelope.object_type, 501);
-        let hatch = read_hatch(&mut reader).expect("hatch");
+        let hatch = read_hatch(&mut reader, DwgVersion::R14).expect("hatch");
         assert!(hatch.solid && hatch.complete);
         assert_eq!(hatch.boundaries.len(), 1);
         match &hatch.boundaries[0][0] {

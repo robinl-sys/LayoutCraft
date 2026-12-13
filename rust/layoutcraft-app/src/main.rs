@@ -9749,12 +9749,6 @@ impl LayoutCraftApp {
         self.finish_edit(ctx, result, "Resized", Some(id.to_string()));
     }
 
-    /// The drag of a draw tool ended: draw the shape through the engine (one undo step), select it and go back to the Select tool.
-    /// A scene point (px, y down) in page inches (y up).
-    fn scene_to_page(&self, point: egui::Pos2) -> (f64, f64) {
-        (f64::from(point.x) / self.ppi(), self.page_height_in - f64::from(point.y) / self.ppi())
-    }
-
     /// A press with the Pencil: adds a corner, or closes the polygon when it lands on the first corner of three or more.
     /// Returns true when the polygon is to be closed (the caller then calls `finish_pencil`).
     fn pencil_click(&mut self, scene_pointer: egui::Pos2) -> bool {
@@ -9788,6 +9782,7 @@ impl LayoutCraftApp {
         }
     }
 
+    /// The drag of a draw tool ended: draw the shape through the engine (one undo step), select it and go back to the Select tool.
     fn commit_draw(&mut self, ctx: &egui::Context, kind: i32, start: egui::Pos2, end: egui::Pos2, rect: egui::Rect) {
         if kind == DRAW_FREEFORM {
             let mut stroke = std::mem::take(&mut self.stroke);

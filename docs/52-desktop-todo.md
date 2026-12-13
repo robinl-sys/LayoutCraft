@@ -89,6 +89,7 @@ commands exist; a new button changes those lists, so say so in the pull request.
   gives it), and not the shadow's colour and offset or the bevel's size.
 - Shape effects are one preset each, without settings.
 - Container style: one plain look.
+- The text window formats selected characters but shows plain text: the format of the text appears on the canvas only.
 
 ## Open decisions for the maintainer
 

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 use layoutcraft_model::Image as Picture;
-use layoutcraft_model::{DataColor, DataGraphic, Media, NativeDataGraphic, Shape, ShapePart};
+use layoutcraft_model::{DataColor, DataGraphic, Media, NativeDataGraphic, Shape, ShapePart, SubText};
 
 use crate::shapes::{Cell, ForeignData, ResolvedShape};
 use crate::{Package, Relationship};
@@ -358,15 +358,17 @@ pub(crate) fn attach_images(
         if let Some(bytes) = embedded {
             if let Some(dwg) = crate::dwg::draw::embedded_dwg(bytes) {
                 let (box_w, box_h) = (shape.w.max(1.0), shape.h.max(1.0));
-                if let Ok(paths) = crate::dwg::draw::read_paths(&dwg, box_w, box_h) {
-                    if !paths.is_empty() {
-                        shape.parts = paths
+                if let Ok(drawn) = crate::dwg::draw::read_drawn(&dwg, box_w, box_h) {
+                    if !drawn.paths.is_empty() || !drawn.texts.is_empty() {
+                        let hex = |colour: [u8; 3]| format!("#{:02x}{:02x}{:02x}", colour[0], colour[1], colour[2]);
+                        shape.parts = drawn
+                            .paths
                             .into_iter()
                             .map(|path| ShapePart {
                                 d: path.d,
-                                fill: Some("none".to_string()),
-                                fill_opacity: None,
-                                stroke: Some(format!("#{:02x}{:02x}{:02x}", path.colour[0], path.colour[1], path.colour[2])),
+                                fill: path.fill.map(hex),
+                                fill_opacity: path.fill.map(|_| path.fill_opacity),
+                                stroke: path.stroke.map(hex),
                                 stroke_opacity: None,
                                 stroke_width: Some(path.width),
                                 dash: None,
@@ -379,6 +381,29 @@ pub(crate) fn attach_images(
                                 rounding: None,
                                 source: None,
                                 extra: Default::default(),
+                            })
+                            .collect();
+                        shape.sub_texts = drawn
+                            .texts
+                            .into_iter()
+                            .map(|text| SubText {
+                                x: text.x,
+                                y: text.y,
+                                w: text.w,
+                                h: text.h,
+                                text: text.text,
+                                font_size: text.font_size,
+                                font_family: "Arial".to_string(),
+                                color: hex(text.colour),
+                                bold: false,
+                                italic: false,
+                                underline: false,
+                                align: "left".to_string(),
+                                v_align: "top".to_string(),
+                                pad: false,
+                                indent: 0.0,
+                                text_rot: text.rotation,
+                                fit_line: text.fit_line,
                             })
                             .collect();
                         shape.image = None;

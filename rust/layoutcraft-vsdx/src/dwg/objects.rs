@@ -6,6 +6,7 @@ use super::crc::crc16;
 use crate::{Error, Result};
 
 /// The object type numbers of the entities read here (chapter 20.3).
+pub const TYPE_TEXT: i16 = 0x01;
 pub const TYPE_ARC: i16 = 0x11;
 pub const TYPE_CIRCLE: i16 = 0x12;
 pub const TYPE_LINE: i16 = 0x13;

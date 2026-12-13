@@ -56,12 +56,19 @@ tests use as a test vector. No other reader's source code was consulted (AGENTS 
 - `draw.rs` reads the layers and the LINE, ARC, CIRCLE and LWPOLYLINE entities and turns them into SVG paths fitted into the frame of
   the shape that holds the file. The colour is the entity's index, else its layer's, through the published AutoCAD Color Index
   (1-9 named, 250-255 greys, 10-249 the 24 hues with ten shades each).
+- TEXT (20.4.3) and MTEXT (20.4.46) become text in the shape: the height gives the font size, the TEXT alignment codes give the box,
+  and the MTEXT attachment point gives its nine anchors. MTEXT's formatting codes become plain text (`\P` a line break, `\U+XXXX` a
+  character, the rest left out); the text style's font is not read, so Arial is used.
+- HATCH (20.4.75): a solid hatch's boundaries are filled exactly (one even-odd path, so holes work). A pattern hatch is a light fill of
+  its colour only: the pattern lines are not drawn. A hatch with an elliptical or spline edge is skipped rather than filled wrongly.
 - An OLE object's part may be the DWG itself or a compound file with the DWG in its `Contents` stream. When the reader succeeds, the
-  paths replace the OLE preview picture in the shape; when it does not (another version, another kind of object), the preview stays.
-- Not drawn yet: text, hatches, block inserts, line weights, R2000 and later. A polyline's bulges become SVG arcs; a line is drawn
-  1 px wide whatever the file says.
-- Tests: constructed entities for the fitting, the path commands and the colour table. Not yet tried on a real `.vsdx` that embeds a
-  DWG (no such fixture here), so the hook in `media.rs` is code, not a measurement.
+  paths and texts replace the OLE preview picture in the shape; when it does not (another version, another kind of object), the
+  preview stays.
+- Not drawn yet: block inserts, line weights, R2000 and later. A polyline's bulges become SVG arcs; a line is drawn 1 px wide whatever
+  the file says.
+- Tests: the specification's R14 TEXT example, a synthetic solid hatch and MTEXT, and constructed entities for the fitting, the path
+  commands and the colour table. Not yet tried on a real `.vsdx` that embeds a DWG (no such fixture here), so the hook in `media.rs`
+  is code, not a measurement.
 
 ## What is not done
 Text, hatches, block inserts, line weights, header variables, a picture of the whole DWG, R2000 and later (other layouts, compression,

@@ -237,20 +237,25 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - The five private downloaded samples (AC1018 through AC1032) have 15 hatches each and none has the gradient flag on, so
   the real-file checks do not cover this stage.
 
-## Stage 18: header variables (R13 to R2004)
+## Stage 18: header variables (R13 to R2018)
 - The R2004+ `AcDb:Header` section and the R13-R2000 header-variables section are read up to CELTSCALE. The fields
   follow the specification's chapter 9 list in order, with the R13/R14-only fields and the R2004+ undocumented bits and
   longs gated by version. The values are exposed as `Drawing::header`: SPLINESEGS, LTSCALE, LUNITS, LUPREC, TEXTSIZE,
   THICKNESS, CELTSCALE and FACETRES.
-- On the real AC1018 sample: SPLINESEGS 8, LTSCALE 1, LUNITS 2, LUPREC 4, TEXTSIZE 0.5, FACETRES 0.5 and CELTSCALE 1.
-  Its four unit names are "m", "", "", "" and the first unit ratio is the standard 412148564080.
+- R2007 and later start the section with an RL total size in bits (after an extra 4-byte high half of the section size
+  in R2018, or in an R2010/R2013 file whose maintenance version is above 3), and put the four unit names in the section's
+  UTF-16 string stream: the text-present flag is the last bit of the RL-sized stream, with the string size in the 16 bits
+  before it. R2013 and later read the BLL REQUIREDVERSIONS before the four unit ratios. The handles are after the string
+  stream; none of the fields read here is a handle.
+- The BLL length is a fixed 3-bit field, not the 1-3 bit 3B form: a zero length takes all three bits. The earlier reader
+  used the 1-3 bit form, which misaligned R2010+ graphic-image sizes; the R2013 sample's REQUIREDVERSIONS exposed it.
+- On all five real samples (AC1018 through AC1032): SPLINESEGS 8, LTSCALE 1, LUNITS 2, LUPREC 4, TEXTSIZE 0.5,
+  FACETRES 0.5 and CELTSCALE 1. The four unit names are "m", "", "", "" and the first unit ratio is the standard
+  412148564080.
 - No drawing decision uses the values yet: line types and dimensions are not drawn, so LTSCALE and CELTSCALE have
-  nothing to scale, and the current layer and colour do not change entities that carry their own. R2007 and later keep
-  the strings and handles in separate streams and are not read; `Drawing::header` is `None` for them.
-- Tests: the real AC1018 sample's values and the AC1032 sample's `None`.
+  nothing to scale, and the current layer and colour do not change entities that carry their own.
+- Tests: the real AC1018, AC1021, AC1024, AC1027 and AC1032 samples.
 
 ## What is not done
-Versions newer than AC1032; one-colour and non-linear gradient fills (approximated by their first colour); R2007 and later header variables
-(the R13-R2004 section is read), a picture of the
-whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when
+Versions newer than AC1032; one-colour and non-linear gradient fills (approximated by their first colour); a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when
 an object cannot be read.

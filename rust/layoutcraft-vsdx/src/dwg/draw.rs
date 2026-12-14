@@ -160,8 +160,8 @@ struct Entity {
     invisible: bool,
 }
 
-/// The header (system) variables this reader understands (specification chapter 9). R2007 and later separate the
-/// strings and handles into their own streams; `Drawing::header` stays `None` for those versions for now.
+/// The header (system) variables this reader understands (specification chapter 9). R2007 and later put the strings
+/// and handles in their own streams; the fields read here come before the first handle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeaderVariables {
     /// SPLINESEGS: how many segments AutoCAD uses to approximate a spline.
@@ -250,18 +250,31 @@ pub struct Drawn {
     pub texts: Vec<Text>,
 }
 
-/// Read the header variables from the data of the `AcDb:Header` section (R13 to R2004; R2007 and later separate the
-/// strings and handles into their own streams). Only the fields up to CELTSCALE are read, which covers the values that
-/// describe how the drawing is drawn.
-fn read_header_variables(data: &[u8], version: DwgVersion) -> Result<HeaderVariables> {
-    let mut reader = super::bits::BitReader::new(data);
+/// Where the TV strings of a header-variables section come from: inline in the bit stream before R2007, or the section's
+/// UTF-16 string stream from R2007.
+enum HeaderText<'a> {
+    Inline,
+    Stream(super::bits::TextStream<'a>),
+}
+
+impl HeaderText<'_> {
+    fn next(&mut self, reader: &mut super::bits::BitReader<'_>) -> Result<String> {
+        match self {
+            HeaderText::Inline => reader.text(),
+            HeaderText::Stream(stream) => stream.text(),
+        }
+    }
+}
+
+/// The fields of the header-variables section, in the specification's chapter 9 order, up to CELTSCALE.
+fn read_header_fields(reader: &mut super::bits::BitReader<'_>, text: &mut HeaderText<'_>, version: DwgVersion) -> Result<HeaderVariables> {
     let r13_r14 = matches!(version, DwgVersion::R13 | DwgVersion::R14);
     // four unit-conversion ratios (the first is 412148564080.0) and their four names
     for _ in 0..4 {
         let _ = reader.bd()?;
     }
     for _ in 0..4 {
-        let _ = reader.text()?;
+        let _ = text.next(reader)?;
     }
     let _ = reader.bl()?;
     let _ = reader.bl()?;
@@ -360,31 +373,84 @@ fn read_header_variables(data: &[u8], version: DwgVersion) -> Result<HeaderVaria
     Ok(HeaderVariables { splinesegs, ltscale, lunits, luprec, textsize, thickness, celtscale, facetres })
 }
 
-/// Read the lines, arcs, circles, light polylines, texts and hatches of a DWG (R13 to R2007).
+/// The header variables of R13 to R2004, whose strings are inline in the framed section data.
+fn read_header_variables(data: &[u8], version: DwgVersion) -> Result<HeaderVariables> {
+    let mut reader = super::bits::BitReader::new(data);
+    read_header_fields(&mut reader, &mut HeaderText::Inline, version)
+}
+
+/// The header variables of R2007 and later: the section starts with the RL total size in bits (after an extra 4-byte
+/// high half of the section size from R2010) and ends with the UTF-16 string stream and, after that, the handle stream.
+/// Only the fields up to CELTSCALE are read, and none of them is a handle.
+fn read_header_variables_merged(section: &[u8], version: DwgVersion, maintenance: u8) -> Result<HeaderVariables> {
+    // the extra 4-byte high half of the section size is there from R2018 or when an R2010/R2013 maintenance version is above 3
+    let extra = matches!(version, DwgVersion::R2018) || (version.r2010_plus() && maintenance > 3);
+    let rl_offset = if extra { 24 } else { 20 };
+    let total_bits = u32::from_le_bytes(
+        section
+            .get(rl_offset..rl_offset + 4)
+            .ok_or_else(|| crate::Error("DWG: the header variables are cut short".to_string()))?
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    let main_start = rl_offset + 4;
+    let mut reader = super::bits::BitReader::new(
+        section.get(main_start..).ok_or_else(|| crate::Error("DWG: the header variables are cut short".to_string()))?,
+    );
+    if version.r2013_plus() {
+        let _required_versions = reader.bll()?;
+    }
+    // the text-present flag is the last bit of the RL-sized merged stream, and the 16-bit size before it gives the start
+    let flag = rl_offset
+        .checked_mul(8)
+        .and_then(|bits| bits.checked_add(total_bits.checked_sub(1)?))
+        .ok_or_else(|| crate::Error("DWG: the header variables' text stream is cut short".to_string()))?;
+    let stream = super::bits::TextStream::at_flag(section, flag)?.ok_or_else(|| crate::Error("DWG: the header variables have no string stream".to_string()))?;
+    read_header_fields(&mut reader, &mut HeaderText::Stream(stream), version)
+}
+
+/// Read the lines, arcs, circles, light polylines, texts and hatches of a DWG (R13 to R2018).
 pub fn read(file: &[u8]) -> Result<Drawing> {
+    let maintenance = file.get(11).copied().unwrap_or(0);
     if r2007::is_r2007(file) {
         let package = r2007::load(file)?;
         let objects = package.objects(file)?;
         let class_list = classes_r2007(&objects.classes).unwrap_or_default();
-        return parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2007);
+        let mut drawing = parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2007)?;
+        if let Ok(Some(section)) = package.section_bytes(file, "AcDb:Header") {
+            drawing.header = read_header_variables_merged(&section, DwgVersion::R2007, maintenance).ok();
+        }
+        return Ok(drawing);
     }
     if r2004::is_r2018(file) {
         let package = r2004::load(file)?;
         let objects = package.objects(file)?;
         let class_list = classes_r2010(&objects.classes).unwrap_or_default();
-        return parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2018);
+        let mut drawing = parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2018)?;
+        if let Ok(Some(section)) = package.section_bytes(file, "AcDb:Header") {
+            drawing.header = read_header_variables_merged(&section, DwgVersion::R2018, maintenance).ok();
+        }
+        return Ok(drawing);
     }
     if r2004::is_r2013(file) {
         let package = r2004::load(file)?;
         let objects = package.objects(file)?;
         let class_list = classes_r2010(&objects.classes).unwrap_or_default();
-        return parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2013);
+        let mut drawing = parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2013)?;
+        if let Ok(Some(section)) = package.section_bytes(file, "AcDb:Header") {
+            drawing.header = read_header_variables_merged(&section, DwgVersion::R2013, maintenance).ok();
+        }
+        return Ok(drawing);
     }
     if r2004::is_r2010(file) {
         let package = r2004::load(file)?;
         let objects = package.objects(file)?;
         let class_list = classes_r2010(&objects.classes).unwrap_or_default();
-        return parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2010);
+        let mut drawing = parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2010)?;
+        if let Ok(Some(section)) = package.section_bytes(file, "AcDb:Header") {
+            drawing.header = read_header_variables_merged(&section, DwgVersion::R2010, maintenance).ok();
+        }
+        return Ok(drawing);
     }
     if r2004::is_r2004(file) {
         let package = r2004::load(file)?;
@@ -3174,6 +3240,13 @@ mod tests {
         assert_eq!(clean_mtext(&text.text), "Hi\nthere");
     }
 
+    fn assert_header_values(drawing: &Drawing) {
+        let header = drawing.header.as_ref().expect("the header variables are read");
+        assert_eq!((header.splinesegs, header.lunits, header.luprec), (8, 2, 4), "the header variables are read");
+        assert!((header.ltscale - 1.0).abs() < 1e-9 && (header.celtscale - 1.0).abs() < 1e-9, "{header:?}");
+        assert!((header.textsize - 0.5).abs() < 1e-9 && (header.facetres - 0.5).abs() < 1e-9, "{header:?}");
+    }
+
     /// A real AC1018 file from another product, kept private (`docs/38-private-fixtures.md`); skipped when absent.
     #[cfg(private_fixtures)]
     #[test]
@@ -3181,10 +3254,7 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1018/sample_AC1018.dwg");
         let Ok(file) = std::fs::read(path) else { return };
         let drawing = read(&file).expect("drawing");
-        let header = drawing.header.as_ref().expect("the header variables are read");
-        assert_eq!((header.splinesegs, header.lunits, header.luprec), (8, 2, 4), "the header variables are read");
-        assert!((header.ltscale - 1.0).abs() < 1e-9 && (header.celtscale - 1.0).abs() < 1e-9, "{header:?}");
-        assert!((header.textsize - 0.5).abs() < 1e-9 && (header.facetres - 0.5).abs() < 1e-9, "{header:?}");
+        assert_header_values(&drawing);
         let layers: Vec<&str> = drawing.layers.values().map(|layer| layer.name.as_str()).collect();
         for name in ["0", "Layer_Off", "Layer_Freeze", "Layer_true_color"] {
             assert!(layers.contains(&name), "the {name} layer is read, got {layers:?}");
@@ -3233,7 +3303,7 @@ mod tests {
         assert!(classes.iter().any(|class| class.dxf_name == "MULTILEADER" && class.is_entity()), "the entity classes are read");
 
         let drawing = read(&file).expect("drawing");
-        assert!(drawing.header.is_none(), "R2007 and later keep the header strings and handles in separate streams");
+        assert_header_values(&drawing);
         let layers: Vec<&str> = drawing.layers.values().map(|layer| layer.name.as_str()).collect();
         assert!(layers.contains(&"0"), "the default layer is read, got {layers:?}");
         assert!(layers.len() >= 5, "the layer table is read, got {layers:?}");
@@ -3279,6 +3349,7 @@ mod tests {
         assert!(classes.iter().any(|class| class.dxf_name == "MULTILEADER" && class.is_entity()), "the entity classes are read");
 
         let drawing = read(&file).expect("drawing");
+        assert_header_values(&drawing);
         let layers: Vec<&str> = drawing.layers.values().map(|layer| layer.name.as_str()).collect();
         assert!(layers.contains(&"0"), "the default layer is read, got {layers:?}");
         assert!(layers.len() >= 5, "the layer table is read, got {layers:?}");
@@ -3324,6 +3395,7 @@ mod tests {
         assert!(classes.iter().any(|class| class.dxf_name == "MULTILEADER" && class.is_entity()), "the entity classes are read");
 
         let drawing = read(&file).expect("drawing");
+        assert_header_values(&drawing);
         let layers: Vec<&str> = drawing.layers.values().map(|layer| layer.name.as_str()).collect();
         assert!(layers.contains(&"0"), "the default layer is read, got {layers:?}");
         assert!(layers.len() >= 5, "the layer table is read, got {layers:?}");
@@ -3370,6 +3442,7 @@ mod tests {
         assert!(classes.iter().any(|class| class.dxf_name == "LAYOUT" && !class.is_entity()), "the object classes are read");
 
         let drawing = read(&file).expect("drawing");
+        assert_header_values(&drawing);
         let layers: Vec<&str> = drawing.layers.values().map(|layer| layer.name.as_str()).collect();
         assert!(layers.contains(&"0"), "the default layer is read, got {layers:?}");
         assert!(layers.len() >= 5, "the layer table is read, got {layers:?}");

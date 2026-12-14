@@ -133,9 +133,13 @@ impl<'a> BitReader<'a> {
         }
     }
 
-    /// BLL: a bitlonglong (chapter 2.4): a 3B length, then that many bytes, least significant first.
+    /// BLL: a bitlonglong (chapter 2.4): a fixed 3-bit length, then that many bytes, least significant first. The
+    /// length is not the 1-3 bit `b3` form: a length of 0 consumes all three bits (checked against the R2013 header).
     pub fn bll(&mut self) -> Result<u64> {
-        let length = self.b3()?;
+        let mut length = 0u8;
+        for _ in 0..3 {
+            length = length << 1 | u8::from(self.bit()?);
+        }
         let mut value = 0u64;
         for index in 0..length {
             value |= u64::from(self.rc()?) << (8 * u32::from(index));
@@ -385,9 +389,9 @@ mod tests {
     }
 
     #[test]
-    fn bitlonglongs_take_a_length_then_bytes() {
-        // 3B length 2 (110 is length 6; 10 is length 2), then bytes 0x34 0x12
-        let data = bits("10 00110100 00010010");
+    fn bitlonglongs_take_a_fixed_three_bit_length_then_bytes() {
+        // the three-bit length 2, then bytes 0x34 0x12
+        let data = bits("010 00110100 00010010");
         assert_eq!(BitReader::new(&data).bll().unwrap(), 0x1234);
     }
 

@@ -10,6 +10,7 @@
 //!
 //! The RS data is read **without error correction**: an intact file stores the 239 data bytes of every codeword first, so
 //! they can be taken out of the interleaved stream directly. Correcting a damaged page is a later stage.
+use super::crc64;
 use super::ObjectLocation;
 use crate::{Error, Result};
 use std::collections::BTreeMap;
@@ -195,9 +196,20 @@ impl Metadata {
 }
 
 impl Header {
-    /// The decompressed file-header metadata (chapter 5.2).
+    /// The decompressed file-header metadata (chapter 5.2), with its two 64-bit checks verified (chapter 5.12).
     pub fn metadata(&self) -> Result<Metadata> {
-        Metadata::read(&self.decompress()?)
+        let data = self.decompress()?;
+        let compressed_crc = crc64::crc64(&self.compressed, crc64::seed2(0, self.compressed.len()), false);
+        if compressed_crc != self.compressed_crc {
+            return Err(error("the compressed header's CRC-64 does not match"));
+        }
+        let stored = u64_at(&data, 0x108)?;
+        let mut checked = data.clone();
+        checked[0x108..0x110].fill(0);
+        if crc64::crc64(&checked, crc64::seed2(0, checked.len()), false) != stored {
+            return Err(error("the file header's CRC-64 does not match"));
+        }
+        Metadata::read(&data)
     }
 }
 
@@ -300,9 +312,15 @@ impl Package {
                 let decoded_len = blocks.checked_mul(SECTION_PAGE_DATA).ok_or_else(|| error("a section page size overflows"))?;
                 let decoded = rs_data(raw, decoded_len, blocks, SECTION_PAGE_DATA)?;
                 let source = decoded.get(..compressed).ok_or_else(|| error("a section page is cut short"))?;
+                if crc64::crc64(source, crc64::seed1(0, compressed), true) != page.crc {
+                    return Err(error("a section page's CRC-64 does not match"));
+                }
                 expand_page(source, compressed, decompressed)?
             } else {
                 let source = raw.get(..compressed).ok_or_else(|| error("a section page is cut short"))?;
+                if crc64::crc64(source, crc64::seed1(0, compressed), true) != page.crc {
+                    return Err(error("a section page's CRC-64 does not match"));
+                }
                 expand_page(source, compressed, decompressed)?
             };
             out.extend_from_slice(&bytes);
@@ -313,7 +331,7 @@ impl Package {
 
 /// The page map of chapter 5.3: a sequence of `size | id` pairs, the address accumulating from the first pair.
 fn read_page_map(data: &[u8], metadata: &Metadata) -> Result<BTreeMap<u64, Page>> {
-    let map = page_buffer(
+    let (map, compressed) = page_bytes(
         data,
         metadata.pages_map_offset,
         metadata.pages_map_size_compressed,
@@ -321,6 +339,12 @@ fn read_page_map(data: &[u8], metadata: &Metadata) -> Result<BTreeMap<u64, Page>
         metadata.pages_map_correction,
         SYSTEM_PAGE_DATA,
     )?;
+    if crc64::crc64(&map, crc64::seed1(0, map.len()), true) != metadata.pages_map_crc_uncompressed {
+        return Err(error("the page map's CRC-64 does not match"));
+    }
+    if crc64::crc64(&compressed, crc64::seed1(0, compressed.len()), true) != metadata.pages_map_crc_compressed {
+        return Err(error("the compressed page map's CRC-64 does not match"));
+    }
     parse_page_records(&map, data.len())
 }
 
@@ -351,7 +375,7 @@ fn parse_page_records(map: &[u8], file_len: usize) -> Result<BTreeMap<u64, Page>
 /// The section map of chapter 5.4, kept in the page named by `SectionsMapId`.
 fn read_sections(data: &[u8], metadata: &Metadata, pages: &BTreeMap<u64, Page>) -> Result<Vec<Section>> {
     let record = pages.get(&metadata.sections_map_id).ok_or_else(|| error("no page for the section map"))?;
-    let map = page_buffer(
+    let (map, compressed) = page_bytes(
         data,
         record.address,
         metadata.sections_map_size_compressed,
@@ -359,6 +383,12 @@ fn read_sections(data: &[u8], metadata: &Metadata, pages: &BTreeMap<u64, Page>) 
         metadata.sections_map_correction,
         SYSTEM_PAGE_DATA,
     )?;
+    if crc64::crc64(&map, crc64::seed1(0, map.len()), true) != metadata.sections_map_crc_uncompressed {
+        return Err(error("the section map's CRC-64 does not match"));
+    }
+    if crc64::crc64(&compressed, crc64::seed1(0, compressed.len()), true) != metadata.sections_map_crc_compressed {
+        return Err(error("the compressed section map's CRC-64 does not match"));
+    }
     parse_section_map(&map)
 }
 
@@ -447,8 +477,8 @@ fn expand_page(source: &[u8], compressed: usize, decompressed: usize) -> Result<
     Ok(out)
 }
 
-/// The decompressed bytes of one system page: its RS-encoded run at `DATA_START + offset`, then R21.
-fn page_buffer(data: &[u8], offset: u64, compressed: u64, uncompressed: u64, correction: u64, data_len: usize) -> Result<Vec<u8>> {
+/// A system page's decompressed bytes and the compressed bytes the R21 decompressor read (what its CRC covers).
+fn page_bytes(data: &[u8], offset: u64, compressed: u64, uncompressed: u64, correction: u64, data_len: usize) -> Result<(Vec<u8>, Vec<u8>)> {
     let compressed = to_usize(compressed)?;
     let uncompressed = to_usize(uncompressed)?;
     let correction = to_usize(correction)?;
@@ -465,7 +495,7 @@ fn page_buffer(data: &[u8], offset: u64, compressed: u64, uncompressed: u64, cor
     if out.len() != uncompressed {
         return Err(error("a system page decompressed to the wrong size"));
     }
-    Ok(out)
+    Ok((out, source.to_vec()))
 }
 
 fn take_u64(bytes: &[u8], at: &mut usize) -> Result<u64> {
@@ -1039,9 +1069,9 @@ mod tests {
         encoded[..compressed.len()].copy_from_slice(&compressed);
         let mut file = vec![0u8; DATA_START];
         file.extend_from_slice(&encoded);
-        let page = page_buffer(&file, 0, compressed.len() as u64, 16, 1, SYSTEM_PAGE_DATA).expect("system page");
+        let page = page_bytes(&file, 0, compressed.len() as u64, 16, 1, SYSTEM_PAGE_DATA).expect("system page").0;
         assert_eq!(page, map);
-        assert!(page_buffer(&file[..file.len() - 1], 0, compressed.len() as u64, 16, 1, SYSTEM_PAGE_DATA).is_err(), "cut short");
+        assert!(page_bytes(&file[..file.len() - 1], 0, compressed.len() as u64, 16, 1, SYSTEM_PAGE_DATA).is_err(), "cut short");
     }
 
     /// The same real AC1021 file: its page and section maps, and the decoded section bytes that the next stage reads.
@@ -1073,6 +1103,34 @@ mod tests {
         assert_eq!((info.len(), hash(&info)), (718, 0x5095_2a89_3af6_53e7));
         let summary = package.section_bytes(&file, "AcDb:SummaryInfo").expect("read").expect("section");
         assert_eq!((summary.len(), hash(&summary)), (76, 0x785b_8b20_8f03_06e0));
+    }
+
+    #[test]
+    fn the_header_and_compressed_header_crcs_are_checked() {
+        let mut data = vec![0u8; HEADER_DATA];
+        data[0..8].copy_from_slice(&0x70u64.to_le_bytes());
+        data[8..16].copy_from_slice(&1234u64.to_le_bytes());
+        let mut checked = data.clone();
+        checked[0x108..0x110].fill(0);
+        let header_crc = crc64::crc64(&checked, crc64::seed2(0, checked.len()), false);
+        data[0x108..0x110].copy_from_slice(&header_crc.to_le_bytes());
+        // the compressed-header CRC covers the data including the header CRC written above
+        let compressed_crc = crc64::crc64(&data, crc64::seed2(0, data.len()), false);
+        let header = Header { crc: 0, key: 0, compressed_crc, compressed_len: -1, length2: 0, compressed: data.clone() };
+        assert!(header.metadata().is_ok(), "{:?}", header.metadata());
+
+        // a changed compressed header byte is refused (the stored compressed CRC no longer covers it)
+        let mut changed = data.clone();
+        changed[0x10] ^= 1;
+        let bad_header = Header { crc: 0, key: 0, compressed_crc, compressed_len: -1, length2: 0, compressed: changed };
+        assert!(bad_header.metadata().is_err(), "the compressed header's CRC covers the changed byte");
+
+        // a changed file-header byte is refused even when the compressed CRC is recomputed over it
+        let mut changed = data.clone();
+        changed[0x20] ^= 1;
+        let compressed_crc = crc64::crc64(&changed, crc64::seed2(0, changed.len()), false);
+        let bad_header = Header { crc: 0, key: 0, compressed_crc, compressed_len: -1, length2: 0, compressed: changed };
+        assert!(bad_header.metadata().is_err(), "the file-header CRC-64 covers the changed byte");
     }
 
     #[test]

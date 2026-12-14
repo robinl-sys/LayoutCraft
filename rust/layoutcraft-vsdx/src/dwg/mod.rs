@@ -13,6 +13,7 @@ mod bits;
 mod classes;
 mod container;
 mod crc;
+mod crc64;
 pub mod draw;
 mod objects;
 pub mod r2004;

@@ -188,6 +188,8 @@ pub struct HeaderVariables {
 #[derive(Debug, Default)]
 pub struct Drawing {
     entities: Vec<Entity>,
+    /// The entities of paper space (entity mode 1), drawn only when model space has nothing.
+    paper: Vec<Entity>,
     layers: BTreeMap<u64, Layer>,
     /// The entities of each block, by block name (the block definitions).
     blocks: BTreeMap<String, Vec<Entity>>,
@@ -203,6 +205,19 @@ struct PendingPolyline {
     points: Vec<(f64, f64)>,
     bulges: Vec<f64>,
     block: Option<String>,
+    paper: bool,
+}
+
+/// Paper space, by the entity mode of the common entity data.
+const PAPER_SPACE: u8 = 1;
+
+/// Where an entity goes: into the block that is open, else into the space it lies in.
+fn collect<'a>(drawing: &'a mut Drawing, block: Option<&String>, paper: bool) -> &'a mut Vec<Entity> {
+    match block {
+        Some(name) => drawing.blocks.entry(name.clone()).or_default(),
+        None if paper => &mut drawing.paper,
+        None => &mut drawing.entities,
+    }
 }
 
 fn finish_polyline(pending: &mut Option<PendingPolyline>, drawing: &mut Drawing) {
@@ -212,11 +227,7 @@ fn finish_polyline(pending: &mut Option<PendingPolyline>, drawing: &mut Drawing)
         polyline.points = pending.points;
         polyline.bulges = pending.bulges;
     }
-    if let Some(name) = pending.block {
-        drawing.blocks.entry(name).or_default().push(entity);
-    } else {
-        drawing.entities.push(entity);
-    }
+    collect(drawing, pending.block.as_ref(), pending.paper).push(entity);
 }
 
 /// One path to draw, in the box of the OLE shape (pixels, origin top-left). A path is stroked (a line, an arc, a circle, a
@@ -514,6 +525,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
                 points: Vec::new(),
                 bulges: Vec::new(),
                 block: current_block.clone(),
+                paper: fields.mode == PAPER_SPACE,
             });
             continue;
         }
@@ -556,15 +568,12 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
         let lineweight = fields.lineweight;
         let rgb = fields.rgb;
         let invisible = fields.invisible != 0;
+        let paper = fields.mode == PAPER_SPACE;
         if envelope.object_type == TYPE_INSERT || envelope.object_type == TYPE_MINSERT {
             let parsed = if envelope.object_type == TYPE_INSERT { read_insert(&envelope, &mut reader) } else { read_minsert(&envelope, &mut reader) };
             if let Ok(insert) = parsed {
                 let entity = Entity { kind: Kind::Insert(insert), layer, colour, lineweight, rgb, invisible };
-                if let Some(name) = &current_block {
-                    drawing.blocks.entry(name.clone()).or_default().push(entity);
-                } else {
-                    drawing.entities.push(entity);
-                }
+                collect(&mut drawing, current_block.as_ref(), paper).push(entity);
             }
             continue;
         }
@@ -587,14 +596,14 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
         };
         if let Some(kind) = kind {
             let entity = Entity { kind, layer, colour, lineweight, rgb, invisible };
-            if let Some(name) = &current_block {
-                drawing.blocks.entry(name.clone()).or_default().push(entity);
-            } else {
-                drawing.entities.push(entity);
-            }
+            collect(&mut drawing, current_block.as_ref(), paper).push(entity);
         }
     }
     finish_polyline(&mut pending_polyline, &mut drawing);
+    // a layout's frame and title block do not belong among the model's shapes; a drawing with nothing but those is drawn
+    if drawing.entities.is_empty() {
+        drawing.entities = std::mem::take(&mut drawing.paper);
+    }
     // an INSERT names its block through the block header; the block's entities are flattened into the page here
     drawing.entities = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
     Ok(drawing)
@@ -2558,6 +2567,49 @@ mod tests {
 
     fn object(object_type: i16, data: impl FnOnce(&mut Writer)) -> Vec<u8> {
         object_with_handles(object_type, data, |_| {})
+    }
+
+    /// A POINT entity of R13/R14 written in the given space (the entity mode).
+    fn point_in_space(mode: u8, x: f64) -> Vec<u8> {
+        let mut body = Writer::new();
+        body.bs(TYPE_POINT);
+        body.raw(0, 4);
+        body.raw(1, 4);
+        body.rc(0x42);
+        body.bs(0); // extended data
+        body.bit(false); // no graphic
+        let data_bits_at = body.bits.len();
+        body.rl(0);
+        body.bb(mode);
+        body.bl(0); // reactors
+        body.bit(false); // linetype by layer
+        body.bit(false); // links
+        body.bs(7); // colour
+        body.bd(0.0); // linetype scale
+        body.bs(0); // invisible
+        body.bd3(x, 0.0, 0.0);
+        body.bd(0.0); // thickness
+        body.bd3(0.0, 0.0, 1.0);
+        body.bd(0.0); // rotation
+        let data_bits = body.bits.len() as u32;
+        body.patch_rl(data_bits_at, data_bits);
+        packed(body)
+    }
+
+    #[test]
+    fn paper_space_is_drawn_only_when_model_space_is_empty() {
+        let points = |objects: &[Vec<u8>]| {
+            let mut file = Vec::new();
+            let mut locations = Vec::new();
+            for bytes in objects {
+                locations.push(ObjectLocation { handle: 0, offset: file.len() as u64 });
+                file.extend_from_slice(bytes);
+            }
+            let drawing = parse_objects(&file, &locations, &[], DwgVersion::R14).expect("drawing");
+            drawing.entities.iter().filter_map(|entity| if let Kind::Point((x, _)) = entity.kind { Some(x) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(points(&[point_in_space(PAPER_SPACE, 1.0), point_in_space(2, 2.0)]), vec![2.0]);
+        assert_eq!(points(&[point_in_space(PAPER_SPACE, 1.0)]), vec![1.0]);
     }
 
     /// An R2000+ entity: the object data size comes before the handle, and the common fields carry the line weight.

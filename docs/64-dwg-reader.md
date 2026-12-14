@@ -301,8 +301,9 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 ### Formats and entry points
 - Versions newer than AC1032, and R12 and older.
 - There is no "open .dwg" command and no DWG writer; only the embedded-OLE read path exists.
-- The entity mode (model or paper space) is read but not used; paper space is not separated from model space, and layouts
-  and viewports are not handled.
+- Paper space (entity mode 1) is left out; it is drawn only when model space has no entities, so that no drawing comes
+  out empty (our choice, not measured against Visio or AutoCAD). The five samples have no paper-space entities, so this is
+  synthetic-only. Layouts and viewports are not handled.
 
 ### Entities and tables not drawn
 - DIMENSION, LEADER and MLEADER, TOLERANCE, IMAGE, WIPEOUT, MLINE, ATTDEF, VIEWPORT, XREF, 3DSOLID/REGION/BODY/MESH,

@@ -1,7 +1,32 @@
-# Reading DWG files (the R13 to R2007 stages)
+# Reading DWG files (R13 to R2018)
 
-Visio can embed an AutoCAD drawing in a page and draws it itself. LayoutCraft reads the embedded drawing and draws its lines,
-arcs, circles, light polylines, texts, hatches and block inserts, for R13 to R2007. This note records the reader's stages.
+Visio can embed an AutoCAD drawing in a page and draws it itself. LayoutCraft reads the embedded drawing and draws its
+lines, arcs, circles, light polylines, texts, hatches and block inserts, for R13 to R2018. This note records the current
+state and the reader's stages. The stage notes are historical: a later stage can supersede an earlier "refused" or
+"skipped" statement, and the current state below is the one to rely on.
+
+## Current state (2026-12-14)
+
+The reader is read-only and is used for a DWG embedded in an OLE object of an imported `.vsdx` (`media.rs`): there is no
+"open .dwg" command, and when reading fails the OLE preview picture stays. The work is tracked by issue #297; the stage
+notes below are the detailed record.
+
+- **Versions:** R13 (AC1012), R14 (AC1014), R2000 (AC1015), R2004 (AC1018), R2007 (AC1021), R2010 (AC1024), R2013
+  (AC1027) and R2018 (AC1032). R12 and older are refused, and a version newer than AC1032 is refused.
+- **Containers:** R13-R2000 file header, section locators, class section and object map. R2004+ encrypted 0x6c header,
+  page map, section map, masked page headers and R2004 LZ77. R2007 interleaved RS(255,239) system pages, R21 LZ77,
+  CRC-64 on the header, maps and pages, and single-symbol RS correction. R2010+ MS/MC object header and pair-encoded
+  object type; R2013 adds the DS binary-data bit; R2018 reads the BLL graphic-image size.
+- **Drawn:** LINE, ARC, CIRCLE, LWPOLYLINE, 2D/3D POLYLINE with VERTEX/SEQEND, TEXT, MTEXT (plain text), POINT, SOLID,
+  TRACE, 3DFACE, ELLIPSE, SPLINE, RAY/XLINE clipped to the box, HATCH (solid; pattern as a light fill; elliptical and
+  spline boundaries; gradients), INSERT/MINSERT with blocks and visible ATTRIB, nested inserts to depth 16, layers,
+  ACI and true colours, and R2000+ line weights.
+- **Header variables:** R13-R2018 are read to CELTSCALE and exposed as `Drawing::header` (SPLINESEGS, LTSCALE, LUNITS,
+  LUPREC, TEXTSIZE, THICKNESS, CELTSCALE, FACETRES); no drawing decision uses them yet.
+- **Tests:** synthetic writers for each format stage, the specification's R14 vectors, and five private downloaded
+  samples (AC1018, AC1021, AC1024, AC1027, AC1032) with entity counts and known texts. Run
+  `cargo test -p layoutcraft-vsdx`. All five samples have 15 hatches and none has a gradient flag or a curved boundary
+  edge, so those stages are synthetic-only.
 
 ## Sources
 The public "Open Design Specification for .dwg files" of the Open Design Alliance (chapters 2.6 modular chars, 2.14 checks, 3 R13-R15 file
@@ -10,11 +35,13 @@ tests use as a test vector. For chapter 5.10 only, the MIT-licensed ACadSharp re
 implementation follows the specification, and no GPL, LGPL or AGPL source was read (AGENTS rule 15).
 
 ## What `layoutcraft_vsdx::dwg` does
-- `read_header`: version (`AC1012`, `AC1014`; later versions are refused with a clear error), preview position, code page, the section
+- `read_header`: the R13-R2000 file header: version (`AC1012`, `AC1014`, `AC1015`), preview position, code page, the section
   locators, and the check value of the header (a CRC-16 with the reflected polynomial 0xA001, started at 0 and combined with a constant
-  that depends on the number of locators, as the specification lists).
+  that depends on the number of locators, as the specification lists). R2004+ files have their own header readers in `r2004.rs` and
+  `r2007.rs`.
 - `header_variables_section`, `class_section`: the data of the two framed sections, after the start and end sentinels and the check value
-  (started at 0xC0C1, over the size field and the data) were verified. The data is bit-coded and is read in the next stage.
+  (started at 0xC0C1, over the size field and the data) were verified. The data is bit-coded and read by the header-variable and class
+  readers.
 - `object_map`: the table of every object's handle and file position. Measured on a real R14 drawing (22,284 objects):
   - a block is `size (big-endian, counts its own two bytes) | entries | check value (big-endian)`; the check covers the size and the entries
     and starts at 0xC0C1; a block of size 2 ends the map;
@@ -270,6 +297,42 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - Tests: the real AC1018, AC1021, AC1024, AC1027 and AC1032 samples.
 
 ## What is not done
-Versions newer than AC1032; the exact curved and cylinder profiles and the two built-in shift definitions (approximated by
-model gradients); a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files still
-use the OLE preview picture when an object cannot be read.
+
+### Formats and entry points
+- Versions newer than AC1032, and R12 and older.
+- There is no "open .dwg" command and no DWG writer; only the embedded-OLE read path exists.
+- The entity mode (model or paper space) is read but not used; paper space is not separated from model space, and layouts
+  and viewports are not handled.
+
+### Entities and tables not drawn
+- DIMENSION, LEADER and MLEADER, TOLERANCE, IMAGE, WIPEOUT, MLINE, ATTDEF, VIEWPORT, XREF, 3DSOLID/REGION/BODY/MESH,
+  TABLE and other class entities.
+- Plot styles, entity transparency, line types and their dashes (the linetype flags and scale are read but unused), and
+  text styles and fonts (TEXT/MTEXT use Arial).
+- Pattern hatch lines: a pattern hatch is a light fill of its colour only.
+- The header variables are read but not used, because line types and dimensions are not drawn.
+
+### Approximations and unmeasured links
+- Gradients: one-colour tints are blended towards white (the file does not record tint versus shade); CURVED is drawn as
+  a linear ramp; CYLINDER is a symmetric three-stop linear ramp; HEMISPHERICAL focuses on one of the model's seven
+  radial origins; the shift field is approximated as a translation of the gradient line or focus. The exact profiles and
+  the two built-in shift definitions are not reproduced.
+- No real gradient or curved-boundary sample exists in the tree; those stages are synthetic-only.
+- No private `.vsdx` fixture embeds a DWG, so the `media.rs` hook that replaces the OLE preview with drawn paths has
+  never been measured against Visio. The drawn embedded DWG has not been compared with Visio or AutoCAD.
+- The five real samples come from one source (ACadSharp); no drawings from other writers, and no damaged-file coverage
+  beyond the deliberate CRC and RS corruption tests.
+- There is no picture of the whole DWG when an object cannot be read; AC1021 files keep the OLE preview in that case.
+
+### Suggested next steps
+1. Make a private `.vsdx` with an embedded DWG, open it in Visio and in LayoutCraft, and measure the `media.rs` hook.
+2. Compare the five samples' drawn output with Visio/AutoCAD renders (shape bounds, text placement, colours, line widths)
+   and add a visual or SVG-hash regression once a reference exists.
+3. Get real files with gradient hatches, curved hatch boundaries, pattern hatches, dimensions/leaders, images/wipeouts and
+   line types, and gate the tests on `private_fixtures`.
+4. Implement the missing entities and tables in the order the samples need them; line types and text styles first, then
+   dimensions/leaders, then images/wipeouts and paper space.
+5. Use the header variables once line types exist (LTSCALE/CELTSCALE) and decide whether the current layer/colour matter
+   for the entity default cases.
+6. Refine the gradient approximations against a reference; the shift and one-colour tint are the largest known visual
+   differences.

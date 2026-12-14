@@ -131,6 +131,8 @@ struct HatchGradient {
     angle: f64,
     /// 1 for a one-colour gradient, 0 for two colours (DXF group 452).
     single_colour: i32,
+    /// The tint of a one-colour gradient, 0..1 (DXF group 462).
+    tint: f64,
     /// Colour stops: position 0..1 (DXF group 463) and true colour (DXF group 421).
     stops: Vec<(f64, [u8; 3])>,
     /// The preset name, e.g. `LINEAR` (DXF group 470).
@@ -686,7 +688,7 @@ pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
             Kind::Hatch(hatch) => {
                 if hatch.complete {
                     if let Some(d) = hatch_path(hatch, &fit) {
-                        let gradient = hatch.gradient.as_ref().and_then(gradient_json);
+                        let gradient = hatch.gradient.as_ref().and_then(|gradient| gradient_json(gradient, colour));
                         let fill = hatch
                             .gradient
                             .as_ref()
@@ -904,23 +906,37 @@ fn transform_kind(kind: &Kind, transform: &Transform) -> Kind {
     }
 }
 
+/// One channel of a colour blended towards white; `amount` 0 leaves it, 1 makes it white.
+fn tint_channel(value: u8, amount: f64) -> u8 {
+    (f64::from(value) + (255.0 - f64::from(value)) * amount).round() as u8
+}
+
+/// A colour blended towards white by a one-colour gradient's tint (DXF group 462).
+fn tint(colour: [u8; 3], amount: f64) -> [u8; 3] {
+    let amount = if amount.is_finite() { amount.clamp(0.0, 1.0) } else { 0.5 };
+    colour.map(|value| tint_channel(value, amount))
+}
+
 /// The model's gradient form for a HATCH gradient, when the model can draw it.
 ///
-/// Only a two-colour linear gradient maps exactly: a one-colour gradient's tint direction (towards white or black) is
-/// not recorded in the file, and the other presets are cylindrical/spherical/curved. Those keep the solid fill of their
-/// first colour. The DWG stores the angle in radians in the hatch's y-up coordinates; the model's angle is measured
-/// clockwise in the screen's y-down coordinates, so the sign flips.
-fn gradient_json(gradient: &HatchGradient) -> Option<Value> {
-    if gradient.single_colour != 0 || gradient.stops.len() < 2 {
-        return None;
-    }
+/// A linear gradient with two or more stored stops (a two-colour gradient, or a one-colour gradient whose endpoint
+/// AutoCAD stored) maps directly. A one-colour gradient with fewer stops gets its missing endpoint by tinting the
+/// colour towards white: the file does not record whether the slider was in its tint (white) or shade (black) half, so
+/// a shade is approximated as a tint. The other presets are cylindrical/spherical/curved and keep the solid fill of
+/// their first colour. The DWG stores the angle in radians in the hatch's y-up coordinates; the model's angle is
+/// measured clockwise in the screen's y-down coordinates, so the sign flips.
+fn gradient_json(gradient: &HatchGradient, fallback: [u8; 3]) -> Option<Value> {
     let linear = gradient.name.trim().is_empty() || gradient.name.eq_ignore_ascii_case("LINEAR");
     if !linear {
         return None;
     }
     let mut stops: Vec<(f64, [u8; 3])> = gradient.stops.iter().copied().filter(|(position, _)| position.is_finite()).collect();
     if stops.len() < 2 {
-        return None;
+        if gradient.single_colour == 0 {
+            return None;
+        }
+        let base = stops.first().map_or(fallback, |(_, colour)| *colour);
+        stops = vec![(0.0, base), (1.0, tint(base, gradient.tint))];
     }
     stops.sort_by(|a, b| a.0.total_cmp(&b.0));
     let stops: Vec<Value> = stops
@@ -1584,7 +1600,7 @@ fn read_hatch(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatc
         let angle = reader.bd()?;
         let _shift = reader.bd()?; // DXF group 461; not used by a two-colour gradient
         let single_colour = reader.bl()?;
-        let _tint = reader.bd()?; // DXF group 462; only a one-colour gradient has one
+        let tint = reader.bd()?; // DXF group 462; only a one-colour gradient has one
 
         let colours = reader.bl()?.max(0);
         let mut stops = Vec::new();
@@ -1598,7 +1614,7 @@ fn read_hatch(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatc
         let name = reader.text()?;
         // AutoCAD leaves gradient settings in a hatch that is not a gradient; the flag decides, the rest is stale data.
         if is_gradient != 0 {
-            gradient = Some(HatchGradient { angle, single_colour, stops, name });
+            gradient = Some(HatchGradient { angle, single_colour, tint, stops, name });
         }
     }
     let _elevation = reader.bd()?;
@@ -2100,6 +2116,7 @@ mod tests {
         let paths = hatch_paths(square_hatch(HatchGradient {
             angle: std::f64::consts::FRAC_PI_6,
             single_colour: 0,
+            tint: 0.0,
             stops: vec![(1.0, [0x44, 0x55, 0x66]), (0.0, [0x11, 0x22, 0x33])],
             name: "LINEAR".to_string(),
         }));
@@ -2117,28 +2134,53 @@ mod tests {
     }
 
     #[test]
-    fn a_one_colour_or_curved_gradient_stays_a_solid_fill_of_its_first_colour() {
-        for gradient in [
-            // a one-colour gradient: the file does not say whether the tint runs to white or to black
-            HatchGradient {
-                angle: 0.0,
-                single_colour: 1,
-                stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x11, 0x22, 0x33])],
-                name: "LINEAR".to_string(),
-            },
-            // a spherical preset: the model's radial forms do not match this drawing
-            HatchGradient {
-                angle: 0.0,
-                single_colour: 0,
-                stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x44, 0x55, 0x66])],
-                name: "SPHERICAL".to_string(),
-            },
-        ] {
-            let paths = hatch_paths(square_hatch(gradient));
-            assert_eq!(paths.len(), 1);
-            assert_eq!(paths[0].fill_gradient, None, "only a two-colour linear gradient maps");
-            assert_eq!(paths[0].fill, Some([0x11, 0x22, 0x33]));
-        }
+    fn a_one_colour_gradient_draws_its_stored_stops_or_a_tinted_endpoint() {
+        let stops = |paths: &[Path]| {
+            let gradient = paths[0].fill_gradient.as_ref().expect("a gradient");
+            gradient["stops"].as_array().expect("stops").iter().map(|stop| (stop["color"].as_str().unwrap().to_string(), stop["position"].as_f64().unwrap())).collect::<Vec<_>>()
+        };
+        // AutoCAD stored both ends of this one-colour gradient: draw them as they are.
+        let two = hatch_paths(square_hatch(HatchGradient {
+            angle: 0.0,
+            single_colour: 1,
+            tint: 0.9,
+            stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x44, 0x55, 0x66])],
+            name: "LINEAR".to_string(),
+        }));
+        assert_eq!(stops(&two), vec![("#112233".to_string(), 0.0), ("#445566".to_string(), 1.0)]);
+        // One stored end only: the other is the colour tinted towards white by group 462.
+        let one = hatch_paths(square_hatch(HatchGradient {
+            angle: 0.0,
+            single_colour: 1,
+            tint: 0.25,
+            stops: vec![(0.0, [0x11, 0x22, 0x33])],
+            name: "LINEAR".to_string(),
+        }));
+        assert_eq!(stops(&one), vec![("#112233".to_string(), 0.0), ("#4d5966".to_string(), 1.0)]);
+        // No stored end at all: the hatch's own colour is the start, tinted towards white.
+        let none = hatch_paths(square_hatch(HatchGradient {
+            angle: 0.0,
+            single_colour: 1,
+            tint: 0.5,
+            stops: Vec::new(),
+            name: "LINEAR".to_string(),
+        }));
+        assert_eq!(none[0].fill, Some([0, 255, 0]), "the hatch's colour is the fallback");
+        assert_eq!(stops(&none), vec![("#00ff00".to_string(), 0.0), ("#80ff80".to_string(), 1.0)]);
+    }
+
+    #[test]
+    fn a_non_linear_gradient_stays_a_solid_fill_of_its_first_colour() {
+        let paths = hatch_paths(square_hatch(HatchGradient {
+            angle: 0.0,
+            single_colour: 0,
+            tint: 0.0,
+            stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x44, 0x55, 0x66])],
+            name: "SPHERICAL".to_string(),
+        }));
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].fill_gradient, None, "only a linear gradient maps");
+        assert_eq!(paths[0].fill, Some([0x11, 0x22, 0x33]));
     }
 
     #[test]
@@ -2547,6 +2589,7 @@ mod tests {
             Some(HatchGradient {
                 angle: std::f64::consts::FRAC_PI_6,
                 single_colour: 0,
+                tint: 0.5,
                 stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x44, 0x55, 0x66])],
                 name: "LINEAR".to_string(),
             })

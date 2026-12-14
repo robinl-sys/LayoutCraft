@@ -227,13 +227,16 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - Field meanings follow the ODA specification 20.4.75 and the Autodesk DXF Reference's HATCH group codes 450-470; the
   gradient angle there is in radians, unlike the degrees of a hatch pattern angle (group 50).
 - The R2004+ gradient prefix is read in full (angle, shift, one-colour flag, tint, colour stops and name), but only used
-  when the gradient flag is on: AutoCAD leaves gradient settings in hatches that are not gradients. A two-colour `LINEAR`
-  gradient becomes the model's linear gradient (stops sorted and clamped to 0..1); the file's angle is in radians in the
-  drawing's y-up coordinates, so it is negated for the model's y-down screen angle. One-colour gradients (the file does
-  not say whether the tint runs to white or to black), the cylindrical/spherical/curved presets and the shift field keep
-  the solid fill of the first colour.
-- Tests: a synthetic R2004 hatch with two stops, one with the flag off and stale settings, and drawing tests for the
-  linear map and the fallbacks.
+  when the gradient flag is on: AutoCAD leaves gradient settings in hatches that are not gradients. A `LINEAR` gradient
+  with two or more stored stops — a two-colour gradient, or a one-colour gradient whose evaluated endpoint AutoCAD
+  stored — becomes the model's linear gradient (stops sorted and clamped to 0..1). The file's angle is in radians in the
+  drawing's y-up coordinates, so it is negated for the model's y-down screen angle.
+- A one-colour gradient with fewer stored stops gets its missing endpoint by tinting the colour towards white by the
+  group 462 value (0.5 when it is not finite). The file does not record whether the dialog's slider was in its tint
+  (white) or shade (black) half, so a shade is approximated as a tint. The cylindrical/spherical/curved presets and the
+  shift field keep the solid fill of the first colour.
+- Tests: synthetic R2004 hatches with two stops, with the flag off and stale settings, with a one-colour gradient that
+  has two, one and no stored stops, and with a non-linear preset that keeps the solid fallback.
 - The five private downloaded samples (AC1018 through AC1032) have 15 hatches each and none has the gradient flag on, so
   the real-file checks do not cover this stage.
 
@@ -257,5 +260,6 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - Tests: the real AC1018, AC1021, AC1024, AC1027 and AC1032 samples.
 
 ## What is not done
-Versions newer than AC1032; one-colour and non-linear gradient fills (approximated by their first colour); a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when
-an object cannot be read.
+Versions newer than AC1032; non-linear gradient fills (approximated by their first colour); a picture of the whole DWG;
+the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when an object
+cannot be read.

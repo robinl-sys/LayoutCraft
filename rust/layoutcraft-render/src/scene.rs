@@ -161,6 +161,9 @@ pub struct SceneGradient {
     pub smooth: bool,
     /// A legacy pattern gradient with an explicit rectangular type: eased from its far end.
     pub far_end: bool,
+    /// A shift of the gradient towards the upper left, 0..1. A DWG file stores the blend between two built-in definitions;
+    /// the renderer approximates it as a translation of the linear gradient line or the radial focus.
+    pub shift: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -191,7 +194,8 @@ fn scene_gradient(value: &Value) -> Option<SceneGradient> {
         .collect::<Vec<_>>();
     let smooth = value.get("smooth").and_then(Value::as_bool).unwrap_or(false);
     let far_end = value.get("far_end").and_then(Value::as_bool).unwrap_or(false);
-    (stops.len() >= 2).then_some(SceneGradient { angle, dir, stops, smooth, far_end })
+    let shift = value.get("shift").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 1.0);
+    (stops.len() >= 2).then_some(SceneGradient { angle, dir, stops, smooth, far_end, shift })
 }
 
 #[derive(Debug, Clone)]
@@ -2329,5 +2333,25 @@ fn move_body_texts_to_their_members(items: &mut [SceneItem]) {
         if let SceneItem::Shape(shape) = &mut items[member] {
             shape.texts.extend(moved);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_gradient_shift_is_read_and_clamped() {
+        let value = json!({
+            "angle": 0.0,
+            "dir": 0,
+            "stops": [{"color": "#000000", "position": 0.0}, {"color": "#ffffff", "position": 1.0}],
+            "shift": 1.5
+        });
+        assert_eq!(scene_gradient(&value).expect("a gradient").shift, 1.0);
+        let mut negative = value;
+        negative["shift"] = json!(-2.0);
+        assert_eq!(scene_gradient(&negative).expect("a gradient").shift, 0.0);
     }
 }

@@ -5608,9 +5608,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(by_key, all, "Ctrl+A picks what Select all picks");
     }
 
-    /// The right-click command puts a shape placed from a master back to the master's size and upright, keeping its pin.
+    /// The right-click command puts a shape placed from a master back to the master's size and angle, keeping its pin.
     #[test]
-    fn the_context_menu_resets_a_master_instance_to_its_master_size() {
+    fn the_context_menu_resets_a_master_instance_scale_and_rotation() {
         let (mut driver, _ids) = Driver::new();
         let built: serde_json::Value = serde_json::from_str(&driver.app.engine.stencil_builtin().unwrap()).unwrap();
         let index = built["index"].as_u64().unwrap() as usize;
@@ -5626,7 +5626,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
         }
         driver.frames(3);
-        let item = *driver.texts("Reset to master size").first().expect("the command in the context menu");
+        let item = *driver.texts("Reset scale and rotation").first().expect("the command in the context menu");
         driver.click(item.center(), Modifiers::NONE);
         driver.frames(3);
         let sheet: serde_json::Value = serde_json::from_str(&driver.app.engine.shape_sheet_json(0, &shape).unwrap()).unwrap();
@@ -5639,7 +5639,16 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
                 .unwrap_or_default()
         };
         assert!((cell("Width") - 1.5).abs() < 0.01, "the master's width: {} {sheet}", driver.app.status);
-        assert!(cell("Angle").abs() < 0.01, "upright: {} {sheet}", driver.app.status);
+        assert!(cell("Angle").abs() < 0.01, "the master's angle: {} {sheet}", driver.app.status);
+    }
+
+    /// A model JSON save keeps a `.json` name and gives any other name the `.layoutcraft.json` ending.
+    #[test]
+    fn a_model_json_save_name_keeps_json_and_adds_the_double_ending_otherwise() {
+        let name = |text: &str| crate::model_json_name(std::path::Path::new(text));
+        assert_eq!(name("drawing.json"), std::path::PathBuf::from("drawing.json"));
+        assert_eq!(name("drawing"), std::path::PathBuf::from("drawing.layoutcraft.json"));
+        assert_eq!(name("drawing.vsdx"), std::path::PathBuf::from("drawing.layoutcraft.json"));
     }
 
     #[test]
@@ -7417,6 +7426,14 @@ mod file_dialog {
     pub fn save_as(default_name: &str) -> Option<PathBuf> {
         run(true, "Save Visio drawing as", Some(default_name))
     }
+
+    pub fn save_model_json(default_name: &str) -> Option<PathBuf> {
+        run_ext(true, "Save model JSON as", Some(default_name), "LayoutCraft model files", "json")
+    }
+
+    pub fn open_model_json() -> Option<PathBuf> {
+        run_ext(false, "Open model JSON", None, "LayoutCraft model files", "json")
+    }
 }
 
 #[cfg(not(windows))]
@@ -7425,12 +7442,12 @@ mod file_dialog {
     use rfd::FileDialog;
     use std::path::PathBuf;
 
-    const DRAWINGS: &[&str] = &["vsdx", "vstx", "vsdm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx", "excalidraw", "drawio", "dxf"];
+    const DRAWINGS: &[&str] = &["vsdx", "vstx", "vsdm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx", "excalidraw", "drawio", "dxf", "json"];
 
     pub fn open() -> Option<PathBuf> {
         FileDialog::new()
             .set_title("Open Visio drawing")
-            .add_filter("Visio, Excalidraw, draw.io and DXF files", DRAWINGS)
+            .add_filter("Visio, Excalidraw, draw.io, DXF and LayoutCraft model files", DRAWINGS)
             .add_filter("All files", &["*"])
             .pick_file()
     }
@@ -7440,6 +7457,12 @@ mod file_dialog {
             .set_file_name(default_name)
             .add_filter("Visio drawings", &["vsdx"])
             .save_file()
+    }
+    pub fn save_model_json(default_name: &str) -> Option<PathBuf> {
+        FileDialog::new().set_title("Save model JSON as").set_file_name(default_name).add_filter("LayoutCraft model files", &["json"]).save_file()
+    }
+    pub fn open_model_json() -> Option<PathBuf> {
+        FileDialog::new().set_title("Open model JSON").add_filter("LayoutCraft model files", &["json"]).pick_file()
     }
     pub fn save_csv(default_name: &str) -> Option<PathBuf> {
         FileDialog::new().set_title("Save list as").set_file_name(default_name).add_filter("CSV files", &["csv"]).save_file()
@@ -7482,6 +7505,15 @@ fn vsdx_name(path: &Path) -> PathBuf {
         path.with_extension("vsdx")
     } else {
         path.to_path_buf()
+    }
+}
+
+/// The name a model JSON save is written under: `.json` is kept, any other name gets `.layoutcraft.json`.
+fn model_json_name(path: &Path) -> PathBuf {
+    if path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
+        path.to_path_buf()
+    } else {
+        path.with_extension("layoutcraft.json")
     }
 }
 
@@ -8410,7 +8442,8 @@ impl LayoutCraftApp {
         let is_drawio = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("drawio"));
         let is_excalidraw = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("excalidraw"));
         let is_dxf = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dxf"));
-        let is_scene = is_drawio || is_excalidraw || is_dxf;
+        let is_model = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
+        let is_scene = is_drawio || is_excalidraw || is_dxf || is_model;
         // what a DXF import made and left out, for the status line
         let mut import_notice = None;
         let opened: Result<(), String> = if is_drawio {
@@ -8419,6 +8452,8 @@ impl LayoutCraftApp {
             self.engine.import_dxf(&bytes).map(|summary| import_notice = Some(summary.notice()))
         } else if is_excalidraw {
             String::from_utf8(bytes).map_err(|_| "This is not an Excalidraw file (it is not UTF-8 text)".to_string()).and_then(|text| self.engine.import_excalidraw(&text).map(|_| ()))
+        } else if is_model {
+            self.engine.open_model_json(&bytes).map(|notice| import_notice = Some(notice))
         } else {
             self.engine.open(bytes)
         };
@@ -10754,6 +10789,46 @@ impl LayoutCraftApp {
             Err(error) => {
                 self.status = format!("Could not save {}: {error}", path.display());
             }
+        }
+    }
+
+    /// Save the drawing's model as LayoutCraft's own JSON file. This is not the package: pictures, master definitions and
+    /// package-only parts are not in it, so the status says what is left behind and Save keeps writing the .vsdx.
+    fn save_model_json_dialog(&mut self) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let Some(json) = self.engine.json() else {
+            return;
+        };
+        let default_name = self
+            .loaded_path
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .and_then(|stem| stem.to_str())
+            .map_or_else(|| "drawing.layoutcraft.json".to_string(), |stem| format!("{stem}.layoutcraft.json"));
+        let Some(path) = file_dialog::save_model_json(&default_name) else {
+            return;
+        };
+        let path = model_json_name(&path);
+        let mut missing = Vec::new();
+        if let Some((pictures, masters)) = self.engine.model_json_losses() {
+            if pictures > 0 {
+                missing.push(format!("{pictures} picture(s)"));
+            }
+            if masters > 0 {
+                missing.push(format!("{masters} master definition(s)"));
+            }
+        }
+        match craft_atomic::atomic_write(&path, json.as_bytes()) {
+            Ok(()) => {
+                let mut status = format!("Saved the model to {}.", path.display());
+                if !missing.is_empty() {
+                    status.push_str(&format!(" The model file does not carry {}; Save as .vsdx keeps those.", missing.join(" and ")));
+                }
+                self.status = status;
+            }
+            Err(error) => self.status = format!("Could not save {}: {error}", path.display()),
         }
     }
 
@@ -15139,7 +15214,7 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Paste", can_paste, Action::Paste);
                             pick(ui, "Duplicate", true, Action::Duplicate);
                             pick(ui, "Delete", true, Action::DeleteSelected);
-                            pick(ui, "Reset to master size", true, Action::ResetToMaster);
+                            pick(ui, "Reset scale and rotation", true, Action::ResetToMaster);
                             if is_container {
                                 ui.separator();
                                 pick(ui, "Select contents", true, Action::SelectContents);
@@ -16460,7 +16535,13 @@ impl LayoutCraftApp {
         match action {
             Some(Action::Load) => self.load_from_input(&ctx),
             Some(Action::OpenDialog) => self.open_dialog(&ctx),
+            Some(Action::OpenModelJson) => {
+                if let Some(path) = file_dialog::open_model_json() {
+                    self.load(&ctx, &path);
+                }
+            }
             Some(Action::SaveAs) => self.save_as_dialog(),
+            Some(Action::SaveModelJson) => self.save_model_json_dialog(),
             Some(Action::DeleteSelected) => self.delete_selected(&ctx),
             Some(Action::EditText) => self.open_text_editor(),
             Some(Action::ApplyStyle) => self.apply_style(&ctx),
@@ -16473,7 +16554,7 @@ impl LayoutCraftApp {
                 } else {
                     self.engine.edit(self.page_index, 45, &ids.join("\n"), 0.0, 0.0, 0.0, 0.0, 0)
                 };
-                self.finish_edit(&ctx, result, "Reset to the master size", selected);
+                self.finish_edit(&ctx, result, "Reset the scale and rotation", selected);
             }
             Some(Action::NewDrawing) => {
                 if self.dirty {
@@ -16702,7 +16783,7 @@ enum Action {
     InsertContainer,
     /// Select every object of one kind on the page.
     SelectKind(Kind),
-    /// Size and turn the selected shapes as a fresh drop of their master would, keeping their pins.
+    /// Reset the selected shapes' scale and rotation to their master's, as a fresh drop would, keeping their pins.
     ResetToMaster,
     /// Take the lasso: the next drag selects what it encloses.
     Lasso,
@@ -16744,8 +16825,12 @@ enum Action {
     FormatText(serde_json::Value),
     Load,
     OpenDialog,
+    /// Choose and open a `.layoutcraft.json` model file.
+    OpenModelJson,
     Reload,
     SaveAs,
+    /// Write the drawing's model as a `.layoutcraft.json` file (LayoutCraft's own format).
+    SaveModelJson,
     DeleteSelected,
     EditText,
     ApplyStyle,

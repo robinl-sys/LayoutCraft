@@ -1,5 +1,7 @@
-//! The Rust Excalidraw export against the web's `exportExcalidraw` (`visio-test-harness/dump-excalidraw-export-oracle.mjs` wrote `oracle/excalidraw-export-oracle.json`):
-//! the scenes are compared in a canonical form (keys sorted, numbers as JavaScript writes them) by length and a 64 bit FNV-1a hash, and as whole text for small ones.
+//! The Rust Excalidraw export against a record of what the web's JavaScript `exportExcalidraw` gave (`visio-test-harness/dump-excalidraw-export-oracle.mjs`
+//! wrote `oracle/excalidraw-export-oracle.json`; that JavaScript is gone now that the web shell uses the Rust engine). The record is a regression record:
+//! a deliberate change of the drawing or of the export moves it, and it is re-recorded from the Rust export after the change is checked. The scenes are
+//! compared in a canonical form (keys sorted, numbers as JavaScript writes them) by length and a 64 bit FNV-1a hash, and as whole text for small ones.
 #![cfg(private_fixtures)] // reads the private test corpus (docs/38-private-fixtures.md)
 use layoutcraft_engine::svgutil::js_string;
 use layoutcraft_engine::Engine;

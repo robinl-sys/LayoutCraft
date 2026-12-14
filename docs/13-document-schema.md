@@ -2,9 +2,10 @@
 
 > Historical note: the JavaScript editor described here (the `js/` folder) was removed; see [42](42-javascript-removal.md). The last commit that still has it is `c9aa852`. The Rust crates carry this work now.
 
-LayoutCraft's portable interchange is JSON. It is used by **Export JSON / Import
-JSON**, browser autosave and the golden fixtures for the planned native port.
-The current schema is **version 1**.
+LayoutCraft's portable interchange is JSON. The desktop app opens and saves it as
+`.layoutcraft.json` (File > Open model JSON / Save model JSON, since 2026-12-13); it is also
+the golden fixtures' format. The file is the model, not the package: picture bytes, master
+definitions and package-only parts are not in it. The current schema is **version 1**.
 
 Machine-readable starting points:
 

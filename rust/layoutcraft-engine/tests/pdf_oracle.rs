@@ -1,5 +1,8 @@
-//! The Rust PDF writer against the web's `buildPdf` (`visio-test-harness/dump-pdf-oracle.mjs` wrote `oracle/pdf-oracle.json`): the PDFs of the drawings whose pages are all vector pages
-//! are byte for byte the PDFs the web writes (length, hash, whole bytes of small files). Drawings with a picture page are checked for structure only.
+//! The Rust PDF writer against a record of what the web's JavaScript `buildPdf` gave (`visio-test-harness/dump-pdf-oracle.mjs` wrote
+//! `oracle/pdf-oracle.json`; that JavaScript is gone now that the web shell uses the Rust engine). The record is a regression record: a deliberate
+//! change of the drawing or of the writer moves it, and it is re-recorded from the Rust export after the change is checked. The PDFs of the drawings
+//! whose pages are all vector pages are byte for byte the recorded PDFs (length, hash, whole bytes of small files). Drawings with a picture page are
+//! checked for structure only.
 #![cfg(private_fixtures)] // reads the private test corpus (docs/38-private-fixtures.md)
 use layoutcraft_engine::Engine;
 use serde_json::Value;

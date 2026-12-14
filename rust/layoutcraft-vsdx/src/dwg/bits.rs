@@ -133,9 +133,13 @@ impl<'a> BitReader<'a> {
         }
     }
 
-    /// BLL: a bitlonglong (chapter 2.4): a 3B length, then that many bytes, least significant first.
+    /// BLL: a bitlonglong (chapter 2.4): a fixed 3-bit length, then that many bytes, least significant first. The
+    /// length is not the 1-3 bit `b3` form: a length of 0 consumes all three bits (checked against the R2013 header).
     pub fn bll(&mut self) -> Result<u64> {
-        let length = self.b3()?;
+        let mut length = 0u8;
+        for _ in 0..3 {
+            length = length << 1 | u8::from(self.bit()?);
+        }
         let mut value = 0u64;
         for index in 0..length {
             value |= u64::from(self.rc()?) << (8 * u32::from(index));
@@ -185,6 +189,19 @@ impl<'a> BitReader<'a> {
         Ok(f64::from_le_bytes(bytes))
     }
 
+    /// MC: a modular char (chapter 2.6): seven bits per byte, least significant first, a set high bit continues.
+    pub fn mc(&mut self) -> Result<u64> {
+        let mut value = 0u64;
+        for index in 0..9 {
+            let byte = self.rc()?;
+            value |= u64::from(byte & 0x7f) << (7 * index);
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        Err(Error("DWG: a modular char is too long".to_string()))
+    }
+
     /// MS: a modular short (chapter 2.7): shorts of 15 bits, a set top bit means another short follows.
     pub fn ms(&mut self) -> Result<u32> {
         let mut value = 0u32;
@@ -225,6 +242,68 @@ impl<'a> BitReader<'a> {
         // the code page is carried by the file header; the common case (ASCII, Latin-1 look-alikes) reads as Latin-1 here
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
         Ok(bytes[..end].iter().map(|&b| char::from(b)).collect())
+    }
+}
+
+/// The R2007 string stream: the TV strings of one object (or the class table), stored as UTF-16 at the end of the
+/// pre-handle data (chapter 2.6 and the R2007 object layout). Each call returns the next string in field order.
+#[derive(Debug, Clone)]
+pub struct TextStream<'a> {
+    reader: BitReader<'a>,
+}
+
+impl<'a> TextStream<'a> {
+    /// The stream whose presence flag is the bit at `flag`, or `None` when the flag is clear.
+    ///
+    /// With the flag set, the 16 bits before it give the string data's size in bits. When that short has its high bit
+    /// set, the size is 31 bits from two shorts, and the string data ends 16 bits earlier.
+    pub fn at_flag(data: &'a [u8], flag: usize) -> Result<Option<Self>> {
+        let mut reader = BitReader::new(data);
+        reader.skip_to(flag)?;
+        if !reader.bit()? {
+            return Ok(None);
+        }
+        let mut length = flag.checked_sub(16).ok_or_else(cut_short)?;
+        reader.skip_to(length)?;
+        let mut size = usize::from(reader.rs()?);
+        if size & 0x8000 != 0 {
+            length = length.checked_sub(16).ok_or_else(cut_short)?;
+            reader.skip_to(length)?;
+            size = (size & 0x7fff) | (usize::from(reader.rs()?) << 15);
+        }
+        let start = length.checked_sub(size).ok_or_else(cut_short)?;
+        let mut reader = BitReader::new(data);
+        reader.skip_to(start)?;
+        Ok(Some(Self { reader }))
+    }
+
+    /// The stream of a section of object data that ends at `end` bits (its flag is the bit before that).
+    pub fn at_end(data: &'a [u8], end: usize) -> Result<Option<Self>> {
+        match end.checked_sub(1) {
+            Some(flag) => Self::at_flag(data, flag),
+            None => Ok(None),
+        }
+    }
+
+    /// The bit position where the stream's first string starts.
+    pub fn start(&self) -> usize {
+        self.reader.position()
+    }
+
+    /// The next TV string: a bitshort length in characters, then that many UTF-16 code units (chapter 2.6).
+    pub fn text(&mut self) -> Result<String> {
+        let length = self.reader.bs()?;
+        if length < 0 {
+            return Err(Error("DWG: a UTF-16 text has a negative length".to_string()));
+        }
+        let count = usize::try_from(length).map_err(|_| cut_short())?;
+        if count.checked_mul(16).is_none_or(|bits| bits > self.reader.remaining()) {
+            return Err(cut_short());
+        }
+        let units: Vec<u16> = (0..count).map(|_| self.reader.rs()).collect::<Result<_>>()?;
+        let mut text = String::from_utf16_lossy(&units);
+        text.retain(|character| character != '\0');
+        Ok(text)
     }
 }
 
@@ -310,9 +389,9 @@ mod tests {
     }
 
     #[test]
-    fn bitlonglongs_take_a_length_then_bytes() {
-        // 3B length 2 (110 is length 6; 10 is length 2), then bytes 0x34 0x12
-        let data = bits("10 00110100 00010010");
+    fn bitlonglongs_take_a_fixed_three_bit_length_then_bytes() {
+        // the three-bit length 2, then bytes 0x34 0x12
+        let data = bits("010 00110100 00010010");
         assert_eq!(BitReader::new(&data).bll().unwrap(), 0x1234);
     }
 
@@ -339,5 +418,84 @@ mod tests {
         reader.bit().unwrap();
         reader.align();
         assert_eq!((reader.position(), reader.rc().unwrap()), (8, 1));
+    }
+
+    /// Bits written most significant first, for a hand-made string stream.
+    #[derive(Default)]
+    struct Writer {
+        bits: Vec<bool>,
+    }
+
+    impl Writer {
+        fn push(&mut self, value: u64, count: u32) {
+            for i in (0..count).rev() {
+                self.bits.push(value >> i & 1 == 1);
+            }
+        }
+
+        /// A bitshort in the short form.
+        fn short(&mut self, value: i16) {
+            self.push(0, 2);
+            self.raw_short(value as u16);
+        }
+
+        /// An RS: two bytes, least significant first.
+        fn raw_short(&mut self, value: u16) {
+            self.push(u64::from(value & 0xFF), 8);
+            self.push(u64::from(value >> 8), 8);
+        }
+
+        /// A TV string: its character count, then UTF-16 code units.
+        fn text(&mut self, text: &str) {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            self.short(units.len() as i16);
+            for unit in units {
+                self.push(u64::from(unit & 0xFF), 8);
+                self.push(u64::from(unit >> 8), 8);
+            }
+        }
+
+        fn bytes(&self) -> Vec<u8> {
+            self.bits.chunks(8).map(|chunk| (0..8).fold(0u8, |acc, i| acc << 1 | u8::from(chunk.get(i).copied().unwrap_or(false)))).collect()
+        }
+    }
+
+    #[test]
+    fn the_r2007_string_stream_reads_its_strings_from_the_end_of_the_data() {
+        // three padding bits, "Hi" and "Über" as UTF-16, the size short and the presence flag
+        let mut writer = Writer::default();
+        writer.push(0, 3);
+        writer.text("Hi");
+        writer.text("Über");
+        let size = writer.bits.len() - 3;
+        writer.raw_short(size as u16);
+        writer.push(1, 1);
+        let data = writer.bytes();
+        let end = writer.bits.len();
+        let mut stream = TextStream::at_end(&data, end).expect("stream").expect("a stream");
+        assert_eq!(stream.start(), 3);
+        assert_eq!(stream.text().expect("Hi"), "Hi");
+        assert_eq!(stream.text().expect("Über"), "Über");
+
+        // a clear flag means no stream
+        let mut clear = data.clone();
+        let last = writer.bits.len() - 1;
+        clear[last / 8] &= !(1u8 << (7 - last % 8));
+        assert!(TextStream::at_end(&clear, end).expect("no error").is_none());
+    }
+
+    #[test]
+    fn the_r2007_string_size_can_take_its_high_bits_from_a_second_short() {
+        // strings, a zero high short, a low short with the 0x8000 form, then the flag
+        let mut writer = Writer::default();
+        writer.push(0, 3);
+        writer.text("Hi");
+        let size = writer.bits.len() - 3;
+        writer.raw_short(0);
+        writer.raw_short(0x8000 | size as u16);
+        writer.push(1, 1);
+        let data = writer.bytes();
+        let mut stream = TextStream::at_end(&data, writer.bits.len()).expect("stream").expect("a stream");
+        assert_eq!(stream.text().expect("Hi"), "Hi");
     }
 }

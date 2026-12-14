@@ -17,6 +17,9 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   Connector tool, connect arrows and a shape dropped on an arrow all take them. With the Connector tool in hand or
   nothing selected, the Line ends menu sets that default, shows it, and offers **Back to the default ends**. Still to do:
   check in Visio that a connector drawn this way shows those ends. Copy Format copies line ends since 2026-12-13.
+- [x] **Reset scale and rotation** (#300, 2026-12-14). The right-click command on an instance of a master puts its scale
+  and rotation back to what a fresh drop of the master has (the master's own size and Angle), about the shape's pin, in
+  one undo step. The shape's position is not reset; the issue's mention of position was a typo.
 
 ## Containers, callouts and lists ([45](45-containers.md))
 

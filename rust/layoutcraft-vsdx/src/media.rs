@@ -7,7 +7,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 use layoutcraft_model::Image as Picture;
-use layoutcraft_model::{DataColor, DataGraphic, Media, NativeDataGraphic, Shape};
+use layoutcraft_model::{DataColor, DataGraphic, Media, NativeDataGraphic, Shape, ShapePart, SubText};
 
 use crate::shapes::{Cell, ForeignData, ResolvedShape};
 use crate::{Package, Relationship};
@@ -343,6 +343,78 @@ pub(crate) fn attach_images(
         // the views they do not show have none (the front and rear of the nGenius servers; a metafile ignores the crop cells otherwise).
         if ["ImgWidth", "ImgHeight"].iter().any(|name| fd.cells.get(*name).and_then(|c| c.value.as_deref()).and_then(|v| v.parse::<f64>().ok()).is_some_and(|v| v == 0.0)) {
             continue;
+        }
+        // An OLE object can hold an embedded DWG. Draw its lines, arcs, circles and polylines in the shape's box instead of
+        // keeping only the preview picture (issue #297); text, hatches, block inserts and newer DWG versions are not drawn,
+        // and fall back to the preview below.
+        let embedded = fd
+            .foreign
+            .rel_id
+            .as_deref()
+            .and_then(|rel| rels.get(rel))
+            .map(|rel| rel.target.as_str())
+            .filter(|target| !is_image_part(target))
+            .and_then(|target| package.entry(target));
+        if let Some(bytes) = embedded {
+            if let Some(dwg) = crate::dwg::draw::embedded_dwg(bytes) {
+                let (box_w, box_h) = (shape.w.max(1.0), shape.h.max(1.0));
+                if let Ok(drawn) = crate::dwg::draw::read_drawn(&dwg, box_w, box_h) {
+                    if !drawn.paths.is_empty() || !drawn.texts.is_empty() {
+                        let hex = |colour: [u8; 3]| format!("#{:02x}{:02x}{:02x}", colour[0], colour[1], colour[2]);
+                        shape.parts = drawn
+                            .paths
+                            .into_iter()
+                            .map(|path| ShapePart {
+                                d: path.d,
+                                fill: path.fill.map(hex),
+                                fill_opacity: path.fill.map(|_| path.fill_opacity),
+                                stroke: path.stroke.map(hex),
+                                stroke_opacity: None,
+                                stroke_width: Some(path.width),
+                                dash: None,
+                                fill_gradient: path.fill_gradient,
+                                stroke_gradient: None,
+                                fill_pattern: None,
+                                bottom_edge: None,
+                                begin_arrow: None,
+                                end_arrow: None,
+                                rounding: None,
+                                source: None,
+                                extra: Default::default(),
+                            })
+                            .collect();
+                        shape.sub_texts = drawn
+                            .texts
+                            .into_iter()
+                            .map(|text| SubText {
+                                x: text.x,
+                                y: text.y,
+                                w: text.w,
+                                h: text.h,
+                                text: text.text,
+                                font_size: text.font_size,
+                                font_family: "Arial".to_string(),
+                                color: hex(text.colour),
+                                bold: false,
+                                italic: false,
+                                underline: false,
+                                align: "left".to_string(),
+                                v_align: "top".to_string(),
+                                pad: false,
+                                indent: 0.0,
+                                text_rot: text.rotation,
+                                fit_line: text.fit_line,
+                            })
+                            .collect();
+                        shape.image = None;
+                        shape.shape_type = "custom".to_string();
+                        shape.fill = Some("none".to_string());
+                        shape.stroke = Some("none".to_string());
+                        shape.stroke_width = Some(0.0);
+                        continue;
+                    }
+                }
+            }
         }
         let Some(record) = media.media_for(package, rels, &fd.foreign) else {
             continue;

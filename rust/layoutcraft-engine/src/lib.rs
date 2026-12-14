@@ -229,6 +229,38 @@ impl Engine {
         Ok(())
     }
 
+    /// Open a document model's JSON (LayoutCraft's own model file) as a new drawing. The model does not carry the package:
+    /// picture bytes, master definitions and parts a drawing keeps only in its package are not loaded. The returned notice
+    /// says what was left out.
+    pub fn open_model_json(&mut self, bytes: &[u8]) -> Result<String, String> {
+        self.not_while_editing_a_master()?;
+        let document = Document::from_slice(bytes).map_err(|error| format!("This is not a LayoutCraft model file: {error}"))?;
+        document.validate().map_err(|error| error.to_string())?;
+        let (pages, pictures) = (document.pages.len(), document.media.len());
+        let package = layoutcraft_vsdx::fresh::write_fresh_document(&document).map_err(|error| error.to_string())?;
+        self.open(package)?;
+        let mut notice = format!("The model file kept {pages} page(s)");
+        if pictures > 0 {
+            notice.push_str(&format!("; its {pictures} picture reference(s) have no image bytes"));
+        }
+        notice.push_str("; master definitions and package-only parts are not in the model file.");
+        Ok(notice)
+    }
+
+    /// What a model JSON file cannot carry from the open drawing: `(pictures, masters)`, the references it keeps but the
+    /// bytes and definitions it does not. `None` when no drawing is open.
+    pub fn model_json_losses(&self) -> Option<(usize, usize)> {
+        let document = self.document.as_ref()?;
+        let pictures = document.media.len();
+        let masters = self
+            .masters_json()
+            .ok()
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .and_then(|value| value.as_array().map(Vec::len))
+            .unwrap_or(0);
+        Some((pictures, masters))
+    }
+
     /// What the user has to know about the drawing just opened, for the host to show: that it was converted from an old
     /// format, which shapes could not be read, and which pages had to be given a height.
     pub fn open_notice(&self) -> Option<String> {
@@ -553,7 +585,7 @@ use layoutcraft_vsdx::writer::{patch_page, patch_page_cells};
 impl Engine {
     /// Apply one edit `op` to the shape(s) `id` on `page` (ops: 1 resize group, 2 move, 3 resize, 4 delete, 5 move several, 6 delete several,
     /// 7 rotate to angle, 8 set text, 10 format, 11 rotate several, 12 flip, 13 format a text range, 14 align, 15 distribute, 16 layer,
-    /// 17 / 18 shape data row, 45 reset to the master's size; see the wasm crate's `vl_edit` for the meaning of `a`..`d` and `flag`)
+    /// 17 / 18 shape data row, 45 reset to the master's size and angle; see the wasm crate's `vl_edit` for the meaning of `a`..`d` and `flag`)
     /// and re-import. Glued connectors follow.
     #[allow(clippy::too_many_arguments)]
     pub fn edit(&mut self, page: usize, op: i32, id: &str, a: f64, b: f64, c: f64, d: f64, flag: i32) -> Result<(), String> {
@@ -798,7 +830,7 @@ impl Engine {
                 editor.toggle_action(target, row)
             }
             44 => editor.move_label(&id, (a, b)),
-            // Op 45 resets shapes (ids separated by newlines) to the size a fresh drop of their master would have, upright,
+            // Op 45 resets shapes (ids separated by newlines) to the size and angle a fresh drop of their master would have,
             // about the shape's own pin: ONE undo step. Shapes without a master, or whose master has no size, are left alone.
             45 => {
                 let catalog = layoutcraft_vsdx::MasterCatalog::load(package).map_err(|e| e.to_string())?;
@@ -811,6 +843,8 @@ impl Engine {
                     let top = master.top.as_ref().and_then(|top| master.shapes.get(top));
                     let cell = |name: &str| top.and_then(|top| top.cells.get(name)).and_then(|cell| cell.value.as_deref()).and_then(|value| value.parse::<f64>().ok());
                     let (Some(w), Some(h)) = (cell("Width"), cell("Height")) else { continue };
+                    // the turn a fresh drop would have: the master's own Angle
+                    let angle = cell("Angle").unwrap_or(0.0);
                     // a master authored on a scaled page is shrunk by a drop on this page, as `add_master_instance` does
                     let factor = if master.page_ratio > 0.0 && target_ratio >= 1.0 - 1e-9 { master.page_ratio / target_ratio } else { 1.0 };
                     let (w, h) = (w * factor, h * factor);
@@ -829,7 +863,7 @@ impl Engine {
                     }
                     let anchor = (value("LocPinX").unwrap_or(width / 2.0) / width, value("LocPinY").unwrap_or(height / 2.0) / height);
                     patches.extend(editor.resize_member(one, (w, h), anchor, false).map_err(|e| e.to_string())?);
-                    patches.extend(editor.rotate_member(one, 0.0).map_err(|e| e.to_string())?);
+                    patches.extend(editor.rotate_member(one, angle).map_err(|e| e.to_string())?);
                 }
                 if patches.is_empty() {
                     return Err("no selected shape has a master size to go back to".to_string());

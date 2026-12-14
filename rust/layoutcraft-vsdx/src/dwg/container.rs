@@ -3,13 +3,53 @@
 use super::crc::crc16;
 use crate::{Error, Result};
 
-/// The versions this reader frames. R2000 and later use other layouts (and compression) and come in later stages.
+/// The versions this reader frames. R2000 uses the same container as R13/R14 (chapter 3) with R2000+ entity data;
+/// R2004 and later use another layout (and compression) and come in later stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DwgVersion {
     /// "AC1012"
     R13,
     /// "AC1014"
     R14,
+    /// "AC1015"
+    R2000,
+    /// "AC1018"
+    R2004,
+    /// "AC1021"
+    R2007,
+    /// "AC1024"
+    R2010,
+    /// "AC1027"
+    R2013,
+    /// "AC1032"
+    R2018,
+}
+
+impl DwgVersion {
+    /// Whether the R2000+ common entity data (line weight and the fields before it) applies.
+    pub fn r2000_plus(self) -> bool {
+        matches!(self, DwgVersion::R2000 | DwgVersion::R2004 | DwgVersion::R2007 | DwgVersion::R2010 | DwgVersion::R2013 | DwgVersion::R2018)
+    }
+
+    /// Whether the R2004+ object headers (the XDic flag, the ENC colour) apply.
+    pub fn r2004_plus(self) -> bool {
+        matches!(self, DwgVersion::R2004 | DwgVersion::R2007 | DwgVersion::R2010 | DwgVersion::R2013 | DwgVersion::R2018)
+    }
+
+    /// Whether the strings of an object are in its R2007+ string stream rather than inline.
+    pub fn r2007_plus(self) -> bool {
+        matches!(self, DwgVersion::R2007 | DwgVersion::R2010 | DwgVersion::R2013 | DwgVersion::R2018)
+    }
+
+    /// Whether the R2010+ object header (the handle-size char and the visual-style flags) applies.
+    pub fn r2010_plus(self) -> bool {
+        matches!(self, DwgVersion::R2010 | DwgVersion::R2013 | DwgVersion::R2018)
+    }
+
+    /// Whether the R2013+ object header (the DS binary-data flag) applies.
+    pub fn r2013_plus(self) -> bool {
+        matches!(self, DwgVersion::R2013 | DwgVersion::R2018)
+    }
 }
 
 /// One section-locator record of the file header: where a section starts and how long it is.
@@ -67,6 +107,7 @@ pub fn read_header(data: &[u8]) -> Result<DwgHeader> {
     let version = match data.get(..6) {
         Some(b"AC1012") => DwgVersion::R13,
         Some(b"AC1014") => DwgVersion::R14,
+        Some(b"AC1015") => DwgVersion::R2000,
         Some(other) if other.starts_with(b"AC10") => {
             return Err(error(format!("version {} is not read yet (only R13 and R14)", String::from_utf8_lossy(other))));
         }
@@ -132,9 +173,15 @@ fn framed<'a>(section: &'a [u8], start: &[u8; 16], end: &[u8; 16], name: &str) -
     Ok(&section[20..data_end])
 }
 
-/// The data of the header-variables section (bit-coded; read in a later stage).
+/// The data of the header-variables section (bit-coded).
 pub fn header_variables_section<'a>(data: &'a [u8], header: &DwgHeader) -> Result<&'a [u8]> {
     framed(section_bytes(data, header, 0)?, &HEADER_VARIABLES_START, &HEADER_VARIABLES_END, "header variables")
+}
+
+/// The data of an `AcDb:Header` section that the R2004+ section map already extracted: the same sentinel, size and
+/// check value as the R13-R2000 header-variables section.
+pub fn header_variables_data(section: &[u8]) -> Result<&[u8]> {
+    framed(section, &HEADER_VARIABLES_START, &HEADER_VARIABLES_END, "header variables")
 }
 
 /// The data of the class section (bit-coded; read in a later stage).
@@ -162,7 +209,11 @@ fn modular_char(data: &[u8], at: &mut usize, signed: bool) -> Result<i64> {
 
 /// The object map (chapter 23.1): every object's handle and where it starts in the file. The map is cut into blocks of at most 2032 bytes.
 pub fn object_map(data: &[u8], header: &DwgHeader) -> Result<Vec<ObjectLocation>> {
-    let map = section_bytes(data, header, 2)?;
+    object_map_entries(section_bytes(data, header, 2)?)
+}
+
+/// The entries of an object-map block stream, as stored in the map section (R13-R15 and R2004).
+pub(crate) fn object_map_entries(map: &[u8]) -> Result<Vec<ObjectLocation>> {
     let mut out = Vec::new();
     let mut at = 0usize;
     loop {
@@ -226,8 +277,21 @@ mod tests {
         assert!(read_header(&EMPTY14_HEAD[..0x30]).is_err());
         assert!(read_header(b"not a drawing at all, only text").unwrap_err().0.contains("not a DWG"));
         let mut later = EMPTY14_HEAD;
-        later[..6].copy_from_slice(b"AC1015");
+        later[..6].copy_from_slice(b"AC1016");
         assert!(read_header(&later).unwrap_err().0.contains("not read yet"));
+        later[..6].copy_from_slice(b"AC1015");
+        // the header check covers the version bytes, so it has to be written again
+        let count = u32_le(&later, 0x15).unwrap() as usize;
+        let end = 0x19 + 9 * count;
+        let mask = match count {
+            3 => 0xA598,
+            4 => 0x8101,
+            5 => 0x3CC4,
+            _ => 0x8461,
+        };
+        let check = crc16(0, &later[..end]) ^ mask;
+        later[end..end + 2].copy_from_slice(&check.to_le_bytes());
+        assert_eq!(read_header(&later).unwrap().version, DwgVersion::R2000);
     }
 
     #[test]

@@ -1,5 +1,7 @@
-//! The R2004 (AC1018) container: the encrypted file header, the section page map, the section map, the per-page
-//! decompression, and the object map/objects/classes sections the drawing reader uses. See `docs/64-dwg-reader.md`.
+//! The R2004+ (AC1018, and the R2010 and later files that share its header) container: the encrypted file header, the
+//! section page map, the section map, the per-page decompression, and the object map/objects/classes sections the drawing
+//! reader uses. R2010's objects themselves use the R2007 string/stream layouts and are a later stage; see
+//! `docs/64-dwg-reader.md`.
 //!
 //! Evidence (AGENTS rule 14): the public "Open Design Specification for .dwg files" of the Open Design Alliance, chapters
 //! 4.1 (file header and its XOR mask), 4.2 (the page checksum), 4.3 to 4.5 (system pages and the two maps), 4.6 (the
@@ -23,6 +25,12 @@ fn error(what: impl Into<String>) -> Error {
 /// Whether the file starts with the R2004 version string (`AC1018`).
 pub fn is_r2004(data: &[u8]) -> bool {
     data.get(..6) == Some(b"AC1018")
+}
+
+/// Whether the file uses the R2004+ encrypted header and page maps: R2004 (`AC1018`) or R2010 and later
+/// (`AC1024`, `AC1027`, `AC1032`).
+pub fn is_r2004_plus(data: &[u8]) -> bool {
+    ["AC1018", "AC1024", "AC1027", "AC1032"].iter().any(|version| data.get(..6) == Some(version.as_bytes()))
 }
 
 /// The R2004 file header data, after the encrypted 0x6c bytes at 0x80 were unmasked.
@@ -126,10 +134,10 @@ fn u64_at(bytes: &[u8], at: usize) -> Result<u64> {
     bytes.get(at..at.checked_add(8).ok_or_else(|| error("cut short"))?).map_or_else(|| Err(error("cut short")), |slice| Ok(u64::from_le_bytes(slice.try_into().unwrap())))
 }
 
-/// Decrypt and read the 2004 file header data.
+/// Decrypt and read the R2004+ file header data.
 pub fn read_header(data: &[u8]) -> Result<Header> {
-    if !is_r2004(data) {
-        return Err(error("not an R2004 file"));
+    if !is_r2004_plus(data) {
+        return Err(error("not an R2004+ file"));
     }
     let encrypted = data.get(0x80..0x80 + MAGIC_LEN).ok_or_else(|| error("the encrypted header is cut short"))?;
     let decrypted: Vec<u8> = encrypted.iter().zip(magic_sequence()).map(|(byte, mask)| byte ^ mask).collect();
@@ -443,6 +451,29 @@ fn section_bytes(data: &[u8], section: &Section, pages: &BTreeMap<u32, Page>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real AC1024 (R2010) file from another product, kept private (`docs/38-private-fixtures.md`); skipped when absent.
+    /// R2010 uses the R2004 encrypted header and maps, so the container reads even though its objects do not yet.
+    #[cfg(private_fixtures)]
+    #[test]
+    fn a_real_ac1024_file_container_reads() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1024/sample_AC1024.dwg");
+        let Ok(file) = std::fs::read(path) else { return };
+        let package = load(&file).expect("package");
+        for (name, size, pages) in [
+            ("AcDb:AcDbObjects", 1_589_684, 54),
+            ("AcDb:Handles", 2_972, 1),
+            ("AcDb:Classes", 6_296, 1),
+            ("AcDb:Header", 869, 1),
+        ] {
+            let section = package.section(name).expect(name);
+            assert_eq!((section.size, section.pages.len()), (size, pages), "{name}");
+        }
+        let objects = package.objects(&file).expect("objects");
+        assert_eq!(objects.map.len(), 923);
+        assert_eq!(objects.objects.len(), 1_589_684);
+        assert_eq!(objects.classes.len(), 6_296);
+    }
 
     /// A real AC1018 file from another product, kept private (`docs/38-private-fixtures.md`); skipped when absent.
     #[cfg(private_fixtures)]

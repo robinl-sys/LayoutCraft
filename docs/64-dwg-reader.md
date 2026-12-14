@@ -180,7 +180,16 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - Synthetic R2004 writers were corrected where this stage proved the format: the R2004+ link flag is absent, the ENC
   colour's RGB is a bitlong, the layer on bit is inverted, and the R2000+ extrusion is the one-bit form.
 
+## Stage 13: the R2010 (AC1024) container
+- An AC1024 file uses the R2004 encrypted header, page map and section map, so `r2004::load` reads its metadata and
+  sections. On the real AC1024 sample: 54 object pages, 923 object map entries, `AcDb:AcDbObjects` 1,589,684 bytes,
+  `AcDb:Handles` 2,972, `AcDb:Classes` 6,296 and `AcDb:Header` 869.
+- The R2010 objects and class table use the R2007+ string/stream layouts (and R2010's handle-size field), so they are
+  not parsed yet and an AC1024 drawing still keeps its OLE preview picture. R2013 and later are still refused.
+- Tests: the private AC1024 container and section sizes; `is_r2004_plus` covers AC1018, AC1024, AC1027 and AC1032 for
+  the header and maps.
+
 ## What is not done
-R2010 and later; gradient fills (approximated by their first colour); header variables, a picture of the whole DWG;
-the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when an object
-cannot be read.
+The R2010 objects and class table; R2013 and later; gradient fills (approximated by their first colour); header
+variables, a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files still use
+the OLE preview picture when an object cannot be read.

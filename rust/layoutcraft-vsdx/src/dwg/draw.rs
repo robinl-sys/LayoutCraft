@@ -7,7 +7,7 @@
 //! `docs/64-dwg-reader.md`). The colour table is the published AutoCAD Color Index scheme: 1-9 are the named colours, 250-255
 //! the greys, and 10-249 are 24 hues in 15-degree steps with ten shades each.
 use super::{
-    absolute_handle, builtin_entity, class_section, classes, classes_r2004, classes_r2007, classes_r2010, entity_layer, header_variables_section, object_map,
+    absolute_handle, builtin_entity, class_section, classes, classes_r2004, classes_r2007, classes_r2010, entity_layer, header_variables_section, object_handles, object_map,
     read_envelope, read_header, read_layer, read_light_polyline, read_primitive, ClassDefinition, Layer, LightPolyline, ObjectLocation, ObjectReader,
     Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
 };
@@ -70,6 +70,8 @@ enum Kind {
     Point((f64, f64)),
     /// A ray (`both` false) or an xline (`both` true); it is clipped to the drawing's box when drawn.
     Ray { start: (f64, f64), direction: (f64, f64), both: bool },
+    /// A dimension, by the handle of the anonymous block that holds its lines, arrows and text.
+    Dimension(u64),
 }
 
 #[derive(Debug, Clone)]
@@ -151,6 +153,9 @@ enum HatchEdge {
     Unsupported,
 }
 
+/// The fixed object types of the seven DIMENSION forms (ordinate to diameter).
+const TYPE_DIMENSIONS: std::ops::RangeInclusive<i16> = 0x14..=0x1A;
+
 #[derive(Debug, Clone)]
 struct Entity {
     kind: Kind,
@@ -193,6 +198,9 @@ pub struct Drawing {
     layers: BTreeMap<u64, Layer>,
     /// The entities of each block, by block name (the block definitions).
     blocks: BTreeMap<String, Vec<Entity>>,
+    /// The same entities by the handle of the block header that owns them. Anonymous blocks share a header name (`*D` for
+    /// every dimension), so only the handle tells them apart.
+    owned: BTreeMap<u64, Vec<Entity>>,
     /// The BLOCK HEADER of each block by handle (what an INSERT names).
     headers: BTreeMap<u64, BlockRef>,
     /// The drawing's header variables, when the file version and section are supported and read.
@@ -206,18 +214,30 @@ struct PendingPolyline {
     bulges: Vec<f64>,
     block: Option<String>,
     paper: bool,
+    owner: Option<u64>,
 }
 
 /// Paper space, by the entity mode of the common entity data.
 const PAPER_SPACE: u8 = 1;
 
-/// Where an entity goes: into the block that is open, else into the space it lies in.
-fn collect<'a>(drawing: &'a mut Drawing, block: Option<&String>, paper: bool) -> &'a mut Vec<Entity> {
-    match block {
-        Some(name) => drawing.blocks.entry(name.clone()).or_default(),
-        None if paper => &mut drawing.paper,
-        None => &mut drawing.entities,
+/// Where an entity goes: into the block that is open, else into the space it lies in; and under its owner, when it names one.
+fn collect(drawing: &mut Drawing, entity: Entity, block: Option<&String>, paper: bool, owner: Option<u64>) {
+    if let Some(owner) = owner {
+        drawing.owned.entry(owner).or_default().push(entity.clone());
     }
+    match block {
+        Some(name) => drawing.blocks.entry(name.clone()).or_default().push(entity),
+        None if paper => drawing.paper.push(entity),
+        None => drawing.entities.push(entity),
+    }
+}
+
+/// The owner handle of an entity that stores one (entity mode 0, an entity of a block).
+fn entity_owner(envelope: &super::ObjectEnvelope, file: &[u8], offset: u64) -> Option<u64> {
+    if envelope.entity.as_ref()?.mode != 0 {
+        return None;
+    }
+    object_handles(envelope, file, offset).ok()?.first().copied()
 }
 
 fn finish_polyline(pending: &mut Option<PendingPolyline>, drawing: &mut Drawing) {
@@ -227,7 +247,7 @@ fn finish_polyline(pending: &mut Option<PendingPolyline>, drawing: &mut Drawing)
         polyline.points = pending.points;
         polyline.bulges = pending.bulges;
     }
-    collect(drawing, pending.block.as_ref(), pending.paper).push(entity);
+    collect(drawing, entity, pending.block.as_ref(), pending.paper, pending.owner);
 }
 
 /// One path to draw, in the box of the OLE shape (pixels, origin top-left). A path is stroked (a line, an arc, a circle, a
@@ -526,6 +546,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
                 bulges: Vec::new(),
                 block: current_block.clone(),
                 paper: fields.mode == PAPER_SPACE,
+                owner: entity_owner(&envelope, file, location.offset),
             });
             continue;
         }
@@ -569,15 +590,20 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
         let rgb = fields.rgb;
         let invisible = fields.invisible != 0;
         let paper = fields.mode == PAPER_SPACE;
+        let owner = entity_owner(&envelope, file, location.offset);
         if envelope.object_type == TYPE_INSERT || envelope.object_type == TYPE_MINSERT {
             let parsed = if envelope.object_type == TYPE_INSERT { read_insert(&envelope, &mut reader) } else { read_minsert(&envelope, &mut reader) };
             if let Ok(insert) = parsed {
                 let entity = Entity { kind: Kind::Insert(insert), layer, colour, lineweight, rgb, invisible };
-                collect(&mut drawing, current_block.as_ref(), paper).push(entity);
+                collect(&mut drawing, entity, current_block.as_ref(), paper, owner);
             }
             continue;
         }
         let kind = match envelope.object_type {
+            // the block is the last handle of a dimension, after the dimension style
+            object_type if TYPE_DIMENSIONS.contains(&object_type) => {
+                object_handles(&envelope, file, location.offset).ok().and_then(|handles| handles.last().copied()).map(Kind::Dimension)
+            }
             TYPE_LINE | TYPE_ARC | TYPE_CIRCLE => read_primitive(&envelope, &mut reader).ok().flatten().map(Kind::Primitive),
             TYPE_TEXT => read_text(&mut reader, version).ok().map(Kind::Text),
             TYPE_ATTRIB => read_attrib(&mut reader, version).ok().flatten().map(Kind::Text),
@@ -596,7 +622,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
         };
         if let Some(kind) = kind {
             let entity = Entity { kind, layer, colour, lineweight, rgb, invisible };
-            collect(&mut drawing, current_block.as_ref(), paper).push(entity);
+            collect(&mut drawing, entity, current_block.as_ref(), paper, owner);
         }
     }
     finish_polyline(&mut pending_polyline, &mut drawing);
@@ -605,7 +631,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
         drawing.entities = std::mem::take(&mut drawing.paper);
     }
     // an INSERT names its block through the block header; the block's entities are flattened into the page here
-    drawing.entities = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
+    drawing.entities = flatten_all(&drawing);
     Ok(drawing)
 }
 
@@ -617,7 +643,7 @@ pub fn read_drawn(file: &[u8], width: f64, height: f64) -> Result<Drawn> {
 /// The paths and texts of a drawing fitted into a `width` x `height` box (pixels, origin top-left). The drawing keeps its
 /// aspect ratio and is centred; a 1 px margin is left free.
 pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
-    let flattened = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
+    let flattened = flatten_all(drawing);
     let visible: Vec<&Entity> = flattened
         .iter()
         .filter(|entity| !entity.invisible && drawing.layers.get(&entity.layer).is_none_or(Layer::visible))
@@ -678,7 +704,7 @@ pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
                     result.texts.push(drawn);
                 }
             }
-            Kind::Insert(_) => {}
+            Kind::Insert(_) | Kind::Dimension(_) => {}
             Kind::Point((x, y)) => {
                 let r = 2.0 / fit.scale.max(1e-9);
                 let line = |a: (f64, f64), b: (f64, f64)| {
@@ -762,18 +788,17 @@ fn insert_transform(insert: &InsertEntity, base: (f64, f64)) -> Transform {
 }
 
 /// Every entity of the drawing with the block inserts flattened into it, in the order they are drawn.
-fn flatten_all(entities: &[Entity], blocks: &BTreeMap<String, Vec<Entity>>, headers: &BTreeMap<u64, BlockRef>) -> Vec<Entity> {
+fn flatten_all(drawing: &Drawing) -> Vec<Entity> {
     let mut out = Vec::new();
-    for entity in entities {
-        flatten_entity(entity, blocks, headers, Transform::IDENTITY, None, 0, &mut out);
+    for entity in &drawing.entities {
+        flatten_entity(entity, drawing, Transform::IDENTITY, None, 0, &mut out);
     }
     out
 }
 
 fn flatten_entity(
     entity: &Entity,
-    blocks: &BTreeMap<String, Vec<Entity>>,
-    headers: &BTreeMap<u64, BlockRef>,
+    drawing: &Drawing,
     transform: Transform,
     inherited: Option<(u64, i16, Option<u8>)>,
     depth: usize,
@@ -800,9 +825,19 @@ fn flatten_entity(
             entity.lineweight = lineweight;
         }
     }
+    if let Kind::Dimension(block) = entity.kind {
+        let inherited = Some((entity.layer, entity.colour, entity.lineweight));
+        for member in drawing.owned.get(&block).into_iter().flatten() {
+            // the points of a dimension block mark where it was measured; they are not part of the picture
+            if !matches!(member.kind, Kind::Point(_)) {
+                flatten_entity(member, drawing, transform, inherited, depth + 1, out);
+            }
+        }
+        return;
+    }
     if let Kind::Insert(insert) = &entity.kind {
-        let Some(header) = headers.get(&insert.block) else { return };
-        let Some(block) = blocks.get(&header.name) else { return };
+        let Some(header) = drawing.headers.get(&insert.block) else { return };
+        let Some(block) = drawing.blocks.get(&header.name) else { return };
         let cells = u64::from(insert.columns.max(1)).saturating_mul(u64::from(insert.rows.max(1)));
         // a damaged array count must not explode the page; 64 x 64 cells is already far beyond a drawing's use
         if cells > 4096 {
@@ -820,7 +855,7 @@ fn flatten_entity(
                 cell.offset.1 += x * sin + y * cos;
                 let composed = transform.compose(&cell);
                 for member in block {
-                    flatten_entity(member, blocks, headers, composed, inherited, depth + 1, out);
+                    flatten_entity(member, drawing, composed, inherited, depth + 1, out);
                 }
             }
         }
@@ -904,6 +939,7 @@ fn transform_kind(kind: &Kind, transform: &Transform) -> Kind {
             Kind::Ray { start: (sx, sy), direction: (dx - sx, dy - sy), both: *both }
         }
         // an INSERT is resolved by the caller; one that reaches here draws nothing
+        Kind::Dimension(block) => Kind::Dimension(*block),
         Kind::Insert(_) => Kind::Insert(InsertEntity {
             insertion: (0.0, 0.0),
             scale: (1.0, 1.0),
@@ -1091,7 +1127,7 @@ fn kind_points(kind: &Kind) -> Vec<(f64, f64)> {
             let (left, bottom, right, top) = mtext_box(text);
             points.extend([(left, bottom), (right, top)]);
         }
-        Kind::Insert(_) => {}
+        Kind::Insert(_) | Kind::Dimension(_) => {}
         Kind::Point(point) => points.push(*point),
         // a ray reaches to the drawing's edge; the edge is known only after the other points are collected
         Kind::Ray { .. } => {}
@@ -2597,6 +2633,22 @@ mod tests {
     }
 
     #[test]
+    fn a_dimension_draws_the_members_of_its_own_block_but_not_its_points() {
+        let line_at = |y: f64| line((0.0, y, 0.0), (1.0, y, 0.0));
+        let point = Entity { kind: Kind::Point((0.0, 0.0)), ..line_at(0.0) };
+        let dimension = Entity { kind: Kind::Dimension(7), colour: 1, ..line_at(0.0) };
+        // two dimension blocks, which a DWG both names `*D`: only the handle tells them apart
+        let drawing = Drawing {
+            entities: vec![dimension],
+            owned: BTreeMap::from([(7, vec![Entity { colour: 0, ..line_at(2.0) }, point]), (8, vec![line_at(5.0)])]),
+            ..Default::default()
+        };
+        let drawn = flatten_all(&drawing);
+        assert_eq!(drawn.len(), 1, "one line, no definition point and nothing of the other block");
+        assert_eq!(drawn[0].colour, 1, "a by-block member takes the dimension's colour");
+    }
+
+    #[test]
     fn paper_space_is_drawn_only_when_model_space_is_empty() {
         let points = |objects: &[Vec<u8>]| {
             let mut file = Vec::new();
@@ -3013,7 +3065,7 @@ mod tests {
             headers: BTreeMap::from([(7, BlockRef { name: "B".to_string(), base: (0.0, 0.0) })]),
             ..Default::default()
         };
-        let flat = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
+        let flat = flatten_all(&drawing);
         let starts: Vec<(f64, f64)> = flat
             .iter()
             .filter_map(|entity| match &entity.kind {
@@ -3326,7 +3378,7 @@ mod tests {
             headers: BTreeMap::from([(7, BlockRef { name: "B".to_string(), base: (0.0, 0.0) })]),
             ..Default::default()
         };
-        let flat = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
+        let flat = flatten_all(&drawing);
         assert_eq!(flat.len(), 1);
         match &flat[0].kind {
             Kind::Primitive(Primitive::Line { start, end }) => {

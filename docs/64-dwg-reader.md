@@ -305,8 +305,14 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   out empty (our choice, not measured against Visio or AutoCAD). The five samples have no paper-space entities, so this is
   synthetic-only. Layouts and viewports are not handled.
 
+### Dimensions
+- The seven DIMENSION forms are drawn from the anonymous block the file keeps for each: the last handle of the entity, with
+  the block's members found by their owner handle (every such block header is named `*D`). The block's definition points
+  are left out. Measured on the five samples (11 dimensions each); arrowheads that are block references need the INSERT
+  handle to resolve.
+
 ### Entities and tables not drawn
-- DIMENSION, LEADER and MLEADER, TOLERANCE, IMAGE, WIPEOUT, MLINE, ATTDEF, VIEWPORT, XREF, 3DSOLID/REGION/BODY/MESH,
+- LEADER and MLEADER, TOLERANCE, IMAGE, WIPEOUT, MLINE, ATTDEF, VIEWPORT, XREF, 3DSOLID/REGION/BODY/MESH,
   TABLE and other class entities.
 - Plot styles, entity transparency, line types and their dashes (the linetype flags and scale are read but unused), and
   text styles and fonts (TEXT/MTEXT use Arial).

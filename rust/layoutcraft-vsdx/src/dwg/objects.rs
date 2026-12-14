@@ -539,6 +539,19 @@ pub fn entity_layer(envelope: &ObjectEnvelope, file: &[u8], offset: u64) -> Resu
     absolute_handle(envelope.handle, code, value).ok_or_else(|| Error("DWG: a layer reference of an unknown kind".to_string()))
 }
 
+/// The handles of an object, from where its handle stream starts to the end of the object.
+pub fn object_handles(envelope: &ObjectEnvelope, file: &[u8], offset: u64) -> Result<Vec<u64>> {
+    let (_, mut reader) = read_envelope(file, offset, |_| true, envelope.version)?;
+    reader.skip_to(envelope.data_start.checked_add(envelope.data_bits as usize).ok_or_else(|| Error("DWG: an object's data size overflows".to_string()))?)?;
+    let mut handles = Vec::new();
+    // far more than the handles of an entity, so that damaged data cannot run on
+    while handles.len() < 64 {
+        let Ok((code, value)) = reader.handle() else { break };
+        handles.extend(absolute_handle(envelope.handle, code, value));
+    }
+    Ok(handles)
+}
+
 /// One entry of the layer table (chapter 20.4.54, R13/R14).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layer {

@@ -1,7 +1,7 @@
 //! The R2004+ (AC1018, and the R2010 and later files that share its header) container: the encrypted file header, the
 //! section page map, the section map, the per-page decompression, and the object map/objects/classes sections the drawing
-//! reader uses. R2010's objects themselves use the R2007 string/stream layouts and are a later stage; see
-//! `docs/64-dwg-reader.md`.
+//! reader uses. R2010's objects use the R2007 string/stream layouts with the R2010 handle-size header, which the drawing
+//! reader handles in `objects.rs` and `draw.rs`; see `docs/64-dwg-reader.md`.
 //!
 //! Evidence (AGENTS rule 14): the public "Open Design Specification for .dwg files" of the Open Design Alliance, chapters
 //! 4.1 (file header and its XOR mask), 4.2 (the page checksum), 4.3 to 4.5 (system pages and the two maps), 4.6 (the
@@ -25,6 +25,11 @@ fn error(what: impl Into<String>) -> Error {
 /// Whether the file starts with the R2004 version string (`AC1018`).
 pub fn is_r2004(data: &[u8]) -> bool {
     data.get(..6) == Some(b"AC1018")
+}
+
+/// Whether the file starts with the R2010 version string (`AC1024`).
+pub fn is_r2010(data: &[u8]) -> bool {
+    data.get(..6) == Some(b"AC1024")
 }
 
 /// Whether the file uses the R2004+ encrypted header and page maps: R2004 (`AC1018`) or R2010 and later

@@ -185,6 +185,19 @@ impl<'a> BitReader<'a> {
         Ok(f64::from_le_bytes(bytes))
     }
 
+    /// MC: a modular char (chapter 2.6): seven bits per byte, least significant first, a set high bit continues.
+    pub fn mc(&mut self) -> Result<u64> {
+        let mut value = 0u64;
+        for index in 0..9 {
+            let byte = self.rc()?;
+            value |= u64::from(byte & 0x7f) << (7 * index);
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        Err(Error("DWG: a modular char is too long".to_string()))
+    }
+
     /// MS: a modular short (chapter 2.7): shorts of 15 bits, a set top bit means another short follows.
     pub fn ms(&mut self) -> Result<u32> {
         let mut value = 0u32;

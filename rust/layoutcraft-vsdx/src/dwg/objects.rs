@@ -101,15 +101,31 @@ impl<'a> DerefMut for ObjectReader<'a> {
     }
 }
 
+/// The object type: a bit-short from R13 to R2007; from R2010 a two-bit pair with a byte, a byte plus 0x1F0 or a raw
+/// short (chapter 20.3 and the R2010 reader).
+fn read_object_type(reader: &mut BitReader<'_>, version: DwgVersion) -> Result<i16> {
+    if version.r2010_plus() {
+        Ok(match reader.bb()? {
+            0 => i16::from(reader.rc()?),
+            1 => 0x1F0 + i16::from(reader.rc()?),
+            _ => reader.rs()? as i16,
+        })
+    } else {
+        reader.bs()
+    }
+}
+
 /// The envelope of the object that starts at `offset` in the file, with the check value of the whole object verified.
 pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, version: DwgVersion) -> Result<(ObjectEnvelope, ObjectReader<'_>)> {
     let start = usize::try_from(offset).map_err(|_| Error("DWG: an object offset outside the file".to_string()))?;
     let bytes = file.get(start..).ok_or_else(|| Error("DWG: an object offset outside the file".to_string()))?;
     let mut reader = BitReader::new(bytes);
     let length = reader.ms()?;
+    // R2010+ stores the size of the handle stream in bits before the object data; the object size above then
+    // counts from after that field.
+    let handle_size = if version.r2010_plus() { Some(reader.mc()?) } else { None };
     let data_start = reader.position();
-    let header_bytes = data_start / 8;
-    let total = header_bytes + length as usize;
+    let total = data_start / 8 + length as usize;
     let stored = bytes.get(total..total + 2).ok_or_else(|| Error("DWG: an object reaches past the end of the file".to_string()))?;
     if crc16(0xC0C1, &bytes[..total]) != u16::from_le_bytes([stored[0], stored[1]]) {
         return Err(Error("DWG: the check value of an object does not match".to_string()));
@@ -117,9 +133,12 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
     // read inside the object only (a damaged length must not lead into the next object)
     let mut reader = BitReader::new(&bytes[..total]);
     reader.ms()?;
-    let object_type = reader.bs()?;
+    if version.r2010_plus() {
+        reader.mc()?;
+    }
+    let object_type = read_object_type(&mut reader, version)?;
     // R2000+ writes the object data size before the handle; R13/R14 after the graphic flag
-    let early_size = if version.r2000_plus() { Some(reader.rl()?) } else { None };
+    let early_size = if version.r2000_plus() && !version.r2010_plus() { Some(reader.rl()?) } else { None };
     let (_, handle) = reader.handle()?;
     // extended entity data: sizes and bytes, ended by a size of 0 (their content is not needed to draw)
     loop {
@@ -140,9 +159,15 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
             reader.rc()?;
         }
     }
-    let data_bits = match early_size {
-        Some(bits) => bits,
-        None => reader.rl()?,
+    let data_bits = if let Some(handle_size) = handle_size {
+        let end = data_start.checked_add((length as usize).checked_mul(8).ok_or_else(|| Error("DWG: an object's data size overflows".to_string()))?).ok_or_else(|| Error("DWG: an object's data size overflows".to_string()))?;
+        let available = end.checked_sub(data_start).ok_or_else(|| Error("DWG: an object's data size overflows".to_string()))?;
+        u32::try_from(available.checked_sub(usize::try_from(handle_size).map_err(|_| Error("DWG: an object's handle stream is too large".to_string()))?).ok_or_else(|| Error("DWG: an object's handle stream is larger than its data".to_string()))?).map_err(|_| Error("DWG: an object's data size overflows".to_string()))?
+    } else {
+        match early_size {
+            Some(bits) => bits,
+            None => reader.rl()?,
+        }
     };
     let (reactors, xdic_missing, entity) = if entity {
         let mode = reader.bb()?;
@@ -163,6 +188,12 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
             }
             // an optional plotstyle handle is also in the handle stream
             let _plotstyle_flags = reader.bb()?;
+            if version.r2010_plus() {
+                // three visual-style flags; their handles are in the handle stream
+                let _ = reader.bit()?;
+                let _ = reader.bit()?;
+                let _ = reader.bit()?;
+            }
             let invisible = reader.bs()?;
             let lineweight = reader.rc()?;
             EntityFields { mode, linetype_by_layer: false, no_links, color, linetype_scale, invisible, lineweight: Some(lineweight), rgb }

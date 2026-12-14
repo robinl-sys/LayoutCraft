@@ -180,16 +180,22 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - Synthetic R2004 writers were corrected where this stage proved the format: the R2004+ link flag is absent, the ENC
   colour's RGB is a bitlong, the layer on bit is inverted, and the R2000+ extrusion is the one-bit form.
 
-## Stage 13: the R2010 (AC1024) container
+## Stage 13: R2010 (AC1024) container and objects
 - An AC1024 file uses the R2004 encrypted header, page map and section map, so `r2004::load` reads its metadata and
   sections. On the real AC1024 sample: 54 object pages, 923 object map entries, `AcDb:AcDbObjects` 1,589,684 bytes,
   `AcDb:Handles` 2,972, `AcDb:Classes` 6,296 and `AcDb:Header` 869.
-- The R2010 objects and class table use the R2007+ string/stream layouts (and R2010's handle-size field), so they are
-  not parsed yet and an AC1024 drawing still keeps its OLE preview picture. R2013 and later are still refused.
-- Tests: the private AC1024 container and section sizes; `is_r2004_plus` covers AC1018, AC1024, AC1027 and AC1032 for
-  the header and maps.
+- The object header changes: after the size (MS) comes a modular char (MC) with the handle stream's size in bits; the
+  size counts from after that field; the object type is a two-bit pair (a byte, a byte plus 0x1F0, or a raw short)
+  rather than a bit-short; the early object-data size (RL) is gone and the handle stream starts at the end of the size
+  less the MC value. The entity header adds three visual-style flag bits after the plotstyle flags.
+- The class section inserts one more bitlong (the high half of the size, or an unknown) before the string-stream offset;
+  `classes_r2010` reads it. The strings are the R2007 UTF-16 end stream.
+- On the real AC1024 sample: 50 classes and 237 entities (96 lines, 8 circles, 33 texts, 36 multi-line texts, 40
+  points, 15 solids), 204 drawn paths; its known texts draw.
+- Tests: the private AC1024 container, classes and drawing; `is_r2004_plus` covers AC1018, AC1024, AC1027 and AC1032
+  for the header and maps. R2013 and later are still refused.
 
 ## What is not done
-The R2010 objects and class table; R2013 and later; gradient fills (approximated by their first colour); header
-variables, a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files still use
-the OLE preview picture when an object cannot be read.
+R2013 and later; gradient fills (approximated by their first colour); header variables, a picture of the whole DWG;
+the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when an object
+cannot be read.

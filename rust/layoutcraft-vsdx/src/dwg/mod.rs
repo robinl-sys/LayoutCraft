@@ -23,6 +23,6 @@ pub use container::{
     class_section, header_variables_section, object_map, read_header, section_bytes, DwgHeader, DwgVersion, ObjectLocation, SectionLocator,
 };
 pub use bits::BitReader;
-pub use classes::{classes, classes_r2004, classes_r2007, ClassDefinition};
+pub use classes::{classes, classes_r2004, classes_r2007, classes_r2010, ClassDefinition};
 pub use crc::crc16;
 pub use objects::{absolute_handle, entity_layer, read_layer, Layer, builtin_entity, read_light_polyline, LightPolyline, read_envelope, read_primitive, EntityFields, ObjectEnvelope, ObjectReader, Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT};

@@ -17,22 +17,29 @@ pub enum DwgVersion {
     R2004,
     /// "AC1021"
     R2007,
+    /// "AC1024"
+    R2010,
 }
 
 impl DwgVersion {
     /// Whether the R2000+ common entity data (line weight and the fields before it) applies.
     pub fn r2000_plus(self) -> bool {
-        matches!(self, DwgVersion::R2000 | DwgVersion::R2004 | DwgVersion::R2007)
+        matches!(self, DwgVersion::R2000 | DwgVersion::R2004 | DwgVersion::R2007 | DwgVersion::R2010)
     }
 
     /// Whether the R2004+ object headers (the XDic flag, the ENC colour) apply.
     pub fn r2004_plus(self) -> bool {
-        matches!(self, DwgVersion::R2004 | DwgVersion::R2007)
+        matches!(self, DwgVersion::R2004 | DwgVersion::R2007 | DwgVersion::R2010)
     }
 
     /// Whether the strings of an object are in its R2007+ string stream rather than inline.
     pub fn r2007_plus(self) -> bool {
-        self == DwgVersion::R2007
+        matches!(self, DwgVersion::R2007 | DwgVersion::R2010)
+    }
+
+    /// Whether the R2010+ object header (the handle-size char and the visual-style flags) applies.
+    pub fn r2010_plus(self) -> bool {
+        self == DwgVersion::R2010
     }
 }
 

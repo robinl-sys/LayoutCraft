@@ -1,13 +1,13 @@
 //! Drawing an embedded DWG (issue #297): the lines, arcs, circles, light polylines, texts, hatches and block inserts the reader
 //! handles, with their layer colours and, for R2000 and later, line weights, fitted into the frame of the OLE shape that
-//! holds the file. R2010 and later are not read yet; the OLE preview picture is used instead when this cannot read the file.
+//! holds the file. R2013 and later are not read yet; the OLE preview picture is used instead when this cannot read the file.
 //!
 //! Evidence (AGENTS rule 14): the public "Open Design Specification for .dwg files" of the Open Design Alliance, chapter 20.4
 //! (TEXT 20.4.3, MTEXT 20.4.46, HATCH 20.4.75) for the entity data, and chapter 2 for the bit-coded types (see `mod.rs` and
 //! `docs/64-dwg-reader.md`). The colour table is the published AutoCAD Color Index scheme: 1-9 are the named colours, 250-255
 //! the greys, and 10-249 are 24 hues in 15-degree steps with ten shades each.
 use super::{
-    absolute_handle, builtin_entity, class_section, classes, classes_r2004, classes_r2007, entity_layer, object_map, read_envelope, read_header,
+    absolute_handle, builtin_entity, class_section, classes, classes_r2004, classes_r2007, classes_r2010, entity_layer, object_map, read_envelope, read_header,
     read_layer, read_light_polyline, read_primitive, ClassDefinition, Layer, LightPolyline, ObjectLocation, ObjectReader, Primitive, TYPE_ARC,
     TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
 };
@@ -217,6 +217,12 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
         let class_list = classes_r2007(&objects.classes).unwrap_or_default();
         return parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2007);
     }
+    if r2004::is_r2010(file) {
+        let package = r2004::load(file)?;
+        let objects = package.objects(file)?;
+        let class_list = classes_r2010(&objects.classes).unwrap_or_default();
+        return parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2010);
+    }
     if r2004::is_r2004(file) {
         let package = r2004::load(file)?;
         let objects = package.objects(file)?;
@@ -270,7 +276,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
         }
         if is_vertex {
             if let Some(pending) = &mut pending_polyline {
-                if let Ok((x, y, bulge)) = read_vertex(&mut reader, object_type) {
+                if let Ok((x, y, bulge)) = read_vertex(&mut reader, object_type, version) {
                     pending.points.push((x, y));
                     pending.bulges.push(bulge);
                 }
@@ -1414,7 +1420,7 @@ fn read_polyline_closed(reader: &mut ObjectReader<'_>, object_type: i16) -> Resu
 }
 
 /// A VERTEX of a polyline: the point and its bulge (the tangent of a quarter of the arc's angle).
-fn read_vertex(reader: &mut ObjectReader<'_>, object_type: i16) -> Result<(f64, f64, f64)> {
+fn read_vertex(reader: &mut ObjectReader<'_>, object_type: i16, version: DwgVersion) -> Result<(f64, f64, f64)> {
     let _flags = reader.rc()?;
     let point = reader.bd3()?;
     if object_type == TYPE_VERTEX_3D {
@@ -1425,6 +1431,9 @@ fn read_vertex(reader: &mut ObjectReader<'_>, object_type: i16) -> Result<(f64, 
         let _end_width = reader.bd()?;
     }
     let bulge = reader.bd()?;
+    if version.r2010_plus() {
+        let _id = reader.bl()?;
+    }
     let _tangent = reader.bd()?;
     Ok((point.0, point.1, bulge))
 }
@@ -2701,6 +2710,51 @@ mod tests {
         }
         assert!(drawing.layers.values().any(|layer| layer.name == "Layer_Off" && !layer.visible()), "the off layer is off");
         assert!(drawing.layers.values().any(|layer| layer.name == "Layer_Freeze" && !layer.visible()), "the frozen layer is frozen");
+        assert!(drawing.blocks.len() >= 3 && drawing.headers.len() >= 3, "the blocks are read");
+
+        let (mut lines, mut circles, mut texts, mut mtexts, mut points, mut solids) = (0, 0, 0, 0, 0, 0);
+        for entity in &drawing.entities {
+            match &entity.kind {
+                Kind::Primitive(Primitive::Line { .. }) => lines += 1,
+                Kind::Primitive(Primitive::Circle { .. }) => circles += 1,
+                Kind::Text(_) => texts += 1,
+                Kind::MText(_) => mtexts += 1,
+                Kind::Point(_) => points += 1,
+                Kind::Hatch(_) => solids += 1,
+                _ => {}
+            }
+        }
+        assert!(lines >= 50, "the lines are read, got {lines}");
+        assert!(circles >= 5, "the circles are read, got {circles}");
+        assert!(texts >= 20, "the texts are read, got {texts}");
+        assert!(mtexts >= 20, "the multi-line texts are read, got {mtexts}");
+        assert!(points >= 20, "the points are read, got {points}");
+        assert!(solids >= 5, "the solids are read, got {solids}");
+
+        let drawn = read_drawn(&file, 800.0, 600.0).expect("drawn");
+        assert!(drawn.paths.len() >= 50, "the paths are drawn, got {}", drawn.paths.len());
+        let texts: Vec<&str> = drawn.texts.iter().map(|text| text.text.as_str()).collect();
+        for drawn_text in ["Hello this is a single line text", "this is a Mtext\nwith multiple lines in it", "Multileader sample"] {
+            assert!(texts.contains(&drawn_text), "the {drawn_text:?} text is drawn, got {texts:?}");
+        }
+    }
+
+    /// A real AC1024 (R2010) file from another product, kept private (`docs/38-private-fixtures.md`); skipped when absent.
+    #[cfg(private_fixtures)]
+    #[test]
+    fn a_real_ac1024_file_reads_and_draws_its_entities() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1024/sample_AC1024.dwg");
+        let Ok(file) = std::fs::read(path) else { return };
+        let package = r2004::load(&file).expect("package");
+        let objects = package.objects(&file).expect("objects");
+        let classes = classes_r2010(&objects.classes).expect("classes");
+        assert_eq!(classes.len(), 50);
+        assert!(classes.iter().any(|class| class.dxf_name == "MULTILEADER" && class.is_entity()), "the entity classes are read");
+
+        let drawing = read(&file).expect("drawing");
+        let layers: Vec<&str> = drawing.layers.values().map(|layer| layer.name.as_str()).collect();
+        assert!(layers.contains(&"0"), "the default layer is read, got {layers:?}");
+        assert!(layers.len() >= 5, "the layer table is read, got {layers:?}");
         assert!(drawing.blocks.len() >= 3 && drawing.headers.len() >= 3, "the blocks are read");
 
         let (mut lines, mut circles, mut texts, mut mtexts, mut points, mut solids) = (0, 0, 0, 0, 0, 0);

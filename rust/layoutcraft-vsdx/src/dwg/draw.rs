@@ -102,6 +102,8 @@ struct InsertEntity {
     rotation: f64,
     /// The handle of the BLOCK HEADER the insert names.
     block: u64,
+    /// The handles of the entity, to find the block in.
+    handles: Vec<u64>,
     /// MINSERT arrays the block in a grid; a plain INSERT is one column and one row.
     columns: u32,
     rows: u32,
@@ -152,6 +154,9 @@ enum HatchEdge {
     Curve(Vec<(f64, f64)>),
     Unsupported,
 }
+
+/// The most entities a drawing flattens to; the samples have a few thousand at most.
+const MAX_ENTITIES: usize = 200_000;
 
 /// The fixed object types of the seven DIMENSION forms (ordinate to diameter).
 const TYPE_DIMENSIONS: std::ops::RangeInclusive<i16> = 0x14..=0x1A;
@@ -219,6 +224,19 @@ struct PendingPolyline {
 
 /// Paper space, by the entity mode of the common entity data.
 const PAPER_SPACE: u8 = 1;
+
+/// Set each INSERT's block: the first of its handles that is a block header. Which position that is differs between
+/// versions (reactors, extension dictionary, layer and line type handles come around it).
+fn resolve_inserts(drawing: &mut Drawing, block_headers: &BTreeSet<u64>) {
+    let all = drawing.entities.iter_mut().chain(drawing.paper.iter_mut()).chain(drawing.blocks.values_mut().flatten()).chain(drawing.owned.values_mut().flatten());
+    for entity in all {
+        if let Kind::Insert(insert) = &mut entity.kind {
+            if let Some(block) = insert.handles.iter().copied().find(|handle| block_headers.contains(handle)) {
+                insert.block = block;
+            }
+        }
+    }
+}
 
 /// Where an entity goes: into the block that is open, else into the space it lies in; and under its owner, when it names one.
 fn collect(drawing: &mut Drawing, entity: Entity, block: Option<&String>, paper: bool, owner: Option<u64>) {
@@ -519,6 +537,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
     // entities are top-level until a BLOCK entity opens a definition, and so on until ENDBLK
     let mut current_block: Option<String> = None;
     let mut pending_polyline: Option<PendingPolyline> = None;
+    let mut block_headers = BTreeSet::new();
     for location in locations {
         let Ok((envelope, mut reader)) = read_envelope(file, location.offset, is_entity, version) else { continue };
         let object_type = envelope.object_type;
@@ -570,7 +589,8 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
             continue;
         }
         if envelope.object_type == TYPE_BLOCK_HEADER {
-            if let Ok(header) = read_block_header(&mut reader) {
+            block_headers.insert(envelope.handle);
+            if let Ok(header) = read_block_header(&mut reader, version) {
                 drawing.headers.insert(envelope.handle, header);
             }
             continue;
@@ -594,7 +614,11 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
         if envelope.object_type == TYPE_INSERT || envelope.object_type == TYPE_MINSERT {
             let parsed = if envelope.object_type == TYPE_INSERT { read_insert(&envelope, &mut reader) } else { read_minsert(&envelope, &mut reader) };
             if let Ok(insert) = parsed {
-                let entity = Entity { kind: Kind::Insert(insert), layer, colour, lineweight, rgb, invisible };
+                let mut handles = object_handles(&envelope, file, location.offset).unwrap_or_default();
+                if fields.mode == 0 && !handles.is_empty() {
+                    handles.remove(0); // the owner is a block header too, and not the one inserted
+                }
+                let entity = Entity { kind: Kind::Insert(InsertEntity { handles, ..insert }), layer, colour, lineweight, rgb, invisible };
                 collect(&mut drawing, entity, current_block.as_ref(), paper, owner);
             }
             continue;
@@ -626,6 +650,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
         }
     }
     finish_polyline(&mut pending_polyline, &mut drawing);
+    resolve_inserts(&mut drawing, &block_headers);
     // a layout's frame and title block do not belong among the model's shapes; a drawing with nothing but those is drawn
     if drawing.entities.is_empty() {
         drawing.entities = std::mem::take(&mut drawing.paper);
@@ -804,8 +829,9 @@ fn flatten_entity(
     depth: usize,
     out: &mut Vec<Entity>,
 ) {
-    // a block can name another block; a cycle is left out rather than followed forever
-    if depth > 16 {
+    // a block can name another block; a cycle is left out rather than followed forever, and the nested references of a
+    // damaged or hostile file cannot grow the page without end
+    if depth > 16 || out.len() >= MAX_ENTITIES {
         return;
     }
     let mut entity = entity.clone();
@@ -837,7 +863,7 @@ fn flatten_entity(
     }
     if let Kind::Insert(insert) = &entity.kind {
         let Some(header) = drawing.headers.get(&insert.block) else { return };
-        let Some(block) = drawing.blocks.get(&header.name) else { return };
+        let Some(block) = drawing.owned.get(&insert.block).or_else(|| drawing.blocks.get(&header.name)) else { return };
         let cells = u64::from(insert.columns.max(1)).saturating_mul(u64::from(insert.rows.max(1)));
         // a damaged array count must not explode the page; 64 x 64 cells is already far beyond a drawing's use
         if cells > 4096 {
@@ -945,6 +971,7 @@ fn transform_kind(kind: &Kind, transform: &Transform) -> Kind {
             scale: (1.0, 1.0),
             rotation: 0.0,
             block: 0,
+            handles: Vec::new(),
             columns: 1,
             rows: 1,
             column_spacing: 0.0,
@@ -1567,7 +1594,7 @@ fn read_insert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<'
     reader.skip_to(envelope.data_start + envelope.data_bits as usize)?;
     let (code, value) = reader.handle()?;
     let block = absolute_handle(envelope.handle, code, value).ok_or_else(|| crate::Error("DWG: an insert without a block header".to_string()))?;
-    Ok(InsertEntity { insertion: (insertion.0, insertion.1), scale: (scale_x, scale_y), rotation, block, columns: 1, rows: 1, column_spacing: 0.0, row_spacing: 0.0 })
+    Ok(InsertEntity { insertion: (insertion.0, insertion.1), scale: (scale_x, scale_y), rotation, block, handles: Vec::new(), columns: 1, rows: 1, column_spacing: 0.0, row_spacing: 0.0 })
 }
 
 /// MINSERT (specification 20.4.10), R13/R14 layout: an INSERT repeated in a grid of columns and rows.
@@ -1613,6 +1640,7 @@ fn read_minsert(envelope: &super::ObjectEnvelope, reader: &mut super::BitReader<
         scale: (scale_x, scale_y),
         rotation,
         block,
+        handles: Vec::new(),
         columns: columns.max(1),
         rows: rows.max(1),
         column_spacing,
@@ -1635,15 +1663,26 @@ fn read_attrib(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Opt
 }
 
 /// BLOCK HEADER (specification 20.4.52), R13/R14 layout: the name and base point, before the handle references.
-fn read_block_header(reader: &mut ObjectReader<'_>) -> Result<BlockRef> {
+fn read_block_header(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<BlockRef> {
     let name = reader.text()?;
-    let _64_flag = reader.bit()?;
+    // R2007 folded the two flag bits around the xref index into it
+    if !version.r2007_plus() {
+        let _64_flag = reader.bit()?;
+    }
     let _xref_index = reader.bs()?;
-    let _xdep = reader.bit()?;
+    if !version.r2007_plus() {
+        let _xdep = reader.bit()?;
+    }
     let _anonymous = reader.bit()?;
     let _hasatts = reader.bit()?;
-    let _blkisxref = reader.bit()?;
-    let _xrefoverlaid = reader.bit()?;
+    let is_xref = reader.bit()?;
+    let overlaid = reader.bit()?;
+    if version.r2000_plus() {
+        let _loaded = reader.bit()?;
+    }
+    if version.r2004_plus() && !is_xref && !overlaid {
+        let _owned_count = reader.bl()?;
+    }
     let base = reader.bd3()?;
     let _xref_name = reader.text()?;
     Ok(BlockRef { name, base: (base.0, base.1) })
@@ -2649,6 +2688,16 @@ mod tests {
     }
 
     #[test]
+    fn an_insert_takes_the_handle_that_is_a_block_header() {
+        // as in an R2000+ entity: a reactor and the layer stand before the block header in the handle stream
+        let insert = InsertEntity { insertion: (0.0, 0.0), scale: (1.0, 1.0), rotation: 0.0, block: 3, handles: vec![3, 4, 7], columns: 1, rows: 1, column_spacing: 0.0, row_spacing: 0.0 };
+        let mut drawing = Drawing { entities: vec![Entity { kind: Kind::Insert(insert), ..line((0.0, 0.0, 0.0), (1.0, 0.0, 0.0)) }], ..Default::default() };
+        resolve_inserts(&mut drawing, &BTreeSet::from([7, 9]));
+        let Kind::Insert(insert) = &drawing.entities[0].kind else { panic!("an insert") };
+        assert_eq!(insert.block, 7);
+    }
+
+    #[test]
     fn paper_space_is_drawn_only_when_model_space_is_empty() {
         let points = |objects: &[Vec<u8>]| {
             let mut file = Vec::new();
@@ -2996,7 +3045,7 @@ mod tests {
         });
         let (envelope, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
         assert_eq!(envelope.object_type, 0x31);
-        let header = read_block_header(&mut reader).expect("header");
+        let header = read_block_header(&mut reader, DwgVersion::R14).expect("header");
         assert_eq!(header.name, "B");
         assert_eq!(header.base, (1.0, 2.0));
     }
@@ -3047,6 +3096,7 @@ mod tests {
                 scale: (1.0, 1.0),
                 rotation: 0.0,
                 block: 7,
+                handles: Vec::new(),
                 columns: 2,
                 rows: 2,
                 column_spacing: 10.0,
@@ -3364,7 +3414,7 @@ mod tests {
             invisible: false,
         };
         let insert = Entity {
-            kind: Kind::Insert(InsertEntity { insertion: (10.0, 10.0), scale: (2.0, 2.0), rotation: 0.0, block: 7, columns: 1, rows: 1, column_spacing: 0.0, row_spacing: 0.0 }),
+            kind: Kind::Insert(InsertEntity { insertion: (10.0, 10.0), scale: (2.0, 2.0), rotation: 0.0, block: 7, handles: Vec::new(), columns: 1, rows: 1, column_spacing: 0.0, row_spacing: 0.0 }),
             layer: 1,
             colour: 256,
             lineweight: None,

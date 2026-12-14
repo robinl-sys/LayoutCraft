@@ -308,8 +308,14 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 ### Dimensions
 - The seven DIMENSION forms are drawn from the anonymous block the file keeps for each: the last handle of the entity, with
   the block's members found by their owner handle (every such block header is named `*D`). The block's definition points
-  are left out. Measured on the five samples (11 dimensions each); arrowheads that are block references need the INSERT
-  handle to resolve.
+  are left out. Measured on the five samples (11 dimensions each); arrowheads are block
+  references.
+
+### Block references
+- The block of an INSERT is the first of its handles (after the owner) that is a block header; its position differs between
+  versions. Block members are found by their owner handle, else by the block's name. A drawing expands to at most 200,000
+  entities.
+- Block headers are read in the R13, R2000, R2004 and R2007 layouts; all 27 of each sample read with sane base points.
 
 ### Entities and tables not drawn
 - LEADER and MLEADER, TOLERANCE, IMAGE, WIPEOUT, MLINE, ATTDEF, VIEWPORT, XREF, 3DSOLID/REGION/BODY/MESH,

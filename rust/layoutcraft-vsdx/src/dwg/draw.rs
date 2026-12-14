@@ -133,6 +133,8 @@ struct HatchGradient {
     single_colour: i32,
     /// The tint of a one-colour gradient, 0..1 (DXF group 462).
     tint: f64,
+    /// The blend between the built-in unshifted (0) and upper-left-shifted (1) definitions (DXF group 461).
+    shift: f64,
     /// Colour stops: position 0..1 (DXF group 463) and true colour (DXF group 421).
     stops: Vec<(f64, [u8; 3])>,
     /// The preset name, e.g. `LINEAR` (DXF group 470).
@@ -1033,6 +1035,7 @@ fn gradient_json(gradient: &HatchGradient, fallback: [u8; 3]) -> Option<Value> {
         "dir": dir,
         "stops": stops,
         "smooth": true,
+        "shift": gradient.shift.clamp(0.0, 1.0),
     }))
 }
 
@@ -1677,7 +1680,7 @@ fn read_hatch(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatc
         let is_gradient = reader.bl()?;
         let _reserved = reader.bl()?;
         let angle = reader.bd()?;
-        let _shift = reader.bd()?; // DXF group 461; not used by a two-colour gradient
+        let shift = reader.bd()?; // DXF group 461
         let single_colour = reader.bl()?;
         let tint = reader.bd()?; // DXF group 462; only a one-colour gradient has one
 
@@ -1693,7 +1696,7 @@ fn read_hatch(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatc
         let name = reader.text()?;
         // AutoCAD leaves gradient settings in a hatch that is not a gradient; the flag decides, the rest is stale data.
         if is_gradient != 0 {
-            gradient = Some(HatchGradient { angle, single_colour, tint, stops, name });
+            gradient = Some(HatchGradient { angle, single_colour, tint, shift, stops, name });
         }
     }
     let _elevation = reader.bd()?;
@@ -2201,6 +2204,7 @@ mod tests {
             angle: std::f64::consts::FRAC_PI_6,
             single_colour: 0,
             tint: 0.0,
+            shift: 0.25,
             stops: vec![(1.0, [0x44, 0x55, 0x66]), (0.0, [0x11, 0x22, 0x33])],
             name: "LINEAR".to_string(),
         }));
@@ -2208,6 +2212,7 @@ mod tests {
         assert_eq!(paths[0].fill, Some([0x11, 0x22, 0x33]), "the first stop is the fallback colour");
         let gradient = paths[0].fill_gradient.as_ref().expect("a gradient");
         assert_eq!(gradient["dir"], 0);
+        assert_eq!(gradient["shift"].as_f64(), Some(0.25), "the shift reaches the model");
         assert_eq!(gradient["angle"], -std::f64::consts::FRAC_PI_6, "the y flip turns the drawing's angle around");
         let stops = gradient["stops"].as_array().expect("stops");
         assert_eq!(stops.len(), 2);
@@ -2228,6 +2233,7 @@ mod tests {
             angle: 0.0,
             single_colour: 1,
             tint: 0.9,
+            shift: 0.0,
             stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x44, 0x55, 0x66])],
             name: "LINEAR".to_string(),
         }));
@@ -2237,6 +2243,7 @@ mod tests {
             angle: 0.0,
             single_colour: 1,
             tint: 0.25,
+            shift: 0.0,
             stops: vec![(0.0, [0x11, 0x22, 0x33])],
             name: "LINEAR".to_string(),
         }));
@@ -2246,6 +2253,7 @@ mod tests {
             angle: 0.0,
             single_colour: 1,
             tint: 0.5,
+            shift: 0.0,
             stops: Vec::new(),
             name: "LINEAR".to_string(),
         }));
@@ -2258,6 +2266,7 @@ mod tests {
             angle,
             single_colour: 0,
             tint: 0.0,
+            shift: 0.0,
             stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x44, 0x55, 0x66])],
             name: name.to_string(),
         }))
@@ -2722,6 +2731,7 @@ mod tests {
                 angle: std::f64::consts::FRAC_PI_6,
                 single_colour: 0,
                 tint: 0.5,
+                shift: 0.25,
                 stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x44, 0x55, 0x66])],
                 name: "LINEAR".to_string(),
             })

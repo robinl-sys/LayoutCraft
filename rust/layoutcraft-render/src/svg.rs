@@ -1042,10 +1042,12 @@ fn gradient_defs(id: &str, gradient: &SceneGradient, bbox: Option<(f64, f64, f64
             let (cx, cy) = radial_origin(gradient.dir);
             if let Some((x0, y0, x1, y1)) = user_box {
                 let (w, h) = (x1 - x0, y1 - y0);
-                let (px, py) = (x0 + cx * w, y0 + cy * h);
+                // the radius keeps the unshifted origin's scale; the shift moves the focus towards the upper left
+                let (ux, uy) = (x0 + cx * w, y0 + cy * h);
+                let (px, py) = (ux - gradient.shift * w * 0.5, uy - gradient.shift * h * 0.5);
                 let radius = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
                     .iter()
-                    .map(|(x, y)| ((x - px).powi(2) + (y - py).powi(2)).sqrt())
+                    .map(|(x, y)| ((x - ux).powi(2) + (y - uy).powi(2)).sqrt())
                     .fold(0.0_f64, f64::max);
                 out.push_str(&format!(
                     r#"<defs><radialGradient id="{}" gradientUnits="userSpaceOnUse" cx="{}" cy="{}" r="{}" fx="{}" fy="{}">"#,
@@ -1058,14 +1060,15 @@ fn gradient_defs(id: &str, gradient: &SceneGradient, bbox: Option<(f64, f64, f64
                 ));
             } else {
                 let radius = radial_radius(cx, cy);
+                let (px, py) = (cx - gradient.shift * 0.5, cy - gradient.shift * 0.5);
                 out.push_str(&format!(
                     r#"<defs><radialGradient id="{}" gradientUnits="objectBoundingBox" cx="{}" cy="{}" r="{}" fx="{}" fy="{}">"#,
                     id,
-                    num(cx),
-                    num(cy),
+                    num(px),
+                    num(py),
                     num(radius),
-                    num(cx),
-                    num(cy)
+                    num(px),
+                    num(py)
                 ));
             }
             "radialGradient"
@@ -1103,23 +1106,25 @@ fn gradient_defs(id: &str, gradient: &SceneGradient, bbox: Option<(f64, f64, f64
                 let (w, h) = (x1 - x0, y1 - y0);
                 let half = (w * cos.abs() + h * sin.abs()) / 2.0;
                 let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                let shift = -gradient.shift * half * std::f64::consts::FRAC_1_SQRT_2;
                 out.push_str(&format!(
                     r#"<defs><linearGradient id="{}" gradientUnits="userSpaceOnUse" x1="{}" y1="{}" x2="{}" y2="{}">"#,
                     id,
-                    num(mx - cos * half),
-                    num(my - sin * half),
-                    num(mx + cos * half),
-                    num(my + sin * half)
+                    num(mx - cos * half + shift),
+                    num(my - sin * half + shift),
+                    num(mx + cos * half + shift),
+                    num(my + sin * half + shift)
                 ));
             } else {
                 let (dx, dy) = (cos * 0.5, sin * 0.5);
+                let shift = -gradient.shift * 0.5 * std::f64::consts::FRAC_1_SQRT_2;
                 out.push_str(&format!(
                     r#"<defs><linearGradient id="{}" gradientUnits="objectBoundingBox" x1="{}" y1="{}" x2="{}" y2="{}">"#,
                     id,
-                    num(0.5 - dx),
-                    num(0.5 - dy),
-                    num(0.5 + dx),
-                    num(0.5 + dy)
+                    num(0.5 - dx + shift),
+                    num(0.5 - dy + shift),
+                    num(0.5 + dx + shift),
+                    num(0.5 + dy + shift)
                 ));
             }
             "linearGradient"
@@ -2826,4 +2831,53 @@ fn push_rounded(d: &mut String, points: &[Point], radius: f64) {
     }
     let last = points[points.len() - 1];
     d.push_str(&format!("L{} {}", num(last.x), num(last.y)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::SceneGradientStop;
+
+    fn gradient(dir: u32, angle: f64, shift: f64) -> SceneGradient {
+        SceneGradient {
+            angle,
+            dir,
+            shift,
+            smooth: false,
+            far_end: false,
+            stops: vec![
+                SceneGradientStop { color: "#000000".to_string(), opacity: 1.0, position: 0.0 },
+                SceneGradientStop { color: "#ffffff".to_string(), opacity: 1.0, position: 1.0 },
+            ],
+        }
+    }
+
+    fn attribute(defs: &str, name: &str) -> f64 {
+        let pattern = format!("{name}=\"");
+        let start = defs.find(&pattern).unwrap_or_else(|| panic!("no {name} in {defs}")) + pattern.len();
+        let end = start + defs[start..].find('"').expect("a closing quote");
+        defs[start..end].parse().expect("a number")
+    }
+
+    #[test]
+    fn a_linear_gradient_shift_moves_the_line_up_and_left() {
+        let plain = gradient_defs("g", &gradient(0, 0.0, 0.0), Some((0.0, 0.0, 100.0, 100.0)));
+        let shifted = gradient_defs("g", &gradient(0, 0.0, 1.0), Some((0.0, 0.0, 100.0, 100.0)));
+        assert!((attribute(&plain, "x1") - 0.0).abs() < 1e-9);
+        assert!((attribute(&plain, "y1") - 50.0).abs() < 1e-9);
+        assert!((attribute(&shifted, "x1") + 35.355).abs() < 1e-3);
+        assert!((attribute(&shifted, "y1") - 14.645).abs() < 1e-3);
+        let span = attribute(&shifted, "x2") - attribute(&shifted, "x1");
+        assert!((span - 100.0).abs() < 1e-3, "the line keeps its length");
+    }
+
+    #[test]
+    fn a_radial_gradient_shift_moves_the_focus_up_and_left() {
+        let plain = gradient_defs("g", &gradient(3, 0.0, 0.0), Some((0.0, 0.0, 100.0, 100.0)));
+        let shifted = gradient_defs("g", &gradient(3, 0.0, 1.0), Some((0.0, 0.0, 100.0, 100.0)));
+        assert!((attribute(&plain, "cx") - 50.0).abs() < 1e-9);
+        assert!((attribute(&shifted, "cx") - 0.0).abs() < 1e-9);
+        assert!((attribute(&shifted, "cy") - 0.0).abs() < 1e-9);
+        assert!((attribute(&shifted, "r") - attribute(&plain, "r")).abs() < 1e-9, "the radius keeps its scale");
+    }
 }

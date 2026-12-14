@@ -240,8 +240,10 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - A one-colour gradient with fewer stored stops gets its missing endpoint by tinting the colour towards white by the
   group 462 value (0.5 when it is not finite). The file does not record whether the dialog's slider was in its tint
   (white) or shade (black) half, so a shade is approximated as a tint.
-- The shift/centred field is read but not applied, and a hemispherical focus is one of the model's seven radial origins,
-  not a continuous direction.
+- The shift field (group 461) stores a blend between two built-in gradient definitions: 0 is unshifted and 1 moves the
+  gradient up and to the left. The model has no such pair, so the value is approximated as a translation of the linear
+  gradient line and of a radial gradient's focus towards the upper left, in proportion to the value. A hemispherical
+  focus is one of the model's seven radial origins, not a continuous direction.
 - Tests: synthetic R2004 hatches with two stops, with the flag off and stale settings, with a one-colour gradient that
   has two, one and no stored stops, with each non-linear preset (including the inverted names), and with an unknown
   preset that keeps the solid fallback.
@@ -268,7 +270,6 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - Tests: the real AC1018, AC1021, AC1024, AC1027 and AC1032 samples.
 
 ## What is not done
-Versions newer than AC1032; the gradient shift/centred field and the exact curved and cylinder profiles (approximated by
-model gradients); a picture of the whole DWG;
-the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when an object
-cannot be read.
+Versions newer than AC1032; the exact curved and cylinder profiles and the two built-in shift definitions (approximated by
+model gradients); a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files still
+use the OLE preview picture when an object cannot be read.

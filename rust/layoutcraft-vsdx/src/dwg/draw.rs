@@ -15,6 +15,7 @@ use super::DwgVersion;
 use super::r2004;
 use super::r2007;
 use crate::Result;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
@@ -116,10 +117,24 @@ struct BlockRef {
 struct Hatch {
     boundaries: Vec<Vec<HatchEdge>>,
     solid: bool,
-    /// The first colour of an R2004+ gradient fill, when the hatch has one.
-    gradient: Option<[u8; 3]>,
+    /// The R2004+ gradient description, when the hatch's gradient flag is on.
+    gradient: Option<HatchGradient>,
     /// False when a boundary used an edge kind this stage cannot draw (an ellipse or a spline): the hatch is skipped whole.
     complete: bool,
+}
+
+/// The R2004+ HATCH gradient description (specification 20.4.75); the fields correspond to DXF group codes
+/// 460 (angle), 461 (shift), 452 (one colour), 462 (tint), 453/463/63/421 (colour stops) and 470 (name).
+#[derive(Debug, Clone, PartialEq)]
+struct HatchGradient {
+    /// Rotation in radians, in the drawing's coordinates (the same radians as DXF group 460).
+    angle: f64,
+    /// 1 for a one-colour gradient, 0 for two colours (DXF group 452).
+    single_colour: i32,
+    /// Colour stops: position 0..1 (DXF group 463) and true colour (DXF group 421).
+    stops: Vec<(f64, [u8; 3])>,
+    /// The preset name, e.g. `LINEAR` (DXF group 470).
+    name: String,
 }
 
 #[derive(Debug, Clone)]
@@ -187,6 +202,8 @@ pub struct Path {
     pub width: f64,
     pub fill: Option<[u8; 3]>,
     pub fill_opacity: f64,
+    /// A linear gradient in the model's form (`angle` radians, `dir` 0, `stops`), when the hatch has one.
+    pub fill_gradient: Option<Value>,
 }
 
 /// One text to draw, in the box of the OLE shape (pixels, origin top-left).
@@ -461,13 +478,20 @@ pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
             Kind::Hatch(hatch) => {
                 if hatch.complete {
                     if let Some(d) = hatch_path(hatch, &fit) {
+                        let gradient = hatch.gradient.as_ref().and_then(gradient_json);
+                        let fill = hatch
+                            .gradient
+                            .as_ref()
+                            .and_then(|gradient| gradient.stops.iter().min_by(|a, b| a.0.total_cmp(&b.0)))
+                            .map_or(colour, |(_, colour)| *colour);
                         result.paths.push(Path {
                             d,
                             stroke: None,
                             width: 0.0,
-                            fill: Some(hatch.gradient.unwrap_or(colour)),
-                            // a pattern hatch is approximated by a light fill; a solid one is its own colour
+                            fill: Some(fill),
+                            // a pattern hatch is approximated by a light fill; a solid or gradient one is its own colour
                             fill_opacity: if hatch.solid || hatch.gradient.is_some() { 1.0 } else { 0.25 },
+                            fill_gradient: gradient,
                         });
                     }
                 }
@@ -672,8 +696,45 @@ fn transform_kind(kind: &Kind, transform: &Transform) -> Kind {
     }
 }
 
+/// The model's gradient form for a HATCH gradient, when the model can draw it.
+///
+/// Only a two-colour linear gradient maps exactly: a one-colour gradient's tint direction (towards white or black) is
+/// not recorded in the file, and the other presets are cylindrical/spherical/curved. Those keep the solid fill of their
+/// first colour. The DWG stores the angle in radians in the hatch's y-up coordinates; the model's angle is measured
+/// clockwise in the screen's y-down coordinates, so the sign flips.
+fn gradient_json(gradient: &HatchGradient) -> Option<Value> {
+    if gradient.single_colour != 0 || gradient.stops.len() < 2 {
+        return None;
+    }
+    let linear = gradient.name.trim().is_empty() || gradient.name.eq_ignore_ascii_case("LINEAR");
+    if !linear {
+        return None;
+    }
+    let mut stops: Vec<(f64, [u8; 3])> = gradient.stops.iter().copied().filter(|(position, _)| position.is_finite()).collect();
+    if stops.len() < 2 {
+        return None;
+    }
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let stops: Vec<Value> = stops
+        .iter()
+        .map(|(position, colour)| {
+            json!({
+                "color": format!("#{:02x}{:02x}{:02x}", colour[0], colour[1], colour[2]),
+                "opacity": 1.0,
+                "position": position.clamp(0.0, 1.0),
+            })
+        })
+        .collect();
+    Some(json!({
+        "angle": -gradient.angle,
+        "dir": 0,
+        "stops": stops,
+        "smooth": true,
+    }))
+}
+
 fn stroke(d: String, colour: [u8; 3], width: f64) -> Path {
-    Path { d, stroke: Some(colour), width, fill: None, fill_opacity: 1.0 }
+    Path { d, stroke: Some(colour), width, fill: None, fill_opacity: 1.0, fill_gradient: None }
 }
 
 /// The AutoCAD line weight table, in hundredths of a millimetre: index 0..23.
@@ -1310,23 +1371,27 @@ fn read_hatch(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatc
     // the R2004+ gradient description comes before the common hatch data
     let mut gradient = None;
     if version.r2004_plus() {
-        let _is_gradient = reader.bl()?;
+        let is_gradient = reader.bl()?;
         let _reserved = reader.bl()?;
-        let _angle = reader.bd()?;
-        let _shift = reader.bd()?;
-        let _single_colour = reader.bl()?;
-        let _tint = reader.bd()?;
-        let colours = reader.bl()?;
-        for index in 0..colours.max(0) {
-            let _unknown_double = reader.bd()?;
-            let _unknown_short = reader.bs()?;
+        let angle = reader.bd()?;
+        let _shift = reader.bd()?; // DXF group 461; not used by a two-colour gradient
+        let single_colour = reader.bl()?;
+        let _tint = reader.bd()?; // DXF group 462; only a one-colour gradient has one
+
+        let colours = reader.bl()?.max(0);
+        let mut stops = Vec::new();
+        for _ in 0..colours {
+            let position = reader.bd()?;
+            let _colour_index = reader.bs()?;
             let rgb = reader.bl()? as u32;
-            if index == 0 {
-                gradient = Some([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]);
-            }
+            stops.push((position, [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]));
             let _ignored = reader.rc()?;
         }
-        let _name = reader.text()?;
+        let name = reader.text()?;
+        // AutoCAD leaves gradient settings in a hatch that is not a gradient; the flag decides, the rest is stale data.
+        if is_gradient != 0 {
+            gradient = Some(HatchGradient { angle, single_colour, stops, name });
+        }
     }
     let _elevation = reader.bd()?;
     let _extrusion = reader.bd3()?;
@@ -1808,6 +1873,66 @@ mod tests {
         assert_eq!(paths[0].stroke, None);
     }
 
+    fn square_hatch(gradient: HatchGradient) -> Hatch {
+        Hatch {
+            boundaries: vec![vec![HatchEdge::Polyline { points: vec![(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0)], bulges: Vec::new(), closed: true }]],
+            solid: true,
+            gradient: Some(gradient),
+            complete: true,
+        }
+    }
+
+    fn hatch_paths(hatch: Hatch) -> Vec<Path> {
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        paths(&drawing, 100.0, 100.0)
+    }
+
+    #[test]
+    fn a_linear_two_colour_gradient_hatch_draws_as_a_gradient() {
+        let paths = hatch_paths(square_hatch(HatchGradient {
+            angle: std::f64::consts::FRAC_PI_6,
+            single_colour: 0,
+            stops: vec![(1.0, [0x44, 0x55, 0x66]), (0.0, [0x11, 0x22, 0x33])],
+            name: "LINEAR".to_string(),
+        }));
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].fill, Some([0x11, 0x22, 0x33]), "the first stop is the fallback colour");
+        let gradient = paths[0].fill_gradient.as_ref().expect("a gradient");
+        assert_eq!(gradient["dir"], 0);
+        assert_eq!(gradient["angle"], -std::f64::consts::FRAC_PI_6, "the y flip turns the drawing's angle around");
+        let stops = gradient["stops"].as_array().expect("stops");
+        assert_eq!(stops.len(), 2);
+        assert_eq!(stops[0]["color"], "#112233");
+        assert_eq!(stops[0]["position"], 0.0);
+        assert_eq!(stops[1]["color"], "#445566");
+        assert_eq!(stops[1]["position"], 1.0);
+    }
+
+    #[test]
+    fn a_one_colour_or_curved_gradient_stays_a_solid_fill_of_its_first_colour() {
+        for gradient in [
+            // a one-colour gradient: the file does not say whether the tint runs to white or to black
+            HatchGradient {
+                angle: 0.0,
+                single_colour: 1,
+                stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x11, 0x22, 0x33])],
+                name: "LINEAR".to_string(),
+            },
+            // a spherical preset: the model's radial forms do not match this drawing
+            HatchGradient {
+                angle: 0.0,
+                single_colour: 0,
+                stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x44, 0x55, 0x66])],
+                name: "SPHERICAL".to_string(),
+            },
+        ] {
+            let paths = hatch_paths(square_hatch(gradient));
+            assert_eq!(paths.len(), 1);
+            assert_eq!(paths[0].fill_gradient, None, "only a two-colour linear gradient maps");
+            assert_eq!(paths[0].fill, Some([0x11, 0x22, 0x33]));
+        }
+    }
+
     #[test]
     fn text_is_placed_by_its_height_and_alignment() {
         let text = TextEntity {
@@ -2182,16 +2307,20 @@ mod tests {
         let bytes = object_r2004(501, 7, |w| {
             w.bl(1); // a gradient fill
             w.bl(0); // reserved
-            w.bd(0.0); // angle
-            w.bd(0.0); // shift
-            w.bl(0); // not single colour
-            w.bd(0.0); // tint
-            w.bl(1); // one gradient colour
-            w.bd(0.0); // unknown double
-            w.bs(0); // unknown short
-            w.bl(0x12_3456); // RGB
+            w.bd(std::f64::consts::FRAC_PI_6); // angle, radians
+            w.bd(0.25); // shift
+            w.bl(0); // two colours
+            w.bd(0.5); // tint
+            w.bl(2); // two gradient colours
+            w.bd(0.0); // position
+            w.bs(0); // colour index
+            w.bl(0x11_2233); // RGB
             w.rc(0); // ignored byte
-            w.text("GRADIENT"); // gradient name
+            w.bd(1.0); // position
+            w.bs(0); // colour index
+            w.bl(0x44_5566); // RGB
+            w.rc(0); // ignored byte
+            w.text("LINEAR"); // gradient name
             w.bd(0.0); // z
             w.bd3(0.0, 0.0, 1.0);
             w.text("SOLID");
@@ -2205,7 +2334,45 @@ mod tests {
         let (_, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R2004).expect("envelope");
         let hatch = read_hatch(&mut reader, DwgVersion::R2004).expect("hatch");
         assert!(hatch.solid && hatch.complete);
-        assert_eq!(hatch.gradient, Some([0x12, 0x34, 0x56]));
+        assert_eq!(
+            hatch.gradient,
+            Some(HatchGradient {
+                angle: std::f64::consts::FRAC_PI_6,
+                single_colour: 0,
+                stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x44, 0x55, 0x66])],
+                name: "LINEAR".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_hatch_whose_gradient_flag_is_off_keeps_its_stale_gradient_fields_out() {
+        let bytes = object_r2004(504, 7, |w| {
+            w.bl(0); // not a gradient fill
+            w.bl(0); // reserved
+            w.bd(0.0); // angle
+            w.bd(0.0); // shift
+            w.bl(0); // two colours
+            w.bd(0.5); // tint
+            w.bl(1); // a stale colour stop
+            w.bd(0.0);
+            w.bs(0);
+            w.bl(0x12_3456);
+            w.rc(0);
+            w.text("LINEAR");
+            w.bd(0.0);
+            w.bd3(0.0, 0.0, 1.0);
+            w.text("SOLID");
+            w.bit(true);
+            w.bit(false);
+            w.bl(0);
+            w.bs(0);
+            w.bs(1);
+            w.bl(0);
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R2004).expect("envelope");
+        let hatch = read_hatch(&mut reader, DwgVersion::R2004).expect("hatch");
+        assert_eq!(hatch.gradient, None, "the flag, not the leftover settings, decides");
     }
 
     #[test]

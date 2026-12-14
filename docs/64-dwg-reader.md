@@ -107,8 +107,9 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   (ACI, complex RGB or by-layer/block), and layers carry their CMC colour. The entity layouts otherwise follow the R2000+
   forms; the map and object loop are shared with the R13-R2000 path.
 - R2004+ HATCH reads its gradient prefix (the flag, angle, tint, colour stops and gradient name) before the common hatch
-  data. A gradient fill is drawn as a solid fill of its first colour; the gradient itself is not rendered. Elliptical and
-  spline boundary edges are sampled (stage 16). R2007 is read in the next stages; R2010 and later are still refused.
+  data. A two-colour `LINEAR` gradient draws as a gradient (stage 17); the other gradient forms keep a solid fill of their
+  first colour. Elliptical and spline boundary edges are sampled (stage 16). R2007 is read in the next stages; R2010 and
+  later are still refused.
 - Tests: the container (header mask/fields, decompression, page map with a gap, masked page header) and synthetic R2004
   entity/layer objects (the XDic flag, ENC true colour and CMC layer colour).
 - Measured on a real AC1018 file from another product (private validation material, not committed): the 1,014 object map
@@ -222,7 +223,21 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - The five private downloaded samples (AC1018 through AC1032) have 15 hatches each and none uses an elliptical or spline
   boundary, so the real-file checks do not cover this stage.
 
+## Stage 17: linear HATCH gradients
+- Field meanings follow the ODA specification 20.4.75 and the Autodesk DXF Reference's HATCH group codes 450-470; the
+  gradient angle there is in radians, unlike the degrees of a hatch pattern angle (group 50).
+- The R2004+ gradient prefix is read in full (angle, shift, one-colour flag, tint, colour stops and name), but only used
+  when the gradient flag is on: AutoCAD leaves gradient settings in hatches that are not gradients. A two-colour `LINEAR`
+  gradient becomes the model's linear gradient (stops sorted and clamped to 0..1); the file's angle is in radians in the
+  drawing's y-up coordinates, so it is negated for the model's y-down screen angle. One-colour gradients (the file does
+  not say whether the tint runs to white or to black), the cylindrical/spherical/curved presets and the shift field keep
+  the solid fill of the first colour.
+- Tests: a synthetic R2004 hatch with two stops, one with the flag off and stale settings, and drawing tests for the
+  linear map and the fallbacks.
+- The five private downloaded samples (AC1018 through AC1032) have 15 hatches each and none has the gradient flag on, so
+  the real-file checks do not cover this stage.
+
 ## What is not done
-Versions newer than AC1032; gradient fills (approximated by their first colour); header variables, a picture of the
+Versions newer than AC1032; one-colour and non-linear gradient fills (approximated by their first colour); header variables, a picture of the
 whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when
 an object cannot be read.

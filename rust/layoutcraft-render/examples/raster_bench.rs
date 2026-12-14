@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use layoutcraft_model::Document;
-use layoutcraft_render::{render_png, render_rgba, scene_from_document_with_media, to_svg_scaled, usvg_options, Scene};
+use layoutcraft_render::{render_png, render_rgba, scene_from_document_with_media, to_svg_scaled, usvg_resolvers, Scene};
 use layoutcraft_vsdx::{import_document, media_bytes, Package};
 
 /// The app's `raster_scale_for` (rust/layoutcraft-app/src/main.rs): what scale a page of w x h scene px gets for a wanted scale.
@@ -160,15 +160,15 @@ fn measure(page: &Page, wanted: f64, runs: usize) -> Row {
     let (w, h) = scene.raster_size();
     let scale = app_scale(f64::from(w), f64::from(h), wanted);
     let scene_ms = median_ms(runs, build);
-    let options_ms = median_ms(runs, usvg_options);
+    let options_ms = median_ms(runs, usvg_resolvers);
     let svg = to_svg_scaled(&scene, scale);
     if let Ok(path) = std::env::var("RASTER_BENCH_DUMP_SVG") {
         std::fs::write(path, &svg).expect("dump svg");
     }
     let svg_ms = median_ms(runs, || to_svg_scaled(&scene, scale));
-    let options = usvg_options();
-    let parse_ms = median_ms(runs, || resvg::usvg::Tree::from_str(&svg, &options).expect("parse"));
-    let tree = resvg::usvg::Tree::from_str(&svg, &options).expect("parse");
+    let (options, resolvers) = (resvg::usvg::Options::default(), usvg_resolvers());
+    let parse_ms = median_ms(runs, || resvg::usvg::Tree::from_str(&svg, &options, &resolvers).expect("parse"));
+    let tree = resvg::usvg::Tree::from_str(&svg, &options, &resolvers).expect("parse");
     let size = tree.size();
     let (pw, ph) = (((f64::from(size.width()) * scale).round() as u32).max(1), ((f64::from(size.height()) * scale).round() as u32).max(1));
     let draw = || {
@@ -220,7 +220,7 @@ fn main() {
         return;
     }
     // warm the shared font database once, so no row pays for the system font scan
-    black_box(usvg_options());
+    black_box(usvg_resolvers());
     println!("runs per stage: {runs} (median, ms)\n");
     println!("| page | scale | px | items | scene | options | svg | svg KB | parse | raster | png enc | png dec | png KB | old total | direct |");
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");

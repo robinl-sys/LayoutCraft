@@ -10963,7 +10963,7 @@ impl LayoutCraftApp {
             return Some(texture.clone());
         }
         let svg = ribbon::icon_svg(name, appearance::chrome(dark).icon)?;
-        let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).ok()?;
+        let tree = resvg::usvg::Tree::from_str(&svg, &Default::default(), &Default::default()).ok()?;
         let size = 36u32;
         let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
         let scale = size as f32 / tree.size().width().max(1.0);
@@ -12371,7 +12371,7 @@ impl LayoutCraftApp {
             return Some(t.clone());
         }
         let svg = self.engine.stencil_thumb(index, master).ok()?;
-        let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).ok()?;
+        let tree = resvg::usvg::Tree::from_str(&svg, &Default::default(), &Default::default()).ok()?;
         let side = 160u32;
         let (w, h) = (tree.size().width().max(1.0), tree.size().height().max(1.0));
         let scale = (side as f32 / w).min(side as f32 / h);

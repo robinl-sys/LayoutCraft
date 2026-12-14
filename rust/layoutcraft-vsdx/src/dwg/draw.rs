@@ -7,9 +7,9 @@
 //! `docs/64-dwg-reader.md`). The colour table is the published AutoCAD Color Index scheme: 1-9 are the named colours, 250-255
 //! the greys, and 10-249 are 24 hues in 15-degree steps with ten shades each.
 use super::{
-    absolute_handle, builtin_entity, class_section, classes, classes_r2004, classes_r2007, classes_r2010, entity_layer, object_map, read_envelope, read_header,
-    read_layer, read_light_polyline, read_primitive, ClassDefinition, Layer, LightPolyline, ObjectLocation, ObjectReader, Primitive, TYPE_ARC,
-    TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
+    absolute_handle, builtin_entity, class_section, classes, classes_r2004, classes_r2007, classes_r2010, entity_layer, header_variables_section, object_map,
+    read_envelope, read_header, read_layer, read_light_polyline, read_primitive, ClassDefinition, Layer, LightPolyline, ObjectLocation, ObjectReader,
+    Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT,
 };
 use super::DwgVersion;
 use super::r2004;
@@ -160,6 +160,26 @@ struct Entity {
     invisible: bool,
 }
 
+/// The header (system) variables this reader understands (specification chapter 9). R2007 and later separate the
+/// strings and handles into their own streams; `Drawing::header` stays `None` for those versions for now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeaderVariables {
+    /// SPLINESEGS: how many segments AutoCAD uses to approximate a spline.
+    pub splinesegs: i16,
+    /// LTSCALE: the global linetype scale.
+    pub ltscale: f64,
+    /// LUNITS and LUPREC: the linear unit and its display precision.
+    pub lunits: i16,
+    pub luprec: i16,
+    /// TEXTSIZE and THICKNESS: the defaults for new text and 3-D solids.
+    pub textsize: f64,
+    pub thickness: f64,
+    /// CELTSCALE: the linetype scale of new entities.
+    pub celtscale: f64,
+    /// FACETRES: the tessellation of curved 3-D solids.
+    pub facetres: f64,
+}
+
 /// The parts of a DWG that are read: entities and the layer table they point at.
 #[derive(Debug, Default)]
 pub struct Drawing {
@@ -169,6 +189,8 @@ pub struct Drawing {
     blocks: BTreeMap<String, Vec<Entity>>,
     /// The BLOCK HEADER of each block by handle (what an INSERT names).
     headers: BTreeMap<u64, BlockRef>,
+    /// The drawing's header variables, when the file version and section are supported and read.
+    pub header: Option<HeaderVariables>,
 }
 
 /// A POLYLINE whose VERTEX objects are still to come (they follow it as separate objects).
@@ -228,6 +250,116 @@ pub struct Drawn {
     pub texts: Vec<Text>,
 }
 
+/// Read the header variables from the data of the `AcDb:Header` section (R13 to R2004; R2007 and later separate the
+/// strings and handles into their own streams). Only the fields up to CELTSCALE are read, which covers the values that
+/// describe how the drawing is drawn.
+fn read_header_variables(data: &[u8], version: DwgVersion) -> Result<HeaderVariables> {
+    let mut reader = super::bits::BitReader::new(data);
+    let r13_r14 = matches!(version, DwgVersion::R13 | DwgVersion::R14);
+    // four unit-conversion ratios (the first is 412148564080.0) and their four names
+    for _ in 0..4 {
+        let _ = reader.bd()?;
+    }
+    for _ in 0..4 {
+        let _ = reader.text()?;
+    }
+    let _ = reader.bl()?;
+    let _ = reader.bl()?;
+    if r13_r14 {
+        let _ = reader.bs()?;
+    }
+    if !version.r2004_plus() {
+        // the current viewport entity header handle (inline before R2004)
+        let _ = reader.handle()?;
+    }
+    let _ = reader.bit()?; // DIMASO
+    let _ = reader.bit()?; // DIMSHO
+    if r13_r14 {
+        let _ = reader.bit()?; // DIMSAV
+    }
+    for _ in 0..7 {
+        let _ = reader.bit()?; // PLINEGEN, ORTHOMODE, REGENMODE, FILLMODE, QTEXTMODE, PSLTSCALE, LIMCHECK
+    }
+    if r13_r14 {
+        let _ = reader.bit()?; // BLIPMODE
+    }
+    if version.r2004_plus() {
+        let _ = reader.bit()?; // an undocumented bit added in R2004
+    }
+    for _ in 0..4 {
+        let _ = reader.bit()?; // USRTIMER, SKPOLY, ANGDIR, SPLFRAME
+    }
+    if r13_r14 {
+        let _ = reader.bit()?; // ATTREQ
+        let _ = reader.bit()?; // ATTDIA
+    }
+    let _ = reader.bit()?; // MIRRTEXT
+    let _ = reader.bit()?; // WORLDVIEW
+    if r13_r14 {
+        let _ = reader.bit()?; // WIREFRAME
+    }
+    for _ in 0..3 {
+        let _ = reader.bit()?; // TILEMODE, PLIMCHECK, VISRETAIN
+    }
+    if r13_r14 {
+        let _ = reader.bit()?; // DELOBJ
+    }
+    let _ = reader.bit()?; // DISPSILH
+    let _ = reader.bit()?; // PELLIPSE
+    let _ = reader.bs()?; // PROXYGRAPHICS
+    if r13_r14 {
+        let _ = reader.bs()?; // DRAGMODE
+    }
+    let _ = reader.bs()?; // TREEDEPTH
+    let lunits = reader.bs()?;
+    let luprec = reader.bs()?;
+    let _ = reader.bs()?; // AUNITS
+    let _ = reader.bs()?; // AUPREC
+    if r13_r14 {
+        let _ = reader.bs()?; // OSMODE
+    }
+    let _ = reader.bs()?; // ATTMODE
+    if r13_r14 {
+        let _ = reader.bs()?; // COORDS
+    }
+    let _ = reader.bs()?; // PDMODE
+    if r13_r14 {
+        let _ = reader.bs()?; // PICKSTYLE
+    }
+    if version.r2004_plus() {
+        for _ in 0..3 {
+            let _ = reader.bl()?; // undocumented longs added in R2004
+        }
+    }
+    for _ in 0..5 {
+        let _ = reader.bs()?; // USERI1 to USERI5
+    }
+    let splinesegs = reader.bs()?;
+    for _ in 0..13 {
+        let _ = reader.bs()?; // SURFU, SURFV, SURFTYPE, SURFTAB1, SURFTAB2, SPLINETYPE, SHADEDGE, SHADEDIF,
+                              // UNITMODE, MAXACTVP, ISOLINES, CMLJUST, TEXTQLTY
+    }
+    let ltscale = reader.bd()?;
+    let textsize = reader.bd()?;
+    let _ = reader.bd()?; // TRACEWID
+    let _ = reader.bd()?; // SKETCHINC
+    let _ = reader.bd()?; // FILLETRAD
+    let thickness = reader.bd()?;
+    let _ = reader.bd()?; // ANGBASE
+    let _ = reader.bd()?; // PDSIZE
+    let _ = reader.bd()?; // PLINEWID
+    for _ in 0..5 {
+        let _ = reader.bd()?; // USERR1 to USERR5
+    }
+    for _ in 0..4 {
+        let _ = reader.bd()?; // CHAMFERA to CHAMFERD
+    }
+    let facetres = reader.bd()?;
+    let _ = reader.bd()?; // CMLSCALE
+    let celtscale = reader.bd()?;
+    Ok(HeaderVariables { splinesegs, ltscale, lunits, luprec, textsize, thickness, celtscale, facetres })
+}
+
 /// Read the lines, arcs, circles, light polylines, texts and hatches of a DWG (R13 to R2007).
 pub fn read(file: &[u8]) -> Result<Drawing> {
     if r2007::is_r2007(file) {
@@ -258,12 +390,22 @@ pub fn read(file: &[u8]) -> Result<Drawing> {
         let package = r2004::load(file)?;
         let objects = package.objects(file)?;
         let class_list = classes_r2004(&objects.classes).unwrap_or_default();
-        return parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2004);
+        let mut drawing = parse_objects(&objects.objects, &objects.map, &class_list, DwgVersion::R2004)?;
+        if let Ok(Some(section)) = package.section_bytes(file, "AcDb:Header") {
+            if let Ok(data) = super::container::header_variables_data(&section) {
+                drawing.header = read_header_variables(data, DwgVersion::R2004).ok();
+            }
+        }
+        return Ok(drawing);
     }
     let header = read_header(file)?;
     let locations = object_map(file, &header)?;
     let class_list = class_section(file, &header).and_then(classes).unwrap_or_default();
-    parse_objects(file, &locations, &class_list, header.version)
+    let mut drawing = parse_objects(file, &locations, &class_list, header.version)?;
+    if let Ok(data) = header_variables_section(file, &header) {
+        drawing.header = read_header_variables(data, header.version).ok();
+    }
+    Ok(drawing)
 }
 
 /// The objects of a drawing, whether they come from an R13-R2000 file or from the AcDbObjects section of an R2004 or R2007 file.
@@ -2566,6 +2708,7 @@ mod tests {
             layers: BTreeMap::from([(1, layer(1, 7))]),
             blocks: BTreeMap::from([("B".to_string(), vec![line])]),
             headers: BTreeMap::from([(7, BlockRef { name: "B".to_string(), base: (0.0, 0.0) })]),
+            ..Default::default()
         };
         let flat = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
         let starts: Vec<(f64, f64)> = flat
@@ -2878,6 +3021,7 @@ mod tests {
             layers: BTreeMap::from([(1, layer(1, 7))]),
             blocks: BTreeMap::from([("B".to_string(), vec![line])]),
             headers: BTreeMap::from([(7, BlockRef { name: "B".to_string(), base: (0.0, 0.0) })]),
+            ..Default::default()
         };
         let flat = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
         assert_eq!(flat.len(), 1);
@@ -3037,6 +3181,10 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1018/sample_AC1018.dwg");
         let Ok(file) = std::fs::read(path) else { return };
         let drawing = read(&file).expect("drawing");
+        let header = drawing.header.as_ref().expect("the header variables are read");
+        assert_eq!((header.splinesegs, header.lunits, header.luprec), (8, 2, 4), "the header variables are read");
+        assert!((header.ltscale - 1.0).abs() < 1e-9 && (header.celtscale - 1.0).abs() < 1e-9, "{header:?}");
+        assert!((header.textsize - 0.5).abs() < 1e-9 && (header.facetres - 0.5).abs() < 1e-9, "{header:?}");
         let layers: Vec<&str> = drawing.layers.values().map(|layer| layer.name.as_str()).collect();
         for name in ["0", "Layer_Off", "Layer_Freeze", "Layer_true_color"] {
             assert!(layers.contains(&name), "the {name} layer is read, got {layers:?}");
@@ -3085,6 +3233,7 @@ mod tests {
         assert!(classes.iter().any(|class| class.dxf_name == "MULTILEADER" && class.is_entity()), "the entity classes are read");
 
         let drawing = read(&file).expect("drawing");
+        assert!(drawing.header.is_none(), "R2007 and later keep the header strings and handles in separate streams");
         let layers: Vec<&str> = drawing.layers.values().map(|layer| layer.name.as_str()).collect();
         assert!(layers.contains(&"0"), "the default layer is read, got {layers:?}");
         assert!(layers.len() >= 5, "the layer table is read, got {layers:?}");

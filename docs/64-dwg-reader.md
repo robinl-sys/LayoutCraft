@@ -237,7 +237,20 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - The five private downloaded samples (AC1018 through AC1032) have 15 hatches each and none has the gradient flag on, so
   the real-file checks do not cover this stage.
 
+## Stage 18: header variables (R13 to R2004)
+- The R2004+ `AcDb:Header` section and the R13-R2000 header-variables section are read up to CELTSCALE. The fields
+  follow the specification's chapter 9 list in order, with the R13/R14-only fields and the R2004+ undocumented bits and
+  longs gated by version. The values are exposed as `Drawing::header`: SPLINESEGS, LTSCALE, LUNITS, LUPREC, TEXTSIZE,
+  THICKNESS, CELTSCALE and FACETRES.
+- On the real AC1018 sample: SPLINESEGS 8, LTSCALE 1, LUNITS 2, LUPREC 4, TEXTSIZE 0.5, FACETRES 0.5 and CELTSCALE 1.
+  Its four unit names are "m", "", "", "" and the first unit ratio is the standard 412148564080.
+- No drawing decision uses the values yet: line types and dimensions are not drawn, so LTSCALE and CELTSCALE have
+  nothing to scale, and the current layer and colour do not change entities that carry their own. R2007 and later keep
+  the strings and handles in separate streams and are not read; `Drawing::header` is `None` for them.
+- Tests: the real AC1018 sample's values and the AC1032 sample's `None`.
+
 ## What is not done
-Versions newer than AC1032; one-colour and non-linear gradient fills (approximated by their first colour); header variables, a picture of the
+Versions newer than AC1032; one-colour and non-linear gradient fills (approximated by their first colour); R2007 and later header variables
+(the R13-R2004 section is read), a picture of the
 whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when
 an object cannot be read.

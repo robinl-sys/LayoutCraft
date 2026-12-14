@@ -173,9 +173,15 @@ fn framed<'a>(section: &'a [u8], start: &[u8; 16], end: &[u8; 16], name: &str) -
     Ok(&section[20..data_end])
 }
 
-/// The data of the header-variables section (bit-coded; read in a later stage).
+/// The data of the header-variables section (bit-coded).
 pub fn header_variables_section<'a>(data: &'a [u8], header: &DwgHeader) -> Result<&'a [u8]> {
     framed(section_bytes(data, header, 0)?, &HEADER_VARIABLES_START, &HEADER_VARIABLES_END, "header variables")
+}
+
+/// The data of an `AcDb:Header` section that the R2004+ section map already extracted: the same sentinel, size and
+/// check value as the R13-R2000 header-variables section.
+pub fn header_variables_data(section: &[u8]) -> Result<&[u8]> {
+    framed(section, &HEADER_VARIABLES_START, &HEADER_VARIABLES_END, "header variables")
 }
 
 /// The data of the class section (bit-coded; read in a later stage).

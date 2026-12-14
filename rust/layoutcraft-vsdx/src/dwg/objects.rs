@@ -174,6 +174,9 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
         let reactors = reader.bl()?;
         // the XDic missing flag is part of the R2004+ object header, after the reactors
         let xdic_missing = if version.r2004_plus() { reader.bit()? } else { false };
+        if version.r2013_plus() {
+            let _has_ds_binary_data = reader.bit()?;
+        }
         let fields = if version.r2000_plus() {
             // R2004+ no longer stores the previous/next link flag (the links are always assumed)
             let no_links = if version.r2004_plus() { false } else { reader.bit()? };
@@ -210,6 +213,9 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
         let reactors = reader.bl()?;
         // an object (not an entity) also carries the R2004+ XDic missing flag after its reactors
         let xdic_missing = if version.r2004_plus() { reader.bit()? } else { false };
+        if version.r2013_plus() {
+            let _has_ds_binary_data = reader.bit()?;
+        }
         (reactors, xdic_missing, None)
     };
     let envelope = ObjectEnvelope { length, object_type, handle, data_bits, data_start, reactors, xdic_missing, entity, version };

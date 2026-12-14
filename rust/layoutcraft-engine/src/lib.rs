@@ -261,6 +261,17 @@ impl Engine {
         Some((pictures, masters))
     }
 
+    /// The words a host shows after saving the model JSON, naming what the file left behind; None when nothing was.
+    pub fn model_json_loss_notice(&self) -> Option<String> {
+        let (pictures, masters) = self.model_json_losses()?;
+        let missing: Vec<String> = [(pictures, "picture(s)"), (masters, "master definition(s)")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, what)| format!("{count} {what}"))
+            .collect();
+        (!missing.is_empty()).then(|| format!("The model file does not carry {}; Save as .vsdx keeps those.", missing.join(" and ")))
+    }
+
     /// What the user has to know about the drawing just opened, for the host to show: that it was converted from an old
     /// format, which shapes could not be read, and which pages had to be given a height.
     pub fn open_notice(&self) -> Option<String> {

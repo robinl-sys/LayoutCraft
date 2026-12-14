@@ -14,12 +14,13 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 
 - Open: `.vsdx`, `.vstx`, `.vsdm`, `.vstm`, draw.io (`.drawio`), Excalidraw (`.excalidraw`), DXF (`.dxf`, desktop app and MCP server:
   the model space as a new drawing with its layers, see `layoutcraft-engine/src/dxf_import.rs`), and LayoutCraft's own model
-  JSON (`.layoutcraft.json`, desktop app). Stencils (`.vssx`) open in the Shapes pane.
+  JSON (`.layoutcraft.json`, desktop app and MCP server). Stencils (`.vssx`) open in the Shapes pane.
 - The older `.vsd` / `.vss` / `.vst` (Visio 2000-2010) and `.vdx` / `.vsx` / `.vtx` files are converted to a new drawing when
   opened (desktop app and MCP server); the app says what could not be carried over ([47](47-legacy-formats.md)).
 - Save: `.vsdx`. The writer patches the original package, so parts it does not edit are kept as they were.
-- Save the drawing's model as `.layoutcraft.json` (desktop app, File > Save model JSON...). The file is the model, not the
-  package: picture bytes, master definitions and package-only parts are not in it, and the app says what it left behind.
+- Save the drawing's model as `.layoutcraft.json` (desktop app, File > Save model JSON...; MCP `save` with that ending). The
+  file is the model, not the package: picture bytes, master definitions and package-only parts are not in it, and the host
+  says what it left behind.
 - Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, and a single
   HTML web page with a tab per page. Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
   relative positions, but not the page origin or size (the drawing is placed from its own box); a custom filled shape can come

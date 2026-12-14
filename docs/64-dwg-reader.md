@@ -107,8 +107,8 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   (ACI, complex RGB or by-layer/block), and layers carry their CMC colour. The entity layouts otherwise follow the R2000+
   forms; the map and object loop are shared with the R13-R2000 path.
 - R2004+ HATCH reads its gradient prefix (the flag, angle, tint, colour stops and gradient name) before the common hatch
-  data. A gradient fill is drawn as a solid fill of its first colour; the gradient itself is not rendered. Hatches with an
-  elliptical or spline boundary edge are still skipped. R2007 is read in the next stages; R2010 and later are still refused.
+  data. A gradient fill is drawn as a solid fill of its first colour; the gradient itself is not rendered. Elliptical and
+  spline boundary edges are sampled (stage 16). R2007 is read in the next stages; R2010 and later are still refused.
 - Tests: the container (header mask/fields, decompression, page map with a gap, masked page header) and synthetic R2004
   entity/layer objects (the XDic flag, ENC true colour and CMC layer colour).
 - Measured on a real AC1018 file from another product (private validation material, not committed): the 1,014 object map
@@ -211,6 +211,16 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   points, 15 solids), 202 drawn paths; its known texts draw.
 - Tests: the private AC1032 container, classes and drawing. AC1032 is the newest version in the samples; a newer version
   is still refused.
+
+## Stage 16: elliptical and spline hatch boundaries
+- HATCH edge types 3 (elliptical arc) and 4 (spline) are no longer skipped. The ellipse is sampled from its centre,
+  major-axis endpoint, ratio and parameter range; the spline from its degree, knots, control points and optional weights,
+  with the same de Boor evaluation as a SPLINE entity. Each sampled edge is joined to the previous edge as a curve
+  segment, so the whole boundary fills as one path.
+- Tests: a synthetic R14 hatch with a full elliptical edge (65 samples: the first on the major axis, the quarter on the
+  minor axis) and one with a quadratic spline (65 samples, through its middle); each draws one filled path.
+- The five private downloaded samples (AC1018 through AC1032) have 15 hatches each and none uses an elliptical or spline
+  boundary, so the real-file checks do not cover this stage.
 
 ## What is not done
 Versions newer than AC1032; gradient fills (approximated by their first colour); header variables, a picture of the

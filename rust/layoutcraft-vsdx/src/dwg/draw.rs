@@ -127,6 +127,8 @@ enum HatchEdge {
     Line((f64, f64), (f64, f64)),
     Arc { center: (f64, f64), radius: f64, start: f64, end: f64, ccw: bool },
     Polyline { points: Vec<(f64, f64)>, bulges: Vec<f64>, closed: bool },
+    /// A sampled elliptical or spline boundary edge, in order.
+    Curve(Vec<(f64, f64)>),
     Unsupported,
 }
 
@@ -643,6 +645,7 @@ fn transform_kind(kind: &Kind, transform: &Transform) -> Kind {
                             bulges: bulges.clone(),
                             closed: *closed,
                         },
+                        HatchEdge::Curve(points) => HatchEdge::Curve(points.iter().map(|point| transform.point(*point)).collect()),
                         HatchEdge::Unsupported => HatchEdge::Unsupported,
                     };
                 }
@@ -726,6 +729,7 @@ fn kind_points(kind: &Kind) -> Vec<(f64, f64)> {
                             points.push((center.0 + radius, center.1 + radius));
                         }
                         HatchEdge::Polyline { points: poly, .. } => points.extend(poly.iter().copied()),
+                        HatchEdge::Curve(poly) => points.extend(poly.iter().copied()),
                         HatchEdge::Unsupported => {}
                     }
                 }
@@ -901,6 +905,20 @@ fn hatch_path(hatch: &Hatch, fit: &Fit) -> Option<String> {
                     piece.push_str(&polyline_path(points, bulges, *is_closed, fit));
                     current = Some(if *is_closed { points[0] } else { points[points.len() - 1] });
                     closed = *is_closed;
+                    piece
+                }
+                HatchEdge::Curve(points) => {
+                    if points.len() < 2 {
+                        return None;
+                    }
+                    let mut piece = String::new();
+                    if current != Some(points[0]) {
+                        piece.push_str(&format!("M {} {}", num(fit.x(points[0].0)), num(fit.y(points[0].1))));
+                    }
+                    for point in &points[1..] {
+                        piece.push_str(&format!(" L {} {}", num(fit.x(point.0)), num(fit.y(point.1))));
+                    }
+                    current = Some(points[points.len() - 1]);
                     piece
                 }
                 HatchEdge::Unsupported => return None,
@@ -1341,34 +1359,87 @@ fn read_hatch(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatc
                         edges.push(HatchEdge::Arc { center, radius, start, end, ccw });
                     }
                     3 => {
-                        // elliptical arc: centre, major axis endpoint, minor/major ratio, angles, direction
-                        let _center = reader.rd2()?;
-                        let _major = reader.rd2()?;
-                        let _ratio = reader.bd()?;
-                        let _start = reader.bd()?;
-                        let _end = reader.bd()?;
-                        let _ccw = reader.bit()?;
-                        edges.push(HatchEdge::Unsupported);
-                        complete = false;
+                        // elliptical arc: centre, major axis endpoint, minor/major ratio, parameter range, direction
+                        let center = reader.rd2()?;
+                        let major_end = reader.rd2()?;
+                        let ratio = reader.bd()?.clamp(1e-9, 1.0);
+                        let start = reader.bd()?;
+                        let end = reader.bd()?;
+                        let ccw = reader.bit()?;
+                        let major = (major_end.0 - center.0, major_end.1 - center.1);
+                        if major.0.hypot(major.1) < 1e-9 {
+                            edges.push(HatchEdge::Unsupported);
+                            complete = false;
+                        } else {
+                            let minor = (-major.1 * ratio, major.0 * ratio);
+                            let mut sweep = end - start;
+                            if ccw {
+                                while sweep <= 0.0 {
+                                    sweep += TAU;
+                                }
+                            } else {
+                                while sweep >= 0.0 {
+                                    sweep -= TAU;
+                                }
+                            }
+                            let segments = 64;
+                            let points = (0..=segments)
+                                .map(|index| {
+                                    let parameter = start + sweep * f64::from(index) / f64::from(segments);
+                                    let (sin, cos) = parameter.sin_cos();
+                                    (center.0 + major.0 * cos + minor.0 * sin, center.1 + major.1 * cos + minor.1 * sin)
+                                })
+                                .collect();
+                            edges.push(HatchEdge::Curve(points));
+                        }
                     }
                     4 => {
-                        // spline: degree, flags, knots, control points, weights (the fit-point block is R24 and later)
-                        let _degree = reader.bl()?;
-                        let _rational = reader.bit()?;
+                        // spline: degree, flags, knots, control points and, when rational, their weights
+                        let degree = reader.bl()?;
+                        let rational = reader.bit()?;
                         let _periodic = reader.bit()?;
-                        let knots = reader.bl()?;
-                        let control_points = reader.bl()?;
-                        for _ in 0..knots.max(0) {
-                            let _ = reader.bd()?;
-                        }
-                        for _ in 0..control_points.max(0) {
-                            let _ = reader.rd2()?;
-                            if _rational {
-                                let _ = reader.bd()?;
+                        let knot_count = reader.bl()?.max(0) as usize;
+                        let control_count = reader.bl()?.max(0) as usize;
+                        let unsupported = degree < 0
+                            || knot_count > reader.remaining() / 8
+                            || control_count > reader.remaining() / 4;
+                        if unsupported {
+                            edges.push(HatchEdge::Unsupported);
+                            complete = false;
+                        } else {
+                            let degree = degree as usize;
+                            let mut knots = Vec::with_capacity(knot_count);
+                            for _ in 0..knot_count {
+                                knots.push(reader.bd()?);
+                            }
+                            let mut controls = Vec::with_capacity(control_count);
+                            for _ in 0..control_count {
+                                let point = reader.rd2()?;
+                                let weight = if rational { reader.bd()? } else { 1.0 };
+                                controls.push((point.0, point.1, weight));
+                            }
+                            let points = if degree == 0 || controls.len() < degree + 1 || knots.len() < controls.len() + degree + 1 {
+                                None
+                            } else {
+                                let (first, last) = (knots[degree], knots[controls.len()]);
+                                (last > first).then(|| {
+                                    let segments = 64;
+                                    (0..=segments)
+                                        .filter_map(|index| {
+                                            let parameter = first + (last - first) * f64::from(index) / f64::from(segments);
+                                            de_boor(&knots, &controls, degree, parameter)
+                                        })
+                                        .collect::<Vec<_>>()
+                                })
+                            };
+                            match points.filter(|points| points.len() >= 2) {
+                                Some(points) => edges.push(HatchEdge::Curve(points)),
+                                None => {
+                                    edges.push(HatchEdge::Unsupported);
+                                    complete = false;
+                                }
                             }
                         }
-                        edges.push(HatchEdge::Unsupported);
-                        complete = false;
                     }
                     _ => return Err(crate::Error("DWG: a hatch boundary edge of an unknown type".to_string())),
                 }
@@ -2685,6 +2756,89 @@ mod tests {
             }
             other => panic!("a polyline path, not {other:?}"),
         }
+    }
+
+    #[test]
+    fn an_elliptical_hatch_edge_is_sampled_into_the_filled_path() {
+        let bytes = object(502, |w| {
+            w.bd(0.0);
+            w.bd3(0.0, 0.0, 1.0);
+            w.text("SOLID");
+            w.bit(true); // solid fill
+            w.bit(false); // associative
+            w.bl(1); // paths
+            w.bl(0); // the path is a list of edges
+            w.bl(1); // one edge
+            w.rc(3); // an elliptical arc
+            w.rd2(0.0, 0.0); // centre
+            w.rd2(2.0, 0.0); // semi-major axis endpoint
+            w.bd(0.5); // minor/major ratio
+            w.bd(0.0); // start parameter
+            w.bd(TAU); // end parameter
+            w.bit(true); // counter-clockwise
+            w.bl(0); // boundary handles
+            w.bs(0); // style
+            w.bs(1); // predefined pattern
+            w.bl(0); // seed points
+        });
+        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R14).expect("envelope");
+        assert_eq!(envelope.object_type, 502);
+        let hatch = read_hatch(&mut reader, DwgVersion::R14).expect("hatch");
+        assert!(hatch.complete, "a sampled curve makes the hatch drawable");
+        let HatchEdge::Curve(points) = &hatch.boundaries[0][0] else { panic!("a sampled ellipse, not {:?}", hatch.boundaries[0][0]) };
+        assert_eq!(points.len(), 65, "a full ellipse is sampled into 64 segments");
+        assert!((points[0].0 - 2.0).abs() < 1e-9 && points[0].1.abs() < 1e-9, "the first point is on the major axis: {:?}", points[0]);
+        let quarter = points[16];
+        assert!(quarter.0.abs() < 1e-9 && (quarter.1 - 1.0).abs() < 1e-9, "the minor axis is half the major one: {quarter:?}");
+
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let paths = paths(&drawing, 100.0, 100.0);
+        assert_eq!(paths.len(), 1, "the curved boundary is one filled path");
+        assert!(paths[0].d.ends_with(" Z") && paths[0].d.matches(" L ").count() >= 64, "{}", paths[0].d);
+    }
+
+    #[test]
+    fn a_spline_hatch_edge_is_sampled_into_the_filled_path() {
+        let bytes = object(503, |w| {
+            w.bd(0.0);
+            w.bd3(0.0, 0.0, 1.0);
+            w.text("SOLID");
+            w.bit(true); // solid fill
+            w.bit(false); // associative
+            w.bl(1); // paths
+            w.bl(0); // the path is a list of edges
+            w.bl(1); // one edge
+            w.rc(4); // a spline
+            w.bl(2); // degree
+            w.bit(false); // rational
+            w.bit(false); // periodic
+            w.bl(6); // knots
+            w.bl(3); // control points
+            for knot in [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+                w.bd(knot);
+            }
+            for (x, y) in [(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)] {
+                w.rd2(x, y);
+            }
+            w.bl(0); // boundary handles
+            w.bs(0); // style
+            w.bs(1); // predefined pattern
+            w.bl(0); // seed points
+        });
+        let (envelope, mut reader) = read_envelope(&bytes, 0, |_| true, DwgVersion::R14).expect("envelope");
+        assert_eq!(envelope.object_type, 503);
+        let hatch = read_hatch(&mut reader, DwgVersion::R14).expect("hatch");
+        assert!(hatch.complete, "a sampled curve makes the hatch drawable");
+        let HatchEdge::Curve(points) = &hatch.boundaries[0][0] else { panic!("a sampled spline, not {:?}", hatch.boundaries[0][0]) };
+        assert_eq!(points.len(), 65, "the spline is sampled into 64 segments");
+        assert!(points[0].0.abs() < 1e-9 && points[0].1.abs() < 1e-9, "the spline starts at its first control point: {:?}", points[0]);
+        let middle = points[32];
+        assert!((middle.0 - 1.0).abs() < 1e-9 && (middle.1 - 1.0).abs() < 1e-9, "the quadratic curve passes through its middle: {middle:?}");
+
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let paths = paths(&drawing, 100.0, 100.0);
+        assert_eq!(paths.len(), 1, "the curved boundary is one filled path");
+        assert!(paths[0].d.ends_with(" Z") && paths[0].d.matches(" L ").count() >= 64, "{}", paths[0].d);
     }
 
     #[test]

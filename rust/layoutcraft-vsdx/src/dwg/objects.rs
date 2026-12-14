@@ -153,8 +153,12 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
     }
     let entity = is_entity(object_type);
     if entity && reader.bit()? {
-        // a graphic image: a long with its size in bytes, then the bytes
-        let size = reader.rl()?;
+        // a graphic image: its size in bytes (a BLL from R2010, an RL before), then the bytes
+        let size = if version.r2010_plus() {
+            usize::try_from(reader.bll()?).map_err(|_| Error("DWG: a graphic image is too large".to_string()))?
+        } else {
+            reader.rl()? as usize
+        };
         for _ in 0..size {
             reader.rc()?;
         }

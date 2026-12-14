@@ -37,6 +37,11 @@ pub fn is_r2013(data: &[u8]) -> bool {
     data.get(..6) == Some(b"AC1027")
 }
 
+/// Whether the file starts with the R2018 version string (`AC1032`).
+pub fn is_r2018(data: &[u8]) -> bool {
+    data.get(..6) == Some(b"AC1032")
+}
+
 /// Whether the file uses the R2004+ encrypted header and page maps: R2004 (`AC1018`) or R2010 and later
 /// (`AC1024`, `AC1027`, `AC1032`).
 pub fn is_r2004_plus(data: &[u8]) -> bool {
@@ -461,6 +466,29 @@ fn section_bytes(data: &[u8], section: &Section, pages: &BTreeMap<u32, Page>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real AC1032 (R2018) file from another product, kept private (`docs/38-private-fixtures.md`); skipped when absent.
+    #[cfg(private_fixtures)]
+    #[test]
+    fn a_real_ac1032_file_container_reads() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1032/sample_AC1032.dwg");
+        let Ok(file) = std::fs::read(path) else { return };
+        let package = load(&file).expect("package");
+        for (name, size, pages) in [
+            ("AcDb:AcDbObjects", 1_192_851, 41),
+            ("AcDb:Handles", 2_642, 1),
+            ("AcDb:Classes", 6_296, 1),
+            ("AcDb:Header", 870, 1),
+        ] {
+            let section = package.section(name).expect(name);
+            assert_eq!((section.size, section.pages.len()), (size, pages), "{name}");
+        }
+        let objects = package.objects(&file).expect("objects");
+        assert_eq!(objects.map.len(), 842);
+        assert_eq!(objects.objects.len(), 1_192_851);
+        assert_eq!(objects.classes.len(), 6_296);
+        assert_eq!(crate::dwg::classes_r2010(&objects.classes).expect("classes").len(), 50);
+    }
 
     /// A real AC1027 (R2013) file from another product, kept private (`docs/38-private-fixtures.md`); skipped when absent.
     #[cfg(private_fixtures)]

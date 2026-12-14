@@ -201,9 +201,18 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   AC1027 sample carries it even though its maintenance byte reads 0).
 - On the real AC1027 sample: 50 classes and 235 entities (96 lines, 8 circles, 33 texts, 36 multi-line texts, 40
   points, 15 solids), 202 drawn paths; its known texts draw.
-- Tests: the private AC1027 container, classes and drawing. R2018 and later are still refused.
+- Tests: the private AC1027 container, classes and drawing.
+
+## Stage 15: R2018 (AC1032) objects
+- R2018 keeps the R2004 header/maps, the R2010+ object header (MS/MC, pair-encoded type, visual-style flags) and the R2013
+  DS binary-data bit. From R2010 the graphic-image size is a BLL rather than an RL; `read_envelope` now reads it as such.
+  The class section carries the same extra bitlong.
+- On the real AC1032 sample: 50 classes and 234 entities (96 lines, 8 circles, 32 texts, 36 multi-line texts, 40
+  points, 15 solids), 202 drawn paths; its known texts draw.
+- Tests: the private AC1032 container, classes and drawing. AC1032 is the newest version in the samples; a newer version
+  is still refused.
 
 ## What is not done
-R2018 and later; gradient fills (approximated by their first colour); header variables, a picture of the whole DWG;
-the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when an object
-cannot be read.
+Versions newer than AC1032; gradient fills (approximated by their first colour); header variables, a picture of the
+whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when
+an object cannot be read.

@@ -5,7 +5,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let data = std::fs::read(&args[1]).unwrap();
     let options = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_data(&data, &options).unwrap();
+    let tree = resvg::usvg::Tree::from_data(&data, &options, &Default::default()).unwrap();
     let size = tree.size().to_int_size();
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
     resvg::render(&tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());

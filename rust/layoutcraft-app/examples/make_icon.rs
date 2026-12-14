@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 fn render(svg: &str, side: u32) -> Vec<u8> {
-    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).expect("svg");
+    let tree = resvg::usvg::Tree::from_str(svg, &Default::default(), &Default::default()).expect("svg");
     let mut pixmap = resvg::tiny_skia::Pixmap::new(side, side).expect("pixmap");
     let scale = side as f32 / tree.size().width();
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());

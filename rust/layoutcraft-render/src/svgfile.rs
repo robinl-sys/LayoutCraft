@@ -108,25 +108,26 @@ pub fn load(bytes: &[u8]) -> Result<SvgPicture, String> {
     inspect(text, &mut notes)?;
 
     let nested = Arc::new(AtomicUsize::new(0));
-    let mut options = crate::png::usvg_options();
-    options.resources_dir = None;
-    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    // no resources folder, and no resolving of names: the file cannot make us read another one
+    let options = usvg::Options::default();
+    let mut resolvers = crate::png::usvg_resolvers();
+    resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
     let counter = nested.clone();
     let keep_raster = usvg::ImageHrefResolver::default_data_resolver();
-    options.image_href_resolver.resolve_data = Box::new(move |mime, data, options| {
+    resolvers.image_href.resolve_data = Box::new(move |mime, data, options, resolvers| {
         // an SVG inside the SVG would be parsed with its own references; it is left out
         if matches!(mime, "image/png" | "image/jpeg" | "image/jpg" | "image/gif") {
-            keep_raster(mime, data, options)
+            keep_raster(mime, data, options, resolvers)
         } else {
             counter.fetch_add(1, Ordering::Relaxed);
             None
         }
     });
-    let tree = usvg::Tree::from_str(text, &options).map_err(|e| format!("the file is not readable SVG: {e}"))?;
+    let tree = usvg::Tree::from_str(text, &options, &resolvers).map_err(|e| format!("the file is not readable SVG: {e}"))?;
     if nested.load(Ordering::Relaxed) > 0 {
         notes.push("Pictures inside the SVG that are not PNG, JPEG or GIF were left out.".to_string());
     }
-    if text.contains("<text") && options.fontdb.is_empty() {
+    if text.contains("<text") && crate::fonts::database().is_empty() {
         notes.push("Text in the SVG could not be drawn here: no fonts are available.".to_string());
     }
     if !tree.root().has_children() {

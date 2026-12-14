@@ -169,7 +169,7 @@ impl Walk {
 
 /// The art of a cleaned SVG (`svgfile::load(..).svg`).
 pub fn art(svg: &str) -> Result<Art, String> {
-    let tree = usvg::Tree::from_str(svg, &crate::png::usvg_options()).map_err(|e| format!("the SVG cannot be read: {e}"))?;
+    let tree = usvg::Tree::from_str(svg, &Default::default(), &crate::png::usvg_resolvers()).map_err(|e| format!("the SVG cannot be read: {e}"))?;
     let mut walk = Walk::default();
     walk.art.width = f64::from(tree.size().width());
     walk.art.height = f64::from(tree.size().height());

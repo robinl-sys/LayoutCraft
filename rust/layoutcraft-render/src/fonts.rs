@@ -184,9 +184,9 @@ mod tests {
             <text x="4" y="82" font-size="16" font-family="Courier New, monospace" font-weight="bold">Hello Node 12 Wg</text>
             <text x="4" y="110" font-size="14" font-family="No Such Face 7">Hello Node 12 Wg</text></svg>"#;
         let draw = |database: Database| {
-            let mut options = resvg::usvg::Options::default();
-            options.fontdb = Arc::new(database);
-            let tree = resvg::usvg::Tree::from_str(svg, &options).unwrap();
+            let fonts = resvg::usvg::FontdbResolver::new(move || database);
+            let resolvers = resvg::usvg::Resolvers { font: &fonts, ..Default::default() };
+            let tree = resvg::usvg::Tree::from_str(svg, &Default::default(), &resolvers).unwrap();
             let mut pixmap = resvg::tiny_skia::Pixmap::new(360, 120).unwrap();
             resvg::render(&tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());
             pixmap.take()

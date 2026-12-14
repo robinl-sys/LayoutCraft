@@ -54,10 +54,10 @@ fn logo_picture() -> Option<egui::ColorImage> {
 
 /// An emoji as the system's emoji font draws it (the toolkit's own fonts lack it); `None` without such a font.
 fn extra_picture() -> Option<egui::ColorImage> {
-    let mut options = resvg::usvg::Options::default();
-    options.fontdb_mut().load_system_fonts();
+    let fonts = resvg::usvg::FontdbResolver::system();
+    let resolvers = resvg::usvg::Resolvers { font: &fonts, ..Default::default() };
     let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='256' height='256'><text x='128' y='210' font-size='190' text-anchor='middle'>&#x1F411;</text></svg>";
-    let tree = resvg::usvg::Tree::from_str(svg, &options).ok()?;
+    let tree = resvg::usvg::Tree::from_str(svg, &Default::default(), &resolvers).ok()?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(256, 256)?;
     resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
     let drawn = pixmap.data().chunks_exact(4).any(|pixel| pixel[3] > 0);

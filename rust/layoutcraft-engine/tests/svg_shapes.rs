@@ -23,7 +23,7 @@ fn pixel(engine: &Engine, x: f64, y: f64) -> [u8; 3] {
     let (head, body) = page.split_once(" role=").unwrap();
     assert!(head.contains("viewBox"));
     let page = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1056\" height=\"816\" role={body}");
-    let tree = resvg::usvg::Tree::from_str(&page, &Default::default()).unwrap();
+    let tree = resvg::usvg::Tree::from_str(&page, &Default::default(), &Default::default()).unwrap();
     let mut pixmap = resvg::tiny_skia::Pixmap::new(1056, 816).unwrap();
     pixmap.fill(resvg::tiny_skia::Color::WHITE);
     resvg::render(&tree, Default::default(), &mut pixmap.as_mut());

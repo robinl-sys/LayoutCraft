@@ -1,17 +1,34 @@
 //! Rasterize a scene through the shared SVG path using `resvg`.
 use crate::scene::Scene;
 use crate::svg::to_svg_scaled;
+use resvg::usvg::fontdb::{Database, ID};
+use resvg::usvg::{Font, FontData, FontKey, FontResolver, FontdbResolver};
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
-/// The usvg options with the system fonts loaded. Scanning the fonts costs tens to hundreds of milliseconds, so it happens once per process and
-/// every render shares the font database (an `Arc`).
-fn shared_options() -> resvg::usvg::Options<'static> {
-    let fonts = crate::fonts::database();
-    let mut options = resvg::usvg::Options::default();
-    options.fontdb = fonts;
+/// The system fonts as usvg asks for them. Scanning the fonts costs tens to hundreds of milliseconds, so it happens once per process and every
+/// render shares the font database (an `Arc`). Fallback and loading are usvg's own; only the choice of the face is ours.
+struct SystemFonts {
+    database: Arc<Database>,
+    standard: FontdbResolver,
+    /// The key of each face: its place in the database, as `FontdbResolver` numbers them.
+    keys: HashMap<ID, FontKey>,
+}
+
+impl FontResolver for SystemFonts {
+    fn select_fallback(&self, c: char, font: &Font, used: &[FontKey]) -> Option<FontKey> {
+        self.standard.select_fallback(c, font, used)
+    }
+
+    fn load(&self, key: FontKey) -> Option<FontData> {
+        self.standard.load(key)
+    }
+
     // Visio files name Windows fonts; try the open, metric-compatible faces after each of them, and fall back to sans-serif last.
-    options.font_resolver.select_font = Box::new(|font, db| {
+    fn select_font(&self, font: &Font) -> Option<FontKey> {
         use resvg::usvg::fontdb::{Family, Query, Stretch, Style, Weight};
         use resvg::usvg::{FontFamily, FontStretch, FontStyle};
+        let db = &*self.database;
         let mut names: Vec<String> = Vec::new();
         let mut order: Vec<Option<usize>> = Vec::new(); // Some(index into names) for a named family, None for a generic marker
         let mut generics: Vec<FontFamily> = Vec::new();
@@ -80,14 +97,24 @@ fn shared_options() -> resvg::usvg::Options<'static> {
                 FontStyle::Oblique => Style::Oblique,
             },
         };
-        db.query(&query)
-    });
-    options
+        db.query(&query).and_then(|id| self.keys.get(&id).copied())
+    }
 }
 
-/// The usvg options every raster uses (shared system fonts, Windows font substitutes). Public so a benchmark can time the SVG parse on its own.
-pub fn usvg_options() -> resvg::usvg::Options<'static> {
-    shared_options()
+fn system_fonts() -> &'static SystemFonts {
+    static FONTS: OnceLock<SystemFonts> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        let database = crate::fonts::database();
+        let keys = database.faces().enumerate().map(|(i, face)| (face.id, FontKey(i as u64))).collect();
+        let shared = database.clone();
+        SystemFonts { database, standard: FontdbResolver::new(move || shared), keys }
+    })
+}
+
+/// What every raster resolves a document's references with (shared system fonts, Windows font substitutes). Public so a benchmark can time the
+/// SVG parse on its own.
+pub fn usvg_resolvers() -> resvg::usvg::Resolvers<'static> {
+    resvg::usvg::Resolvers { font: system_fonts(), ..Default::default() }
 }
 
 /// Draw the whole page at `scale` into a premultiplied pixmap (the one place that parses the SVG and runs the rasterizer).
@@ -96,8 +123,7 @@ fn render_pixmap(scene: &Scene, scale: f64) -> Result<resvg::tiny_skia::Pixmap, 
         return Err("scale must be a positive finite number".to_string());
     }
     let svg = to_svg_scaled(scene, scale);
-    let options = shared_options();
-    let tree = resvg::usvg::Tree::from_str(&svg, &options)
+    let tree = resvg::usvg::Tree::from_str(&svg, &Default::default(), &usvg_resolvers())
         .map_err(|error| format!("SVG parse failed: {error}"))?;
     let size = tree.size();
     let width = ((size.width() as f64 * scale).round() as u32).max(1);
@@ -145,8 +171,7 @@ pub fn render_region_rgba(scene: &Scene, scale: f64, region: [f64; 4]) -> Result
         return Err("scale and region must be positive finite numbers".to_string());
     }
     let svg = to_svg_scaled(scene, scale);
-    let options = shared_options();
-    let tree = resvg::usvg::Tree::from_str(&svg, &options).map_err(|error| format!("SVG parse failed: {error}"))?;
+    let tree = resvg::usvg::Tree::from_str(&svg, &Default::default(), &usvg_resolvers()).map_err(|error| format!("SVG parse failed: {error}"))?;
     let width = ((region[2] * scale).round() as u32).max(1);
     let height = ((region[3] * scale).round() as u32).max(1);
     if u64::from(width) * u64::from(height) > 64_000_000 {
@@ -174,11 +199,11 @@ pub fn render_rgb(scene: &Scene, scale: f64, paper: [u8; 3]) -> Result<(u32, u32
 
 #[cfg(test)]
 mod tests {
-    use super::shared_options;
+    use super::usvg_resolvers;
 
     fn inked_pixels(family: &str) -> usize {
         let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><text x="5" y="28" font-size="24" font-family="{family}">Hello</text></svg>"#);
-        let tree = resvg::usvg::Tree::from_str(&svg, &shared_options()).unwrap();
+        let tree = resvg::usvg::Tree::from_str(&svg, &Default::default(), &usvg_resolvers()).unwrap();
         let mut pixmap = resvg::tiny_skia::Pixmap::new(200, 40).unwrap();
         resvg::render(&tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());
         pixmap.pixels().iter().filter(|pixel| pixel.alpha() > 0).count()

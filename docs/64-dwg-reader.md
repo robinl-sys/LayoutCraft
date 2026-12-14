@@ -127,7 +127,11 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   remainder of 1 to 31 bytes uses the specification's copy table; a back-reference copies forward from the output, so an
   overlapping match repeats bytes.
 - `Header::decompress` returns the file-header data; its first words are the header size (0x70) and the file size
-  (chapter 5.2). The 64-bit CRCs over the header data and the page maps are not checked yet.
+  (chapter 5.2). The compressed header's CRC-64 and the header data's CRC-64 (with the check field zeroed) are checked
+  with chapter 5.12's normal form.
+- One damaged symbol in each RS codeword is corrected: the syndromes of the 16 (or 4) parity symbols locate a single
+  error, and a codeword with more than one is refused. The real file's header and a section page are corrected after a
+  deliberately flipped byte.
 - Tests: the stored order of a literal run, the one- and two-byte back-reference forms, cut-short and overlong blocks
   refused, and a real AC1021 file written by another product (private validation material, not committed): its header
   decompresses to 0x110 bytes whose stored header size is 0x70 and whose stored file size equals the file's length.
@@ -140,6 +144,8 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - The section map (the page named by `SectionsMapId`) lists each section's name, total size, maximum page size,
   encryption/hash and encoding, then its pages. Encoding 4 stores each page as RS(255, 251) codewords; a page whose
   compressed and decompressed sizes differ is R21-compressed; a gap in a section's page offsets becomes a zero page.
+- The page map, the section map and every section page are checked with their stored 64-bit CRC (chapter 5.12), the
+  maps with the mirrored form and `UpdateSeed1(0, length)`; a changed page is refused.
 - `Package::section_bytes` decodes a section by name. `load` returns the metadata, the page records and the sections.
 - Tests: synthetic system-page RS data with a partial last codeword, page records (addresses, negative ids, refused
   negative sizes, overruns and partial records), a section map with a name and a gap page, and a synthetic system page
@@ -169,6 +175,6 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   colour's RGB is a bitlong, the layer on bit is inverted, and the R2000+ extrusion is the one-bit form.
 
 ## What is not done
-The 64-bit CRCs of the header data and pages; R2010 and later; gradient fills (approximated by their first colour);
-header variables, a picture of the whole DWG; the drawn embedded DWG has not been compared with Visio. AC1021 files
-still use the OLE preview picture when an object cannot be read.
+R2010 and later; gradient fills (approximated by their first colour); header variables, a picture of the whole DWG;
+the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when an object
+cannot be read.

@@ -3,13 +3,13 @@
 //! (stages 1 to 4). See `docs/64-dwg-reader.md`.
 //!
 //! Evidence (AGENTS rule 14): the public "Open Design Specification for .dwg files" of the Open Design Alliance, chapters
-//! 5.1 to 5.4 (the file header, page map and section map), 5.10 (the R21 decompression) and 5.13 (Reed-Solomon: system
-//! pages are (255, 239), section pages (255, 251)). An intact AC1021 file written by another product was used to check
-//! the decompressor against its stored header size and file size, and the maps and section bytes against their stored
-//! sizes, names and block checks.
+//! 5.1 to 5.4 (the file header, page map and section map), 5.10 (the R21 decompression), 5.12 (the 64-bit CRC) and 5.13
+//! (Reed-Solomon: system pages are (255, 239), section pages (255, 251)). An intact AC1021 file written by another product
+//! was used to check the decompressor against its stored header size and file size, the maps and section bytes against
+//! their sizes, names and block checks, and every stored 64-bit CRC.
 //!
-//! The RS data is read **without error correction**: an intact file stores the 239 data bytes of every codeword first, so
-//! they can be taken out of the interleaved stream directly. Correcting a damaged page is a later stage.
+//! One damaged symbol in each RS codeword is corrected; a codeword with more than one error is refused. The file-header,
+//! map and section-page CRCs of chapter 5.12 are checked as well.
 use super::crc64;
 use super::ObjectLocation;
 use crate::{Error, Result};
@@ -72,10 +72,109 @@ impl Header {
     }
 }
 
-/// Take the `out_len` systematic data bytes out of `blocks` interleaved RS(255, `data_len`) codewords.
-///
-/// The codewords are interleaved byte by byte: the first data byte of every codeword, then the second, and so on. The
-/// last codeword may be partial. Parity is skipped (an intact file needs no correction); checking it is a later stage.
+/// The Galois field of one RS code, from its primitive polynomial (chapter 5.13).
+struct RsField {
+    alpha: [u8; 256],
+    /// The exponent of each non-zero value; 255 marks zero.
+    index: [u8; 256],
+}
+
+fn rs_field(data_len: usize) -> Result<RsField> {
+    let polynomial: [u8; 8] = match data_len {
+        239 => [1, 0, 0, 1, 0, 1, 1, 0],
+        251 => [1, 0, 1, 1, 1, 0, 0, 0],
+        _ => return Err(error("an RS codeword has an unknown data size")),
+    };
+    let mut alpha = [0u8; 256];
+    let mut index = [0u8; 256];
+    let mut mask = 1u16;
+    for bit in 0..8 {
+        alpha[bit] = mask as u8;
+        index[mask as usize] = bit as u8;
+        if polynomial[bit] != 0 {
+            alpha[8] ^= mask as u8;
+        }
+        mask <<= 1;
+    }
+    index[alpha[8] as usize] = 8;
+    mask >>= 1;
+    for exponent in 9..255 {
+        let previous = u16::from(alpha[exponent - 1]);
+        let value = if previous >= mask {
+            u16::from(alpha[8]) ^ ((previous ^ mask) << 1)
+        } else {
+            previous << 1
+        };
+        alpha[exponent] = value as u8;
+        index[value as usize] = exponent as u8;
+    }
+    index[0] = 255;
+    Ok(RsField { alpha, index })
+}
+
+fn rs_mul(field: &RsField, a: u8, b: u8) -> u8 {
+    if a == 0 || b == 0 {
+        return 0;
+    }
+    field.alpha[(usize::from(field.index[usize::from(a)]) + usize::from(field.index[usize::from(b)])) % 255]
+}
+
+fn rs_div(field: &RsField, a: u8, b: u8) -> Result<u8> {
+    if a == 0 {
+        return Ok(0);
+    }
+    if b == 0 {
+        return Err(error("an RS division by zero"));
+    }
+    Ok(field.alpha[(usize::from(field.index[usize::from(a)]) + 255 - usize::from(field.index[usize::from(b)])) % 255])
+}
+
+fn rs_syndromes(field: &RsField, codeword: &[u8], parity: usize) -> Vec<u8> {
+    (1..=parity)
+        .map(|root| {
+            codeword
+                .iter()
+                .enumerate()
+                .fold(0u8, |sum, (position, &byte)| sum ^ rs_mul(field, byte, field.alpha[(root * position) % 255]))
+        })
+        .collect()
+}
+
+/// Correct one damaged symbol of an RS codeword, or leave it alone when it is intact. More than one error is refused
+/// (this is a single-error correction, enough for one damaged byte in a page).
+fn rs_correct(field: &RsField, codeword: &mut [u8], data_len: usize) -> Result<()> {
+    let parity = codeword.len().checked_sub(data_len).ok_or_else(|| error("an RS codeword is too short"))?;
+    if parity < 2 {
+        return Err(error("an RS codeword has too little parity"));
+    }
+    let syndromes = rs_syndromes(field, codeword, parity);
+    if syndromes.iter().all(|syndrome| *syndrome == 0) {
+        return Ok(());
+    }
+    if syndromes[0] == 0 {
+        return Err(error("an RS codeword has more than one error"));
+    }
+    let ratio = rs_div(field, syndromes[1], syndromes[0])?;
+    if ratio == 0 {
+        return Err(error("an RS codeword has more than one error"));
+    }
+    let position = usize::from(field.index[usize::from(ratio)]);
+    let magnitude = rs_div(field, syndromes[0], field.alpha[position])?;
+    for (index, &syndrome) in syndromes.iter().enumerate() {
+        if syndrome != rs_mul(field, magnitude, field.alpha[((index + 1) * position) % 255]) {
+            return Err(error("an RS codeword has more than one error"));
+        }
+    }
+    codeword[position] ^= magnitude;
+    if rs_syndromes(field, codeword, parity).iter().any(|syndrome| *syndrome != 0) {
+        return Err(error("an RS codeword could not be corrected"));
+    }
+    Ok(())
+}
+
+/// Take the `out_len` systematic data bytes out of `blocks` interleaved RS(255, `data_len`) codewords, correcting one
+/// damaged symbol in each. The codewords are interleaved byte by byte: the first data byte of every codeword, then the
+/// second, and so on. The last codeword may be partial.
 fn rs_data(encoded: &[u8], out_len: usize, blocks: usize, data_len: usize) -> Result<Vec<u8>> {
     let needed = blocks.checked_mul(255).ok_or_else(|| error("an RS block count overflows"))?;
     if encoded.len() < needed {
@@ -84,13 +183,17 @@ fn rs_data(encoded: &[u8], out_len: usize, blocks: usize, data_len: usize) -> Re
     if data_len > 255 || out_len > blocks.checked_mul(data_len).ok_or_else(|| error("an RS block count overflows"))? {
         return Err(error("the RS-encoded data has the wrong size"));
     }
+    let field = rs_field(data_len)?;
     let mut out = Vec::with_capacity(out_len);
     let mut remaining = out_len;
     for block in 0..blocks {
-        let size = remaining.min(data_len);
-        for index in 0..size {
-            out.push(encoded[block + index * blocks]);
+        let mut codeword = [0u8; 255];
+        for (position, byte) in codeword.iter_mut().enumerate() {
+            *byte = encoded[block + position * blocks];
         }
+        rs_correct(&field, &mut codeword, data_len)?;
+        let size = remaining.min(data_len);
+        out.extend_from_slice(&codeword[..size]);
         remaining -= size;
     }
     Ok(out)
@@ -894,29 +997,104 @@ fn copy_literals(source: &[u8], mut at: usize, out: &mut [u8], mut to: usize, mu
 mod tests {
     use super::*;
 
-    /// Interleave three synthetic codewords: the data bytes in the systematic form, parity filled with a marker.
+    /// The generator polynomial of the code, in log form, as chapter 5.13 builds it.
+    fn rs_generator(field: &RsField, parity: usize) -> Vec<u8> {
+        let mut generator = vec![0u8; parity + 1];
+        generator[0] = 2;
+        generator[1] = 1;
+        for i in 2..=parity {
+            generator[i] = 1;
+            for j in (1..i).rev() {
+                generator[j] = if generator[j] != 0 {
+                    generator[j - 1] ^ field.alpha[(usize::from(field.index[usize::from(generator[j])]) + i) % 255]
+                } else {
+                    generator[j - 1]
+                };
+            }
+            generator[0] = field.alpha[(usize::from(field.index[usize::from(generator[0])]) + i) % 255];
+        }
+        for value in &mut generator {
+            *value = field.index[usize::from(*value)];
+        }
+        generator
+    }
+
+    /// Encode one codeword (a test helper; the reader only corrects).
+    fn rs_encode(field: &RsField, data: &[u8]) -> Vec<u8> {
+        let parity = 255 - data.len();
+        let generator = rs_generator(field, parity);
+        let mut parity_bytes = vec![0u8; parity];
+        for data_index in (0..data.len()).rev() {
+            let feedback = field.index[usize::from(data[data_index] ^ parity_bytes[parity - 1])];
+            if feedback != 255 {
+                for j in (1..parity).rev() {
+                    parity_bytes[j] = if generator[j] != 255 {
+                        parity_bytes[j - 1] ^ field.alpha[(usize::from(generator[j]) + usize::from(feedback)) % 255]
+                    } else {
+                        parity_bytes[j - 1]
+                    };
+                }
+                parity_bytes[0] = field.alpha[(usize::from(generator[0]) + usize::from(feedback)) % 255];
+            } else {
+                for j in (1..parity).rev() {
+                    parity_bytes[j] = parity_bytes[j - 1];
+                }
+                parity_bytes[0] = 0;
+            }
+        }
+        let mut codeword = Vec::with_capacity(255);
+        codeword.extend_from_slice(data);
+        codeword.extend_from_slice(&parity_bytes);
+        codeword
+    }
+
+    /// Interleave three valid codewords, with the data split over them.
     fn encoded(data: &[u8]) -> Vec<u8> {
         assert!(data.len() <= HEADER_BLOCKS * SYSTEM_K);
-        let mut blocks = vec![vec![0u8; 255]; HEADER_BLOCKS];
-        for (index, byte) in data.iter().enumerate() {
-            blocks[index / SYSTEM_K][index % SYSTEM_K] = *byte;
-        }
-        for block in &mut blocks {
-            for (index, parity) in block.iter_mut().enumerate().skip(SYSTEM_K) {
-                *parity = 0xa0 | (index as u8 & 0x0f);
+        let field = rs_field(SYSTEM_K).expect("field");
+        let mut codewords = Vec::with_capacity(HEADER_BLOCKS);
+        for block in 0..HEADER_BLOCKS {
+            let mut chunk = [0u8; SYSTEM_K];
+            let start = block * SYSTEM_K;
+            let end = (start + SYSTEM_K).min(data.len());
+            if start < data.len() {
+                chunk[..end - start].copy_from_slice(&data[start..end]);
             }
+            codewords.push(rs_encode(&field, &chunk));
         }
         let mut out = Vec::with_capacity(HEADER_ENCODED);
         for index in 0..255 {
-            for block in &blocks {
-                out.push(block[index]);
+            for codeword in &codewords {
+                out.push(codeword[index]);
+            }
+        }
+        out
+    }
+
+    /// The three interleaved codewords of a synthetic stream, built from the first `data` bytes.
+    fn interleaved(data: &[u8], blocks: usize, data_len: usize) -> Vec<u8> {
+        let field = rs_field(data_len).expect("field");
+        let mut codewords = Vec::with_capacity(blocks);
+        for block in 0..blocks {
+            let mut chunk = vec![0u8; data_len];
+            let start = block * data_len;
+            let end = (start + data_len).min(data.len());
+            if start < data.len() {
+                chunk[..end - start].copy_from_slice(&data[start..end]);
+            }
+            codewords.push(rs_encode(&field, &chunk));
+        }
+        let mut out = vec![0u8; blocks * 255];
+        for index in 0..255 {
+            for block in 0..blocks {
+                out[index * blocks + block] = codewords[block][index];
             }
         }
         out
     }
 
     #[test]
-    fn the_meta_data_header_is_read_without_error_correction() {
+    fn the_meta_data_header_is_read_from_its_rs_codewords() {
         let mut data = vec![0u8; HEADER_BLOCKS * SYSTEM_K];
         data[0..8].copy_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
         data[8..16].copy_from_slice(&7u64.to_le_bytes());
@@ -999,14 +1177,11 @@ mod tests {
 
     #[test]
     fn the_system_page_data_is_taken_out_of_the_interleaved_rs_stream() {
-        // Two full codewords and two bytes of a third; parity is a marker that the decoder must not return.
+        // Two full codewords and two bytes of a third, with valid parity.
         let blocks = 3;
         let total = 2 * SYSTEM_PAGE_DATA + 2;
         let data: Vec<u8> = (0..total).map(|index| (index % 251) as u8).collect();
-        let mut encoded = vec![0xee; blocks * 255];
-        for (index, byte) in data.iter().enumerate() {
-            encoded[index / SYSTEM_PAGE_DATA + (index % SYSTEM_PAGE_DATA) * blocks] = *byte;
-        }
+        let encoded = interleaved(&data, blocks, SYSTEM_PAGE_DATA);
         assert_eq!(rs_data(&encoded, total, blocks, SYSTEM_PAGE_DATA).expect("data"), data);
         assert!(rs_data(&encoded[..blocks * 255 - 1], total, blocks, SYSTEM_PAGE_DATA).is_err());
     }
@@ -1065,13 +1240,50 @@ mod tests {
         let mut compressed = vec![0x08];
         compressed.extend_from_slice(&map[8..16]);
         compressed.extend_from_slice(&map[0..8]);
-        let mut encoded = vec![0u8; 255];
-        encoded[..compressed.len()].copy_from_slice(&compressed);
+        let field = rs_field(SYSTEM_PAGE_DATA).expect("field");
+        let mut chunk = [0u8; SYSTEM_PAGE_DATA];
+        chunk[..compressed.len()].copy_from_slice(&compressed);
+        let encoded = rs_encode(&field, &chunk);
         let mut file = vec![0u8; DATA_START];
         file.extend_from_slice(&encoded);
         let page = page_bytes(&file, 0, compressed.len() as u64, 16, 1, SYSTEM_PAGE_DATA).expect("system page").0;
         assert_eq!(page, map);
         assert!(page_bytes(&file[..file.len() - 1], 0, compressed.len() as u64, 16, 1, SYSTEM_PAGE_DATA).is_err(), "cut short");
+    }
+
+    /// The real AC1021 file with one damaged symbol in its RS header: the correction restores the intact header.
+    #[cfg(private_fixtures)]
+    #[test]
+    fn a_damaged_real_header_is_corrected() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1021/sample_AC1021.dwg");
+        let Ok(file) = std::fs::read(path) else { return };
+        let intact = read_header(&file).expect("intact header");
+        let mut damaged = file.clone();
+        damaged[0x80 + 3 * 100 + 1] ^= 0x5a;
+        let corrected = read_header(&damaged).expect("corrected header");
+        assert_eq!((corrected.crc, corrected.key, corrected.compressed_crc), (intact.crc, intact.key, intact.compressed_crc));
+        assert_eq!(corrected.compressed, intact.compressed);
+    }
+
+    /// The real AC1021 file with one damaged symbol in an RS-encoded section page: the page is corrected and its bytes
+    /// match the intact section.
+    #[cfg(private_fixtures)]
+    #[test]
+    fn a_damaged_real_section_page_is_corrected() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/downloaded/ac1021/sample_AC1021.dwg");
+        let Ok(file) = std::fs::read(path) else { return };
+        let package = load(&file).expect("package");
+        let section = package.section("AcDb:AcDbObjects").expect("section");
+        let page_id = section.pages.first().expect("a page").page;
+        let address = package.pages.get(&page_id).expect("page record").address;
+        let original = package.section_bytes(&file, "AcDb:AcDbObjects").expect("read").expect("section");
+        let mut damaged = file.clone();
+        let at = DATA_START + usize::try_from(address).expect("address");
+        damaged[at + 0x30] ^= 0x5a;
+        let package = load(&damaged).expect("package after damage");
+        let corrected = package.section_bytes(&damaged, "AcDb:AcDbObjects").expect("read").expect("section");
+        assert_eq!(corrected.len(), original.len());
+        assert_eq!(corrected, original);
     }
 
     /// The same real AC1021 file: its page and section maps, and the decoded section bytes that the next stage reads.
@@ -1103,6 +1315,22 @@ mod tests {
         assert_eq!((info.len(), hash(&info)), (718, 0x5095_2a89_3af6_53e7));
         let summary = package.section_bytes(&file, "AcDb:SummaryInfo").expect("read").expect("section");
         assert_eq!((summary.len(), hash(&summary)), (76, 0x785b_8b20_8f03_06e0));
+    }
+
+    #[test]
+    fn a_single_damaged_rs_symbol_is_corrected() {
+        for data_len in [239, 251] {
+            let field = rs_field(data_len).expect("field");
+            let mut codeword = [0u8; 255];
+            codeword[100] = 0x5a;
+            rs_correct(&field, &mut codeword, data_len).expect("one symbol");
+            assert!(codeword.iter().all(|byte| *byte == 0), "data_len {data_len}");
+
+            let mut two = [0u8; 255];
+            two[10] = 0x11;
+            two[20] = 0x22;
+            assert!(rs_correct(&field, &mut two, data_len).is_err(), "two errors are not corrected for data_len {data_len}");
+        }
     }
 
     #[test]

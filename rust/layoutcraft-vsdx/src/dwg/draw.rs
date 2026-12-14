@@ -917,19 +917,72 @@ fn tint(colour: [u8; 3], amount: f64) -> [u8; 3] {
     colour.map(|value| tint_channel(value, amount))
 }
 
+/// The nine AutoCAD gradient presets and whether the preset inverts its colours (the `INV` names).
+#[derive(Clone, Copy, PartialEq)]
+enum GradientShape {
+    Linear,
+    Cylinder,
+    Curved,
+    Spherical,
+    Hemispherical,
+}
+
+fn gradient_shape(name: &str) -> Option<(GradientShape, bool)> {
+    let upper = name.trim().to_ascii_uppercase();
+    Some(match upper.as_str() {
+        "" | "LINEAR" => (GradientShape::Linear, false),
+        "CYLINDER" => (GradientShape::Cylinder, false),
+        "INVCYLINDER" => (GradientShape::Cylinder, true),
+        "CURVED" => (GradientShape::Curved, false),
+        "INVCURVED" => (GradientShape::Curved, true),
+        "SPHERICAL" => (GradientShape::Spherical, false),
+        "INVSPHERICAL" => (GradientShape::Spherical, true),
+        "HEMISPHERICAL" => (GradientShape::Hemispherical, false),
+        "INVHEMISPHERICAL" => (GradientShape::Hemispherical, true),
+        _ => return None,
+    })
+}
+
+/// Reverse the colours of a gradient while keeping its stop positions.
+fn reverse_colours(stops: &mut [(f64, [u8; 3])]) {
+    let colours: Vec<[u8; 3]> = stops.iter().rev().map(|(_, colour)| *colour).collect();
+    for (stop, colour) in stops.iter_mut().zip(colours) {
+        stop.1 = colour;
+    }
+}
+
+/// The radial origin closest to the gradient's screen direction, for a hemispherical gradient. The model has seven
+/// radial origins (corners, the centre and the middle of the top and bottom edges); the hemisphere's focus lies on the
+/// boundary in the direction of the gradient angle.
+fn hemisphere_dir(angle: f64) -> u32 {
+    let (sin, cos) = (-angle).sin_cos();
+    let origins: [(f64, f64, u32); 6] = [(0.5, 0.0, 4), (0.5, 1.0, 5), (1.0, 0.0, 6), (1.0, 1.0, 1), (0.0, 0.0, 7), (0.0, 1.0, 2)];
+    let mut best = (f64::NEG_INFINITY, 3u32);
+    for (x, y, dir) in origins {
+        let (dx, dy) = (x - 0.5, y - 0.5);
+        let length = (dx * dx + dy * dy).sqrt();
+        if length < 1e-9 {
+            continue;
+        }
+        let dot = (dx * cos + dy * sin) / length;
+        if dot > best.0 {
+            best = (dot, dir);
+        }
+    }
+    best.1
+}
+
 /// The model's gradient form for a HATCH gradient, when the model can draw it.
 ///
-/// A linear gradient with two or more stored stops (a two-colour gradient, or a one-colour gradient whose endpoint
-/// AutoCAD stored) maps directly. A one-colour gradient with fewer stops gets its missing endpoint by tinting the
-/// colour towards white: the file does not record whether the slider was in its tint (white) or shade (black) half, so
-/// a shade is approximated as a tint. The other presets are cylindrical/spherical/curved and keep the solid fill of
-/// their first colour. The DWG stores the angle in radians in the hatch's y-up coordinates; the model's angle is
-/// measured clockwise in the screen's y-down coordinates, so the sign flips.
+/// The nine presets map to the closest form the model has. `LINEAR` and `CURVED` are linear (the curved profile is
+/// approximated by the linear ramp); `CYLINDER` is a linear gradient that runs from the first colour through the second
+/// at mid-way back to the first; `SPHERICAL` is a centred radial gradient; `HEMISPHERICAL` is a radial gradient whose
+/// focus is the corner or edge centre nearest the gradient's direction. The `INV` names reverse the colours. A one-colour
+/// gradient with fewer than two stored stops gets its missing endpoint by tinting towards white, because the file does
+/// not record whether the slider was in its tint (white) or shade (black) half. The DWG stores the angle in radians in the
+/// hatch's y-up coordinates; the model's angle is measured clockwise in the screen's y-down coordinates, so the sign flips.
 fn gradient_json(gradient: &HatchGradient, fallback: [u8; 3]) -> Option<Value> {
-    let linear = gradient.name.trim().is_empty() || gradient.name.eq_ignore_ascii_case("LINEAR");
-    if !linear {
-        return None;
-    }
+    let (shape, inverted) = gradient_shape(&gradient.name)?;
     let mut stops: Vec<(f64, [u8; 3])> = gradient.stops.iter().copied().filter(|(position, _)| position.is_finite()).collect();
     if stops.len() < 2 {
         if gradient.single_colour == 0 {
@@ -939,6 +992,32 @@ fn gradient_json(gradient: &HatchGradient, fallback: [u8; 3]) -> Option<Value> {
         stops = vec![(0.0, base), (1.0, tint(base, gradient.tint))];
     }
     stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (dir, stops) = match shape {
+        GradientShape::Cylinder => {
+            let first = stops[0].1;
+            let last = stops[stops.len() - 1].1;
+            let (start, middle) = if inverted { (last, first) } else { (first, last) };
+            (0, vec![(0.0, start), (0.5, middle), (1.0, start)])
+        }
+        GradientShape::Linear | GradientShape::Curved => {
+            if inverted {
+                reverse_colours(&mut stops);
+            }
+            (0, stops)
+        }
+        GradientShape::Spherical => {
+            if inverted {
+                reverse_colours(&mut stops);
+            }
+            (3, stops)
+        }
+        GradientShape::Hemispherical => {
+            if inverted {
+                reverse_colours(&mut stops);
+            }
+            (hemisphere_dir(gradient.angle), stops)
+        }
+    };
     let stops: Vec<Value> = stops
         .iter()
         .map(|(position, colour)| {
@@ -951,7 +1030,7 @@ fn gradient_json(gradient: &HatchGradient, fallback: [u8; 3]) -> Option<Value> {
         .collect();
     Some(json!({
         "angle": -gradient.angle,
-        "dir": 0,
+        "dir": dir,
         "stops": stops,
         "smooth": true,
     }))
@@ -2111,6 +2190,11 @@ mod tests {
         paths(&drawing, 100.0, 100.0)
     }
 
+    fn gradient_stops(paths: &[Path]) -> Vec<(String, f64)> {
+        let gradient = paths[0].fill_gradient.as_ref().expect("a gradient");
+        gradient["stops"].as_array().expect("stops").iter().map(|stop| (stop["color"].as_str().unwrap().to_string(), stop["position"].as_f64().unwrap())).collect()
+    }
+
     #[test]
     fn a_linear_two_colour_gradient_hatch_draws_as_a_gradient() {
         let paths = hatch_paths(square_hatch(HatchGradient {
@@ -2169,17 +2253,65 @@ mod tests {
         assert_eq!(stops(&none), vec![("#00ff00".to_string(), 0.0), ("#80ff80".to_string(), 1.0)]);
     }
 
-    #[test]
-    fn a_non_linear_gradient_stays_a_solid_fill_of_its_first_colour() {
-        let paths = hatch_paths(square_hatch(HatchGradient {
-            angle: 0.0,
+    fn two_colour(name: &str, angle: f64) -> Vec<Path> {
+        hatch_paths(square_hatch(HatchGradient {
+            angle,
             single_colour: 0,
             tint: 0.0,
             stops: vec![(0.0, [0x11, 0x22, 0x33]), (1.0, [0x44, 0x55, 0x66])],
-            name: "SPHERICAL".to_string(),
-        }));
-        assert_eq!(paths.len(), 1);
-        assert_eq!(paths[0].fill_gradient, None, "only a linear gradient maps");
+            name: name.to_string(),
+        }))
+    }
+
+    #[test]
+    fn a_spherical_gradient_maps_to_a_centred_radial() {
+        let paths = two_colour("SPHERICAL", 0.0);
+        let gradient = paths[0].fill_gradient.as_ref().expect("a gradient");
+        assert_eq!(gradient["dir"], 3, "a sphere radiates from the centre");
+        assert_eq!(gradient_stops(&paths), vec![("#112233".to_string(), 0.0), ("#445566".to_string(), 1.0)]);
+    }
+
+    #[test]
+    fn a_cylinder_gradient_runs_from_its_colour_through_the_other_and_back() {
+        let paths = two_colour("CYLINDER", 0.0);
+        let gradient = paths[0].fill_gradient.as_ref().expect("a gradient");
+        assert_eq!(gradient["dir"], 0);
+        assert_eq!(
+            gradient_stops(&paths),
+            vec![("#112233".to_string(), 0.0), ("#445566".to_string(), 0.5), ("#112233".to_string(), 1.0)]
+        );
+        let inverted = two_colour("INVCYLINDER", 0.0);
+        assert_eq!(
+            gradient_stops(&inverted),
+            vec![("#445566".to_string(), 0.0), ("#112233".to_string(), 0.5), ("#445566".to_string(), 1.0)]
+        );
+    }
+
+    #[test]
+    fn an_inverted_gradient_reverses_its_colours() {
+        let paths = two_colour("INVSPHERICAL", 0.0);
+        assert_eq!(paths[0].fill_gradient.as_ref().expect("a gradient")["dir"], 3);
+        assert_eq!(gradient_stops(&paths), vec![("#445566".to_string(), 0.0), ("#112233".to_string(), 1.0)]);
+        let curved = two_colour("CURVED", 0.0);
+        assert_eq!(curved[0].fill_gradient.as_ref().expect("a gradient")["dir"], 0);
+        let inverse = two_colour("INVCURVED", 0.0);
+        assert_eq!(gradient_stops(&inverse), vec![("#445566".to_string(), 0.0), ("#112233".to_string(), 1.0)]);
+    }
+
+    #[test]
+    fn a_hemispherical_gradient_focuses_with_the_angle() {
+        let down = two_colour("HEMISPHERICAL", -std::f64::consts::FRAC_PI_2);
+        assert_eq!(down[0].fill_gradient.as_ref().expect("a gradient")["dir"], 5, "the screen direction is down");
+        let up = two_colour("HEMISPHERICAL", std::f64::consts::FRAC_PI_2);
+        assert_eq!(up[0].fill_gradient.as_ref().expect("a gradient")["dir"], 4, "the screen direction is up");
+        let inverted = two_colour("INVHEMISPHERICAL", -std::f64::consts::FRAC_PI_2);
+        assert_eq!(gradient_stops(&inverted), vec![("#445566".to_string(), 0.0), ("#112233".to_string(), 1.0)]);
+    }
+
+    #[test]
+    fn an_unknown_gradient_preset_stays_a_solid_fill_of_its_first_colour() {
+        let paths = two_colour("FOURIER", 0.0);
+        assert_eq!(paths[0].fill_gradient, None, "an unknown preset is not guessed");
         assert_eq!(paths[0].fill, Some([0x11, 0x22, 0x33]));
     }
 

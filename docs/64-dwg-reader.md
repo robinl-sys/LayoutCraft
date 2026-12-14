@@ -223,20 +223,28 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - The five private downloaded samples (AC1018 through AC1032) have 15 hatches each and none uses an elliptical or spline
   boundary, so the real-file checks do not cover this stage.
 
-## Stage 17: linear HATCH gradients
+## Stage 17: HATCH gradients
 - Field meanings follow the ODA specification 20.4.75 and the Autodesk DXF Reference's HATCH group codes 450-470; the
   gradient angle there is in radians, unlike the degrees of a hatch pattern angle (group 50).
 - The R2004+ gradient prefix is read in full (angle, shift, one-colour flag, tint, colour stops and name), but only used
-  when the gradient flag is on: AutoCAD leaves gradient settings in hatches that are not gradients. A `LINEAR` gradient
-  with two or more stored stops — a two-colour gradient, or a one-colour gradient whose evaluated endpoint AutoCAD
-  stored — becomes the model's linear gradient (stops sorted and clamped to 0..1). The file's angle is in radians in the
-  drawing's y-up coordinates, so it is negated for the model's y-down screen angle.
+  when the gradient flag is on: AutoCAD leaves gradient settings in hatches that are not gradients. A gradient with two
+  or more stored stops — a two-colour gradient, or a one-colour gradient whose evaluated endpoint AutoCAD stored —
+  becomes a model gradient with the stops sorted and clamped to 0..1. The file's angle is in radians in the drawing's
+  y-up coordinates, so it is negated for the model's y-down screen angle.
+- The nine presets map to the closest model form. `LINEAR` and `CURVED` are linear gradients along the angle (the curved
+  ramp is approximated by the linear one). `CYLINDER`/`INVCYLINDER` run from the first colour through the other at
+  mid-way and back to the first. `SPHERICAL`/`INVSPHERICAL` are centred radial gradients.
+  `HEMISPHERICAL`/`INVHEMISPHERICAL` are radial gradients whose focus is the model's corner or top/bottom edge centre
+  nearest the gradient's screen direction. The `INV` names reverse the colours. An unknown preset keeps the solid fill
+  of the first colour.
 - A one-colour gradient with fewer stored stops gets its missing endpoint by tinting the colour towards white by the
   group 462 value (0.5 when it is not finite). The file does not record whether the dialog's slider was in its tint
-  (white) or shade (black) half, so a shade is approximated as a tint. The cylindrical/spherical/curved presets and the
-  shift field keep the solid fill of the first colour.
+  (white) or shade (black) half, so a shade is approximated as a tint.
+- The shift/centred field is read but not applied, and a hemispherical focus is one of the model's seven radial origins,
+  not a continuous direction.
 - Tests: synthetic R2004 hatches with two stops, with the flag off and stale settings, with a one-colour gradient that
-  has two, one and no stored stops, and with a non-linear preset that keeps the solid fallback.
+  has two, one and no stored stops, with each non-linear preset (including the inverted names), and with an unknown
+  preset that keeps the solid fallback.
 - The five private downloaded samples (AC1018 through AC1032) have 15 hatches each and none has the gradient flag on, so
   the real-file checks do not cover this stage.
 
@@ -260,6 +268,7 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - Tests: the real AC1018, AC1021, AC1024, AC1027 and AC1032 samples.
 
 ## What is not done
-Versions newer than AC1032; non-linear gradient fills (approximated by their first colour); a picture of the whole DWG;
+Versions newer than AC1032; the gradient shift/centred field and the exact curved and cylinder profiles (approximated by
+model gradients); a picture of the whole DWG;
 the drawn embedded DWG has not been compared with Visio. AC1021 files still use the OLE preview picture when an object
 cannot be read.

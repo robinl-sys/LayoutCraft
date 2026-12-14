@@ -29,6 +29,19 @@ const TYPE_ENDBLK: i16 = 0x05;
 const TYPE_INSERT: i16 = 0x07;
 const TYPE_MINSERT: i16 = 0x08;
 const TYPE_BLOCK_HEADER: i16 = 0x31;
+const TYPE_SEQEND: i16 = 0x06;
+const TYPE_VERTEX_2D: i16 = 0x0A;
+const TYPE_VERTEX_3D: i16 = 0x0B;
+const TYPE_POLYLINE_2D: i16 = 0x0F;
+const TYPE_POLYLINE_3D: i16 = 0x10;
+const TYPE_POINT: i16 = 0x1B;
+const TYPE_3DFACE: i16 = 0x1C;
+const TYPE_SOLID: i16 = 0x1F;
+const TYPE_TRACE: i16 = 0x20;
+const TYPE_ELLIPSE: i16 = 0x23;
+const TYPE_SPLINE: i16 = 0x24;
+const TYPE_RAY: i16 = 0x28;
+const TYPE_XLINE: i16 = 0x29;
 /// Every DWG version starts with these four characters and a version number (`AC1012`, `AC1014`, ...).
 const DWG_HEADER: &[u8] = b"AC10";
 const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -53,6 +66,9 @@ enum Kind {
     MText(MTextEntity),
     Hatch(Hatch),
     Insert(InsertEntity),
+    Point((f64, f64)),
+    /// A ray (`both` false) or an xline (`both` true); it is clipped to the drawing's box when drawn.
+    Ray { start: (f64, f64), direction: (f64, f64), both: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -138,6 +154,28 @@ pub struct Drawing {
     headers: BTreeMap<u64, BlockRef>,
 }
 
+/// A POLYLINE whose VERTEX objects are still to come (they follow it as separate objects).
+struct PendingPolyline {
+    entity: Entity,
+    points: Vec<(f64, f64)>,
+    bulges: Vec<f64>,
+    block: Option<String>,
+}
+
+fn finish_polyline(pending: &mut Option<PendingPolyline>, drawing: &mut Drawing) {
+    let Some(pending) = pending.take() else { return };
+    let mut entity = pending.entity;
+    if let Kind::Polyline(polyline) = &mut entity.kind {
+        polyline.points = pending.points;
+        polyline.bulges = pending.bulges;
+    }
+    if let Some(name) = pending.block {
+        drawing.blocks.entry(name).or_default().push(entity);
+    } else {
+        drawing.entities.push(entity);
+    }
+}
+
 /// One path to draw, in the box of the OLE shape (pixels, origin top-left). A path is stroked (a line, an arc, a circle, a
 /// polyline) or filled (a hatch boundary); never both.
 #[derive(Debug, Clone, PartialEq)]
@@ -200,8 +238,49 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
     let mut drawing = Drawing::default();
     // entities are top-level until a BLOCK entity opens a definition, and so on until ENDBLK
     let mut current_block: Option<String> = None;
+    let mut pending_polyline: Option<PendingPolyline> = None;
     for location in locations {
         let Ok((envelope, mut reader)) = read_envelope(file, location.offset, is_entity, version) else { continue };
+        let object_type = envelope.object_type;
+        let is_polyline = object_type == TYPE_POLYLINE_2D || object_type == TYPE_POLYLINE_3D;
+        let is_vertex = object_type == TYPE_VERTEX_2D || object_type == TYPE_VERTEX_3D;
+        // a POLYLINE and its VERTEX objects are consecutive; anything else closes it
+        if !is_polyline && !is_vertex && object_type != TYPE_SEQEND {
+            finish_polyline(&mut pending_polyline, &mut drawing);
+        }
+        if is_polyline {
+            finish_polyline(&mut pending_polyline, &mut drawing);
+            let Ok(closed) = read_polyline_closed(&mut reader, object_type) else { continue };
+            let Some(fields) = envelope.entity.as_ref() else { continue };
+            let layer = entity_layer(&envelope, file, location.offset).unwrap_or(0);
+            pending_polyline = Some(PendingPolyline {
+                entity: Entity {
+                    kind: Kind::Polyline(LightPolyline { closed, points: Vec::new(), bulges: Vec::new() }),
+                    layer,
+                    colour: fields.color,
+                    lineweight: fields.lineweight,
+                    rgb: fields.rgb,
+                    invisible: fields.invisible != 0,
+                },
+                points: Vec::new(),
+                bulges: Vec::new(),
+                block: current_block.clone(),
+            });
+            continue;
+        }
+        if is_vertex {
+            if let Some(pending) = &mut pending_polyline {
+                if let Ok((x, y, bulge)) = read_vertex(&mut reader, object_type) {
+                    pending.points.push((x, y));
+                    pending.bulges.push(bulge);
+                }
+            }
+            continue;
+        }
+        if object_type == TYPE_SEQEND {
+            finish_polyline(&mut pending_polyline, &mut drawing);
+            continue;
+        }
         if envelope.object_type == TYPE_LAYER && envelope.entity.is_none() {
             if let Ok(layer) = read_layer(&envelope, &mut reader, version) {
                 drawing.layers.insert(layer.handle, layer);
@@ -247,6 +326,14 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
             object_type if Some(object_type) == light_polyline => read_light_polyline(&mut reader).ok().map(Kind::Polyline),
             TYPE_MTEXT => read_mtext(&mut reader, version).ok().map(Kind::MText),
             object_type if Some(object_type) == hatch => read_hatch(&mut reader, version).ok().map(Kind::Hatch),
+            TYPE_POINT => read_point(&mut reader, version).ok().map(Kind::Point),
+            TYPE_SOLID | TYPE_TRACE => read_solid(&mut reader, version).ok().map(Kind::Hatch),
+            TYPE_3DFACE => read_3dface(&mut reader, version).ok().map(Kind::Hatch),
+            TYPE_ELLIPSE => read_ellipse(&mut reader).ok().map(Kind::Polyline),
+            TYPE_SPLINE => read_spline(&mut reader).ok().flatten().map(Kind::Polyline),
+            TYPE_RAY | TYPE_XLINE => read_ray(&mut reader)
+                .ok()
+                .map(|(start, direction)| Kind::Ray { start, direction, both: envelope.object_type == TYPE_XLINE }),
             _ => None,
         };
         if let Some(kind) = kind {
@@ -258,6 +345,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
             }
         }
     }
+    finish_polyline(&mut pending_polyline, &mut drawing);
     // an INSERT names its block through the block header; the block's entities are flattened into the page here
     drawing.entities = flatten_all(&drawing.entities, &drawing.blocks, &drawing.headers);
     Ok(drawing)
@@ -333,6 +421,23 @@ pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
                 }
             }
             Kind::Insert(_) => {}
+            Kind::Point((x, y)) => {
+                let r = 2.0 / fit.scale.max(1e-9);
+                let line = |a: (f64, f64), b: (f64, f64)| {
+                    format!("M {} {} L {} {}", num(fit.x(a.0)), num(fit.y(a.1)), num(fit.x(b.0)), num(fit.y(b.1)))
+                };
+                result.paths.push(stroke(line((x - r, y - r), (x + r, y + r)), colour, linewidth));
+                result.paths.push(stroke(line((x - r, y + r), (x + r, y - r)), colour, linewidth));
+            }
+            Kind::Ray { start, direction, both } => {
+                if let Some((a, b)) = clip_ray(*start, *direction, *both, min, max) {
+                    result.paths.push(stroke(
+                        format!("M {} {} L {} {}", num(fit.x(a.0)), num(fit.y(a.1)), num(fit.x(b.0)), num(fit.y(b.1))),
+                        colour,
+                        linewidth,
+                    ));
+                }
+            }
             Kind::Hatch(hatch) => {
                 if hatch.complete {
                     if let Some(d) = hatch_path(hatch, &fit) {
@@ -526,6 +631,12 @@ fn transform_kind(kind: &Kind, transform: &Transform) -> Kind {
             }
             Kind::Hatch(hatch)
         }
+        Kind::Point(point) => Kind::Point(transform.point(*point)),
+        Kind::Ray { start, direction, both } => {
+            let (sx, sy) = transform.point(*start);
+            let (dx, dy) = transform.point((start.0 + direction.0, start.1 + direction.1));
+            Kind::Ray { start: (sx, sy), direction: (dx - sx, dy - sy), both: *both }
+        }
         // an INSERT is resolved by the caller; one that reaches here draws nothing
         Kind::Insert(_) => Kind::Insert(InsertEntity {
             insertion: (0.0, 0.0),
@@ -584,6 +695,9 @@ fn kind_points(kind: &Kind) -> Vec<(f64, f64)> {
             points.extend([(left, bottom), (right, top)]);
         }
         Kind::Insert(_) => {}
+        Kind::Point(point) => points.push(*point),
+        // a ray reaches to the drawing's edge; the edge is known only after the other points are collected
+        Kind::Ray { .. } => {}
         Kind::Hatch(hatch) => {
             for boundary in &hatch.boundaries {
                 for edge in boundary {
@@ -601,6 +715,32 @@ fn kind_points(kind: &Kind) -> Vec<(f64, f64)> {
         }
     }
     points
+}
+
+/// The part of a ray inside the drawing's box, or `None` when it misses it. `both` is set for an xline, which runs both
+/// ways from its start; a ray runs only forwards.
+fn clip_ray(start: (f64, f64), direction: (f64, f64), both: bool, min: (f64, f64), max: (f64, f64)) -> Option<((f64, f64), (f64, f64))> {
+    if direction.0.abs() < 1e-12 && direction.1.abs() < 1e-12 {
+        return None;
+    }
+    let mut enter = if both { f64::NEG_INFINITY } else { 0.0 };
+    let mut leave = f64::INFINITY;
+    for (point, step, low, high) in [(start.0, direction.0, min.0, max.0), (start.1, direction.1, min.1, max.1)] {
+        if step.abs() < 1e-12 {
+            if point < low || point > high {
+                return None;
+            }
+        } else {
+            let (a, b) = ((low - point) / step, (high - point) / step);
+            enter = enter.max(a.min(b));
+            leave = leave.min(a.max(b));
+        }
+    }
+    if enter > leave || !enter.is_finite() || !leave.is_finite() {
+        return None;
+    }
+    let at = |t: f64| (start.0 + direction.0 * t, start.1 + direction.1 * t);
+    Some((at(enter), at(leave)))
 }
 
 /// The drawing's coordinates as pixels in the shape's box: `x`/`y` map a point, `scale` sizes lengths.
@@ -1196,7 +1336,7 @@ fn read_hatch(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatc
                     4 => {
                         // spline: degree, flags, knots, control points, weights (the fit-point block is R24 and later)
                         let _degree = reader.bl()?;
-                        let rational = reader.bit()?;
+                        let _rational = reader.bit()?;
                         let _periodic = reader.bit()?;
                         let knots = reader.bl()?;
                         let control_points = reader.bl()?;
@@ -1205,7 +1345,7 @@ fn read_hatch(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatc
                         }
                         for _ in 0..control_points.max(0) {
                             let _ = reader.rd2()?;
-                            if rational {
+                            if _rational {
                                 let _ = reader.bd()?;
                             }
                         }
@@ -1261,6 +1401,231 @@ fn read_hatch(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatc
         let _ = reader.rd2()?;
     }
     Ok(Hatch { boundaries, solid, gradient, complete: true })
+}
+
+/// POLYLINE (chapter 20.4): the closed flag; its vertices follow as separate objects.
+fn read_polyline_closed(reader: &mut ObjectReader<'_>, object_type: i16) -> Result<bool> {
+    if object_type == TYPE_POLYLINE_3D {
+        let _spline_flags = reader.rc()?;
+        Ok(reader.rc()? & 1 != 0)
+    } else {
+        Ok(reader.bs()? & 1 != 0)
+    }
+}
+
+/// A VERTEX of a polyline: the point and its bulge (the tangent of a quarter of the arc's angle).
+fn read_vertex(reader: &mut ObjectReader<'_>, object_type: i16) -> Result<(f64, f64, f64)> {
+    let _flags = reader.rc()?;
+    let point = reader.bd3()?;
+    if object_type == TYPE_VERTEX_3D {
+        return Ok((point.0, point.1, 0.0));
+    }
+    let width = reader.bd()?;
+    if width >= 0.0 {
+        let _end_width = reader.bd()?;
+    }
+    let bulge = reader.bd()?;
+    let _tangent = reader.bd()?;
+    Ok((point.0, point.1, bulge))
+}
+
+/// POINT (chapter 20.4): a location, thickness, extrusion and rotation.
+fn read_point(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<(f64, f64)> {
+    let location = reader.bd3()?;
+    let _thickness = thickness(reader, version)?;
+    let _extrusion = super::objects::extrusion(reader, version)?;
+    let _rotation = reader.bd()?;
+    Ok((location.0, location.1))
+}
+
+/// A filled polygon from its corners, drawn as a solid hatch.
+fn filled(points: Vec<(f64, f64)>) -> Hatch {
+    Hatch { boundaries: vec![vec![HatchEdge::Polyline { points, bulges: Vec::new(), closed: true }]], solid: true, gradient: None, complete: true }
+}
+
+/// SOLID and TRACE (chapter 20.4): four 2D corners, in the file's 1-2-4-3 order.
+fn read_solid(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatch> {
+    let _thickness = thickness(reader, version)?;
+    let _elevation = reader.bd()?;
+    let first = reader.rd2()?;
+    let second = reader.rd2()?;
+    let third = reader.rd2()?;
+    let fourth = reader.rd2()?;
+    let _extrusion = super::objects::extrusion(reader, version)?;
+    let mut points = vec![first, second, fourth, third];
+    if points.last() == points.get(2) {
+        points.pop();
+    }
+    Ok(filled(points))
+}
+
+/// 3DFACE (chapter 20.4): four corners, the fourth often repeating the third for a triangle.
+fn read_3dface(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Hatch> {
+    let (first, second, third, fourth) = if version.r2000_plus() {
+        let _no_flags = reader.bit()?;
+        let z_zero = reader.bit()?;
+        let x = reader.rd()?;
+        let y = reader.rd()?;
+        let z = if z_zero { 0.0 } else { reader.rd()? };
+        let first = (x, y, z);
+        let second = (reader.dd(first.0)?, reader.dd(first.1)?, reader.dd(first.2)?);
+        let third = (reader.dd(second.0)?, reader.dd(second.1)?, reader.dd(second.2)?);
+        let fourth = (reader.dd(third.0)?, reader.dd(third.1)?, reader.dd(third.2)?);
+        let _flags = if _no_flags { 0 } else { reader.bs()? };
+        (first, second, third, fourth)
+    } else {
+        let first = reader.bd3()?;
+        let second = reader.bd3()?;
+        let third = reader.bd3()?;
+        let fourth = reader.bd3()?;
+        let _flags = reader.bs()?;
+        (first, second, third, fourth)
+    };
+    let mut points = vec![(first.0, first.1), (second.0, second.1), (third.0, third.1), (fourth.0, fourth.1)];
+    if points.last() == points.get(2) {
+        points.pop();
+    }
+    Ok(filled(points))
+}
+
+/// ELLIPSE (chapter 20.4): the centre, the semi-major axis vector, the axis ratio and the parameter range.
+/// The curve is sampled into a polyline.
+fn read_ellipse(reader: &mut ObjectReader<'_>) -> Result<LightPolyline> {
+    let center = reader.bd3()?;
+    let major = reader.bd3()?;
+    let _extrusion = reader.bd3()?;
+    let ratio = reader.bd()?.clamp(1e-9, 1.0);
+    let start = reader.bd()?;
+    let mut end = reader.bd()?;
+    if end <= start {
+        end += TAU;
+    }
+    let full = end - start >= TAU - 1e-9;
+    let minor = (-major.1 * ratio, major.0 * ratio);
+    let segments = 64;
+    let points = (0..=segments)
+        .map(|index| {
+            let parameter = start + (end - start) * f64::from(index) / f64::from(segments);
+            let (sin, cos) = parameter.sin_cos();
+            (center.0 + major.0 * cos + minor.0 * sin, center.1 + major.1 * cos + minor.1 * sin)
+        })
+        .collect();
+    Ok(LightPolyline { closed: full, points, bulges: Vec::new() })
+}
+
+/// One de Boor evaluation of a rational B-spline (the control points carry an optional weight).
+fn de_boor(knots: &[f64], controls: &[(f64, f64, f64)], degree: usize, parameter: f64) -> Option<(f64, f64)> {
+    let count = controls.len();
+    if degree == 0 || count < degree + 1 || knots.len() < count + degree + 1 {
+        return None;
+    }
+    let mut span = degree;
+    while span < count && parameter >= knots[span + 1] {
+        span += 1;
+    }
+    if span >= count {
+        span = count - 1;
+    }
+    let mut points: Vec<(f64, f64, f64)> = (0..=degree)
+        .map(|index| {
+            let control = controls[span - degree + index];
+            (control.0 * control.2, control.1 * control.2, control.2)
+        })
+        .collect();
+    for round in 1..=degree {
+        for index in (round..=degree).rev() {
+            let at = span - degree + index;
+            let denominator = knots[at + degree + 1 - round] - knots[at];
+            let alpha = if denominator.abs() < 1e-12 { 0.0 } else { (parameter - knots[at]) / denominator };
+            let lower = points[index - 1];
+            let upper = points[index];
+            points[index] = (
+                (1.0 - alpha) * lower.0 + alpha * upper.0,
+                (1.0 - alpha) * lower.1 + alpha * upper.1,
+                (1.0 - alpha) * lower.2 + alpha * upper.2,
+            );
+        }
+    }
+    let (x, y, weight) = points[degree];
+    if weight.abs() < 1e-12 {
+        None
+    } else {
+        Some((x / weight, y / weight))
+    }
+}
+
+/// SPLINE (chapter 20.4): the control points, knots and weights, or the fit points. The curve is sampled into a
+/// polyline; fit points are joined as they are stored.
+fn read_spline(reader: &mut ObjectReader<'_>) -> Result<Option<LightPolyline>> {
+    let scenario = reader.bl()?;
+    let degree = reader.bl()?;
+    if degree < 0 {
+        return Ok(None);
+    }
+    let degree = degree as usize;
+    match scenario {
+        1 => {
+            let _rational = reader.bit()?;
+            let closed = reader.bit()?;
+            let _periodic = reader.bit()?;
+            let _knot_tolerance = reader.bd()?;
+            let _control_tolerance = reader.bd()?;
+            let knot_count = reader.bl()?.max(0) as usize;
+            let control_count = reader.bl()?.max(0) as usize;
+            let weight_flag = reader.bit()?;
+            if knot_count > reader.remaining() / 8 || control_count > reader.remaining() / 4 {
+                return Ok(None);
+            }
+            let mut knots = Vec::with_capacity(knot_count);
+            for _ in 0..knot_count {
+                knots.push(reader.bd()?);
+            }
+            let mut controls = Vec::with_capacity(control_count);
+            for _ in 0..control_count {
+                let point = reader.bd3()?;
+                let weight = if weight_flag { reader.bd()? } else { 1.0 };
+                controls.push((point.0, point.1, weight));
+            }
+            if controls.len() < degree + 1 || knots.len() < controls.len() + degree + 1 {
+                return Ok(Some(LightPolyline { closed, points: controls.iter().map(|control| (control.0, control.1)).collect(), bulges: Vec::new() }));
+            }
+            let (first, last) = (knots[degree], knots[controls.len()]);
+            if last <= first {
+                return Ok(None);
+            }
+            let segments = 64;
+            let points = (0..=segments)
+                .filter_map(|index| {
+                    let parameter = first + (last - first) * f64::from(index) / f64::from(segments);
+                    de_boor(&knots, &controls, degree, parameter)
+                })
+                .collect::<Vec<_>>();
+            Ok(Some(LightPolyline { closed, points, bulges: Vec::new() }))
+        }
+        2 => {
+            let _fit_tolerance = reader.bd()?;
+            let _start_tangent = reader.bd3()?;
+            let _end_tangent = reader.bd3()?;
+            let fit_count = reader.bl()?.max(0) as usize;
+            if fit_count > reader.remaining() / 8 {
+                return Ok(None);
+            }
+            let mut points = Vec::with_capacity(fit_count);
+            for _ in 0..fit_count {
+                let point = reader.bd3()?;
+                points.push((point.0, point.1));
+            }
+            Ok((points.len() >= 2).then_some(LightPolyline { closed: false, points, bulges: Vec::new() }))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// RAY and XLINE (chapter 20.4): a start and a direction; the direction runs both ways for an xline.
+fn read_ray(reader: &mut ObjectReader<'_>) -> Result<((f64, f64), (f64, f64))> {
+    let start = reader.bd3()?;
+    let direction = reader.bd3()?;
+    Ok(((start.0, start.1), (direction.0, direction.1)))
 }
 
 #[cfg(test)]
@@ -1972,6 +2337,146 @@ mod tests {
     }
 
     #[test]
+    fn a_point_solid_and_3dface_read() {
+        let bytes = object(TYPE_POINT, |w| {
+            w.bd3(1.0, 2.0, 0.0);
+            w.bd(0.0); // thickness
+            w.bd3(0.0, 0.0, 1.0);
+            w.bd(0.0); // rotation
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
+        assert_eq!(read_point(&mut reader, DwgVersion::R14).expect("point"), (1.0, 2.0));
+
+        let bytes = object(TYPE_SOLID, |w| {
+            w.bd(0.0); // thickness
+            w.bd(0.0); // elevation
+            w.rd2(0.0, 0.0);
+            w.rd2(1.0, 0.0);
+            w.rd2(1.0, 1.0);
+            w.rd2(0.0, 1.0);
+            w.bd3(0.0, 0.0, 1.0);
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
+        let solid = read_solid(&mut reader, DwgVersion::R14).expect("solid");
+        let HatchEdge::Polyline { points, closed, .. } = &solid.boundaries[0][0] else { panic!("a polygon") };
+        assert!(solid.solid && *closed);
+        assert_eq!(points, &vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]);
+
+        let bytes = object(TYPE_3DFACE, |w| {
+            for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                w.bd3(x, y, 0.0);
+            }
+            w.bs(0); // invisible edges
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
+        let face = read_3dface(&mut reader, DwgVersion::R14).expect("face");
+        let HatchEdge::Polyline { points, .. } = &face.boundaries[0][0] else { panic!("a polygon") };
+        assert_eq!(points.len(), 4);
+    }
+
+    #[test]
+    fn a_polyline_collects_its_vertices_until_seqend() {
+        let polyline = object(TYPE_POLYLINE_2D, |w| {
+            w.bs(1); // closed
+        });
+        let vertex = |x: f64, y: f64| {
+            object(TYPE_VERTEX_2D, |w| {
+                w.rc(0); // flags
+                w.bd3(x, y, 0.0);
+                w.bd(0.0); // start width
+                w.bd(0.0); // end width
+                w.bd(0.5); // bulge
+                w.bd(0.0); // tangent
+            })
+        };
+        let (first, second) = (vertex(1.0, 2.0), vertex(3.0, 4.0));
+        let seqend = object(TYPE_SEQEND, |_| {});
+        let mut file = Vec::new();
+        let mut locations = Vec::new();
+        for bytes in [&polyline, &first, &second, &seqend] {
+            locations.push(ObjectLocation { handle: 0, offset: file.len() as u64 });
+            file.extend_from_slice(bytes);
+        }
+        let drawing = parse_objects(&file, &locations, &[], DwgVersion::R14).expect("drawing");
+        let polylines: Vec<&LightPolyline> = drawing
+            .entities
+            .iter()
+            .filter_map(|entity| if let Kind::Polyline(polyline) = &entity.kind { Some(polyline) } else { None })
+            .collect();
+        assert_eq!(polylines.len(), 1);
+        assert!(polylines[0].closed);
+        assert_eq!(polylines[0].points, vec![(1.0, 2.0), (3.0, 4.0)]);
+        assert_eq!(polylines[0].bulges, vec![0.5, 0.5]);
+    }
+
+    #[test]
+    fn an_ellipse_ray_and_spline_read() {
+        let bytes = object(TYPE_ELLIPSE, |w| {
+            w.bd3(0.0, 0.0, 0.0); // centre
+            w.bd3(2.0, 0.0, 0.0); // semi-major axis
+            w.bd3(0.0, 0.0, 1.0); // extrusion
+            w.bd(0.5); // axis ratio
+            w.bd(0.0); // start parameter
+            w.bd(TAU); // end parameter
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
+        let ellipse = read_ellipse(&mut reader).expect("ellipse");
+        assert!(ellipse.closed);
+        assert!(ellipse.points.len() > 32);
+        assert!((ellipse.points[0].0 - 2.0).abs() < 1e-9 && ellipse.points[0].1.abs() < 1e-9);
+        assert!(ellipse.points.iter().any(|point| (point.1 - 1.0).abs() < 1e-3), "the minor axis");
+
+        let bytes = object(TYPE_RAY, |w| {
+            w.bd3(0.0, 0.0, 0.0);
+            w.bd3(1.0, 0.0, 0.0);
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
+        assert_eq!(read_ray(&mut reader).expect("ray"), ((0.0, 0.0), (1.0, 0.0)));
+        assert_eq!(clip_ray((0.0, 0.0), (1.0, 0.0), false, (-1.0, -1.0), (1.0, 1.0)), Some(((0.0, 0.0), (1.0, 0.0))));
+        assert_eq!(clip_ray((0.0, 0.0), (1.0, 0.0), true, (-1.0, -1.0), (1.0, 1.0)), Some(((-1.0, 0.0), (1.0, 0.0))));
+
+        // a fit-point spline (scenario 2)
+        let bytes = object(TYPE_SPLINE, |w| {
+            w.bl(2); // fit points only
+            w.bl(2); // degree
+            w.bd(0.0); // fit tolerance
+            w.bd3(0.0, 0.0, 0.0); // start tangent
+            w.bd3(0.0, 0.0, 0.0); // end tangent
+            w.bl(3);
+            for (x, y) in [(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)] {
+                w.bd3(x, y, 0.0);
+            }
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
+        let spline = read_spline(&mut reader).expect("spline").expect("a spline");
+        assert_eq!(spline.points, vec![(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)]);
+
+        // a control-point spline of degree 1 (scenario 1): the segment from (0, 0) to (2, 0)
+        let bytes = object(TYPE_SPLINE, |w| {
+            w.bl(1); // control points and knots
+            w.bl(1); // degree
+            w.bit(false); // rational
+            w.bit(false); // closed
+            w.bit(false); // periodic
+            w.bd(0.0); // knot tolerance
+            w.bd(0.0); // control tolerance
+            w.bl(4); // knots
+            w.bl(2); // control points
+            w.bit(false); // no weights
+            for knot in [0.0, 0.0, 1.0, 1.0] {
+                w.bd(knot);
+            }
+            w.bd3(0.0, 0.0, 0.0);
+            w.bd3(2.0, 0.0, 0.0);
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
+        let spline = read_spline(&mut reader).expect("spline").expect("a spline");
+        assert!(spline.points.len() > 32);
+        assert!(spline.points.first().is_some_and(|point| point.0.abs() < 1e-9 && point.1.abs() < 1e-9));
+        assert!(spline.points.last().is_some_and(|point| (point.0 - 2.0).abs() < 1e-9 && point.1.abs() < 1e-9));
+    }
+
+    #[test]
     fn an_r2000_line_reads_its_lineweight_and_its_z_flags() {
         let bytes = object_r2000(TYPE_LINE, 7, |w| {
             w.bit(true); // z is zero
@@ -2198,13 +2703,15 @@ mod tests {
         assert!(drawing.layers.values().any(|layer| layer.name == "Layer_Freeze" && !layer.visible()), "the frozen layer is frozen");
         assert!(drawing.blocks.len() >= 3 && drawing.headers.len() >= 3, "the blocks are read");
 
-        let (mut lines, mut circles, mut texts, mut mtexts) = (0, 0, 0, 0);
+        let (mut lines, mut circles, mut texts, mut mtexts, mut points, mut solids) = (0, 0, 0, 0, 0, 0);
         for entity in &drawing.entities {
             match &entity.kind {
                 Kind::Primitive(Primitive::Line { .. }) => lines += 1,
                 Kind::Primitive(Primitive::Circle { .. }) => circles += 1,
                 Kind::Text(_) => texts += 1,
                 Kind::MText(_) => mtexts += 1,
+                Kind::Point(_) => points += 1,
+                Kind::Hatch(_) => solids += 1,
                 _ => {}
             }
         }
@@ -2212,6 +2719,8 @@ mod tests {
         assert!(circles >= 5, "the circles are read, got {circles}");
         assert!(texts >= 20, "the texts are read, got {texts}");
         assert!(mtexts >= 20, "the multi-line texts are read, got {mtexts}");
+        assert!(points >= 20, "the points are read, got {points}");
+        assert!(solids >= 5, "the solids are read, got {solids}");
 
         let drawn = read_drawn(&file, 800.0, 600.0).expect("drawn");
         assert!(drawn.paths.len() >= 50, "the paths are drawn, got {}", drawn.paths.len());
@@ -2239,17 +2748,20 @@ mod tests {
         assert!(layers.contains(&"0"), "the default layer is read, got {layers:?}");
         assert!(layers.len() >= 5, "the layer table is read, got {layers:?}");
 
-        let mut lines = 0;
-        let mut circles = 0;
+        let (mut lines, mut circles, mut points, mut solids) = (0, 0, 0, 0);
         for entity in &drawing.entities {
             match &entity.kind {
                 Kind::Primitive(Primitive::Line { .. }) => lines += 1,
                 Kind::Primitive(Primitive::Circle { .. }) => circles += 1,
+                Kind::Point(_) => points += 1,
+                Kind::Hatch(_) => solids += 1,
                 _ => {}
             }
         }
         assert!(lines >= 50, "the lines are read, got {lines}");
         assert!(circles >= 5, "the circles are read, got {circles}");
+        assert!(points >= 20, "the points are read, got {points}");
+        assert!(solids >= 5, "the solids are read, got {solids}");
 
         let drawn = read_drawn(&file, 800.0, 600.0).expect("drawn");
         assert!(drawn.paths.len() >= 50, "the paths are drawn, got {}", drawn.paths.len());

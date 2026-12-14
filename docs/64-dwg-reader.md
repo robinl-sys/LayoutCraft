@@ -68,14 +68,20 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - MINSERT (20.4.10) repeats the block in a grid along the insert's own axes (the spaces turn with it); a grid above 4096 cells is
   skipped rather than filling the page. ATTRIB (20.4.4) instances are drawn as their text; an invisible attribute (flags bit 1) is
   left out. ATTDEF is a block's template, not an instance, and is not drawn.
+- POINT is a small cross; SOLID and TRACE are filled polygons (the file's 1-2-4-3 corner order), and 3DFACE is a filled polygon,
+  with a repeated fourth corner making a triangle. ELLIPSE is sampled into a polyline; SPLINE is sampled (a rational B-spline with
+  de Boor when it has control points and knots, the fit points joined otherwise). RAY/XLINE are clipped to the drawing's box.
+  POLYLINE (2D and 3D) collects its VERTEX objects until SEQEND; its bulges are drawn as arcs.
 - An OLE object's part may be the DWG itself or a compound file with the DWG in its `Contents` stream. When the reader succeeds, the
   paths and texts replace the OLE preview picture in the shape; when it does not (another version, another kind of object), the
   preview stays.
 - Lines are drawn at the R2000+ line weight when the file has one; R13/R14 files do not store a line weight at all and keep the
   1 px hairline. A polyline's bulges become SVG arcs.
 - Tests: the specification's R14 TEXT example, a synthetic solid hatch, MTEXT, INSERT, MINSERT, ATTRIB and BLOCK HEADER, a block
-  flattened through an insert, a MINSERT grid, and constructed entities for the fitting, the path commands and the colour table. Not yet tried on a real `.vsdx` that
-  embeds a DWG (no such fixture here), so the hook in `media.rs` is code, not a measurement.
+  flattened through an insert, a MINSERT grid, constructed entities for the fitting, the path commands and the colour table, and
+  synthetic POINT, SOLID, 3DFACE, ELLIPSE, SPLINE, RAY/XLINE and POLYLINE readers. The real AC1018 and AC1021 samples each draw
+  40 points, and 15 and 14 solids. Not yet tried on a real `.vsdx` that embeds a DWG (no such fixture here), so the hook in
+  `media.rs` is code, not a measurement.
 
 ## Stage 7: R2000 (AC1015) and line weights
 - R2000 uses the same container as R13/R14 (chapter 3): `read_header` accepts `AC1015` and the section locators, classes and object

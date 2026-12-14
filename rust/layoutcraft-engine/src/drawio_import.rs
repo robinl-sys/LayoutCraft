@@ -25,6 +25,13 @@ pub struct DrawioSummary {
     pub map: Vec<BTreeMap<String, String>>,
 }
 
+impl DrawioSummary {
+    /// What the host has to tell the user after the import; None when everything came in as it was.
+    pub fn losses(&self) -> Option<String> {
+        crate::dxf_import::losses_notice(&self.skipped, &self.approximated)
+    }
+}
+
 // ---- the XML reader of the web code (`parseXmlTree`): lenient, regex based --------------------------------------------------------------------
 
 fn decode(text: &str) -> String {

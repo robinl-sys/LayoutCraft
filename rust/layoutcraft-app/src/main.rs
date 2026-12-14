@@ -6080,6 +6080,23 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn opening_a_drawio_or_excalidraw_file_says_what_was_left_out() {
+        let (mut driver, _) = Driver::new();
+        let folder = std::env::temp_dir().join(format!("layoutcraft-losses-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let ctx = driver.ctx.clone();
+        let excalidraw = r#"{"type":"excalidraw","elements":[{"id":"a","type":"rectangle","x":0,"y":0,"width":90,"height":40},{"id":"b","type":"embeddable","x":200,"y":0,"width":90,"height":40}]}"#;
+        let drawio = r#"<mxfile><diagram name="P"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" style="endArrow=wobble;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="0" y="0" as="sourcePoint"/><mxPoint x="90" y="40" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        for (name, text, left_out) in [("a.excalidraw", excalidraw, "1 embeddable"), ("a.drawio", drawio, "1 arrow type")] {
+            let file = folder.join(name);
+            std::fs::write(&file, text).unwrap();
+            driver.app.load(&ctx, &file);
+            assert!(driver.app.status.contains("Not imported") && driver.app.status.contains(left_out), "{name}: {}", driver.app.status);
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
         assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
         for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.dxf", "plan"] {
@@ -8444,14 +8461,14 @@ impl LayoutCraftApp {
         let is_dxf = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dxf"));
         let is_model = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
         let is_scene = is_drawio || is_excalidraw || is_dxf || is_model;
-        // what a DXF import made and left out, for the status line
+        // what an import made or left out, for the status line
         let mut import_notice = None;
         let opened: Result<(), String> = if is_drawio {
-            self.engine.import_drawio(&bytes).map(|_| ())
+            self.engine.import_drawio(&bytes).map(|summary| import_notice = summary.losses())
         } else if is_dxf {
             self.engine.import_dxf(&bytes).map(|summary| import_notice = Some(summary.notice()))
         } else if is_excalidraw {
-            String::from_utf8(bytes).map_err(|_| "This is not an Excalidraw file (it is not UTF-8 text)".to_string()).and_then(|text| self.engine.import_excalidraw(&text).map(|_| ()))
+            String::from_utf8(bytes).map_err(|_| "This is not an Excalidraw file (it is not UTF-8 text)".to_string()).and_then(|text| self.engine.import_excalidraw(&text).map(|summary| import_notice = summary.losses()))
         } else if is_model {
             self.engine.open_model_json(&bytes).map(|notice| import_notice = Some(notice))
         } else {

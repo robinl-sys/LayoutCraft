@@ -55,15 +55,21 @@ impl DxfSummary {
         if self.scale < 1.0 {
             out.push_str(&format!(", scaled to {:.3} of its size to fit the page", self.scale));
         }
-        let list = |items: &BTreeMap<String, usize>| items.iter().map(|(kind, n)| format!("{n} {kind}")).collect::<Vec<_>>().join(", ");
-        if !self.skipped.is_empty() {
-            out.push_str(&format!(". Not imported: {}", list(&self.skipped)));
-        }
-        if !self.approximated.is_empty() {
-            out.push_str(&format!(". Approximated: {}", list(&self.approximated)));
+        if let Some(losses) = losses_notice(&self.skipped, &self.approximated) {
+            out.push_str(&format!(". {losses}"));
         }
         out
     }
+}
+
+/// What an import left out or only came close to, as the words a host shows; None when nothing was.
+pub(crate) fn losses_notice(skipped: &BTreeMap<String, usize>, approximated: &BTreeMap<String, usize>) -> Option<String> {
+    let parts: Vec<String> = [("Not imported", skipped), ("Approximated", approximated)]
+        .into_iter()
+        .filter(|(_, items)| !items.is_empty())
+        .map(|(what, items)| format!("{what}: {}", items.iter().map(|(kind, n)| format!("{n} {kind}")).collect::<Vec<_>>().join(", ")))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(". "))
 }
 
 /// Something to put on the page, in DXF world coordinates.

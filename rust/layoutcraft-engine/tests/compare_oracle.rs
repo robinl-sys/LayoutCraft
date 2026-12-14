@@ -1,5 +1,7 @@
-//! The Rust Compare against the web's `compareModels` (`visio-test-harness/dump-compare-oracle.mjs` wrote `oracle/compare-oracle.json`): the same pairs
-//! of drawings (a drawing against itself after the stored edit recipe, against itself, and neighbouring drawings) give the same differences and the same CSV.
+//! The Rust Compare against a record of what the web's JavaScript `compareModels` gave (`visio-test-harness/dump-compare-oracle.mjs` wrote
+//! `oracle/compare-oracle.json`; that JavaScript is gone now that the web shell uses the Rust engine). The record is a regression record: a
+//! deliberate change of a drawing or of Compare moves it, and it is re-recorded from the Rust code after the change is checked. The same pairs of
+//! drawings (a drawing against itself after the stored edit recipe, against itself, and neighbouring drawings) give the same differences and the same CSV.
 #![cfg(private_fixtures)] // reads the private test corpus (docs/38-private-fixtures.md)
 use layoutcraft_engine::compare::{compare_models, diffs_to_csv, Diff};
 use layoutcraft_engine::Engine;

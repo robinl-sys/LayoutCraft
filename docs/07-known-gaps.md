@@ -108,7 +108,6 @@ setup are not carried over; connectors keep only their current route; the theme 
 | No Visio round trip in CI | Code | CI runs the tests on three systems and the public conformance fixtures |
 | No XSD validation against [MS-VSDX] | Code | The package layer of [53](53-package-check.md) exists; required elements and attributes are not checked |
 | Tests that need the private corpus do not run without it | Code | `cfg(private_fixtures)`, [38](38-private-fixtures.md) |
-| `dxf_oracle` and `webpage_oracle` fail on one local sample drawing | Measured | On a maintainer machine with the private files, 2026-11-26 |
 | No test for very large documents or memory use | Unverified | |
 | No accessibility review of the canvas and ribbon | Unverified | |
 | Windows builds are not code-signed | Code | [36](36-packaging.md), [50](50-code-signing-policy.md) |

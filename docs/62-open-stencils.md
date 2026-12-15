@@ -50,3 +50,7 @@ look-alikes made by looking at X, or AI-generated pictures that imitate a named 
   flowchart box's four sides.
 - A check in CI that every source is an SVG the builder accepts without notes, and that each folder has its provenance line.
 - More sets from the list above (BPMN first: most asked for and fully textbook).
+
+## Provenance guard
+
+`cargo xtask provenance` refuses tracked Visio packages except under `fixtures/public/sources/`. `stencils/built/` is allowed (2026-12-16, a maintainer chose it): the files there are built from our own sources, `stencils/README.md` must carry the provenance statement, and the test `stencil_sources` fails when a file is not what its sources build.

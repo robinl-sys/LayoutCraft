@@ -286,6 +286,10 @@ impl Server {
                         let r = self.engine.import_dxf(&bytes)?;
                         Ok(format!("opened {shown} (DXF) as a new drawing: {}", r.notice()))
                     }
+                    Some("json") => {
+                        let notice = self.engine.open_model_json(&bytes)?;
+                        Ok(format!("opened {shown} (model JSON) as a new drawing: {notice}"))
+                    }
                     _ => {
                         self.engine.open(bytes)?;
                         let converted = self.engine.open_notice().map_or_else(String::new, |notice| format!(". {notice}"));
@@ -295,14 +299,24 @@ impl Server {
             }
             "save" => {
                 let full = self.inside(a.get("path"))?;
-                if full.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() != Some("vsdx") {
-                    return Err("the file name must end in .vsdx".into());
+                // only the model file's own double ending, so that no other .json file below the root is written over
+                let name = full.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                let model = name.ends_with(".layoutcraft.json");
+                if !model && full.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() != Some("vsdx") {
+                    return Err("the file name must end in .vsdx or .layoutcraft.json".into());
                 }
                 if let Some(dir) = full.parent() {
                     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                 }
+                let shown = a["path"].as_str().unwrap_or("");
+                if model {
+                    let text = self.engine.json().ok_or("no document")?;
+                    craft_atomic::atomic_write(&full, text.as_bytes()).map_err(|e| e.to_string())?;
+                    let losses = self.engine.model_json_loss_notice().map_or_else(String::new, |notice| format!(". {notice}"));
+                    return Ok(format!("saved {shown}{losses}"));
+                }
                 craft_atomic::atomic_write(&full, self.engine.export().ok_or("no document")?).map_err(|e| e.to_string())?;
-                Ok(format!("saved {}", a["path"].as_str().unwrap_or("")))
+                Ok(format!("saved {shown}"))
             }
             "list_pages" => {
                 let names: Vec<String> = serde_json::from_str(&self.engine.page_names_json()?).map_err(|e| e.to_string())?;
@@ -813,6 +827,9 @@ impl Server {
                         Some("dxf") => {
                             e.import_dxf(&bytes)?;
                         }
+                        Some("json") => {
+                            e.open_model_json(&bytes)?;
+                        }
                         _ => e.open(bytes)?,
                     }
                     Ok(e)
@@ -1158,6 +1175,25 @@ mod tests {
             assert!(!text.contains("not in the native server yet") && !text.starts_with("unknown tool"), "{}: {text}", t["name"]);
         }
         assert!(call(&mut s, "no_such_tool", json!({})).1.starts_with("unknown tool"));
+    }
+
+    /// The model JSON is LayoutCraft's own file: saved, it opens again with the shape and its text.
+    #[test]
+    fn a_model_json_file_saves_and_opens_again() {
+        let root = std::env::temp_dir().join(format!("lcmcp-model-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut s = Server::new(root.clone());
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        assert!(!call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":3,"y1":2,"text":"Kept"})).0);
+        let (err, text) = call(&mut s, "save", json!({"path":"plan.layoutcraft.json"}));
+        assert!(!err, "{text}");
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        let (err, text) = call(&mut s, "open", json!({"path":"plan.layoutcraft.json"}));
+        assert!(!err && text.contains("model JSON"), "{text}");
+        assert!(call(&mut s, "list_shapes", json!({})).1.contains("Kept"));
+        assert!(call(&mut s, "save", json!({"path":"package.json"})).0, "another .json file is not written over");
+        assert!(call(&mut s, "save", json!({"path":"../plan.layoutcraft.json"})).0, "outside the root");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A .dxf below the root opens as a new drawing; one outside the root is refused like any other file.

@@ -10840,20 +10840,12 @@ impl LayoutCraftApp {
             return;
         };
         let path = model_json_name(&path);
-        let mut missing = Vec::new();
-        if let Some((pictures, masters)) = self.engine.model_json_losses() {
-            if pictures > 0 {
-                missing.push(format!("{pictures} picture(s)"));
-            }
-            if masters > 0 {
-                missing.push(format!("{masters} master definition(s)"));
-            }
-        }
+        let losses = self.engine.model_json_loss_notice();
         match craft_atomic::atomic_write(&path, json.as_bytes()) {
             Ok(()) => {
                 let mut status = format!("Saved the model to {}.", path.display());
-                if !missing.is_empty() {
-                    status.push_str(&format!(" The model file does not carry {}; Save as .vsdx keeps those.", missing.join(" and ")));
+                if let Some(losses) = losses {
+                    status.push_str(&format!(" {losses}"));
                 }
                 self.status = status;
             }

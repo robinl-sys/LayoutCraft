@@ -137,6 +137,8 @@ pub struct Engine {
     stencil_history: std::collections::BTreeMap<usize, (Vec<Package>, Vec<Package>)>,
     /// The index of the built-in "Basic shapes" stencil in `stencils`, once it was opened.
     pub builtin_stencil: Option<usize>,
+    /// The other shipped stencils (`layoutcraft_vsdx::builtin::bundled_names`) by name, once opened: read only, like the built-in one.
+    bundled_stencils: std::collections::BTreeMap<String, usize>,
     /// `Connect` rows (old ids) of the connectors on the clipboard whose ends stay glued.
     pub clipboard_connects: Vec<String>,
     /// The move preview: the page, the fingerprint of the bytes, the editor of that page and its `Connect` rows.
@@ -2164,7 +2166,7 @@ impl Engine {
 
     /// Stencil `index`, when shapes can be added to it: one that was read from (or made as) a stencil package, not the built-in one.
     fn writable_stencil(&self, index: usize) -> Result<&Package, String> {
-        if index == DOCUMENT_STENCIL || self.builtin_stencil == Some(index) {
+        if index == DOCUMENT_STENCIL || self.builtin_stencil == Some(index) || self.bundled_stencils.values().any(|shipped| *shipped == index) {
             return Err("shapes cannot be added to this stencil; make a new stencil".to_string());
         }
         let package = self.stencils.get(index).and_then(|s| s.as_ref()).ok_or("no such stencil")?;
@@ -2301,6 +2303,7 @@ impl Engine {
         std::mem::swap(&mut self.clipboard_connects, &mut other.clipboard_connects);
         std::mem::swap(&mut self.stencils, &mut other.stencils);
         std::mem::swap(&mut self.builtin_stencil, &mut other.builtin_stencil);
+        std::mem::swap(&mut self.bundled_stencils, &mut other.bundled_stencils);
         std::mem::swap(&mut self.stencil_history, &mut other.stencil_history);
     }
 
@@ -2398,6 +2401,32 @@ impl Engine {
         self.stencils.push(Some(package));
         let index = self.stencils.len() - 1;
         self.builtin_stencil = Some(index);
+        Ok(serde_json::json!({ "index": index, "masters": masters }).to_string())
+    }
+
+    /// The names of the stencils that ship with the product, in the order the Shapes panel lists them.
+    pub fn bundled_stencil_names(&self) -> Vec<String> {
+        layoutcraft_vsdx::builtin::bundled_names().iter().map(|name| name.to_string()).collect()
+    }
+
+    /// Open the shipped stencil `name` the first time and answer with it every time (JSON like `stencil_open`). Its shapes cannot be changed in
+    /// place: "make a new stencil" and add copies of them.
+    pub fn stencil_bundled(&mut self, name: &str) -> Result<String, String> {
+        if name == "Basic shapes" {
+            return self.stencil_builtin();
+        }
+        if let Some(index) = self.bundled_stencils.get(name).copied() {
+            if let Some(Some(package)) = self.stencils.get(index) {
+                let masters = layoutcraft_vsdx::stencil::master_list(package).map_err(|e| e.to_string())?;
+                return Ok(serde_json::json!({ "index": index, "masters": masters }).to_string());
+            }
+        }
+        let bytes = layoutcraft_vsdx::builtin::bundled_stencil(name).ok_or_else(|| format!("no shipped stencil called {name}"))?;
+        let package = Package::from_reader(Cursor::new(bytes.to_vec())).map_err(|e| e.to_string())?;
+        let masters = layoutcraft_vsdx::stencil::master_list(&package).map_err(|e| e.to_string())?;
+        self.stencils.push(Some(package));
+        let index = self.stencils.len() - 1;
+        self.bundled_stencils.insert(name.to_string(), index);
         Ok(serde_json::json!({ "index": index, "masters": masters }).to_string())
     }
 

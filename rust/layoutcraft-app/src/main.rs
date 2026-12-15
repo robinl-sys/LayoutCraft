@@ -5801,6 +5801,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     /// A My Shapes folder can hold a whole stencil set (the built-in Visio stencils are one, a metric and a US version of each).
     /// The list used to run past the bottom of the window, where the stencils could not be chosen: it now scrolls inside the menu,
     /// and the search narrows it by name.
+    /// More shapes > Built-in stencils lists the stencils that ship with the product; choosing one puts it in the pane.
+    #[test]
+    fn the_built_in_stencils_menu_opens_a_shipped_stencil_into_the_pane() {
+        let (mut driver, _ids) = Driver::new();
+        let before = driver.app.stencils.len();
+        let more = *driver.texts("More shapes \u{25b8}").first().expect("the More shapes menu");
+        driver.click(more.center(), Modifiers::NONE);
+        driver.frames(2);
+        let menu = *driver.texts("Built-in stencils").first().expect("the Built-in stencils menu");
+        driver.click(menu.center(), Modifiers::NONE);
+        driver.frames(2);
+        for name in ["Basic shapes", "Flowchart", "General", "Network", "UML"] {
+            assert!(!driver.visible_texts(name).is_empty(), "{name} is listed");
+        }
+        let network = *driver.visible_texts("Network").first().expect("Network");
+        driver.click(network.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.stencils.len(), before + 1, "{}", driver.app.status);
+        let entry = driver.app.stencils.last().unwrap();
+        assert!(entry.name == "Network" && entry.masters.iter().any(|(_, name)| name == "Server"), "{}", entry.name);
+        assert_eq!(driver.app.open_stencil_shown, Some(entry.index));
+    }
+
     #[test]
     fn a_long_my_shapes_folder_scrolls_inside_its_menu_and_can_be_searched() {
         let (mut driver, _ids) = Driver::new();
@@ -12222,9 +12245,21 @@ impl LayoutCraftApp {
 
     /// The engine's built-in "Basic shapes" stencil goes first in the pane.
     fn open_builtin_stencil(&mut self) {
-        let result = self.engine.stencil_builtin().and_then(|json| self.register_stencil("Basic shapes", &json));
+        self.open_bundled_stencil("Basic shapes");
+    }
+
+    /// Open one of the stencils that ship with the product (More shapes > Built-in stencils) into the pane, or show it again when it is open.
+    fn open_bundled_stencil(&mut self, name: &str) {
+        let result = self.engine.stencil_bundled(name).and_then(|json| {
+            let shown = serde_json::from_str::<serde_json::Value>(&json).ok().and_then(|v| v["index"].as_u64()).map(|index| index as usize);
+            if let Some(index) = shown.filter(|index| self.stencils.iter().any(|entry| entry.index == *index)) {
+                self.open_stencil_shown = Some(index);
+                return Ok(());
+            }
+            self.register_stencil(name, &json)
+        });
         if let Err(error) = result {
-            self.status = format!("Could not open the built-in shapes: {error}");
+            self.status = format!("Could not open the built-in stencil {name}: {error}");
         }
     }
 
@@ -14747,7 +14782,7 @@ impl eframe::App for LayoutCraftApp {
         if self.shapes_open && !self.shapes_minimised && !self.full_screen {
             let mut open_stencil = false;
             let mut my_shape: Option<PathBuf> = None;
-            let mut builtin = false;
+            let mut bundled: Option<String> = None;
             let mut new_stencil = false;
             let mut new_from_svg = false;
             let mut close = None;
@@ -14779,10 +14814,14 @@ impl eframe::App for LayoutCraftApp {
                         new_from_svg = true;
                         ui.close();
                     }
-                    if ui.button("Add the basic shapes").clicked() {
-                        builtin = true;
-                        ui.close();
-                    }
+                    ui.menu_button("Built-in stencils", |ui| {
+                        for name in self.engine.bundled_stencil_names() {
+                            if ui.button(name.as_str()).clicked() {
+                                bundled = Some(name);
+                                ui.close();
+                            }
+                        }
+                    });
                     // A click inside a menu normally closes it; this one holds a search field, so only a click elsewhere closes it.
                     egui::containers::menu::SubMenuButton::new("My Shapes")
                         .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
@@ -14995,8 +15034,8 @@ impl eframe::App for LayoutCraftApp {
                 self.my_shapes_filter.clear();
                 self.open_my_shape(path);
             }
-            if builtin {
-                self.open_builtin_stencil();
+            if let Some(name) = bundled {
+                self.open_bundled_stencil(&name);
             }
         }
 

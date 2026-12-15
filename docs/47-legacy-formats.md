@@ -169,6 +169,13 @@ Compared with Visio dropping every master of 24 third-party stencils (private) o
 points within 0.002 in. On one master, the file saved after our drop, opened in Visio, gave the same 56 connection points and
 56 of its 57 control handles; the 57th, whose position depends on the text height, is left out.
 
+## Named connection points (2026-12-15)
+
+A connection point whose row has a name is record `0xb9`, with the cells of `0x99`. It was not read, so a stencil master
+with only named points converted without any. Measured on two masters of third-party legacy stencils (private), dropped
+in Visio and here: all 25 and all 16 points within 0.02 in. The row names are not kept: the points are numbered by their
+record.
+
 ## File version 5: measured on the samples (2026-12-01)
 
 414 files of version 5 under `examples/` (third-party, private): 412 open; refused are one damaged fuzzer file, one file

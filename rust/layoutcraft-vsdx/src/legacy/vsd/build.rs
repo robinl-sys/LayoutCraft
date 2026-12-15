@@ -50,6 +50,8 @@ const CHARACTER: u32 = 0x94;
 const PARAGRAPH: u32 = 0x95;
 const FOREIGN_TYPE: u32 = 0x98;
 const CONNECTION_POINT: u32 = 0x99;
+/// A connection point whose row has a name: the same cells as `CONNECTION_POINT` (compared with the positions Visio reports).
+const NAMED_CONNECTION_POINT: u32 = 0xb9;
 const CONTROL: u32 = 0xaa;
 const ACTION: u32 = 0xa9;
 const TRANSFORM: u32 = 0x9b;
@@ -654,7 +656,7 @@ impl Builder {
                 }
             }
             MOVE_TO | LINE_TO | ARC_TO | INFINITE_LINE | ELLIPSE | ELLIPTICAL_ARC | SPLINE_START | SPLINE_KNOT | POLYLINE_TO | NURBS_TO => geometry_row(raw, record, id, body),
-            CONNECTION_POINT => {
+            CONNECTION_POINT | NAMED_CONNECTION_POINT => {
                 let mut row = Row { index: Some(id), ..Row::default() };
                 let names: &[&str] = if version == 5 { &["X", "Y"] } else { &["X", "Y", "DirX", "DirY"] };
                 row_cells(&mut row, &mut r, names);

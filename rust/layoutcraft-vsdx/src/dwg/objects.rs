@@ -19,6 +19,8 @@ pub struct EntityFields {
     /// 0 owner reference present, 1 paper space, 2 model space.
     pub mode: u8,
     pub linetype_by_layer: bool,
+    /// The line type: 0 by layer, 1 by block, 2 continuous, 3 a handle in the handle stream (R13/R14: 0 or 3).
+    pub linetype_flags: u8,
     /// Whether the previous/next entity links are left out.
     pub no_links: bool,
     /// The colour index: 256 by layer, 0 by block.
@@ -187,7 +189,7 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
             let (color, rgb) = read_colour(&mut reader, version)?;
             let linetype_scale = reader.bd()?;
             // the layer handle and an optional linetype handle are in the handle stream
-            let _linetype_flags = reader.bb()?;
+            let linetype_flags = reader.bb()?;
             if version.r2007_plus() {
                 // material flags (the handle, if any, is in the handle stream) and the shadow flags
                 let _material_flags = reader.bb()?;
@@ -203,14 +205,14 @@ pub fn read_envelope(file: &[u8], offset: u64, is_entity: impl Fn(i16) -> bool, 
             }
             let invisible = reader.bs()?;
             let lineweight = reader.rc()?;
-            EntityFields { mode, linetype_by_layer: false, no_links, color, linetype_scale, invisible, lineweight: Some(lineweight), rgb }
+            EntityFields { mode, linetype_by_layer: false, linetype_flags, no_links, color, linetype_scale, invisible, lineweight: Some(lineweight), rgb }
         } else {
             let linetype_by_layer = reader.bit()?;
             let no_links = reader.bit()?;
             let color = reader.bs()?;
             let linetype_scale = reader.bd()?;
             let invisible = reader.bs()?;
-            EntityFields { mode, linetype_by_layer, no_links, color, linetype_scale, invisible, lineweight: None, rgb: None }
+            EntityFields { mode, linetype_by_layer, linetype_flags: if linetype_by_layer { 0 } else { 3 }, no_links, color, linetype_scale, invisible, lineweight: None, rgb: None }
         };
         (reactors, xdic_missing, Some(fields))
     } else {

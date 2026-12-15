@@ -163,6 +163,87 @@ const MAX_ENTITIES: usize = 200_000;
 /// The fixed object types of the seven DIMENSION forms (ordinate to diameter).
 const TYPE_DIMENSIONS: std::ops::RangeInclusive<i16> = 0x14..=0x1A;
 
+const TYPE_LTYPE: i16 = 0x39;
+
+/// The line type of an entity.
+#[derive(Debug, Clone, Default, PartialEq)]
+enum LineType {
+    #[default]
+    ByLayer,
+    ByBlock,
+    Solid,
+    /// The handles of the entity, one of which is its line type; resolved once the line type table is read.
+    Handles(Vec<u64>),
+    /// One of the model's dash names.
+    Dash(&'static str),
+}
+
+/// The model's dash name closest to a line type's pattern: positive lengths are dashes, negative ones gaps and zero a dot.
+fn dash_name(pattern: &[f64]) -> Option<&'static str> {
+    if !pattern.iter().any(|length| *length < 0.0) {
+        return None;
+    }
+    let dots = pattern.contains(&0.0);
+    let dashes = pattern.iter().any(|length| *length > 0.0);
+    Some(match (dashes, dots) {
+        (true, true) => "pat4",
+        (false, _) => "dotted",
+        (true, false) => "dashed",
+    })
+}
+
+/// LTYPE (specification 20.4.58): the dash and gap lengths of a line type, as the model's dash name.
+fn read_line_type(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<Option<&'static str>> {
+    let _name = reader.text()?;
+    if !version.r2007_plus() {
+        let _64_flag = reader.bit()?;
+    }
+    let _xref_index = reader.bs()?;
+    if !version.r2007_plus() {
+        let _xdep = reader.bit()?;
+    }
+    let _description = reader.text()?;
+    let _pattern_length = reader.bd()?;
+    let _alignment = reader.rc()?;
+    let count = reader.rc()?;
+    let mut pattern = Vec::new();
+    for _ in 0..count {
+        pattern.push(reader.bd()?);
+        let _shape_code = reader.bs()?;
+        let _offset = (reader.rd()?, reader.rd()?);
+        let _scale = reader.bd()?;
+        let _rotation = reader.bd()?;
+        let _shape_flag = reader.bs()?;
+    }
+    Ok(dash_name(&pattern))
+}
+
+/// Turn the line type handles of the entities into dash names, and find the dash of each layer.
+fn resolve_line_types(drawing: &mut Drawing, line_types: &BTreeMap<u64, Option<&'static str>>, layer_handles: &BTreeMap<u64, Vec<u64>>) {
+    let dash_of = |handles: &[u64]| handles.iter().find_map(|handle| line_types.get(handle).copied());
+    drawing.layer_dashes = layer_handles.iter().filter_map(|(layer, handles)| Some((*layer, dash_of(handles)??))).collect();
+    let all = drawing.entities.iter_mut().chain(drawing.paper.iter_mut()).chain(drawing.blocks.values_mut().flatten()).chain(drawing.owned.values_mut().flatten());
+    for entity in all {
+        if let LineType::Handles(handles) = &entity.line {
+            entity.line = match dash_of(handles) {
+                Some(Some(dash)) => LineType::Dash(dash),
+                Some(None) => LineType::Solid,
+                None => LineType::ByLayer,
+            };
+        }
+    }
+}
+
+/// The line type an entity names by its flags.
+fn line_type(envelope: &super::ObjectEnvelope, file: &[u8], offset: u64) -> LineType {
+    match envelope.entity.as_ref().map_or(0, |fields| fields.linetype_flags) {
+        1 => LineType::ByBlock,
+        2 => LineType::Solid,
+        3 => LineType::Handles(object_handles(envelope, file, offset).unwrap_or_default()),
+        _ => LineType::ByLayer,
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Entity {
     kind: Kind,
@@ -174,6 +255,7 @@ struct Entity {
     /// An R2004+ true colour.
     rgb: Option<[u8; 3]>,
     invisible: bool,
+    line: LineType,
 }
 
 /// The header (system) variables this reader understands (specification chapter 9). R2007 and later put the strings
@@ -208,6 +290,8 @@ pub struct Drawing {
     /// The same entities by the handle of the block header that owns them. Anonymous blocks share a header name (`*D` for
     /// every dimension), so only the handle tells them apart.
     owned: BTreeMap<u64, Vec<Entity>>,
+    /// The dash name of each layer whose line type is not continuous.
+    layer_dashes: BTreeMap<u64, &'static str>,
     /// The BLOCK HEADER of each block by handle (what an INSERT names).
     headers: BTreeMap<u64, BlockRef>,
     /// The drawing's header variables, when the file version and section are supported and read.
@@ -281,6 +365,8 @@ pub struct Path {
     pub fill_opacity: f64,
     /// A linear gradient in the model's form (`angle` radians, `dir` 0, `stops`), when the hatch has one.
     pub fill_gradient: Option<Value>,
+    /// The model's dash name of the stroke, when the line type has gaps.
+    pub dash: Option<String>,
 }
 
 /// One text to draw, in the box of the OLE shape (pixels, origin top-left).
@@ -540,6 +626,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
     let mut current_block: Option<String> = None;
     let mut pending_polyline: Option<PendingPolyline> = None;
     let mut block_headers = BTreeSet::new();
+    let (mut line_types, mut layer_handles) = (BTreeMap::new(), BTreeMap::new());
     for location in locations {
         let Ok((envelope, mut reader)) = read_envelope(file, location.offset, is_entity, version) else { continue };
         let object_type = envelope.object_type;
@@ -562,6 +649,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
                     lineweight: fields.lineweight,
                     rgb: fields.rgb,
                     invisible: fields.invisible != 0,
+                    line: line_type(&envelope, file, location.offset),
                 },
                 points: Vec::new(),
                 bulges: Vec::new(),
@@ -584,7 +672,13 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
             finish_polyline(&mut pending_polyline, &mut drawing);
             continue;
         }
+        if envelope.object_type == TYPE_LTYPE && envelope.entity.is_none() {
+            // a line type that cannot be read is still one, drawn solid
+            line_types.insert(envelope.handle, read_line_type(&mut reader, version).unwrap_or(None));
+            continue;
+        }
         if envelope.object_type == TYPE_LAYER && envelope.entity.is_none() {
+            layer_handles.insert(envelope.handle, object_handles(&envelope, file, location.offset).unwrap_or_default());
             if let Ok(layer) = read_layer(&envelope, &mut reader, version) {
                 drawing.layers.insert(layer.handle, layer);
             }
@@ -613,6 +707,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
         let invisible = fields.invisible != 0;
         let paper = fields.mode == PAPER_SPACE;
         let owner = entity_owner(&envelope, file, location.offset);
+        let line = line_type(&envelope, file, location.offset);
         if envelope.object_type == TYPE_INSERT || envelope.object_type == TYPE_MINSERT {
             let parsed = if envelope.object_type == TYPE_INSERT { read_insert(&envelope, &mut reader) } else { read_minsert(&envelope, &mut reader) };
             if let Ok(insert) = parsed {
@@ -620,7 +715,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
                 if fields.mode == 0 && !handles.is_empty() {
                     handles.remove(0); // the owner is a block header too, and not the one inserted
                 }
-                let entity = Entity { kind: Kind::Insert(InsertEntity { handles, ..insert }), layer, colour, lineweight, rgb, invisible };
+                let entity = Entity { kind: Kind::Insert(InsertEntity { handles, ..insert }), layer, colour, lineweight, rgb, invisible, line };
                 collect(&mut drawing, entity, current_block.as_ref(), paper, owner);
             }
             continue;
@@ -648,12 +743,13 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
             _ => None,
         };
         if let Some(kind) = kind {
-            let entity = Entity { kind, layer, colour, lineweight, rgb, invisible };
+            let entity = Entity { kind, layer, colour, lineweight, rgb, invisible, line };
             collect(&mut drawing, entity, current_block.as_ref(), paper, owner);
         }
     }
     finish_polyline(&mut pending_polyline, &mut drawing);
     resolve_inserts(&mut drawing, &block_headers);
+    resolve_line_types(&mut drawing, &line_types, &layer_handles);
     // a layout's frame and title block do not belong among the model's shapes; a drawing with nothing but those is drawn
     if drawing.entities.is_empty() {
         drawing.entities = std::mem::take(&mut drawing.paper);
@@ -713,6 +809,7 @@ pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
     for entity in visible {
         let colour = colour(entity, &drawing.layers);
         let linewidth = line_width(entity, &drawing.layers);
+        let first_path = result.paths.len();
         match &entity.kind {
             Kind::Primitive(Primitive::Line { start, end }) => result.paths.push(stroke(
                 format!("M {} {} L {} {}", num(fit.x(start.0)), num(fit.y(start.1)), num(fit.x(end.0)), num(fit.y(end.1))),
@@ -767,10 +864,19 @@ pub fn drawn(drawing: &Drawing, width: f64, height: f64) -> Drawn {
                             // a pattern hatch is approximated by a light fill; a solid or gradient one is its own colour
                             fill_opacity: if hatch.solid || hatch.gradient.is_some() { 1.0 } else { 0.25 },
                             fill_gradient: gradient,
+                            dash: None,
                         });
                     }
                 }
             }
+        }
+        let dash = match &entity.line {
+            LineType::Dash(dash) => Some(*dash),
+            LineType::ByLayer => drawing.layer_dashes.get(&entity.layer).copied(),
+            _ => None,
+        };
+        for path in result.paths[first_path..].iter_mut().filter(|path| path.stroke.is_some()) {
+            path.dash = dash.map(str::to_string);
         }
     }
     result
@@ -816,6 +922,9 @@ fn insert_transform(insert: &InsertEntity, base: (f64, f64)) -> Transform {
 }
 
 /// Every entity of the drawing with the block inserts flattened into it, in the order they are drawn.
+/// What a member of a block takes from the reference: layer, colour, line weight and line type.
+type Inherited = (u64, i16, Option<u8>, LineType);
+
 fn flatten_all(drawing: &Drawing) -> Vec<Entity> {
     let mut out = Vec::new();
     for entity in &drawing.entities {
@@ -828,7 +937,7 @@ fn flatten_entity(
     entity: &Entity,
     drawing: &Drawing,
     transform: Transform,
-    inherited: Option<(u64, i16, Option<u8>)>,
+    inherited: Option<Inherited>,
     depth: usize,
     out: &mut Vec<Entity>,
 ) {
@@ -840,26 +949,31 @@ fn flatten_entity(
     let mut entity = entity.clone();
     // an entity on layer 0 or with colour "by block" takes the insert's layer and colour, as AutoCAD does
     if entity.layer == 0 {
-        if let Some((layer, _, _)) = inherited {
+        if let Some((layer, ..)) = inherited {
             entity.layer = layer;
         }
     }
     if entity.colour == 0 {
-        if let Some((_, colour, _)) = inherited {
+        if let Some((_, colour, ..)) = inherited {
             entity.colour = colour;
         }
     }
     if entity.lineweight == Some(30) {
-        if let Some((_, _, lineweight)) = inherited {
+        if let Some((_, _, lineweight, _)) = inherited {
             entity.lineweight = lineweight;
         }
     }
+    if entity.line == LineType::ByBlock {
+        if let Some((.., line)) = &inherited {
+            entity.line = line.clone();
+        }
+    }
     if let Kind::Dimension(block) = entity.kind {
-        let inherited = Some((entity.layer, entity.colour, entity.lineweight));
+        let inherited = Some((entity.layer, entity.colour, entity.lineweight, entity.line.clone()));
         for member in drawing.owned.get(&block).into_iter().flatten() {
             // the points of a dimension block mark where it was measured; they are not part of the picture
             if !matches!(member.kind, Kind::Point(_)) {
-                flatten_entity(member, drawing, transform, inherited, depth + 1, out);
+                flatten_entity(member, drawing, transform, inherited.clone(), depth + 1, out);
             }
         }
         return;
@@ -873,7 +987,7 @@ fn flatten_entity(
             return;
         }
         let local = insert_transform(insert, header.base);
-        let inherited = Some((entity.layer, entity.colour, entity.lineweight));
+        let inherited = Some((entity.layer, entity.colour, entity.lineweight, entity.line.clone()));
         let (sin, cos) = insert.rotation.sin_cos();
         for row in 0..insert.rows.max(1) {
             for column in 0..insert.columns.max(1) {
@@ -884,7 +998,7 @@ fn flatten_entity(
                 cell.offset.1 += x * sin + y * cos;
                 let composed = transform.compose(&cell);
                 for member in block {
-                    flatten_entity(member, drawing, composed, inherited, depth + 1, out);
+                    flatten_entity(member, drawing, composed, inherited.clone(), depth + 1, out);
                 }
             }
         }
@@ -1115,7 +1229,7 @@ fn gradient_json(gradient: &HatchGradient, fallback: [u8; 3]) -> Option<Value> {
 }
 
 fn stroke(d: String, colour: [u8; 3], width: f64) -> Path {
-    Path { d, stroke: Some(colour), width, fill: None, fill_opacity: 1.0, fill_gradient: None }
+    Path { d, stroke: Some(colour), width, fill: None, fill_opacity: 1.0, fill_gradient: None, dash: None }
 }
 
 /// The AutoCAD line weight table, in hundredths of a millimetre: index 0..23.
@@ -2207,7 +2321,7 @@ mod tests {
     }
 
     fn line(start: (f64, f64, f64), end: (f64, f64, f64)) -> Entity {
-        Entity { kind: Kind::Primitive(Primitive::Line { start, end }), layer: 1, colour: 256, lineweight: None, rgb: None, invisible: false }
+        Entity { kind: Kind::Primitive(Primitive::Line { start, end }), layer: 1, colour: 256, lineweight: None, rgb: None, invisible: false, line: LineType::ByLayer }
     }
 
     #[test]
@@ -2226,8 +2340,8 @@ mod tests {
 
     #[test]
     fn circles_and_arcs_use_svg_arc_commands() {
-        let circle = Entity { kind: Kind::Primitive(Primitive::Circle { center: (5.0, 5.0, 0.0), radius: 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 1, lineweight: None, rgb: None, invisible: false };
-        let arc = Entity { kind: Kind::Primitive(Primitive::Arc { center: (5.0, 5.0, 0.0), radius: 3.0, start_angle: 0.0, end_angle: PI / 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 2, lineweight: None, rgb: None, invisible: false };
+        let circle = Entity { kind: Kind::Primitive(Primitive::Circle { center: (5.0, 5.0, 0.0), radius: 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 1, lineweight: None, rgb: None, invisible: false, line: LineType::ByLayer };
+        let arc = Entity { kind: Kind::Primitive(Primitive::Arc { center: (5.0, 5.0, 0.0), radius: 3.0, start_angle: 0.0, end_angle: PI / 2.0, extrusion: (0.0, 0.0, 1.0) }), layer: 1, colour: 2, lineweight: None, rgb: None, invisible: false, line: LineType::ByLayer };
         let drawing = Drawing { entities: vec![circle, arc], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 100.0);
         assert_eq!(paths.len(), 2);
@@ -2276,7 +2390,7 @@ mod tests {
             gradient: None,
             complete: true,
         };
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false, line: LineType::ByLayer }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 100.0);
         assert_eq!(paths.len(), 1);
         assert!(paths[0].d.starts_with('M') && paths[0].d.ends_with(" Z"), "{}", paths[0].d);
@@ -2295,7 +2409,7 @@ mod tests {
     }
 
     fn hatch_paths(hatch: Hatch) -> Vec<Path> {
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false, line: LineType::ByLayer }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         paths(&drawing, 100.0, 100.0)
     }
 
@@ -2442,7 +2556,7 @@ mod tests {
             h_align: 0,
             v_align: 0,
         };
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Text(text), layer: 1, colour: 2, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Text(text), layer: 1, colour: 2, lineweight: None, rgb: None, invisible: false, line: LineType::ByLayer }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let drawn = drawn(&drawing, 200.0, 100.0);
         assert_eq!(drawn.texts.len(), 1);
         let text = &drawn.texts[0];
@@ -2733,6 +2847,28 @@ mod tests {
         let line = read_leader(&mut reader).expect("leader");
         assert_eq!(line.points, vec![(1.0, 2.0), (3.0, 4.0)]);
         assert!(!line.closed);
+    }
+
+    #[test]
+    fn a_line_type_becomes_a_dash_by_entity_by_layer_and_by_block() {
+        assert_eq!(dash_name(&[]), None, "continuous");
+        assert_eq!(dash_name(&[0.5, -0.25]), Some("dashed"));
+        assert_eq!(dash_name(&[0.0, -0.25]), Some("dotted"));
+        assert_eq!(dash_name(&[0.5, -0.25, 0.0, -0.25]), Some("pat4"));
+
+        let base = |line_type| Entity { line: line_type, ..line((0.0, 0.0, 0.0), (1.0, 1.0, 0.0)) };
+        // a block whose member takes the line type of the reference
+        let mut drawing = Drawing {
+            entities: vec![base(LineType::Handles(vec![3, 20])), base(LineType::ByLayer), base(LineType::Solid), Entity { kind: Kind::Dimension(7), ..base(LineType::Handles(vec![21])) }],
+            owned: BTreeMap::from([(7, vec![base(LineType::ByBlock)])]),
+            layers: BTreeMap::from([(1, layer(1, 7))]),
+            ..Default::default()
+        };
+        resolve_line_types(&mut drawing, &BTreeMap::from([(20, Some("dashed")), (21, Some("dotted")), (22, Some("pat4"))]), &BTreeMap::from([(1, vec![9, 22])]));
+        drawing.entities = flatten_all(&drawing);
+        let dashes: Vec<Option<String>> = drawn(&drawing, 100.0, 100.0).paths.into_iter().map(|path| path.dash).collect();
+        let named = |name: &str| Some(name.to_string());
+        assert_eq!(dashes, vec![named("dashed"), named("pat4"), None, named("dotted")]);
     }
 
     #[test]
@@ -3127,6 +3263,7 @@ mod tests {
             lineweight: None,
             rgb: None,
             invisible: false,
+            line: LineType::ByLayer,
         };
         let insert = Entity {
             kind: Kind::Insert(InsertEntity {
@@ -3145,6 +3282,7 @@ mod tests {
             lineweight: None,
             rgb: None,
             invisible: false,
+            line: LineType::ByLayer,
         };
         let drawing = Drawing {
             entities: vec![insert],
@@ -3450,6 +3588,7 @@ mod tests {
             lineweight: None,
             rgb: None,
             invisible: false,
+            line: LineType::ByLayer,
         };
         let insert = Entity {
             kind: Kind::Insert(InsertEntity { insertion: (10.0, 10.0), scale: (2.0, 2.0), rotation: 0.0, block: 7, handles: Vec::new(), columns: 1, rows: 1, column_spacing: 0.0, row_spacing: 0.0 }),
@@ -3458,6 +3597,7 @@ mod tests {
             lineweight: None,
             rgb: None,
             invisible: false,
+            line: LineType::ByLayer,
         };
         let drawing = Drawing {
             entities: vec![insert],
@@ -3545,7 +3685,7 @@ mod tests {
         let quarter = points[16];
         assert!(quarter.0.abs() < 1e-9 && (quarter.1 - 1.0).abs() < 1e-9, "the minor axis is half the major one: {quarter:?}");
 
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false, line: LineType::ByLayer }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 100.0);
         assert_eq!(paths.len(), 1, "the curved boundary is one filled path");
         assert!(paths[0].d.ends_with(" Z") && paths[0].d.matches(" L ").count() >= 64, "{}", paths[0].d);
@@ -3589,7 +3729,7 @@ mod tests {
         let middle = points[32];
         assert!((middle.0 - 1.0).abs() < 1e-9 && (middle.1 - 1.0).abs() < 1e-9, "the quadratic curve passes through its middle: {middle:?}");
 
-        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
+        let drawing = Drawing { entities: vec![Entity { kind: Kind::Hatch(hatch), layer: 1, colour: 3, lineweight: None, rgb: None, invisible: false, line: LineType::ByLayer }], layers: BTreeMap::from([(1, layer(1, 7))]), ..Default::default() };
         let paths = paths(&drawing, 100.0, 100.0);
         assert_eq!(paths.len(), 1, "the curved boundary is one filled path");
         assert!(paths[0].d.ends_with(" Z") && paths[0].d.matches(" L ").count() >= 64, "{}", paths[0].d);

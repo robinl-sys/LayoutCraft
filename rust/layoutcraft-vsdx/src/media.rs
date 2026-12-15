@@ -371,7 +371,7 @@ pub(crate) fn attach_images(
                                 stroke: path.stroke.map(hex),
                                 stroke_opacity: None,
                                 stroke_width: Some(path.width),
-                                dash: None,
+                                dash: path.dash,
                                 fill_gradient: path.fill_gradient,
                                 stroke_gradient: None,
                                 fill_pattern: None,

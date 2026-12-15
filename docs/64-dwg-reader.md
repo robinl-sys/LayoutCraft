@@ -315,6 +315,10 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - A LEADER is drawn as straight segments through its points (a spline leader too). Its arrowhead and annotation link are
   not used; the annotation text is its own entity.
 
+### Line types
+- The LTYPE table is read and a pattern with gaps becomes the model's dashed, dotted or dash-dot line, by entity, by layer
+  or by block. The dash lengths, the LTSCALE and CELTSCALE factors and shapes in a line type are not used.
+
 ### Block references
 - The block of an INSERT is the first of its handles (after the owner) that is a block header; its position differs between
   versions. Block members are found by their owner handle, else by the block's name. A drawing expands to at most 200,000
@@ -324,7 +328,7 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 ### Entities and tables not drawn
 - MLEADER, TOLERANCE, IMAGE, WIPEOUT, MLINE, ATTDEF, VIEWPORT, XREF, 3DSOLID/REGION/BODY/MESH,
   TABLE and other class entities.
-- Plot styles, entity transparency, line types and their dashes (the linetype flags and scale are read but unused), and
+- Plot styles, entity transparency, the line type scale and the exact dash lengths, and
   text styles and fonts (TEXT/MTEXT use Arial).
 - Pattern hatch lines: a pattern hatch is a light fill of its colour only.
 - The header variables are read but not used, because line types and dimensions are not drawn.

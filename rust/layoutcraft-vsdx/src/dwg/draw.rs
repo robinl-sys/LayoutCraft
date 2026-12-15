@@ -155,6 +155,8 @@ enum HatchEdge {
     Unsupported,
 }
 
+const TYPE_LEADER: i16 = 0x2D;
+
 /// The most entities a drawing flattens to; the samples have a few thousand at most.
 const MAX_ENTITIES: usize = 200_000;
 
@@ -637,6 +639,7 @@ fn parse_objects(file: &[u8], locations: &[ObjectLocation], class_list: &[ClassD
             TYPE_POINT => read_point(&mut reader, version).ok().map(Kind::Point),
             TYPE_SOLID | TYPE_TRACE => read_solid(&mut reader, version).ok().map(Kind::Hatch),
             TYPE_3DFACE => read_3dface(&mut reader, version).ok().map(Kind::Hatch),
+            TYPE_LEADER => read_leader(&mut reader).ok().map(Kind::Polyline),
             TYPE_ELLIPSE => read_ellipse(&mut reader).ok().map(Kind::Polyline),
             TYPE_SPLINE => read_spline(&mut reader).ok().flatten().map(Kind::Polyline),
             TYPE_RAY | TYPE_XLINE => read_ray(&mut reader)
@@ -1688,6 +1691,25 @@ fn read_block_header(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Resu
     Ok(BlockRef { name, base: (base.0, base.1) })
 }
 
+/// LEADER (specification 20.4.47): the vertices of its line. The arrowhead comes from the dimension style and is not drawn.
+fn read_leader(reader: &mut ObjectReader<'_>) -> Result<LightPolyline> {
+    let _unknown = reader.bit()?;
+    let _annotation_type = reader.bs()?;
+    let _path_type = reader.bs()?;
+    let count = reader.bl()?;
+    // far more than a leader has, so that a damaged count cannot reserve the memory of the machine
+    if !(2..=4096).contains(&count) {
+        return Err(crate::Error("DWG: a leader with an unlikely number of points".to_string()));
+    }
+    let mut points = Vec::new();
+    for _ in 0..count {
+        let point = reader.bd3()?;
+        points.push((point.0, point.1));
+    }
+    let bulges = vec![0.0; points.len()];
+    Ok(LightPolyline { closed: false, points, bulges })
+}
+
 /// TEXT (specification 20.4.3), R13/R14 and R2000+ layouts.
 fn read_text(reader: &mut ObjectReader<'_>, version: DwgVersion) -> Result<TextEntity> {
     if version.r2000_plus() {
@@ -2695,6 +2717,22 @@ mod tests {
         resolve_inserts(&mut drawing, &BTreeSet::from([7, 9]));
         let Kind::Insert(insert) = &drawing.entities[0].kind else { panic!("an insert") };
         assert_eq!(insert.block, 7);
+    }
+
+    #[test]
+    fn a_leader_reads_as_an_open_line_through_its_points() {
+        let bytes = object(TYPE_LEADER, |w| {
+            w.bit(false);
+            w.bs(0); // annotation type
+            w.bs(0); // straight segments
+            w.bl(2);
+            w.bd3(1.0, 2.0, 0.0);
+            w.bd3(3.0, 4.0, 0.0);
+        });
+        let (_, mut reader) = read_envelope(&bytes, 0, builtin_entity, DwgVersion::R14).expect("envelope");
+        let line = read_leader(&mut reader).expect("leader");
+        assert_eq!(line.points, vec![(1.0, 2.0), (3.0, 4.0)]);
+        assert!(!line.closed);
     }
 
     #[test]

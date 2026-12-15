@@ -311,6 +311,10 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
   are left out. Measured on the five samples (11 dimensions each); arrowheads are block
   references.
 
+### Leaders
+- A LEADER is drawn as straight segments through its points (a spline leader too). Its arrowhead and annotation link are
+  not used; the annotation text is its own entity.
+
 ### Block references
 - The block of an INSERT is the first of its handles (after the owner) that is a block header; its position differs between
   versions. Block members are found by their owner handle, else by the block's name. A drawing expands to at most 200,000
@@ -318,7 +322,7 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 - Block headers are read in the R13, R2000, R2004 and R2007 layouts; all 27 of each sample read with sane base points.
 
 ### Entities and tables not drawn
-- LEADER and MLEADER, TOLERANCE, IMAGE, WIPEOUT, MLINE, ATTDEF, VIEWPORT, XREF, 3DSOLID/REGION/BODY/MESH,
+- MLEADER, TOLERANCE, IMAGE, WIPEOUT, MLINE, ATTDEF, VIEWPORT, XREF, 3DSOLID/REGION/BODY/MESH,
   TABLE and other class entities.
 - Plot styles, entity transparency, line types and their dashes (the linetype flags and scale are read but unused), and
   text styles and fonts (TEXT/MTEXT use Arial).

@@ -19,3 +19,4 @@
 # agent tool folders (AGENTS.md rule 28): never part of the product or a release
 /.claude/
 /.cursor/
+/stencils/dist/

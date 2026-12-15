@@ -1958,6 +1958,24 @@ fn place_instance(package: &Package, page_index: usize, master_id: &str, shape: 
     write_package(package, extras)
 }
 
+/// The member shapes of master shape `parent` as an instance lists them, numbered after `next`: each names its master shape
+/// and takes everything else from it. Visio gives an instance these shapes; connection points and glue are per shape.
+fn instance_members(master: &crate::Master, parent: &str, next: &mut u64, out: &mut String) {
+    let mut children: Vec<&crate::shapes::MasterShape> = master.shapes.values().filter(|shape| shape.parent.as_deref() == Some(parent)).collect();
+    children.sort_by_key(|shape| shape.order);
+    if children.is_empty() {
+        return;
+    }
+    out.push_str("<Shapes>");
+    for child in children {
+        *next += 1;
+        out.push_str(&format!("<Shape ID='{next}' Type='{}' MasterShape='{}'>", escape_attr(child.shape_type.as_deref().unwrap_or("Shape")), escape_attr(&child.id)));
+        instance_members(master, &child.id, next, out);
+        out.push_str("</Shape>");
+    }
+    out.push_str("</Shapes>");
+}
+
 /// The group a master of several shapes is dropped as.
 struct GroupDrop {
     xml: String,
@@ -2008,21 +2026,6 @@ fn group_of_several(master: &crate::Master, id: u64, name: &str, master_id: &str
     };
     let mut next = id;
     let mut members = String::new();
-    fn nested(master: &crate::Master, parent: &str, next: &mut u64, out: &mut String) {
-        let mut children: Vec<&crate::shapes::MasterShape> = master.shapes.values().filter(|shape| shape.parent.as_deref() == Some(parent)).collect();
-        children.sort_by_key(|shape| shape.order);
-        if children.is_empty() {
-            return;
-        }
-        out.push_str("<Shapes>");
-        for child in children {
-            *next += 1;
-            out.push_str(&format!("<Shape ID='{next}' Type='{}' MasterShape='{}'>", escape_attr(child.shape_type.as_deref().unwrap_or("Shape")), escape_attr(&child.id)));
-            nested(master, &child.id, next, out);
-            out.push_str("</Shape>");
-        }
-        out.push_str("</Shapes>");
-    }
     for shape in tops {
         next += 1;
         members.push_str(&format!("<Shape ID='{next}' Type='{}' MasterShape='{}'>", escape_attr(shape.shape_type.as_deref().unwrap_or("Shape")), escape_attr(&shape.id)));
@@ -2043,7 +2046,7 @@ fn group_of_several(master: &crate::Master, id: u64, name: &str, master_id: &str
                 }
             }
         }
-        nested(master, &shape.id, &mut next, &mut members);
+        instance_members(master, &shape.id, &mut next, &mut members);
         members.push_str("</Shape>");
     }
     let n = escape_attr(name);
@@ -2179,8 +2182,12 @@ pub fn add_master_instance(
     } else {
         String::new()
     };
+    let mut members = String::new();
+    if let Some(group) = top.filter(|_| top_type == Some("Group")) {
+        instance_members(master, &group.id, &mut id.clone(), &mut members);
+    }
     let shape = format!(
-        "<Shape ID='{id}' NameU='{n}' Name='{n}' Type='{kind}' Master='{m}'><Cell N='PinX' V='{px}'/><Cell N='PinY' V='{py}'/>{ends}</Shape>",
+        "<Shape ID='{id}' NameU='{n}' Name='{n}' Type='{kind}' Master='{m}'><Cell N='PinX' V='{px}'/><Cell N='PinY' V='{py}'/>{ends}{members}</Shape>",
         n = escape_attr(&name),
         m = escape_attr(master_id),
         px = num_text(pin_x),

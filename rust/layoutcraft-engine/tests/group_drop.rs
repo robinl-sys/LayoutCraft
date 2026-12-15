@@ -1,5 +1,7 @@
 //! A dropped master that is one group. Drawings and the master are made here, by our writer.
 use layoutcraft_engine::Engine;
+use layoutcraft_vsdx::Package;
+use std::collections::BTreeMap;
 
 /// The instance lists a shape for every member of the group, as Visio writes it, so that a member's connection points can
 /// be seen and glued to.
@@ -52,4 +54,30 @@ fn the_shapes_after_a_masters_picture_are_drawn_over_it() {
     let svg = engine.svg(0, false).unwrap().unwrap_or_else(|other| other);
     let at = svg.find("<image ").expect("the picture is drawn");
     assert!(svg[at..].contains("<path "), "the square is painted after the picture:\n{svg}");
+}
+
+/// A connector whose box is spanned by its ends keeps them as they are when dropped, also when its master says so only with
+/// values (a converted legacy stencil has no formulas). It is not a line of length `Width` turned to the slope of the ends.
+#[test]
+fn a_connector_master_spanned_by_its_ends_is_dropped_at_its_own_size() {
+    let mut engine = Engine::new();
+    engine.new_blank(8.0, 6.0, false, "Page-1").unwrap();
+    let stencil: serde_json::Value = serde_json::from_str(&engine.stencil_builtin().unwrap()).unwrap();
+    engine.stencil_drop(0, stencil["index"].as_u64().unwrap() as usize, "1", 2.0, 1.5).unwrap();
+    let package = engine.package.as_ref().unwrap();
+    let part = "visio/masters/master1.xml".to_string();
+    let xml = package.text(&part).unwrap().to_string();
+    let (from, to) = (xml.find("<Shape ").unwrap(), xml.rfind("</Shape>").unwrap() + "</Shape>".len());
+    let line = "<Shape ID='5' Type='Shape'><Cell N='PinX' V='0.5'/><Cell N='PinY' V='1'/><Cell N='Width' V='1'/><Cell N='Height' V='2'/><Cell N='LocPinX' V='0.5'/><Cell N='LocPinY' V='1'/><Cell N='BeginX' V='1'/><Cell N='BeginY' V='0'/><Cell N='EndX' V='0'/><Cell N='EndY' V='2'/></Shape>";
+    let master = format!("{}{line}{}", &xml[..from], &xml[to..]);
+    let bytes = layoutcraft_vsdx::writer::write_package_edit(package, BTreeMap::from([(part, master.into_bytes())]), &[]).unwrap();
+    let package = Package::from_bytes(&bytes).unwrap();
+
+    let (dropped, id) = layoutcraft_vsdx::writer::add_master_instance(&package, 0, "1", 4.0, 3.0).unwrap();
+    let dropped = Package::from_bytes(&dropped).unwrap();
+    let page = dropped.text(&dropped.pages().unwrap()[0].part).unwrap().to_string();
+    let shape = &page[page.find(&format!("<Shape ID='{id}'")).unwrap()..];
+    let end = |name: &str| -> f64 { shape.split(&format!("<Cell N='{name}' V='")).nth(1).unwrap().split('\'').next().unwrap().parse().unwrap() };
+    let (dx, dy) = (end("EndX") - end("BeginX"), end("EndY") - end("BeginY"));
+    assert!((dx + 1.0).abs() < 1e-6 && (dy - 2.0).abs() < 1e-6, "{dx} {dy}: {shape}");
 }

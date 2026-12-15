@@ -190,3 +190,21 @@ The layout was worked out from the sample files; no source file of a third-party
 
 `rust/layoutcraft-vsdx/tests/it/legacy.rs` builds a small binary drawing and a small XML drawing by hand (our own work) and also runs a
 mutation sweep over both. There is no test that depends on the third-party samples.
+
+## Drops from vendor stencils, compared with the reference application (2026-12-15)
+
+Thirty vendor stencils (private files), the first four masters of each, dropped by a hidden instance through automation and
+by our engine.
+
+* **Master names.** Ours match for 1008 of 1012 masters, by ID. The other four are entries we do not list. A version 5 name
+  table can keep the text of a deleted name in its freed place; reading that place as four bytes shifted every later name.
+  A freed place is one place whether it is four bytes or a whole old entry.
+* **Connection points.** Of the drops that have points, 102 of 106 put them within 0.01 in of the reference. The four others
+  are masters whose stored width is ten times the distance between their own ends.
+* **Pictures.** Each drop was exported by both, cropped to its ink, reduced to 160 x 160 and compared; the worst of 88 were
+  looked at side by side. Fixed from that: a master whose picture comes first was painted with the picture over its shapes,
+  and a connector master spanned by its ends (`Width` = |EndX - BeginX|, `Height` = |EndY - BeginY|) was dropped as a turned
+  line of length `Width`, because a converted legacy master has no formulas to say which it is.
+* **Seen and left.** A colour that the reference recalculates on drop from a list in the master (ours keeps the stored value);
+  a new drawing's own "Text Only" style taking over from the stencil's style of that name; and the hairline frame kept around
+  an embedded CAD drawing.

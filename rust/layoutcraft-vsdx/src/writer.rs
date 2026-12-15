@@ -2099,7 +2099,13 @@ pub fn add_master_instance(
     // A 1-D master whose height is tied to its ends (`Height = GUARD(EndY-BeginY)`: the UML Dependency, an L-shaped line) is a line that
     // runs from its begin to its end, which need not be level: it keeps the vector between its own ends.
     let tied_height = top.is_some_and(|t| t.cells.get("Height").and_then(|c| c.formula.as_deref()).is_some_and(|f| f.replace(' ', "").to_uppercase().contains("ENDY-BEGINY")));
-    let vector = if one_d && tied_height { top_cell("EndX").zip(top_cell("BeginX")).zip(top_cell("EndY").zip(top_cell("BeginY"))).map(|((ex, bx), (ey, by))| (ex - bx, ey - by)) } else { None };
+    // A converted legacy stencil has no formulas: there the values say it, a box that the two ends span. A turned line is as
+    // wide as it is long, so its width is not the run between its ends.
+    let spanned = top_cell("EndX").zip(top_cell("BeginX")).zip(top_cell("EndY").zip(top_cell("BeginY"))).zip(top_cell("Width").zip(top_cell("Height"))).is_some_and(|(((ex, bx), (ey, by)), (w, h))| {
+        let (dx, dy) = ((ex - bx).abs(), (ey - by).abs());
+        dx > 1e-6 && dy > 1e-6 && (w.abs() - dx).abs() < 1e-6 && (h.abs() - dy).abs() < 1e-6
+    });
+    let vector = if one_d && (tied_height || spanned) { top_cell("EndX").zip(top_cell("BeginX")).zip(top_cell("EndY").zip(top_cell("BeginY"))).map(|((ex, bx), (ey, by))| (ex - bx, ey - by)) } else { None };
     let symbol = one_d && vector.is_none() && top_type == Some("Group") && top_cell("Height").is_some_and(|h| h.abs() > 0.05); // a flat 1-D group (servers) keeps the old line-like drop
     // A master authored on a scaled page (PageScale / DrawingScale of its page sheet, 1:10 for the CyberPower and Dell rack stencils) is
     // shrunk by Visio when it is dropped on an unscaled page: 2.2 x 72 in becomes 0.22 x 7.2 in (probe-pdu-drop.ps1: page 1:1 -> factor

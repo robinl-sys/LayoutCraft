@@ -301,13 +301,34 @@ implementation follows the specification, and no GPL, LGPL or AGPL source was re
 ### Formats and entry points
 - Versions newer than AC1032, and R12 and older.
 - There is no "open .dwg" command and no DWG writer; only the embedded-OLE read path exists.
-- The entity mode (model or paper space) is read but not used; paper space is not separated from model space, and layouts
-  and viewports are not handled.
+- Paper space (entity mode 1) is left out; it is drawn only when model space has no entities, so that no drawing comes
+  out empty (our choice, not measured against Visio or AutoCAD). The five samples have no paper-space entities, so this is
+  synthetic-only. Layouts and viewports are not handled.
+
+### Dimensions
+- The seven DIMENSION forms are drawn from the anonymous block the file keeps for each: the last handle of the entity, with
+  the block's members found by their owner handle (every such block header is named `*D`). The block's definition points
+  are left out. Measured on the five samples (11 dimensions each); arrowheads are block
+  references.
+
+### Leaders
+- A LEADER is drawn as straight segments through its points (a spline leader too). Its arrowhead and annotation link are
+  not used; the annotation text is its own entity.
+
+### Line types
+- The LTYPE table is read and a pattern with gaps becomes the model's dashed, dotted or dash-dot line, by entity, by layer
+  or by block. The dash lengths, the LTSCALE and CELTSCALE factors and shapes in a line type are not used.
+
+### Block references
+- The block of an INSERT is the first of its handles (after the owner) that is a block header; its position differs between
+  versions. Block members are found by their owner handle, else by the block's name. A drawing expands to at most 200,000
+  entities.
+- Block headers are read in the R13, R2000, R2004 and R2007 layouts; all 27 of each sample read with sane base points.
 
 ### Entities and tables not drawn
-- DIMENSION, LEADER and MLEADER, TOLERANCE, IMAGE, WIPEOUT, MLINE, ATTDEF, VIEWPORT, XREF, 3DSOLID/REGION/BODY/MESH,
+- MLEADER, TOLERANCE, IMAGE, WIPEOUT, MLINE, ATTDEF, VIEWPORT, XREF, 3DSOLID/REGION/BODY/MESH,
   TABLE and other class entities.
-- Plot styles, entity transparency, line types and their dashes (the linetype flags and scale are read but unused), and
+- Plot styles, entity transparency, the line type scale and the exact dash lengths, and
   text styles and fonts (TEXT/MTEXT use Arial).
 - Pattern hatch lines: a pattern hatch is a light fill of its colour only.
 - The header variables are read but not used, because line types and dimensions are not drawn.

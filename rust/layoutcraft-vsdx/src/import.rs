@@ -1417,8 +1417,9 @@ fn flatten_node(
     });
     // Parts of master children that come after a picture in the master's own order are drawn over
     // that picture (the translucent name plate of an org-chart panel), so they become a second
-    // shape placed after the picture.
+    // shape placed after the picture. When every part comes after it, the whole body goes there.
     let mut late_body: Option<Shape> = None;
+    let mut all_late = false;
     let shape = shape.map(|mut shape| {
         let picture_at = node
             .master_children
@@ -1435,7 +1436,8 @@ fn flatten_node(
                 })
             };
             let is_late = |part: &ShapePart| rank(part).is_some_and(|at| at > picture_at);
-            if shape.parts.iter().any(is_late) && shape.parts.iter().any(|part| !is_late(part)) {
+            all_late = !shape.parts.is_empty() && shape.parts.iter().all(is_late);
+            if !all_late && shape.parts.iter().any(is_late) {
                 let mut late = shape.clone();
                 late.parts.retain(is_late);
                 late.label.clear();
@@ -1449,7 +1451,11 @@ fn flatten_node(
     });
     let body_drawn = shape.is_some();
     if let Some(shape) = shape {
-        shapes.push(shape);
+        if all_late {
+            late_body = Some(shape);
+        } else {
+            shapes.push(shape);
+        }
         *z += 1;
     }
     // Master-backed groups draw their body and normally suppress their page

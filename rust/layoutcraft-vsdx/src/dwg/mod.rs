@@ -25,4 +25,4 @@ pub use container::{
 pub use bits::BitReader;
 pub use classes::{classes, classes_r2004, classes_r2007, classes_r2010, ClassDefinition};
 pub use crc::crc16;
-pub use objects::{absolute_handle, entity_layer, read_layer, Layer, builtin_entity, read_light_polyline, LightPolyline, read_envelope, read_primitive, EntityFields, ObjectEnvelope, ObjectReader, Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT};
+pub use objects::{absolute_handle, entity_layer, object_handles, read_layer, Layer, builtin_entity, read_light_polyline, LightPolyline, read_envelope, read_primitive, EntityFields, ObjectEnvelope, ObjectReader, Primitive, TYPE_ARC, TYPE_CIRCLE, TYPE_LINE, TYPE_TEXT};

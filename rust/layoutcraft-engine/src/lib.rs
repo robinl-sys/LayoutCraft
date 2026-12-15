@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 
 pub use layoutcraft_vsdx::groupedit::EndTarget;
 use layoutcraft_model::Document;
-use layoutcraft_render::{scene_from_document_with_options, to_svg, SceneOptions};
+use layoutcraft_render::{render_png, scene_from_document_with_options, to_svg, Scene, SceneOptions};
 use layoutcraft_vsdx::groupedit::GroupEditor;
 use layoutcraft_vsdx::{import_document, media_bytes, Package};
 
@@ -357,6 +357,15 @@ impl Engine {
 
     /// One page as SVG; `print` leaves out shapes on non-printing layers. `None` when nothing is open.
     pub fn svg(&self, page: usize, print: bool) -> Option<Result<String, String>> {
+        self.page_scene(page, print).map(|scene| scene.map(|scene| to_svg(&scene)))
+    }
+
+    /// The page as a PNG, `scale` pixels for each of the 96 per inch of the page. `None` when no document is open.
+    pub fn png(&self, page: usize, scale: f64) -> Option<Result<Vec<u8>, String>> {
+        self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_png(&scene, scale)))
+    }
+
+    fn page_scene(&self, page: usize, print: bool) -> Option<Result<Scene, String>> {
         self.document.as_ref().map(|document| {
             let mut media = BTreeMap::new();
             if let Some(package) = self.package.as_ref() {
@@ -367,7 +376,6 @@ impl Engine {
                 }
             }
             scene_from_document_with_options(document, page, &media, SceneOptions { print, fit_text: true })
-                .map(|scene| to_svg(&scene))
                 .map_err(|error| error.to_string())
         })
     }

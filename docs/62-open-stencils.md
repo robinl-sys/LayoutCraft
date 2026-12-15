@@ -38,16 +38,19 @@ look-alikes made by looking at X, or AI-generated pictures that imitate a named 
 
 - One SVG per master, simple geometry (paths, polygons, ellipses, lines), solid fills or none, no text outlines, no filters or images: it
   becomes editable shapes, and anything left out is reported by the builder (`notes`).
-- A size that suits a diagram (about 0.5 to 1.5 in at 96 px to the inch); connection points are added in the stencil editor
-  (`61-stencil-master-editing.md`) or by a future `data-connect` convention in the source.
+- A size that suits a diagram (about 0.5 to 1.5 in at 96 px to the inch); connection points: a group `<g id="connection-points">` holding
+  one `<circle cx cy r>` per point (the centre is the point, in the SVG's own units, inside the shape's box). The group is taken out before the
+  SVG becomes shapes, so it draws nothing; a point more than 1% outside the box is left out with a note. Without the group the master keeps four
+  points, the middles of its sides (right for a box, an ellipse or a diamond, wrong for a triangle or a slanted shape: the Triangle,
+  Right triangle, Parallelogram, Trapezoid, Data and Manual input sources name the middles of their edges). More can be added in the stencil
+  editor (`61-stencil-master-editing.md`). Code: `layoutcraft-engine/src/svg_points.rs`, used by `stencil_add_svg` (so the Shapes panel's
+  "New stencil from SVG files" reads it too).
 - A line in the folder's README for the provenance (who drew it, or set, licence, version).
 
 ## Next steps
 
-- Ship the other built stencils with the app: list them in the Shapes panel next to the built-in shapes (`stencils/built` files embedded at
-  build time like `Basic.vssx`; browser build the same, from the wasm bundle). Not done here.
-- Connection points from the source: a small convention (named points in the SVG) so a connector snaps to a server's front, a
-  flowchart box's four sides.
+- Done: the other built stencils are in the Shapes panel (More shapes > Built-in stencils; embedded like `Basic.vssx`, read only), and
+  connection points come from the source (above). Not yet: the browser build lists them (the wasm binding does not call `stencil_bundled`).
 - A check in CI that every source is an SVG the builder accepts without notes, and that each folder has its provenance line.
 - More sets from the list above (BPMN first: most asked for and fully textbook).
 

@@ -12,6 +12,7 @@ pub mod dxf_import;
 pub mod drawio_shapes;
 pub mod dxf;
 pub mod stencil_build;
+pub mod svg_points;
 pub mod excalidraw_export;
 mod filled;
 pub mod excalidraw_import;
@@ -2343,7 +2344,16 @@ impl Engine {
             return Err("the file is not an SVG picture".to_string());
         }
         self.writable_stencil(index)?;
-        let picture = layoutcraft_render::svgfile::load(data)?;
+        // a group `connection-points` in the SVG names the master's connection points (`svg_points`); it is not drawn
+        let (point_list, source) = match std::str::from_utf8(data) {
+            Ok(text) => {
+                let (points, rest) = svg_points::split_connection_points(text);
+                let source = if points.is_empty() { data.to_vec() } else { rest.into_bytes() };
+                (points, source)
+            }
+            Err(_) => (Vec::new(), data.to_vec()),
+        };
+        let picture = layoutcraft_render::svgfile::load(&source)?;
         // the master is first drawn on a page of its own: the file's size at 96 pixels to the inch, from 0.1 to 8 in
         let (w, h) = (f64::from(picture.width) / 96.0, f64::from(picture.height) / 96.0);
         let scale = (8.0 / w.max(h)).min(1.0);
@@ -2351,9 +2361,18 @@ impl Engine {
         let options = layoutcraft_vsdx::BlankOptions { width_in: 11.0, height_in: 11.0, metric: false, name: "Page-1".to_string() };
         let blank = Package::from_bytes(&layoutcraft_vsdx::write_blank_document(&options).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let mut notes = picture.notes.clone();
+        let mut fractions: Vec<(f64, f64)> = Vec::new();
         let drawn = match layoutcraft_render::svgart::art(&picture.svg) {
             Ok(art) => {
                 notes.extend(art.notes.clone());
+                if let Some(bounds) = layoutcraft_vsdx::artwrite::art_bounds(&art) {
+                    for point in &point_list {
+                        match svg_points::fraction_of(*point, bounds) {
+                            Some(fraction) => fractions.push(fraction),
+                            None => notes.push(format!("A connection point at {}, {} lies outside the shape and was left out.", point.0, point.1)),
+                        }
+                    }
+                }
                 layoutcraft_vsdx::artwrite::insert_art(&blank, 0, &art, 1.0, 1.0, 1.0 + w, 1.0 + h)
             }
             Err(why) => {
@@ -2361,7 +2380,17 @@ impl Engine {
                 layoutcraft_vsdx::draw::insert_svg_picture(&blank, 0, &picture.png, &picture.svg, 1.0, 1.0, 1.0 + w, 1.0 + h)
             }
         };
-        let (bytes, shape) = drawn.map_err(|e| e.to_string())?;
+        let (mut bytes, shape) = drawn.map_err(|e| e.to_string())?;
+        if !fractions.is_empty() {
+            // the stated points replace the four in the middles of the sides
+            let existing = GroupEditor::open(&Package::from_bytes(&bytes).map_err(|e| e.to_string())?, 0).map_err(|e| e.to_string())?.connection_points(&shape).len();
+            for n in (1..=existing).rev() {
+                bytes = layoutcraft_vsdx::connpoints::delete_connection_point(&Package::from_bytes(&bytes).map_err(|e| e.to_string())?, 0, &shape, n).map_err(|e| e.to_string())?;
+            }
+            for (fx, fy) in &fractions {
+                bytes = layoutcraft_vsdx::connpoints::add_connection_point(&Package::from_bytes(&bytes).map_err(|e| e.to_string())?, 0, &shape, *fx, *fy).map_err(|e| e.to_string())?.0;
+            }
+        }
         let drawing = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
         let stencil = self.writable_stencil(index)?;
         let (bytes, id, name) = layoutcraft_vsdx::stencil_write::add_master_from_shapes(stencil, &drawing, 0, &[shape], name).map_err(|e| e.to_string())?;

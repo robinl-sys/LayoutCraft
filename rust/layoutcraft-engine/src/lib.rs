@@ -11,6 +11,7 @@ pub mod drawio_import;
 pub mod dxf_import;
 pub mod drawio_shapes;
 pub mod dxf;
+pub mod stencil_build;
 pub mod excalidraw_export;
 mod filled;
 pub mod excalidraw_import;
@@ -627,7 +628,16 @@ impl Engine {
             }
         }
         // where everything is before a move: a move can take a shape into a container or out of it
-        let before = matches!(op, 2 | 5).then(|| self.boxes(page));
+        // Visio refuses to turn a container (Selection.Rotate on a selection holding one: "shape protection, container, and/or layer properties
+        // prevent complete execution"; a member or a shape outside turns, docs/45-containers.md)
+        if op == 11 {
+            let named: Vec<String> = id.split('\n').filter(|one| !one.is_empty()).map(str::to_string).collect();
+            if self.holds_container(page, &named) {
+                return Err("a container cannot be turned; turn its members instead".to_string());
+            }
+        }
+        // where everything is before a move or an arrangement: it can take a shape into a container or out of it
+        let before = matches!(op, 2 | 5 | 14 | 15).then(|| self.boxes(page));
         let package = self.package.as_ref().ok_or("no document")?;
         let editor = match &self.import_state {
             Some(state) => state.open_editor(package, package, page),
@@ -969,6 +979,19 @@ impl Engine {
         boxes
     }
 
+    /// Whether one of the shapes `ids` of `page` is a container: it has members, or it states itself one.
+    fn holds_container(&self, page: usize, ids: &[String]) -> bool {
+        let Some(shown) = self.document.as_ref().and_then(|document| document.pages.get(page)) else { return false };
+        if shown.containers.iter().any(|record| record["kind"].as_str() == Some("container") && record["visioId"].as_str().is_some_and(|id| ids.iter().any(|one| one == id))) {
+            return true;
+        }
+        let declared = self.package.as_ref().and_then(|package| {
+            let part = package.pages().ok()?.get(page)?.part.clone();
+            Some(layoutcraft_vsdx::containers::page_membership(&package.text(&part).ok()?).1)
+        });
+        declared.is_some_and(|declared| ids.iter().any(|one| declared.contains_key(one)))
+    }
+
     /// The memberships a move of `moved` from `before` to `after` changes, as (container, shape, joins). `declared` are the
     /// shapes that call themselves containers (empty ones have no record yet), each with whether it is locked.
     fn membership_changes(&self, page: usize, moved: &[String], declared: &BTreeMap<String, bool>, before: &BTreeMap<String, Bounds>, after: &BTreeMap<String, Bounds>) -> Vec<(String, String, bool)> {
@@ -979,19 +1002,43 @@ impl Engine {
             (Some(s), Some(c)) => Some(s.0 >= c.0 - 0.5 && s.1 >= c.1 - 0.5 && s.2 <= c.2 + 0.5 && s.3 <= c.3 + 0.5),
             _ => None,
         };
+        // Visio keeps a member while its centre is inside the container: one that overhangs the edge stays (measured, docs/45-containers.md)
+        let centre_inside = |boxes: &BTreeMap<String, Bounds>, shape: &str, container: &str| match (boxes.get(shape), boxes.get(container)) {
+            (Some(s), Some(c)) => {
+                let (x, y) = ((s.0 + s.2) / 2.0, (s.1 + s.3) / 2.0);
+                Some(x >= c.0 && x <= c.2 && y >= c.1 && y <= c.3)
+            }
+            _ => None,
+        };
+        let shift = |boxes: &BTreeMap<String, Bounds>, id: &str| boxes.get(id).map(|b| (b.0, b.1));
         let mut changes = Vec::new();
         for container in containers {
-            // a container that moved took its members along; a locked one keeps what it has
-            if moved.iter().any(|id| id == container) || declared.get(container) == Some(&true) {
+            // a locked container keeps what it has
+            if declared.get(container) == Some(&true) {
                 continue;
             }
             let members: Vec<&str> = records.iter().filter(|record| record["visioId"].as_str() == Some(container)).filter_map(|record| record["members"].as_array()).flatten().filter_map(|id| id.as_str()).collect();
+            if moved.iter().any(|id| id == container) {
+                // a container that moved: its members that moved the same way went along; one left behind (Align and Distribute move the
+                // container alone) leaves when its centre is out of it now
+                for member in members {
+                    let along = match (shift(before, member), shift(after, member), shift(before, container), shift(after, container)) {
+                        (Some(m0), Some(m1), Some(c0), Some(c1)) => ((m1.0 - m0.0) - (c1.0 - c0.0)).abs() < 0.5 && ((m1.1 - m0.1) - (c1.1 - c0.1)).abs() < 0.5,
+                        _ => true,
+                    };
+                    if !along && centre_inside(after, member, container) == Some(false) {
+                        changes.push((container.to_string(), member.to_string(), false));
+                    }
+                }
+                continue;
+            }
             for shape in moved {
-                let (Some(was), Some(is)) = (inside(before, shape, container), inside(after, shape, container)) else { continue };
                 let member = members.contains(&shape.as_str());
-                if member && was && !is {
-                    changes.push((container.to_string(), shape.clone(), false));
-                } else if !member && !was && is {
+                if member {
+                    if centre_inside(before, shape, container) == Some(true) && centre_inside(after, shape, container) == Some(false) {
+                        changes.push((container.to_string(), shape.clone(), false));
+                    }
+                } else if let (Some(false), Some(true)) = (inside(before, shape, container), inside(after, shape, container)) {
                     changes.push((container.to_string(), shape.clone(), true));
                 }
             }
@@ -1029,9 +1076,9 @@ impl Engine {
         targets
     }
 
-    /// After a move of `moved`: a shape that went wholly into a container becomes its member, and a member that no longer
-    /// lies wholly inside its container leaves it. Only that change counts, so a shape that already stuck out stays as it
-    /// was. Locked containers keep their members. Part of the move's undo step. (Visio drops a member that sticks out,
+    /// After a move of `moved`: a shape that went wholly into a container becomes its member, and a member whose centre is no
+    /// longer inside its container leaves it. Only that change counts, so a shape that already stuck out stays as it
+    /// was. Locked containers keep their members. Part of the move's undo step. (Visio drops a member whose centre is out,
     /// measured, and its help says dropping a shape into a container adds it: `docs/45-containers.md`.)
     fn settle_membership(&mut self, page: usize, moved: &[String], before: &BTreeMap<String, Bounds>) -> Result<(), String> {
         use layoutcraft_vsdx::containers::{page_membership, with_membership};

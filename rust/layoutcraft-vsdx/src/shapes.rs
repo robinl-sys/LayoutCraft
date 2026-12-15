@@ -486,7 +486,7 @@ fn unresolved_field_rows(master: &Master, selected: &MasterShape, own_sections: 
             let has_row = target
                 .sections
                 .iter()
-                .filter(|section| section.name == "Prop")
+                .filter(|section| section.name == "Property")
                 .flat_map(|section| section.rows.iter())
                 .any(|prop| prop.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name)));
             if !has_row {
@@ -1079,7 +1079,7 @@ mod unresolved_field_tests {
 
     fn prop_section(name: &str) -> Section {
         let row = SectionRow { name: Some(name.to_string()), ..Default::default() };
-        Section { name: "Prop".to_string(), rows: vec![row], ..Default::default() }
+        Section { name: "Property".to_string(), rows: vec![row], ..Default::default() }
     }
 
     fn master(top_props: Vec<Section>) -> (Master, MasterShape) {

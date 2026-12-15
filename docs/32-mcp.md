@@ -37,9 +37,11 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 |---|---|
 | `new_drawing` | empty drawing, `width`, `height` (inches), `metric`, `name` |
 | `open` / `save` | `.vsdx`, `.drawio`, `.excalidraw`, `.dxf` (open; a `.dxf` becomes a new drawing and the answer says what was not imported) and `.vsdx` (save), below the root |
-| `export` | `svg`, `dxf` (one page), `drawio` (all pages), `excalidraw` (one page); with `path` it writes the file, without it returns the text |
+| `export` | `svg`, `png`, `dxf` (one page), `drawio` (all pages), `excalidraw` (one page); with `path` it writes the file, without it returns the text (`png` needs a path; `scale` 0.1 to 8) |
 | `list_pages`, `list_shapes` | pages with sizes and shape counts; shapes with id, type, x, y, w, h, rotation, text, fill, line |
 | `draw_shape` | `kind` rectangle / rounded / ellipse / diamond / triangle / textbox / line, corners `x0 y0 x1 y1`, optional `text` and `style` |
+| `draw_path` | `kind` polyline / polygon / curve / arc through `points` (`bow` for an arc), optional `text` and `style` |
+| `edit_points` | `action` list / move / insert / delete / bend on the points of a freeform shape |
 | `add_connector` | draw a connector from `from` to `to`; each end is glued to a shape (`id`, `side` 0 whole shape / 1 top / 2 right / 3 bottom / 4 left) or loose at a page position (`x`, `y` in inches) |
 | `set_text`, `style_shapes`, `delete_shapes` | text, style (fill, line, weight, pattern, fontPt, fontFamily, textColor, bold, italic, underline, fillTrans, lineTrans, shadow, beginArrow, endArrow, lock: the position, size, turn and delete locks, which these tools do not check), delete |
 | `move_shapes`, `rotate_shapes`, `flip_shapes` | move by (dx, dy) inches, rotate by degrees counter-clockwise, mirror |
@@ -83,7 +85,7 @@ connector, styles, the exports, a save / open round trip for .vsdx and .drawio, 
 
 ## Not yet
 
-Connector routing options, PNG / PDF export (they need a canvas) (they need a browser canvas), a long-lived multi-document mode.
+Connector routing options, PDF export, a long-lived multi-document mode.
 
 ## Connecting a client from the application
 

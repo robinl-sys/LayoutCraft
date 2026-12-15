@@ -74,6 +74,19 @@ fn ids_of(a: &Value) -> Result<Vec<String>, String> {
     }
 }
 
+/// `points`: a list of `[x, y]` pairs in page inches.
+fn points_of(a: &Value) -> Result<Vec<(f64, f64)>, String> {
+    let pair = |v: &Value| match v.as_array().map(Vec::as_slice) {
+        Some([x, y]) => x.as_f64().zip(y.as_f64()).filter(|(x, y)| x.is_finite() && y.is_finite()),
+        _ => None,
+    };
+    a.get("points")
+        .and_then(Value::as_array)
+        .filter(|list| (2..=200).contains(&list.len()))
+        .and_then(|list| list.iter().map(pair).collect())
+        .ok_or_else(|| "points must be a list of 2 to 200 [x, y] pairs".into())
+}
+
 fn num(a: &Value, k: &str) -> Result<f64, String> {
     a.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| format!("{k} must be a number"))
 }
@@ -138,6 +151,33 @@ impl Server {
             }
         }
         Ok(full)
+    }
+
+    /// The optional `text` and `style` of a tool that draws a shape.
+    fn text_and_style(&mut self, a: &Value, page: usize, id: &str) -> Result<(), String> {
+        if let Some(text) = a.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+            self.engine.edit(page, 8, &format!("{id}\n{text}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+        }
+        if let Some(style) = a.get("style").filter(|s| !s.is_null()) {
+            self.engine.edit(page, 10, &format!("{id}\n{style}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+        }
+        Ok(())
+    }
+
+    /// `export` with format png: binary, so it needs a path below the root.
+    fn export_png(&mut self, a: &Value, page: usize) -> ToolResult {
+        let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("a png export needs a path")?;
+        let full = self.inside(Some(&json!(shown)))?;
+        let scale = match a.get("scale") {
+            None | Some(Value::Null) => 1.0,
+            Some(value) => value.as_f64().filter(|scale| (0.1..=8.0).contains(scale)).ok_or("scale must be from 0.1 to 8")?,
+        };
+        let bytes = self.engine.png(page, scale).ok_or("no document")??;
+        if let Some(dir) = full.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
+        Ok(format!("wrote {shown} ({} bytes)", bytes.len()))
     }
 
     fn page(&self, a: &Value) -> Result<usize, String> {
@@ -287,12 +327,15 @@ impl Server {
             "export" => {
                 let p = self.page(a)?;
                 let format = a.get("format").and_then(Value::as_str).unwrap_or("");
+                if format == "png" {
+                    return self.export_png(a, p);
+                }
                 let text = match format {
                     "svg" => self.engine.svg(p, false).ok_or("no document")??,
                     "dxf" => self.engine.export_dxf(p)?.dxf,
                     "drawio" => self.engine.export_drawio()?,
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
-                    _ => return Err("format must be svg, dxf, drawio or excalidraw".into()),
+                    _ => return Err("format must be svg, png, dxf, drawio or excalidraw".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -309,13 +352,39 @@ impl Server {
                 let kind = a.get("kind").and_then(Value::as_str).and_then(|k| kinds.iter().position(|x| *x == k)).ok_or_else(|| format!("kind must be one of {}", kinds.join(", ")))?;
                 let (x0, y0, x1, y1) = (num(a, "x0")?, num(a, "y0")?, num(a, "x1")?, num(a, "y1")?);
                 let id = self.engine.draw(p, kind as i32, x0, y0, x1, y1)?;
-                if let Some(text) = a.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()) {
-                    self.engine.edit(p, 8, &format!("{id}\n{text}"), 0.0, 0.0, 0.0, 0.0, 0)?;
-                }
-                if let Some(style) = a.get("style").filter(|s| !s.is_null()) {
-                    self.engine.edit(p, 10, &format!("{id}\n{style}"), 0.0, 0.0, 0.0, 0.0, 0)?;
-                }
+                self.text_and_style(a, p, &id)?;
                 Ok(pretty(&json!({ "id": id })))
+            }
+            "draw_path" => {
+                let p = self.page(a)?;
+                let points = points_of(a)?;
+                let id = match a.get("kind").and_then(Value::as_str) {
+                    Some("polyline") => self.engine.draw_polyline(p, &points, false)?,
+                    Some("polygon") => self.engine.draw_polyline(p, &points, true)?,
+                    Some("curve") => self.engine.draw_curve(p, &points)?,
+                    Some("arc") => match points[..] {
+                        [from, to] => self.engine.draw_arc(p, from, to, num(a, "bow")?)?,
+                        _ => return Err("an arc takes two points and a bow".into()),
+                    },
+                    _ => return Err("kind must be one of polyline, polygon, curve, arc".into()),
+                };
+                self.text_and_style(a, p, &id)?;
+                Ok(pretty(&json!({ "id": id })))
+            }
+            "edit_points" => {
+                let p = self.page(a)?;
+                let id = a.get("id").map(id_text).filter(|id| !id.is_empty() && !id.contains('|')).ok_or("id must be a shape id")?;
+                let index = || a.get("index").and_then(Value::as_u64).ok_or("index must be a point or segment number, from 0");
+                let (op, text) = match a.get("action").and_then(Value::as_str) {
+                    Some("list") => return self.engine.freeform_points_json(p, &id),
+                    Some("move") => (27, format!("{id}|{}|{}|{}", index()?, num(a, "x")?, num(a, "y")?)),
+                    Some("insert") => (28, format!("{id}|{}|{}|{}", index()?, num(a, "x")?, num(a, "y")?)),
+                    Some("delete") => (29, format!("{id}|{}", index()?)),
+                    Some("bend") => (34, format!("{id}|{}|{}", index()?, num(a, "bow")?)),
+                    _ => return Err("action must be one of list, move, insert, delete, bend".into()),
+                };
+                self.engine.page_op(op, p, 0, &text)?;
+                Ok("ok".into())
             }
             "add_connector" => {
                 let p = self.page(a)?;
@@ -1072,7 +1141,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 71);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 73);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1104,6 +1173,33 @@ mod tests {
         let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
         assert_eq!(shapes.as_array().unwrap().len(), 1);
         assert!(call(&mut s, "open", json!({"path":"../plan.dxf"})).0, "outside the root");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn paths_points_and_a_png() {
+        let root = std::env::temp_dir().join(format!("lcmcp-path-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut s = Server::new(root.clone());
+        let (err, text) = call(&mut s, "draw_path", json!({"kind":"polyline","points":[[1,1],[3,1],[3,3]]}));
+        assert!(!err, "{text}");
+        let id = serde_json::from_str::<Value>(&text).unwrap()["id"].clone();
+        let points = |s: &mut Server| serde_json::from_str::<Value>(&call(s, "edit_points", json!({"id":id,"action":"list"})).1).unwrap()["points"].as_array().unwrap().len();
+        assert_eq!(points(&mut s), 3);
+        let (err, text) = call(&mut s, "edit_points", json!({"id":id,"action":"insert","index":0,"x":2,"y":0.5}));
+        assert!(!err, "{text}");
+        assert_eq!(points(&mut s), 4);
+        for kind in [json!({"kind":"curve","points":[[1,4],[2,5],[3,4],[4,5]]}), json!({"kind":"arc","points":[[5,1],[7,1]],"bow":0.5})] {
+            let (err, text) = call(&mut s, "draw_path", kind);
+            assert!(!err, "{text}");
+        }
+        assert!(call(&mut s, "draw_path", json!({"kind":"polyline","points":[[1,1]]})).0, "one point is no line");
+
+        let (err, text) = call(&mut s, "export", json!({"format":"png","path":"out/page.png"}));
+        assert!(!err, "{text}");
+        assert!(std::fs::read(root.join("out/page.png")).unwrap().starts_with(b"\x89PNG"));
+        assert!(call(&mut s, "export", json!({"format":"png"})).0, "a png needs a path");
+        assert!(call(&mut s, "export", json!({"format":"png","path":"../escape.png"})).0, "outside the root");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

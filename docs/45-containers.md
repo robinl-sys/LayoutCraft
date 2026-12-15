@@ -93,6 +93,25 @@ geometry nor text (the title stays the container's own text). Resizing a contain
 height and its place at the top. Checked in Visio on a drawing written this way: it reads one container with both
 members, and lock, fit to contents (the size stays, room included), save and disband work.
 
+## Align, distribute, rotate and how far a member may overhang (2026-12-15)
+
+Measured through the automation interface in a hidden instance of our own (version 16.0; two containers from the built-in stencil, one
+around two shapes, one around one, and a free shape; page selections by `Selection.Align`, `Selection.Distribute`, `Selection.Rotate`):
+
+| Operation | Seen |
+| --- | --- |
+| Align a container with another container or shape | only the container moves; its members stay where they are |
+| Align a container and its members together | the members that are selected move too (to the container's edge when it is the reference); membership stays |
+| Distribute containers and a shape | the container moves alone, as for Align; a member left behind stays put |
+| A container that moved away from a member | that member is dropped from the container when its centre is outside it now; one whose centre is still inside stays |
+| Move a member (`Selection.Move` or a cell write) toward the edge, 0.1 in at a time | it stays a member until its **centre** is outside the container (here 0.48 in overhanging: still a member; centre 0.08 in outside: not). The container does not grow |
+| `Selection.Rotate` on a selection holding a container (alone, with a shape outside, with its members) | refused: "Shape protection, container, and/or layer properties prevent complete execution of this command"; a member alone turns |
+| Write the container's `Angle` cell | the container turns and its size changes to enclose its members; the members stay (not reachable from the user interface) |
+
+LayoutCraft follows this since the same day: a member leaves when its centre leaves (before it was "no longer wholly inside"),
+Align and Distribute move a container alone and drop the members it left behind, and turning a selection with a container is
+refused with a message. Joining by a move still needs the shape wholly inside (dragging in was not measurable through automation).
+
 ## Not established
 
 - Moving through automation: moving a selection that holds only the container (a page selection or the window's selection) did **not** move the

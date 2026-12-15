@@ -1534,6 +1534,13 @@ fn painted_by_body(group: &ResolvedShape, member: &ResolvedShape) -> bool {
     member.master_shape_id.as_ref().is_some_and(|id| group.master_children.iter().any(|master_child| &master_child.id == id))
 }
 
+/// True when the shape names no theme of its own or the one its master names (a sequence message of the UML stencil on a page without a theme: Visio
+/// draws its line black, COM-checked on ucmnme-masters page 3 where `ThemeIndex` is 37 and `LineColor` is `THEMEVAL()`, RGB(0, 0, 0)).
+fn keeps_master_theme(node: &ResolvedShape) -> bool {
+    let own = numeric_cell(find_chain(&node.cells, "ThemeIndex"));
+    own.is_none_or(|index| node.master_top_user.get("ThemeIndex").copied() == Some(index))
+}
+
 pub(crate) fn foreign_theme_index(node: &ResolvedShape) -> bool {
     numeric_cell(find_chain(&node.cells, "ThemeIndex"))
         .or_else(|| node.master_top_user.get("ThemeIndex").copied())
@@ -1901,7 +1908,7 @@ fn resolve_style(node: &ResolvedShape, ctx: &StyleContext, theme: &Theme) -> Pai
         }
     }
     // A plain connector (bare `THEMEVAL()`, no quick style) on a page that states no theme: the line style's own colour (0 = black), as Visio draws it.
-    if stroke.is_none() && connector && theme.page_without_theme && !foreign_theme_index(node) && line_color.is_some_and(is_bare_themed)
+    if stroke.is_none() && connector && theme.page_without_theme && (!foreign_theme_index(node) || keeps_master_theme(node)) && line_color.is_some_and(is_bare_themed)
         && quick_line.is_some_and(|value| (100.0..=106.0).contains(&value)) {
         stroke = style_cell(&ctx.line_styles, "LineColor").and_then(|cell| cached_cell_color(theme, cell));
     }

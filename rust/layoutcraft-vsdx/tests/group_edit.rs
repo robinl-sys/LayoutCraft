@@ -2103,7 +2103,7 @@ fn stencil_with_palette_and_font() -> Package {
         &stencil,
         &[
             ("visio/document.xml", &|text: String| text.replacen("<StyleSheets", "<Colors><ColorEntry IX='2' RGB='#123456'/></Colors><FaceNames><FaceName NameU='Impact' UnicodeRanges='1 0 0 0'/></FaceNames><StyleSheets", 1)),
-            ("visio/masters/master1.xml", &|text: String| text.replacen("<Cell N='ResizeMode' V='0'/>", "<Cell N='ResizeMode' V='0'/><Cell N='FillForegnd' V='2'/>", 1).replacen("<Cell N='Size' V=", "<Cell N='Font' V='Impact'/><Cell N='Size' V=", 1)),
+            ("visio/masters/master1.xml", &|text: String| text.replacen("<Cell N='ResizeMode' V='0'/>", "<Cell N='ResizeMode' V='0'/><Cell N='FillForegnd' V='2'/>", 1).replacen("<Section N='Geometry'", "<Section N='Character'><Row IX='0'><Cell N='Font' V='Impact'/><Cell N='Size' V='0.1667'/></Row></Section><Section N='Geometry'", 1)),
         ],
     )
 }
@@ -2203,21 +2203,16 @@ fn a_resized_instance_of_a_master_redraws_its_geometry_and_moves_its_connection_
         let xml = shape_text(&resized, &id);
         assert!(xml.contains("<Section N='Connection' IX='0'>") || xml.contains("<Section N='Connection'"), "master {master}: connection rows are written on the instance: {xml}");
         assert!(xml.contains(&format!("V='{}' F='Width*1'", nw)) || xml.contains(&format!("V='{}' F='Width*0.5'", nw / 2.0)), "master {master}: a connection point is at the new width: {xml}");
-        if master != "3" {
-            assert!(xml.contains("<Section N='Geometry'"), "master {master}: geometry rows are written on the instance: {xml}");
-        }
+        // (the geometry of the SVG-made masters is relative, RelLineTo and the like, so it follows the box without rows on the instance; what
+        // matters, that the drawn path spans the new box, is checked below)
         // the drawn path spans the NEW box, not the master's
         let doc = import_document(&resized).unwrap();
         let shape = doc.pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id.as_str())).unwrap();
         let numbers: Vec<f64> = shape.parts[0].d.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).filter(|t| !t.is_empty()).filter_map(|t| t.parse().ok()).collect();
         let max_x = numbers.chunks(2).map(|c| c[0]).fold(0.0, f64::max);
         let max_y = numbers.chunks(2).map(|c| c[1]).fold(0.0, f64::max);
-        if master == "3" {
-            // an ellipse is two arcs: their radii are half the new width and half the new height
-            assert!(shape.parts[0].d.contains(&format!("A{} {}", nw * 96.0 / 2.0, nh * 96.0 / 2.0)) || shape.parts[0].d.contains(&format!("A{} {}", nw * 96.0 / 2.0, nw * 96.0 / 2.0)), "master {master}: {}", shape.parts[0].d);
-        } else {
-            assert!((max_x - nw * 96.0).abs() < 0.5 && (max_y - nh * 96.0).abs() < 0.5, "master {master}: path {} should span {} x {}", shape.parts[0].d, nw * 96.0, nh * 96.0);
-        }
+        // every master, the ellipse (curves, no longer two arcs) included: the path spans the new box
+        assert!((max_x - nw * 96.0).abs() < 0.5 && (max_y - nh * 96.0).abs() < 0.5, "master {master}: path {} should span {} x {}", shape.parts[0].d, nw * 96.0, nh * 96.0);
         // the connection points sit on the new box
         let editor = GroupEditor::open(&resized, 0).unwrap();
         let frame = editor.describe().as_array().unwrap().iter().find(|f| f["id"] == id.as_str()).unwrap().clone();

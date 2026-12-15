@@ -59,6 +59,7 @@ is intended to be read before changing the importer or writer.
 - [59 SVG as editable shapes](59-svg-shapes.md) — one shape for each path; what is left out; the draw.io and Excalidraw exports
 - [60 Managing stencils](60-stencil-management.md) — rename, delete, duplicate, reorder; what Visio records
 - [61 Editing a master](61-stencil-master-editing.md) — a master as a one-page drawing; placed shapes stay
+- [62 Stencils that are ours to ship](62-open-stencils.md) — own SVG sources, builder, and where more material may come from
 - [62 Picking and ungrouping](62-picking-and-ungrouping.md) — a click picks what is painted; a picked part stands for its group
 - [63 Nested masters](63-nested-masters.md) — where a shape takes its cells from, `master_id` against `master_explicit`, groups with a body, frames that are not ink
 - [64 DWG reader, stage 1](64-dwg-reader.md) — the R13/R14 DWG container: file header, section checks, object map (nothing is drawn yet)

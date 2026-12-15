@@ -2972,6 +2972,18 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             }
             self.run(vec![button(to, false, self.modifiers)]);
             self.frames(3);
+            self.wait_for_the_page();
+        }
+
+        /// Frames until the raster thread has delivered the page. An edit can redraw it in the background, and until it
+        /// arrives the picture has its old size, so a place read off the screen would move under the pointer.
+        fn wait_for_the_page(&mut self) {
+            let started = std::time::Instant::now();
+            while self.app.raster_inflight && started.elapsed() < std::time::Duration::from_secs(30) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                self.frames(1);
+            }
+            self.frames(1);
         }
 
         /// A press and the start of a drag, then `held` keys going down while it goes on, and the release. (Keys that are

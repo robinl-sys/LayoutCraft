@@ -250,7 +250,8 @@ impl Builder {
     }
 
     /// The names of a version 5 drawing, known by their place in this table: after their number, for each a 16-bit use
-    /// count and the text, padded to four bytes; an entry whose count is zero is a free place of four bytes.
+    /// count and the text, padded to four bytes. An entry whose count is zero is a free place of four bytes, whose other
+    /// two bytes are anything; or the whole entry of a deleted name with its text left in it. Either way it is one place.
     pub fn name_table_5(&mut self, blob: &[u8]) {
         let mut at = 4usize;
         for index in 0..100_000u32 {
@@ -258,13 +259,16 @@ impl Builder {
             if blob.len() < at + 4 {
                 break;
             }
-            if uses == 0 {
+            let text = &blob[at + 2..];
+            let end = text.iter().position(|&byte| byte == 0);
+            if uses == 0 && !end.is_some_and(|length| length > 2 && text[..length].iter().all(|&byte| byte >= 0x20)) {
                 at += 4;
                 continue;
             }
-            let text = &blob[at + 2..];
-            let Some(length) = text.iter().position(|&byte| byte == 0) else { break };
-            self.names.insert(index, windows_1252(&text[..length]));
+            let Some(length) = end else { break };
+            if uses != 0 {
+                self.names.insert(index, windows_1252(&text[..length]));
+            }
             at += (2 + length + 1).next_multiple_of(4);
         }
     }
@@ -1774,5 +1778,20 @@ mod inherited_field_tests {
         hidden.sheet.cells.push(super::super::super::drawing::Cell { name: "HideText".to_string(), value: Some("1".to_string()), ..Default::default() });
         complete_fields(&mut hidden, &master);
         assert_eq!(shown(&hidden), ["", ""]);
+    }
+}
+
+#[cfg(test)]
+mod name_table_tests {
+    use super::Builder;
+
+    #[test]
+    fn a_deleted_name_left_in_the_table_is_one_place() {
+        // header, then: a name, a free place that still holds its old text, a free place of four bytes, a name
+        let blob = b"\0\0\0\0\x01\0One\0\0\0\0\0deletedName\0\0\0\0\0\0\0\x01\0Two\0\0\0";
+        let mut builder = Builder::new(5);
+        builder.name_table_5(blob);
+        assert_eq!(builder.names.len(), 2, "{:?}", builder.names);
+        assert_eq!((builder.names[&0].as_str(), builder.names[&3].as_str()), ("One", "Two"));
     }
 }

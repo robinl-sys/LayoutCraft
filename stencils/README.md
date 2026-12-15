@@ -12,9 +12,11 @@ generic pictograms (a server is a stack of boxes, a cloud is a cloud); they foll
 **Build.** From `rust/`:
 
 ```sh
-cargo run --release --example build_stencils -p layoutcraft-engine -- ../stencils/src ../stencils/dist
+cargo run --release --example build_stencils -p layoutcraft-engine -- ../stencils/src ../stencils/built
 ```
 
-writes `Flowchart.vssx`, `General.vssx`, `Network.vssx` and `UML.vssx` to `stencils/dist/` (not committed). They open in LayoutCraft
-and in Visio (checked on 2026-12-15: no repair prompt, every master drops). Adding a shape is adding an SVG file; see
+writes `Basic.vssx`, `Flowchart.vssx`, `General.vssx`, `Network.vssx` and `UML.vssx` to `stencils/built/`, which is committed: a test
+(`stencil_sources`) fails when a file is not what its sources build. `Basic.vssx` is the app's built-in "Basic shapes" stencil, embedded by
+`layoutcraft-vsdx` (`builtin.rs`); its masters keep the order of `stencils/src/basic/order.txt`, where `@line` and `@arrow-line` mark the two
+one-dimensional line masters that code makes (an SVG cannot say "a line with ends"). The others open in LayoutCraft and in Visio (checked on 2026-12-15: no repair prompt, every master drops; a line master dropped straight from a stencil file in Visio comes as a routed connector, in a drawing it is the plain line). Adding a shape is adding an SVG file; see
 `docs/62-open-stencils.md` for what a source must be and where more material may come from.

@@ -1,0 +1,18 @@
+# The order of the masters in the built-in "Basic shapes" stencil. A name is the SVG file of that name; "@line" and "@arrow-line" are
+# one-dimensional line masters made in code (an SVG cannot say "a line with ends").
+Rectangle
+Rounded rectangle
+Ellipse
+Triangle
+Hexagon
+Pentagon
+Cross
+Right arrow
+@line Line
+@arrow-line Arrow line
+Process
+Decision
+Terminator
+Data
+Manual operation
+Document

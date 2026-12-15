@@ -5,6 +5,12 @@ from the user's disk but ships none. To have shapes on board from the first star
 
 ## What we have (2026-12-15)
 
+The app's built-in "Basic shapes" stencil is made from SVG files too (`stencils/src/basic`, 14 shapes and two line masters in the order of
+`order.txt`): it was a table of polygons in Rust (`layoutcraft-vsdx/src/builtin.rs`), which only a rebuild of the program could change. Now a
+shape is edited by changing its SVG (in any vector editor) and building the stencils again. Differences from the old table, all measured in
+Visio on 2026-12-15 (drawing with the 16 masters dropped, opened in Visio: every shape and both lines draw as in the SVG): a master's top shape
+is named `Path.n` and its corners scale with it (the old rounded rectangles kept their corner radius), and the document wave is a curve.
+
 `stencils/src/<stencil>/<master name>.svg` are our own drawings: Flowchart (14), General (23), Network (14), UML (14).
 `cargo run --release --example build_stencils` turns each folder into a `.vssx` with the existing SVG-to-master path
 (`Engine::stencil_add_svg`, `59-svg-shapes.md`; `57-stencil-writing.md`). Checked in Visio (own instance): the four files open without
@@ -38,8 +44,8 @@ look-alikes made by looking at X, or AI-generated pictures that imitate a named 
 
 ## Next steps
 
-- Ship the built stencils with the app: list them in the Shapes panel next to the built-in shapes (the app would read `stencils/dist`
-  files embedded at build time; browser build the same, from the wasm bundle). Not done here.
+- Ship the other built stencils with the app: list them in the Shapes panel next to the built-in shapes (`stencils/built` files embedded at
+  build time like `Basic.vssx`; browser build the same, from the wasm bundle). Not done here.
 - Connection points from the source: a small convention (named points in the SVG) so a connector snaps to a server's front, a
   flowchart box's four sides.
 - A check in CI that every source is an SVG the builder accepts without notes, and that each folder has its provenance line.

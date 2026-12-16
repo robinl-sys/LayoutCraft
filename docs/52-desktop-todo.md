@@ -227,3 +227,15 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
 - **Tests:** `layoutcraft-engine/tests/share_file.rs`, unit tests of the escaping in `sharefile.rs`, the MCP export test (below the root), the Export window lists it.
 - **Not tried:** **in a browser** (no browser was driven here: the pan, zoom, click and keyboard behaviour is untested beyond the script parsing; please open one file by hand in two browsers and on a phone), shape names (the model has none, so a clicked shape is titled "Shape <id>"), hyperlinks (not kept), very large drawings (the file embeds every page's SVG), a print style, and high-contrast and screen-reader checks (the tabs and buttons have roles and names; the drawing itself is one image with a text alternative).
 
+## Review of a batch of changes (todo T3-09 and T3-12 step 3)
+
+2026-12-16. One review serves a person and an AI assistant (`layoutcraft-engine/src/review.rs`). Start it (the drawing as it is becomes **Before**), make the edits, look at what changed, then **keep** or **reject** the whole batch.
+
+- **Differences:** added, removed and changed shapes, connectors and pages since the start, with the same wording as File > Compare (`compare.rs`; one engine function feeds both). The **Before** picture of a page is available (`review_before_svg`, and through the MCP tool with a path).
+- **Keep:** everything done since the start becomes ONE undo step (`collapse_history`). **Reject:** the drawing goes back to Before; the batch is merged into one undo step and the return is one more, so a single Undo brings the rejected changes back. Rejecting when nothing changed adds no undo step.
+- **One review at a time.** Opening or creating another drawing ends it, and so does undoing past its start (the next call says so). A review is kept in memory only: closing the app ends it, the edits stay.
+- **Desktop:** File > "Review changes..." starts a review and opens the Review window (counts, the list of differences up to 200, Keep the changes, Reject the changes). Closing the window only hides it; File > Review changes shows it again.
+- **MCP:** `review_begin`, `review_changes` (the differences; with `page` and `path` the Before picture as SVG below the root), `review_accept`, `review_reject`: 85 tools. An assistant calls `review_begin` first, edits, and the person looks at the window and decides; the assistant should not accept for the person.
+- **Tests:** `layoutcraft-engine/tests/review.rs` (changes by kind, keep as one step, reject and its undo, nothing changed, the Before picture, ending a review), the MCP tool test (below the root, one at a time), the app test (reject, then keep as one undo step).
+- **Not built:** the Before and After pictures **side by side in the window** (the window lists differences only; the MCP tool gives the Before picture), changes marked on the drawing itself, accepting part of a batch, a review that survives closing the app, and a review that starts by itself when an assistant connects (the person starts it, or the assistant calls `review_begin`).
+

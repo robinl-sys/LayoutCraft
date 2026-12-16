@@ -1162,6 +1162,31 @@ impl Server {
                 self.engine.page_op(21, 0, 0, &format!("{id}|{}|{}", now(), required_text(a, "text")?))?;
                 Ok("ok".into())
             }
+            "review_begin" => {
+                self.engine.review_begin()?;
+                Ok("review started: the drawing as it is now is Before".into())
+            }
+            "review_changes" => {
+                if let (Some(page), Some(shown)) = (a.get("page"), a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty())) {
+                    let page = page.as_u64().ok_or("page must be a page number")? as usize;
+                    let svg = self.engine.review_before_svg(page)?;
+                    let full = self.inside(Some(&json!(shown)))?;
+                    if let Some(dir) = full.parent() {
+                        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                    }
+                    craft_atomic::atomic_write(&full, svg.as_bytes()).map_err(|e| e.to_string())?;
+                    return Ok(format!("wrote the Before picture of page {page} to {shown}"));
+                }
+                Ok(pretty(&self.engine.review_changes()?.to_json()))
+            }
+            "review_accept" => {
+                let made = self.engine.review_accept()?;
+                Ok(format!("kept {made} edit(s) as one undo step"))
+            }
+            "review_reject" => {
+                let made = self.engine.review_reject()?;
+                Ok(format!("rejected {made} edit(s); one undo brings them back"))
+            }
             "reply_comment" => {
                 let parent = required_text(a, "id")?;
                 let text = required_text(a, "text")?;
@@ -1292,7 +1317,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 81);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 85);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1722,6 +1747,32 @@ mod tests {
         let html = std::fs::read_to_string(dir.join("look.html")).unwrap();
         assert!(html.contains("Content-Security-Policy") && html.contains("id=\"share-data\""), "a share file");
         assert!(call(&mut s, "export", json!({"format":"share","path":"../look.html"})).0, "outside the root");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_review_lists_the_changes_and_keeps_or_rejects_them() {
+        let dir = std::env::temp_dir().join(format!("lc-mcp-review-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Server::new(dir.clone());
+        call(&mut s, "new_drawing", json!({}));
+        assert!(call(&mut s, "review_changes", json!({})).0, "no review yet");
+        assert!(!call(&mut s, "review_begin", json!({})).0);
+        assert!(call(&mut s, "review_begin", json!({})).0, "one at a time");
+        let (bad, text) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2,"text":"Added"}));
+        assert!(!bad, "{text}");
+        let (bad, text) = call(&mut s, "review_changes", json!({}));
+        assert!(!bad, "{text}");
+        let seen: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((seen["added"].as_u64(), seen["removed"].as_u64()), (Some(1), Some(0)), "{text}");
+        let (bad, text) = call(&mut s, "review_changes", json!({"page":0,"path":"before.svg"}));
+        assert!(!bad && std::fs::read_to_string(dir.join("before.svg")).unwrap().starts_with("<svg"), "{text}");
+        assert!(call(&mut s, "review_changes", json!({"page":0,"path":"../before.svg"})).0, "outside the root");
+        let (bad, text) = call(&mut s, "review_reject", json!({}));
+        assert!(!bad, "{text}");
+        let shapes = |s: &mut Server| serde_json::from_str::<Value>(&call(s, "list_shapes", json!({})).1).map(|v| v.as_array().map_or(0, Vec::len)).unwrap_or(0);
+        assert_eq!(shapes(&mut s), 0, "rejected: the page is empty again");
+        assert!(call(&mut s, "review_accept", json!({})).0, "the review is over");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

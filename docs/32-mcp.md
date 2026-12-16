@@ -33,6 +33,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 ## Tools
 
 |
+| `review_begin`, `review_changes`, `review_accept`, `review_reject` | review a batch of edits: mark Before, list what was added, removed or changed (and the Before picture of a page), then keep the batch as one undo step or put the drawing back ([52](52-desktop-todo.md)) |
 | `reply_comment` | answer a comment: a comment on the same page and shape that names its parent (`parent` in `list_comments`); deleting a comment deletes its replies ([52](52-desktop-todo.md)) |
 | `import_mermaid` | draw a Mermaid flowchart (text or a file below the root) on a new page as one undo step; returns {page, nodes, connectors, losses} ([48](48-features.md)) |
 | `import_table` | draw a diagram from CSV text or a file below the root (a box per row, a connector from each row's parent; `preview` true only reports) as one undo step ([48](48-features.md)) |

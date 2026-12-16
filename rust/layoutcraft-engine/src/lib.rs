@@ -20,6 +20,7 @@ pub mod inventory;
 mod not_a_drawing;
 mod painter;
 pub mod pdf;
+pub mod review;
 pub mod sharefile;
 pub mod mermaid;
 pub mod table_import;
@@ -126,6 +127,8 @@ pub struct Engine {
     pub package: Option<Package>,
     /// The package bytes behind `package` (what `export` returns).
     pub bytes: Vec<u8>,
+    /// A review of a batch of changes that is going on (`review.rs`).
+    pub(crate) review: Option<review::ReviewState>,
     /// Earlier package bytes, most recent last (`undo`).
     pub history: Vec<Vec<u8>>,
     /// Undone states for `redo`: (fingerprint of the bytes the undo led to, the bytes that were undone). An entry
@@ -327,6 +330,7 @@ impl Engine {
         self.package = Some(package);
         self.bytes = bytes;
         self.history.clear();
+        self.review = None;
         self.redo.clear();
         self.clipboard.clear();
         self.clipboard_connects.clear();

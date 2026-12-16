@@ -4547,6 +4547,36 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_review_lists_what_changed_and_keeping_or_rejecting_is_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        assert!(driver.app.engine.review_active() && driver.app.review_open, "{}", driver.app.status);
+        driver.frames(3);
+        assert!(!driver.texts("Keep the changes").is_empty() && !driver.texts("Reject the changes").is_empty());
+        let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.engine.draw(0, 0, 3.0, 1.0, 4.0, 2.0).unwrap();
+        driver.frames(3);
+        let reject = driver.texts("Reject the changes")[0];
+        driver.click(reject.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "{}", driver.app.status);
+        assert!(!driver.app.engine.review_active() && !driver.app.review_open);
+        // a second review, kept: the two edits are one undo step
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        let depth = driver.app.engine.undo_depth();
+        driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.engine.draw(0, 0, 3.0, 1.0, 4.0, 2.0).unwrap();
+        driver.frames(3);
+        let keep = driver.texts("Keep the changes")[0];
+        driver.click(keep.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "{}", driver.app.status);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before + 2);
+    }
+
+    #[test]
     fn a_comment_can_be_added_changed_and_deleted() {
         let (mut driver, _) = Driver::new();
         driver.app.comments_open = true;
@@ -8791,6 +8821,8 @@ struct LayoutCraftApp {
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
     comments_open: bool,
+    /// The Review window (a review of a batch of changes, `layoutcraft-engine/src/review.rs`) is shown.
+    review_open: bool,
     /// The comment being answered and the reply typed so far.
     comment_reply: Option<(String, String)>,
     comment_text: String,
@@ -9024,6 +9056,7 @@ impl LayoutCraftApp {
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             comments_open: false,
+            review_open: false,
             comment_reply: None,
             comment_text: String::new(),
             comment_edit: None,
@@ -17446,6 +17479,51 @@ impl eframe::App for LayoutCraftApp {
                 self.template_window = None;
             }
         }
+        if self.review_open {
+            let mut open = true;
+            let (mut keep, mut reject) = (false, false);
+            let changes = self.engine.review_changes();
+            egui::Window::new("Review changes").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| match &changes {
+                Ok(changes) => {
+                    ui.label(format!("Since the review began: {} added, {} removed, {} changed.", changes.added, changes.removed, changes.changed));
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        if changes.diffs.is_empty() {
+                            ui.label("Nothing has changed yet.");
+                        }
+                        for diff in changes.diffs.iter().take(200) {
+                            let line = format!("{}: {} {} {}{}", diff.page_name, diff.kind, diff.what, diff.label, if diff.detail.is_empty() { String::new() } else { format!(" ({})", diff.detail) });
+                            ui.add(egui::Label::new(line).wrap());
+                        }
+                        if changes.diffs.len() > 200 {
+                            ui.label(format!("... and {} more", changes.diffs.len() - 200));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        keep = ui.button("Keep the changes").on_hover_text("The changes stay, as one undo step").clicked();
+                        reject = ui.button("Reject the changes").on_hover_text("Go back to Before. Undo brings the changes back").clicked();
+                    });
+                }
+                Err(error) => {
+                    ui.label(format!("The review has ended: {error}"));
+                }
+            });
+            let selected = self.selected.clone();
+            if keep {
+                let result = self.engine.review_accept().map(|_| ());
+                self.review_open = false;
+                self.finish_edit(&ctx, result, "Changes kept", selected);
+            } else if reject {
+                let result = self.engine.review_reject().map(|_| ());
+                self.review_open = false;
+                self.finish_edit(&ctx, result, "Changes rejected", None);
+            } else if changes.is_err() {
+                self.review_open = false;
+            }
+            if !open {
+                // the window is only hidden: the review goes on until the changes are kept or rejected
+                self.review_open = false;
+            }
+        }
         if !self.recovery_offer.is_empty() {
             let mut open = true;
             let (mut opened, mut dropped) = (None, None);
@@ -17732,6 +17810,19 @@ impl LayoutCraftApp {
                     let mut window = TemplateWindow { folder, query: String::new(), found: Vec::new() };
                     window.refresh();
                     self.template_window = Some(window);
+                }
+            }
+            Some(Action::ReviewChanges) => {
+                if self.engine.export().is_none() {
+                    self.status = "Open or start a drawing first.".to_string();
+                } else if !self.master_view_blocks() {
+                    if !self.engine.review_active() {
+                        match self.engine.review_begin() {
+                            Ok(()) => self.status = "Review started: the drawing as it is now is Before. Make the changes, then keep or reject them in the Review window.".to_string(),
+                            Err(error) => self.status = format!("Could not start a review: {error}"),
+                        }
+                    }
+                    self.review_open = self.engine.review_active();
                 }
             }
             Some(Action::DiagramFromTable) => {
@@ -18041,6 +18132,7 @@ enum Action {
     /// File > New from template...: the window that lists templates.
     NewFromTemplate,
     DiagramFromTable,
+    ReviewChanges,
     /// A new drawing from this template file.
     UseTemplate(String),
     /// A new empty drawing of this page width and height (inches), in millimetres or not.

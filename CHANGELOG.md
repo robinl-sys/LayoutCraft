@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Review changes: File > Review changes... marks the drawing as Before, lists what was added, removed or changed afterwards, and keeps the whole batch as one undo step or puts the drawing back (one Undo brings the rejected changes back). The MCP tools `review_begin`, `review_changes`, `review_accept` and `review_reject` do the same for an AI assistant.
 - File > Export > Share file (and MCP `export` with format `share`): one read-only HTML page with page tabs, pan and zoom, shape data on click and the comments with their replies, for people without LayoutCraft or Visio. It loads nothing from anywhere.
 - Comments can be answered: a Reply button in the Comments window (threads are shown together) and the MCP tool `reply_comment`. Visio shows a reply as a comment of its own.
 - MCP tool `import_mermaid`: a Mermaid flowchart becomes a new page of shapes and connectors in one undo step, with a report of what was not drawn.

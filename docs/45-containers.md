@@ -139,6 +139,20 @@ was measured is recorded here, no geometry.
 So a callout is a shape attached to a target by relationship cells, not a child of it: the target's position does not drag it along through
 automation (the application's drag was not measured; as for containers, automation and the application may differ).
 
+### How LayoutCraft does it (2026-12-16)
+
+- `layoutcraft-vsdx::callouts` reads the links from either end's `Relationships` formula and computes the tail: the control `Association` sits on
+  the target's centre and `msvSDTargetIntersection` where the line from the target's centre to the callout's centre leaves the target's box, both
+  in the callout's own coordinates (origin at its bottom left). Both rules reproduce the measured numbers (1 x 1 in target: control (-0.054, -0.752),
+  leaving point (0.246, -0.252); the same after the callout was moved). The box of the target is its frame, not its outline.
+- `Engine::callout_attach` / `callout_detach` / `callouts_json`: attach writes both terms and the tail, one undo step; a callout has one target.
+  After a move, resize, turn, flip, align, distribute or reset of a callout or its target, `settle_callouts` rewrites the tail of every callout
+  concerned in the same undo step; the callout itself stays where it is. A turned callout keeps its tail as it was (its own coordinates are turned).
+- Deleting a target leaves its callouts (the delete already takes the references out). Pasting keeps a link only among the pasted shapes.
+- Not done: Visio keeps cached geometry rows with the leader's end point and does not recalculate on load, so a tail drawn by a shape's master
+  geometry is stale in Visio until the shape is edited there (our own drawing recalculates). Duplicating a target does not duplicate its
+  callouts (Visio does). No callout masters of our own and no menu entry yet.
+
 ### Lists
 
 | Action | Seen |

@@ -5901,6 +5901,33 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.open_stencil_shown, Some(entry.index));
     }
 
+    /// The My Shapes list is as wide as its search box and a stencil name, not as wide as the window (manual find 03: one stencil, "Favorites",
+    /// in a bar across the screen).
+    #[test]
+    fn the_my_shapes_menu_is_not_as_wide_as_the_window() {
+        let (mut driver, _ids) = Driver::new();
+        let folder = std::path::PathBuf::from("My Shapes");
+        let scan = crate::myshapes::Scan { root: vec![folder.join("Favorites.vssx")], folders: Vec::new(), left_out: 0 };
+        driver.app.my_shapes = Some((std::time::Instant::now(), Some(folder), scan));
+        driver.frames(2);
+        let more = *driver.texts("More shapes \u{25b8}").first().expect("the More shapes menu");
+        driver.click(more.center(), Modifiers::NONE);
+        driver.frames(2);
+        let mine = *driver.texts("My Shapes").first().expect("the My Shapes menu");
+        driver.click(mine.center(), Modifiers::NONE);
+        driver.frames(3);
+        let label = *driver.visible_texts("Favorites").first().expect("the stencil is listed");
+        let widest = driver
+            .drawn
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.rect.contains(label.center()) => Some(rect.rect.width()),
+                _ => None,
+            })
+            .fold(0.0_f32, f32::max);
+        assert!(widest > 0.0 && widest < 340.0, "the list is {widest} points wide");
+    }
+
     #[test]
     fn a_long_my_shapes_folder_scrolls_inside_its_menu_and_can_be_searched() {
         let (mut driver, _ids) = Driver::new();
@@ -14954,6 +14981,9 @@ impl eframe::App for LayoutCraftApp {
                     egui::containers::menu::SubMenuButton::new("My Shapes")
                         .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
                         .ui(ui, |ui| {
+                            // the list scrolls with auto_shrink off across, which took the whole width the popup may have (a bar as wide as the window
+                            // for one stencil): a fixed width, wide enough for the search box and a stencil name
+                            ui.set_width(240.0);
                             // read the folder when the menu is open, and not again within two seconds
                             if self.my_shapes.as_ref().is_none_or(|(at, _, _)| at.elapsed() > std::time::Duration::from_secs(2)) {
                                 let folder = myshapes::folder();

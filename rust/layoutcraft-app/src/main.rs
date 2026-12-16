@@ -5620,6 +5620,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(by_key, all, "Ctrl+A picks what Select all picks");
     }
 
+    /// The right-click menu of a connector offers to keep its route, and once kept, to give it back to the router.
+    #[test]
+    fn the_context_menu_of_a_connector_keeps_its_route_and_gives_it_back() {
+        let (mut driver, ids) = Driver::new();
+        let connector = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let route = driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).expect("the connector is drawn").1;
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let at = driver.app.scene_to_screen(route[0] + (route[1] - route[0]) * 0.5, image);
+        for (label, pinned) in [("Keep this route", true), ("Route automatically", false)] {
+            driver.run(vec![Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+            }
+            driver.frames(3);
+            let item = *driver.texts(label).first().unwrap_or_else(|| panic!("the menu offers {label}: {}", driver.app.status));
+            driver.click(item.center(), Modifiers::NONE);
+            driver.frames(3);
+            assert_eq!(driver.app.engine.connector_route_pinned(0, &connector), Some(pinned), "{}", driver.app.status);
+        }
+    }
+
     /// The right-click command puts a shape placed from a master back to the master's size and angle, keeping its pin.
     #[test]
     fn the_context_menu_resets_a_master_instance_scale_and_rotation() {
@@ -15236,8 +15259,9 @@ impl eframe::App for LayoutCraftApp {
                                 self.selected = Some(id);
                                 self.extra_selected.clear();
                             }
+                            // a connector is not a shape of the scene: a right click on its line selects it, so its menu can offer to keep its route
                             None => {
-                                self.selected = None;
+                                self.selected = self.pick_connector(at);
                                 self.extra_selected.clear();
                             }
                             _ => {}
@@ -15248,6 +15272,8 @@ impl eframe::App for LayoutCraftApp {
                 let is_container = self.selected_container().is_some();
                 let lock = self.selected_container().and_then(|(id, _)| self.engine.container_lock(self.page_index, &id));
                 let can_paste = self.engine.clipboard_count() > 0;
+                // a connector says whether its route is kept (pinned) or made by the router (docs/66-connector-reroute.md)
+                let route_pinned = self.selected.as_ref().and_then(|id| self.engine.connector_route_pinned(self.page_index, id));
                 let switches = self.selected.clone().map(|id| (self.handles_of(&id).actions, id));
                 let mut switched = None;
                 if !magnifier {
@@ -15275,6 +15301,9 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Duplicate", true, Action::Duplicate);
                             pick(ui, "Delete", true, Action::DeleteSelected);
                             pick(ui, "Reset scale and rotation", true, Action::ResetToMaster);
+                            if let Some(pinned) = route_pinned {
+                                pick(ui, if pinned { "Route automatically" } else { "Keep this route" }, true, Action::PinRoute(!pinned));
+                            }
                             if is_container {
                                 ui.separator();
                                 pick(ui, "Select contents", true, Action::SelectContents);
@@ -16616,6 +16645,14 @@ impl LayoutCraftApp {
                 };
                 self.finish_edit(&ctx, result, "Reset the scale and rotation", selected);
             }
+            Some(Action::PinRoute(pin)) => {
+                let selected = self.selected.clone();
+                let result = match &selected {
+                    Some(id) => self.engine.set_connector_route_pinned(self.page_index, id, pin),
+                    None => Err("no connector is selected".to_string()),
+                };
+                self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
+            }
             Some(Action::NewDrawing) => {
                 if self.dirty {
                     self.pending_open = Some(PendingOpen::New(11.0, 8.5, false));
@@ -16845,6 +16882,8 @@ enum Action {
     SelectKind(Kind),
     /// Reset the selected shapes' scale and rotation to their master's, as a fresh drop would, keeping their pins.
     ResetToMaster,
+    /// Keep the selected connector's route (true) or give it back to the router (false).
+    PinRoute(bool),
     /// Take the lasso: the next drag selects what it encloses.
     Lasso,
     /// Choose a picture file and put it on the page.

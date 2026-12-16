@@ -21,6 +21,7 @@ pub(crate) const REL_NS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 pub mod colorexpr;
 pub mod containers;
+pub mod routeedit;
 pub mod comments;
 pub mod docprops;
 pub mod emf;

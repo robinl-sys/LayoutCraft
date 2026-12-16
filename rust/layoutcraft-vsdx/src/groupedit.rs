@@ -1534,12 +1534,12 @@ impl GroupEditor {
                     }
                 }
             }
-            // A connector the file says Visio must not reroute (ConFixedCode 2, never) or reroute only when it would cross a shape (3,
-            // on crossover) keeps the shape of its stored route when its glued ends move: its ends follow and the points next to them slide
+            // A connector the file says Visio must not reroute (ConFixedCode 2, never), reroute only when it would cross a shape (3, on
+            // crossover) or only as needed (1: measured to keep the shape of its route while the glue sides still fit, docs/66) keeps the shape of its stored route when its glued ends move: its ends follow and the points next to them slide
             // (documented values; a 1.5 in move of a converted Z80 schematic left every wrap-around route as it was in Visio). Connectors with
             // the default 0 / 6 are routed by the router as before (the private Visio route sweeps use 6).
             let route = match stored_base_route(node) {
-                Some((stored, _, _)) if matches!(num(node, "ConFixedCode").map(|code| code.round() as i32), Some(2 | 3)) => {
+                Some((stored, _, _)) if matches!(num(node, "ConFixedCode").map(|code| code.round() as i32), Some(1 | 2 | 3)) => {
                     keep_stored_route(&stored.iter().map(|p| (p.0 + off.0, p.1 + off.1)).collect::<Vec<_>>(), begin.point, end.point).unwrap_or(route)
                 }
                 _ => route,
@@ -1635,7 +1635,7 @@ impl GroupEditor {
             return None;
         }
         let route = match stored_base_route(node) {
-            Some((stored, _, _)) if matches!(num(node, "ConFixedCode").map(|code| code.round() as i32), Some(2 | 3)) => {
+            Some((stored, _, _)) if matches!(num(node, "ConFixedCode").map(|code| code.round() as i32), Some(1 | 2 | 3)) => {
                 keep_stored_route(&stored.iter().map(|p| (p.0 + off.0, p.1 + off.1)).collect::<Vec<_>>(), begin, end).unwrap_or_else(|| vec![begin, end])
             }
             _ => vec![begin, end],
@@ -1655,6 +1655,50 @@ impl GroupEditor {
                 .set_cached("EndY", fmt(end.1 - off.1))
                 .set_cached("PinX", fmt(begin.0 + w / 2.0 - off.0))
                 .set_cached("PinY", fmt(begin.1 + h / 2.0 - off.1))
+                .set_cached("Width", fmt(w))
+                .set_cached("Height", fmt(h))
+                .set_cached("LocPinX", fmt(w / 2.0))
+                .set_cached("LocPinY", fmt(h / 2.0))
+                .geometry_rows("0", rows),
+        )
+    }
+
+    /// The stored route of connector `id` in page inches, without hop points (`None` for a shape that is not a page-level or grouped connector
+    /// with plain geometry rows).
+    pub fn connector_route(&self, id: &str) -> Option<Vec<(f64, f64)>> {
+        let (node, off) = self.connector_nodes().into_iter().find(|(node, _)| node.id == id)?;
+        let (route, _, _) = stored_base_route(node)?;
+        Some(route.into_iter().map(|p| (p.0 + off.0, p.1 + off.1)).collect())
+    }
+
+    /// The patch that writes `route` (page inches) as the geometry of connector `id` and pins it (`ConFixedCode` 2, the route is kept). The first
+    /// and the last point are the ends and must be where the connector's ends are now: a route changes the way between glued ends, not the ends.
+    /// `None` when the shape is no connector or an end differs.
+    pub fn pinned_route_patch(&self, id: &str, route: &[(f64, f64)]) -> Option<ShapeCellPatch> {
+        let (node, off) = self.connector_nodes().into_iter().find(|(node, _)| node.id == id)?;
+        let (old, _, _) = stored_base_route(node)?;
+        let (first, last) = (*route.first()?, *route.last()?);
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        let (old_first, old_last) = ((old.first()?.0 + off.0, old.first()?.1 + off.1), (old.last()?.0 + off.0, old.last()?.1 + off.1));
+        if route.len() < 2 || !near(first, old_first) || !near(last, old_last) {
+            return None;
+        }
+        let (w, h) = (last.0 - first.0, last.1 - first.1);
+        let rows: Vec<GeometryRow> = route
+            .iter()
+            .enumerate()
+            .map(|(i, p)| GeometryRow::new(if i == 0 { "MoveTo" } else { "LineTo" }, (i + 1).to_string()).set("X", fmt(p.0 - first.0)).set("Y", fmt(p.1 - first.1)))
+            .collect();
+        let rows = without_inherited_tail(node, rows);
+        Some(
+            ShapeCellPatch::new(node.id.clone())
+                .set("ConFixedCode", "2")
+                .set_cached("BeginX", fmt(first.0 - off.0))
+                .set_cached("BeginY", fmt(first.1 - off.1))
+                .set_cached("EndX", fmt(last.0 - off.0))
+                .set_cached("EndY", fmt(last.1 - off.1))
+                .set_cached("PinX", fmt(first.0 + w / 2.0 - off.0))
+                .set_cached("PinY", fmt(first.1 + h / 2.0 - off.1))
                 .set_cached("Width", fmt(w))
                 .set_cached("Height", fmt(h))
                 .set_cached("LocPinX", fmt(w / 2.0))

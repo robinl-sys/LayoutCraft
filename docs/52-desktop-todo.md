@@ -217,3 +217,13 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
 - **Tests:** `layoutcraft-engine/tests/comment_replies.rs` (same shape, thread of three, reopen, cascade delete and one undo, refusals), the MCP tool test, the app tests (thread order, answering and deleting). The Visio probe was run by hand, not in a test (it needs Visio).
 - **Not built:** the **docked** comments pane (the Comments window is still a floating window); resolving a thread; editing the author name (the app writes "Me").
 
+## Read-only share file (todo T3-12 step 2)
+
+2026-12-16. File > Export > "Share file" and the MCP tool `export` with `format: "share"` (`layoutcraft-engine/src/sharefile.rs`, `Engine::export_share_file`) write ONE self-contained HTML file for people who have neither LayoutCraft nor Visio. It is a separate export from "Web page" (that one keeps the shapes' hyperlinks and is compared with the web shell's output; it is not changed).
+
+- **In the file:** a tab per page; the drawing as inline SVG; pan (drag), zoom (mouse wheel, + and - buttons, keys `+` `-` `0` and the arrows) and Fit; a click on a shape shows its text and its shape data (rows marked hidden are left out); the comments of the page, with replies indented (T3-12 step 1), and the comments of the clicked shape. The file cannot change the drawing.
+- **Reads nothing from anywhere:** no outside script, style, font or picture; a content security policy (`default-src 'none'`) tells the browser to allow no connection; there is no form. Text from the drawing reaches the page only through JSON that cannot end its script and through `textContent`. Tests check the forbidden words, the escaping, and that the script parses (`node --check`, skipped on a machine without node).
+- **Privacy:** the file holds the whole drawing's text, shape data and comments, whoever receives it can read them all. Nothing is uploaded by LayoutCraft.
+- **Tests:** `layoutcraft-engine/tests/share_file.rs`, unit tests of the escaping in `sharefile.rs`, the MCP export test (below the root), the Export window lists it.
+- **Not tried:** **in a browser** (no browser was driven here: the pan, zoom, click and keyboard behaviour is untested beyond the script parsing; please open one file by hand in two browsers and on a phone), shape names (the model has none, so a clicked shape is titled "Shape <id>"), hyperlinks (not kept), very large drawings (the file embeds every page's SVG), a print style, and high-contrast and screen-reader checks (the tabs and buttons have roles and names; the drawing itself is one image with a text alternative).
+

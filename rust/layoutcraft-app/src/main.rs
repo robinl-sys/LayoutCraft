@@ -16761,7 +16761,7 @@ impl eframe::App for LayoutCraftApp {
         if self.export_open {
             let mut open = true;
             let mut go = false;
-            const FORMATS: [(&str, &str, &str); 7] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files")];
+            const FORMATS: [(&str, &str, &str); 8] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files")];
             egui::Window::new("Export").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 ui.label("Export the current page as:");
                 for (i, (text, _, _)) in FORMATS.iter().enumerate() {
@@ -16798,6 +16798,8 @@ impl eframe::App for LayoutCraftApp {
                         Some(Err(error)) => Err(error),
                         None => Err("no document".to_string()),
                     }
+                } else if ext == "html" && self.export_format == 7 {
+                    self.engine.export_share_file().map(|s| (s.html.into_bytes(), format!("a read-only share file: {} page(s), {} comment(s)", s.pages, s.comments)))
                 } else if ext == "html" {
                     self.engine.export_webpage().map(|w| (w.html.clone().into_bytes(), format!("{} link(s) in a web page", w.links)))
                 } else if ext == "dxf" {

@@ -20,6 +20,7 @@ pub mod inventory;
 mod not_a_drawing;
 mod painter;
 pub mod pdf;
+pub mod sharefile;
 pub mod mermaid;
 pub mod table_import;
 pub mod svgpdf;

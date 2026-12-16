@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- File > Export > Share file (and MCP `export` with format `share`): one read-only HTML page with page tabs, pan and zoom, shape data on click and the comments with their replies, for people without LayoutCraft or Visio. It loads nothing from anywhere.
 - Comments can be answered: a Reply button in the Comments window (threads are shown together) and the MCP tool `reply_comment`. Visio shows a reply as a comment of its own.
 - MCP tool `import_mermaid`: a Mermaid flowchart becomes a new page of shapes and connectors in one undo step, with a report of what was not drawn.
 - AutoRecover: unsaved changes are copied to a recovery folder every few minutes (Options: on/off and interval); after a crash the app offers the copies and opens one as an unsaved drawing, never over the original.

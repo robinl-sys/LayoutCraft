@@ -402,7 +402,8 @@ impl Server {
                     "dxf" => self.engine.export_dxf(p)?.dxf,
                     "drawio" => self.engine.export_drawio()?,
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
-                    _ => return Err("format must be svg, png, dxf, drawio or excalidraw".into()),
+                    "share" => self.engine.export_share_file()?.html,
+                    _ => return Err("format must be svg, png, dxf, drawio, excalidraw or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -1707,6 +1708,20 @@ mod tests {
         assert!(call(&mut s, "import_mermaid", json!({"text":"sequenceDiagram\nA->>B: x"})).0, "other diagrams are refused");
         assert!(call(&mut s, "import_mermaid", json!({"path":"../f.mmd"})).0, "outside the root");
         assert!(call(&mut s, "import_mermaid", json!({})).0 && call(&mut s, "import_mermaid", json!({"text":"a","path":"f.mmd"})).0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_share_writes_one_read_only_page_below_the_root() {
+        let dir = std::env::temp_dir().join(format!("lc-mcp-share-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Server::new(dir.clone());
+        call(&mut s, "new_drawing", json!({}));
+        let (bad, text) = call(&mut s, "export", json!({"format":"share","path":"look.html"}));
+        assert!(!bad, "{text}");
+        let html = std::fs::read_to_string(dir.join("look.html")).unwrap();
+        assert!(html.contains("Content-Security-Policy") && html.contains("id=\"share-data\""), "a share file");
+        assert!(call(&mut s, "export", json!({"format":"share","path":"../look.html"})).0, "outside the root");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

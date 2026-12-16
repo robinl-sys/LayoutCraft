@@ -5692,6 +5692,17 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_ne!(props["title"], "Network plan", "one undo takes the properties back");
     }
 
+    /// The Export window offers PNG, and the engine makes a real picture of the page for it.
+    #[test]
+    fn the_export_window_offers_png() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.export_open = true;
+        driver.frames(3);
+        assert!(!driver.texts("PNG (the current page as a picture, twice the screen size)").is_empty(), "the Export window lists PNG");
+        let png = driver.app.engine.png(0, 2.0).unwrap().unwrap();
+        assert!(png.starts_with(b"\x89PNG"), "the engine makes a PNG");
+    }
+
     /// The right-click menu of a connector offers to keep its route, and once kept, to give it back to the router.
     #[test]
     fn the_context_menu_of_a_connector_keeps_its_route_and_gives_it_back() {
@@ -16130,7 +16141,7 @@ impl eframe::App for LayoutCraftApp {
         if self.export_open {
             let mut open = true;
             let mut go = false;
-            const FORMATS: [(&str, &str, &str); 6] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files")];
+            const FORMATS: [(&str, &str, &str); 7] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files")];
             egui::Window::new("Export").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 ui.label("Export the current page as:");
                 for (i, (text, _, _)) in FORMATS.iter().enumerate() {
@@ -16161,6 +16172,12 @@ impl eframe::App for LayoutCraftApp {
                         let notice = self.engine.export_notice("excalidraw", page).map(|n| format!(" ({n})")).unwrap_or_default();
                         serde_json::to_string_pretty(&scene).map(|text| (text.into_bytes(), format!("{n} elements{notice}"))).map_err(|e| e.to_string())
                     })
+                } else if ext == "png" {
+                    match self.engine.png(page, 2.0) {
+                        Some(Ok(bytes)) => Ok((bytes, "the page as a picture".to_string())),
+                        Some(Err(error)) => Err(error),
+                        None => Err("no document".to_string()),
+                    }
                 } else if ext == "html" {
                     self.engine.export_webpage().map(|w| (w.html.clone().into_bytes(), format!("{} link(s) in a web page", w.links)))
                 } else if ext == "dxf" {

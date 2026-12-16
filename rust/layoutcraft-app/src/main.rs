@@ -16183,7 +16183,7 @@ impl eframe::App for LayoutCraftApp {
                 } else if ext == "dxf" {
                     self.engine.export_dxf(page).map(|d| (d.dxf.clone().into_bytes(), format!("{} polylines, {} circles, {} texts", d.polylines, d.circles, d.texts)))
                 } else {
-                    match self.engine.svg(page, true) {
+                    match self.engine.svg_described(page, true) {
                         Some(Ok(text)) => Ok((text.into_bytes(), "the page".to_string())),
                         Some(Err(error)) => Err(error),
                         None => Err("no document".to_string()),

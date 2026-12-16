@@ -363,10 +363,14 @@ impl Engine {
 
     /// One page as SVG; `print` leaves out shapes on non-printing layers. `None` when nothing is open.
     pub fn svg(&self, page: usize, print: bool) -> Option<Result<String, String>> {
-        self.page_scene(page, print).map(|scene| scene.map(|scene| self.with_description(to_svg(&scene))))
+        self.page_scene(page, print).map(|scene| scene.map(|scene| to_svg(&scene)))
     }
 
-    /// `svg` with the document's description (its properties) as the `<desc>` of the picture, so that a viewer can say what the drawing is about.
+    /// The SVG file to hand out (an export): `svg` with the document's description (its properties) as the `<desc>` of the picture, so that a viewer can say what the drawing is about.
+    pub fn svg_described(&self, page: usize, print: bool) -> Option<Result<String, String>> {
+        self.svg(page, print).map(|svg| svg.map(|svg| self.with_description(svg)))
+    }
+
     fn with_description(&self, svg: String) -> String {
         let description = self.package.as_ref().map(|package| layoutcraft_vsdx::docprops::read_doc_props(package).description).unwrap_or_default();
         let description = description.trim();

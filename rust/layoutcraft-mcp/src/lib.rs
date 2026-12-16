@@ -398,7 +398,7 @@ impl Server {
                     return self.export_png(a, p);
                 }
                 let text = match format {
-                    "svg" => self.engine.svg(p, false).ok_or("no document")??,
+                    "svg" => self.engine.svg_described(p, false).ok_or("no document")??,
                     "dxf" => self.engine.export_dxf(p)?.dxf,
                     "drawio" => self.engine.export_drawio()?,
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),

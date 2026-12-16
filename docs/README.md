@@ -64,6 +64,7 @@ is intended to be read before changing the importer or writer.
 - [63 Nested masters](63-nested-masters.md) — where a shape takes its cells from, `master_id` against `master_explicit`, groups with a body, frames that are not ink
 - [64 DWG reader, stage 1](64-dwg-reader.md) — the R13/R14 DWG container: file header, section checks, object map (nothing is drawn yet)
 - [65 Document parity](65-document-parity.md) — drawings that look as in Visio: what is measured, how, and what is not (features are in 43 and 52)
+- [66 Connector rerouting](66-connector-reroute.md) — what Visio's reroute settings do (measured), and a way to keep a user's route: automatic or pinned
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

@@ -572,7 +572,7 @@ impl Theme {
         parts.sort();
         for part in &parts {
             let Ok(text) = package.text(part) else { continue };
-            let Some(number) = text.find("<a:clrScheme").and_then(|at| { let e = text[at..].find("schemeEnum=")? + at + "schemeEnum=".len() + 1; text[e..].split(['"', '\'']).next()?.parse::<u32>().ok() }) else { continue };
+            let Some(number) = colour_number(&text) else { continue };
             if let Ok(theme_doc) = package.xml(part) {
                 let slots = read_scheme(&theme_doc);
                 if !slots.is_empty() {
@@ -595,11 +595,7 @@ impl Theme {
             }
         } else if let Some(index) = index {
             // the part whose COLOUR scheme carries this number (the first schemeEnum after `<a:clrScheme`; a part can name other numbers for its effect / font schemes)
-            let colour_enum = |text: &str| -> Option<u32> {
-                let at = text.find("<a:clrScheme")?;
-                let e = text[at..].find("schemeEnum=")? + at + "schemeEnum=".len() + 1;
-                text[e..].split(['"', '\'']).next()?.parse().ok()
-            };
+            let colour_enum = colour_number;
             let own: Vec<String> = parts.iter().filter(|part| package.text(part).map_or(false, |text| colour_enum(text) == Some(index))).cloned().collect();
             if !own.is_empty() {
                 parts = own;
@@ -1911,8 +1907,17 @@ pub(crate) fn format_number(text: &str) -> Option<u32> {
 /// The first `schemeEnum` after `tag`.
 fn scheme_number(text: &str, tag: &str) -> Option<u32> {
     let at = text.find(tag)?;
-    let start = text[at..].find("schemeEnum=")? + at + "schemeEnum=".len() + 1;
-    text[start..].split(['"', '\'']).next()?.parse().ok()
+    scheme_numbers(&text[at..]).next()
+}
+
+/// Every `schemeEnum` value of `text`, in order. XML allows either quote and spaces around the `=`, so `schemeEnum = '34'` counts.
+pub(crate) fn scheme_numbers(text: &str) -> impl Iterator<Item = u32> + '_ {
+    const KEY: &str = "schemeEnum";
+    text.match_indices(KEY).filter_map(|(at, _)| {
+        let rest = text[at + KEY.len()..].trim_start().strip_prefix('=')?.trim_start();
+        let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+        rest[1..].split(quote).next()?.trim().parse().ok()
+    })
 }
 
 fn read_scheme(doc: &roxmltree::Document<'_>) -> BTreeMap<String, String> {

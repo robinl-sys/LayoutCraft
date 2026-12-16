@@ -166,9 +166,9 @@ pub fn import_document_with(
     let theme_parts: Vec<&str> = package.names().filter(|n| { let l = n.to_ascii_lowercase(); l.contains("theme/theme") && l.ends_with(".xml") }).collect();
     let uniform_parts = !theme_parts.is_empty() && theme_parts.iter().all(|part| {
         let Ok(text) = package.text(part) else { return false };
-        let mut numbers = text.match_indices("schemeEnum=").filter_map(|(at, key)| text[at + key.len() + 1..].split(['"', '\'']).next().map(str::to_string));
+        let mut numbers = crate::styles::scheme_numbers(&text);
         let first = numbers.next();
-        first.is_some() && numbers.all(|n| Some(&n) == first.as_ref())
+        first.is_some() && numbers.all(|n| Some(n) == first)
     });
     // Parts that mix their numbers (a page with a colour set of its own makes Visio pair them crosswise) can still be followed page
     // by page, as long as each of every page's three numbers is found among them.

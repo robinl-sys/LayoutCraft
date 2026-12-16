@@ -36,6 +36,11 @@ fn part(colours: u32, fonts: u32, variants: &[&str], extra: &str) -> String {
 
 /// The text colour of the one label of a page that names the three numbers, with the format part's first font style `font_style`.
 fn label_colour(font_style: &str, with_format_part: bool) -> Option<String> {
+    label_colour_quoted(font_style, with_format_part, false)
+}
+
+/// As `label_colour`; `spaced` writes every `schemeEnum` as ` schemeEnum = "n"` (XML allows spaces around the `=` and either quote).
+fn label_colour_quoted(font_style: &str, with_format_part: bool, spaced: bool) -> Option<String> {
     let styles = "<vt:variationStyleSchemeLst><vt:variationStyleScheme embellishment='0'><vt:varStyle fillIdx='1' lineIdx='1' effectIdx='1' fontIdx='1'/></vt:variationStyleScheme></vt:variationStyleSchemeLst>";
     let formats = format!("<vt:fmtSchemeEx schemeEnum='37'/><vt:fontStyles><vt:fontProps style='0'>{font_style}</vt:fontProps></vt:fontStyles>");
     let mut theme_parts = vec![
@@ -60,6 +65,13 @@ fn label_colour(font_style: &str, with_format_part: bool) -> Option<String> {
         ("visio/pages/_rels/pages.xml.rels", format!("<Relationships xmlns='{REL}'><Relationship Id='rId1' Type='http://schemas.microsoft.com/visio/2010/relationships/page' Target='page1.xml'/></Relationships>")),
         ("visio/pages/page1.xml", page),
     ];
+    if spaced {
+        for (_, body) in theme_parts.iter_mut() {
+            for n in 0..100 {
+                *body = body.replace(&format!("schemeEnum='{n}'"), &format!("schemeEnum = \"{n}\""));
+            }
+        }
+    }
     parts.extend(theme_parts);
     let mut buffer = Vec::new();
     {
@@ -91,4 +103,12 @@ fn a_darkening_font_style_of_the_format_part_darkens_the_label_of_the_variation_
     assert_ne!(plain.as_deref(), Some(darkened.as_str()), "a plain font style leaves the label as it was");
     // without a format part of its own the older rule decides
     assert_ne!(label_colour("", false).as_deref(), Some(darkened.as_str()), "no format part, no darkening");
+}
+
+#[test]
+fn scheme_numbers_written_with_spaces_and_double_quotes_are_found_too() {
+    let dark = "<a:schemeClr val='phClr'><a:lumMod val='49000'/></a:schemeClr>";
+    let plain = label_colour(dark, true);
+    assert_eq!(label_colour_quoted(dark, true, true), plain, "the same drawing, written with spaced and double-quoted numbers");
+    assert!(plain.is_some());
 }

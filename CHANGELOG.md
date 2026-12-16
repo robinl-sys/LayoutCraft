@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- A theme whose scheme numbers are written with spaces around `=` or in double quotes is read (a drawing with such a theme lost its colours).
 - An unfilled label on a drawing with several theme parts takes the variation colour darkened by its font style, as Visio draws it
   (the labels of some Azure drawings were pale grey).
 - MCP `shape_parts` lists the painted parts of a stencil shape so one part can be recoloured alone with `style_shapes`; the desktop inspector has a Parts list with a colour and an Apply button per part (one undo step each).

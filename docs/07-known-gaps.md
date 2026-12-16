@@ -105,7 +105,7 @@ setup are not carried over; connectors keep only their current route; the theme 
 
 | Gap | Status | Notes |
 | --- | --- | --- |
-| No Visio round trip in CI | Code | CI runs the tests on three systems and the public conformance fixtures |
+| No Visio round trip in CI | Partly | CI has no Visio, so a maintainer records what Visio makes of the public fixtures (`tools/record-visio-roundtrip.ps1` writes `fixtures/public/visio-recorded.json`: Visio opens each file, reports pages, top-level shapes, connectors and texts, and saves a copy) and CI compares our reading with it (`layoutcraft-conformance` test `visio_recorded`). Recorded 2026-12-17 with Visio 16: all 7 fixtures agree. Visio hung when asked to open its own saved copy again under automation, so that step is not recorded. The record must be made again when a fixture is added or changed |
 | No XSD validation against [MS-VSDX] | Code | The package layer of [53](53-package-check.md) exists; required elements and attributes are not checked |
 | Tests that need the private corpus do not run without it | Code | `cfg(private_fixtures)`, [38](38-private-fixtures.md) |
 | Very large documents and memory use | Measured once, 2026-12-16 (section "Large drawings" at the end): one slow step and a slow rebuild | Interactions over 100 ms from 500 shapes up |

@@ -2952,6 +2952,32 @@ impl Engine {
         Ok(editor.describe().to_string())
     }
 
+    /// The painted parts of shape `id` as JSON, for recolouring them one by one: `[{"id", "role", "fill", "stroke", "strokeWidth", "editable"}]`.
+    /// `id` of a part is the id of the page-level shape that holds its paint: pass it to the style edit (`edit` op 10) to recolour
+    /// that part alone. A part without such a shape, and a `tint` part (derived from the fill), is not `editable`. Read-only.
+    pub fn shape_parts_json(&self, page: usize, id: &str) -> Result<String, String> {
+        let document = self.document().ok_or("no document")?;
+        let page_data = document.pages.get(page).ok_or_else(|| format!("no page {page}"))?;
+        let shape = page_data.shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id)).ok_or_else(|| format!("no shape {id}"))?;
+        let parts: Vec<serde_json::Value> = shape
+            .parts
+            .iter()
+            .filter_map(|part| {
+                let source = part.source.as_ref()?;
+                Some(serde_json::json!({
+                    "id": source.page_shape_id,
+                    "masterShape": source.master_shape_id,
+                    "role": source.role,
+                    "fill": part.fill,
+                    "stroke": part.stroke,
+                    "strokeWidth": part.stroke_width,
+                    "editable": source.page_shape_id.is_some() && source.role != "tint",
+                }))
+            })
+            .collect();
+        Ok(serde_json::Value::Array(parts).to_string())
+    }
+
     /// The end points and port names of shape `id` as JSON (`GroupEditor::shape_handles`). Read-only.
     pub fn shape_handles_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;

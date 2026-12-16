@@ -980,6 +980,12 @@ impl Server {
                 self.engine.remove_border(p)?;
                 Ok("ok".into())
             }
+            "shape_parts" => {
+                let p = self.page(a)?;
+                let id = a.get("id").map(id_text).unwrap_or_default();
+                let parts: Value = serde_json::from_str(&self.engine.shape_parts_json(p, &id)?).map_err(|e| e.to_string())?;
+                Ok(pretty(&json!({ "id": id, "parts": parts })))
+            }
             "get_page" => {
                 let p = self.page(a)?;
                 let size: Value = serde_json::from_str(&self.engine.page_size_json(p)?).map_err(|e| e.to_string())?;
@@ -1247,7 +1253,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 77);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 78);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1357,6 +1363,61 @@ mod tests {
         let props: Value = serde_json::from_str(&text).unwrap();
         assert!(!err && props["keywords"] == "a, b" && props["title"] == "Plan", "a field not given keeps its value: {text}");
         assert!(call(&mut s, "document_properties", json!({"title":5})).0, "a number is not text");
+    }
+
+    /// A grouped stencil shape is recoloured part by part: `shape_parts` names the parts, `style_shapes` on one part's id changes that part
+    /// and no other part and no other instance of the same stencil shape.
+    #[test]
+    fn one_part_of_a_stencil_shape_is_recoloured_alone() {
+        let root = std::env::temp_dir().join(format!("lcmcp-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut s = Server::new(root.clone());
+        let drawn = |s: &mut Server, args: Value| {
+            let (err, text) = call(s, "draw_shape", args);
+            assert!(!err, "{text}");
+            let value: Value = serde_json::from_str(&text).unwrap();
+            id_text(&value["id"])
+        };
+        let body = drawn(&mut s, json!({"kind":"rectangle","x0":1,"y0":1,"x1":3,"y1":3}));
+        let lamp = drawn(&mut s, json!({"kind":"rectangle","x0":1.2,"y0":1.2,"x1":1.6,"y1":1.6}));
+        assert!(!call(&mut s, "style_shapes", json!({"ids":[body.clone()],"style":{"fill":"#336699","line":"none"}})).0);
+        assert!(!call(&mut s, "style_shapes", json!({"ids":[lamp.clone()],"style":{"fill":"#ffcc00","line":"none"}})).0);
+        let (err, text) = call(&mut s, "group_shapes", json!({"ids":[body, lamp]}));
+        assert!(!err, "{text}");
+        let group = id_text(&serde_json::from_str::<Value>(&text).unwrap()["id"]);
+        let (err, text) = call(&mut s, "save_to_stencil", json!({"path":"own.vssx","ids":[group],"name":"Server"}));
+        assert!(!err, "{text}");
+        let master = serde_json::from_str::<Value>(&text).unwrap()["master"].clone();
+        let (err, text) = call(&mut s, "open_stencil", json!({"path":"own.vssx"}));
+        assert!(!err, "{text}");
+        let stencil = serde_json::from_str::<Value>(&text).unwrap()["stencil"].clone();
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        let mut instances = Vec::new();
+        for x in [2.0, 5.0, 8.0] {
+            let (err, text) = call(&mut s, "drop_master", json!({"stencil":stencil,"master":master,"x":x,"y":3}));
+            assert!(!err, "{text}");
+            instances.push(id_text(&serde_json::from_str::<Value>(&text).unwrap()["id"]));
+        }
+        let parts_of = |s: &mut Server, id: &str| {
+            let (err, text) = call(s, "shape_parts", json!({"id":id}));
+            assert!(!err, "{text}");
+            serde_json::from_str::<Value>(&text).unwrap()["parts"].as_array().cloned().unwrap()
+        };
+        let fills = |parts: &[Value]| parts.iter().map(|part| part["fill"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
+        let before = parts_of(&mut s, &instances[0]);
+        assert!(before.len() >= 2 && before.iter().all(|part| part["editable"] == json!(true)), "{before:?}");
+        let target = before.iter().find(|part| part["fill"].as_str().is_some_and(|f| f.eq_ignore_ascii_case("#ffcc00"))).expect("the lamp part");
+        let (err, text) = call(&mut s, "style_shapes", json!({"ids":[target["id"].clone()],"style":{"fill":"#cc0000"}}));
+        assert!(!err, "{text}");
+        let after = parts_of(&mut s, &instances[0]);
+        let (was, now) = (fills(&before), fills(&after));
+        assert_eq!(was.iter().zip(&now).filter(|(a, b)| a != b).count(), 1, "exactly one part changed: {was:?} -> {now:?}");
+        assert!(now.iter().any(|f| f.eq_ignore_ascii_case("#cc0000")), "{now:?}");
+        for other in &instances[1..] {
+            assert_eq!(fills(&parts_of(&mut s, other)), was, "the other instances keep their colours");
+        }
+        assert!(call(&mut s, "shape_parts", json!({"id":"9999"})).0, "no such shape");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

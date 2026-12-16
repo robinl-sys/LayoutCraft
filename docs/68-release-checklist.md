@@ -1,7 +1,7 @@
 # Release checklist: notes, front page, version
 
 Until now this list was not written down: the release chain is described only in private release notes (`34-desktop-build.md`), and
-the repository has no changelog file. This page is the public part: what to do so that a release says what is new and the front page
+the changelog is `CHANGELOG.md`. This page is the public part: what to do so that a release says what is new and the front page
 tells the truth. A person publishes a release (`AGENTS.md` rule 3); an agent may prepare every step below and must stop before 7.
 
 ## 1. Collect what changed since the last release
@@ -20,6 +20,7 @@ tells the truth. A person publishes a release (`AGENTS.md` rule 3); an agent may
 - One line per change, the most useful first; name the host when it matters (desktop app, MCP server, browser build).
 - A "Known limits" line for anything a person might expect and not find (for example "no part selection in the app yet").
 - Say what the files are compatible with, never that the product is Microsoft's or approved by them (`AGENTS.md` rule 19).
+- Move the "Not released yet" part of `CHANGELOG.md` under a heading with the version and date, start a new empty "Not released yet" section, and use the highlights as the release text.
 - Keep the notes in one place the release job can read; the draft release carries them together with `SHA256SUMS.txt`.
 
 ## 3. Bring the front page (README.md) up to date

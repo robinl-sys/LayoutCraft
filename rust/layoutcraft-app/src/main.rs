@@ -17,6 +17,7 @@ mod autorecover;
 mod connectors;
 mod connpoints;
 mod filepage;
+mod filewatch;
 mod fonts;
 mod gallery;
 mod styles;
@@ -4577,6 +4578,64 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_file_changed_on_disk_is_never_written_over_without_asking() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let dir = std::env::temp_dir().join(format!("lc-disk-change-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plan.vsdx");
+        std::fs::write(&path, driver.app.engine.export().unwrap()).unwrap();
+        driver.app.load(&ctx, &path);
+        let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(60);
+        driver.app.disk_checked = long_ago;
+        driver.app.disk_tick();
+        assert!(driver.app.disk_changed.is_none(), "an untouched file is quiet");
+        // somebody else saves a different version of the file
+        let mut theirs = layoutcraft_engine::Engine::default();
+        theirs.open(std::fs::read(&path).unwrap()).unwrap();
+        theirs.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        let theirs_bytes = theirs.export().unwrap().to_vec();
+        std::fs::write(&path, &theirs_bytes).unwrap();
+        driver.app.disk_checked = long_ago;
+        driver.app.disk_tick();
+        assert_eq!(driver.app.disk_changed, Some(crate::filewatch::Finding::Changed));
+        // my own edit, then Save: nothing is written while the question is open
+        let mine = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        driver.app.engine.draw(0, 0, 3.0, 3.0, 4.0, 4.0).unwrap();
+        driver.app.dirty = true;
+        driver.app.save();
+        assert_eq!(std::fs::read(&path).unwrap(), theirs_bytes, "their version is still what is on disk: {}", driver.app.status);
+        assert!(driver.app.dirty);
+        driver.frames(3);
+        assert!(!driver.texts("Keep mine (a Save writes over it)").is_empty() && !driver.texts("Save mine as a copy...").is_empty(), "the window asks");
+        // keep mine: the next Save writes
+        let keep = driver.texts("Keep mine (a Save writes over it)")[0];
+        driver.click(keep.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.disk_changed.is_none());
+        driver.app.save();
+        assert_ne!(std::fs::read(&path).unwrap(), theirs_bytes, "now my version was written: {}", driver.app.status);
+        assert!(!driver.app.dirty);
+        // my own save is not taken for somebody else's change
+        driver.app.disk_checked = long_ago;
+        driver.app.disk_tick();
+        assert!(driver.app.disk_changed.is_none());
+        // somebody changes it again and I reload
+        std::fs::write(&path, &theirs_bytes).unwrap();
+        driver.app.disk_checked = long_ago;
+        driver.app.disk_tick();
+        assert!(driver.app.disk_changed.is_some());
+        driver.frames(3);
+        let reload = driver.texts("Reload from disk")[0];
+        driver.click(reload.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.disk_changed.is_none());
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), mine + 1, "their version (one more shape than the original) is open: {}", driver.app.status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_comment_can_be_added_changed_and_deleted() {
         let (mut driver, _) = Driver::new();
         driver.app.comments_open = true;
@@ -8821,6 +8880,10 @@ struct LayoutCraftApp {
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
     comments_open: bool,
+    /// The open file as it was last seen on disk, the time it was last looked at, and a change found by looking (the window asks what to do).
+    disk_seen: Option<filewatch::Seen>,
+    disk_checked: std::time::Instant,
+    disk_changed: Option<filewatch::Finding>,
     /// The Review window (a review of a batch of changes, `layoutcraft-engine/src/review.rs`) is shown.
     review_open: bool,
     /// The comment being answered and the reply typed so far.
@@ -9056,6 +9119,9 @@ impl LayoutCraftApp {
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             comments_open: false,
+            disk_seen: None,
+            disk_checked: std::time::Instant::now(),
+            disk_changed: None,
             review_open: false,
             comment_reply: None,
             comment_text: String::new(),
@@ -9086,6 +9152,37 @@ impl LayoutCraftApp {
             app.recovery_offer = autorecover::find_left(&folder, recovery.id(), std::time::SystemTime::now());
         }
         app
+    }
+
+    /// Look at the open file every couple of seconds (see `filewatch.rs`). A file that was saved under a new name (Save as) is simply followed.
+    fn disk_tick(&mut self) {
+        if self.disk_checked.elapsed() < filewatch::EVERY {
+            return;
+        }
+        self.disk_checked = std::time::Instant::now();
+        let Some(path) = self.loaded_path.clone() else {
+            self.disk_seen = None;
+            return;
+        };
+        match &self.disk_seen {
+            Some(seen) if seen.path == path => {
+                if self.disk_changed.is_none() {
+                    let finding = filewatch::look(seen);
+                    if finding != filewatch::Finding::Same {
+                        self.disk_changed = Some(finding);
+                    }
+                }
+            }
+            _ => self.disk_seen = Some(filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(&path) }),
+        }
+    }
+
+    /// The person chose to go on with their own version: the file as it is now is the one that will be written over.
+    fn disk_keep_mine(&mut self) {
+        if let Some(path) = self.loaded_path.clone() {
+            self.disk_seen = Some(filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(&path) });
+        }
+        self.disk_changed = None;
     }
 
     /// AutoRecover, once per frame: a copy of a drawing with unsaved changes every interval, a beat so that a second app can tell this one is
@@ -9171,6 +9268,8 @@ impl LayoutCraftApp {
         self.forget_drawing_state();
         self.baseline = Some(document);
         self.loaded_path = if is_scene { None } else { Some(path.to_path_buf()) };
+        self.disk_changed = None;
+        self.disk_seen = self.loaded_path.as_ref().map(|path| filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(path) });
         self.path_input = path.display().to_string();
         self.page_index = 0;
         self.selected = None;
@@ -11352,11 +11451,21 @@ impl LayoutCraftApp {
             self.save_as_dialog();
             return;
         };
+        // never write over a change somebody else made to the file since it was opened or last saved: ask first
+        if let Some(seen) = self.disk_seen.as_ref().filter(|seen| seen.path == path) {
+            let finding = filewatch::look(seen);
+            if finding != filewatch::Finding::Same {
+                self.disk_changed = Some(finding);
+                self.status = "The file changed on disk since you opened it. Nothing was saved: choose what to do in the window.".to_string();
+                return;
+            }
+        }
         let Some(bytes) = self.engine.export().map(|bytes| bytes.to_vec()) else {
             return;
         };
         match craft_atomic::atomic_write(&path, &bytes) {
             Ok(()) => {
+                self.disk_seen = Some(filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(&path) });
                 self.baseline = self.engine.document.clone();
                 self.dirty = false;
                 self.status = format!("Saved {}", path.display());
@@ -15051,6 +15160,7 @@ impl eframe::App for LayoutCraftApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, window_frame: &mut eframe::Frame) {
         self.autorecover_tick();
+        self.disk_tick();
         let _frame_timer = Timer::new("frame", 16.0);
         let ctx = ui.ctx().clone();
         if titlebar::own_title_bar() {
@@ -17477,6 +17587,38 @@ impl eframe::App for LayoutCraftApp {
             }
             if !open {
                 self.template_window = None;
+            }
+        }
+        if let Some(finding) = self.disk_changed {
+            let name = self.loaded_path.as_ref().and_then(|path| path.file_name()).map_or_else(|| "the file".to_string(), |name| name.to_string_lossy().into_owned());
+            let (mut reload, mut keep, mut copy) = (false, false, false);
+            egui::Window::new("The file changed on disk").collapsible(false).resizable(false).show(&ctx, |ui| {
+                ui.label(match finding {
+                    filewatch::Finding::Gone => format!("{name} is not there any more: it was moved, renamed or deleted."),
+                    _ => format!("{name} was changed by something else (a cloud drive, a colleague, another program)."),
+                });
+                if self.dirty {
+                    ui.label("You have changes that are not saved. Reloading throws them away.");
+                }
+                ui.horizontal(|ui| {
+                    if finding != filewatch::Finding::Gone {
+                        reload = ui.button(if self.dirty { "Reload and drop my changes" } else { "Reload from disk" }).clicked();
+                    }
+                    copy = ui.button("Save mine as a copy...").clicked();
+                    keep = ui.button(if finding == filewatch::Finding::Gone { "Keep working" } else { "Keep mine (a Save writes over it)" }).clicked();
+                });
+            });
+            if reload {
+                self.disk_changed = None;
+                if let Some(path) = self.loaded_path.clone() {
+                    self.load(&ctx, &path);
+                }
+            } else if copy {
+                self.disk_changed = None;
+                self.save_as_dialog();
+                self.disk_keep_mine();
+            } else if keep {
+                self.disk_keep_mine();
             }
         }
         if self.review_open {

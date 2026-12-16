@@ -239,3 +239,13 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
 - **Tests:** `layoutcraft-engine/tests/review.rs` (changes by kind, keep as one step, reject and its undo, nothing changed, the Before picture, ending a review), the MCP tool test (below the root, one at a time), the app test (reject, then keep as one undo step).
 - **Not built:** the Before and After pictures **side by side in the window** (the window lists differences only; the MCP tool gives the Before picture), changes marked on the drawing itself, accepting part of a batch, a review that survives closing the app, and a review that starts by itself when an assistant connects (the person starts it, or the assistant calls `review_begin`).
 
+## A file changed on disk (todo T3-12 step 5)
+
+2026-12-16. For co-working through a shared folder or a cloud drive (Dropbox, OneDrive, Syncthing) the app now notices that the open file was changed by something else, and never writes over it without asking. Code: `layoutcraft-app/src/filewatch.rs` and `main.rs`. Nothing is merged: LayoutCraft has no way to merge two Visio files, so the person chooses.
+
+- **How it notices:** every 2 seconds the app compares the open file's modification time and size with what it saw when it opened or last saved the file. A change that keeps both the same (the same size and the same clock tick) is not noticed. A file saved under a new name (Save as) is followed under the new name. The app's own saves are not mistaken for a change.
+- **What it asks:** a window "The file changed on disk" with **Reload from disk** (when there are unsaved changes the button says **Reload and drop my changes**), **Save mine as a copy...** and **Keep mine (a Save writes over it)**. A file that is gone says so and offers the copy or keeping on working.
+- **Save is guarded too:** a Save that finds the file changed since it was opened writes nothing, shows the same window and says so in the status line; after "Keep mine" the next Save writes.
+- **Tests:** the stamp comparison (changed, quiet after it was seen, gone, never there) and an app test of the whole round: someone else writes the file, a Save writes nothing, Keep mine and Save writes, the own save is quiet, a second change and Reload opens their version.
+- **Not built:** a merge of the two versions, watching without polling (it looks every 2 s, also while the window is in the background), a notice for a changed file that is not the open one (stencils, templates), and a hand test with a real cloud drive (a sync tool that rewrites the file in two steps may ask twice).
+

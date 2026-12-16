@@ -306,6 +306,18 @@ impl Engine {
         Ok(())
     }
 
+    /// Start a new drawing from a template's bytes (`.vstx`, or a drawing used as a model; old formats are converted first). The new
+    /// drawing has the template's pages, styles and shapes, is saved as a drawing and not as a template, and belongs to no file: the
+    /// template is only read.
+    pub fn new_from_template(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        self.not_while_editing_a_master()?;
+        let (bytes, conversion) = as_package_bytes(bytes)?;
+        let drawing = layoutcraft_vsdx::template::template_as_drawing(&bytes).map_err(|error| error.0)?;
+        self.open(drawing)?;
+        self.conversion = conversion;
+        Ok(())
+    }
+
     fn install(&mut self, bytes: Vec<u8>, package: Package, document: Document, import_state: layoutcraft_vsdx::ImportState) {
         self.import_state = Some(import_state);
         self.document = Some(document);

@@ -63,6 +63,7 @@ pub mod stencil_manage;
 pub mod stencil_write;
 pub mod validate;
 pub mod styleedit;
+pub mod template;
 pub mod styles;
 pub mod writer;
 pub use fresh::{write_blank_document, write_fresh_document, write_fresh_document_with_media, BlankOptions};

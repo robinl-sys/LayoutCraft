@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- File > New from template...: a list of `.vstx` templates from a chosen folder and the usual Office template folders, with a search box; the new drawing is unsaved and the template file is not changed.
 - The file check also reports, as warnings, a wrong root element, a page or master without an ID, a `Rel` without `r:id` or pointing at an undeclared relationship, and shapes, cells or connections missing a required attribute; none fired on 1,733 Visio-saved files.
 - A coloured text background of a plain shape is drawn (the red or blue title bar of the read-me sheet at the start of several vendor stencils was missing); a white one still is not.
 - A theme whose scheme numbers are written with spaces around `=` or in double quotes is read (a drawing with such a theme lost its colours).

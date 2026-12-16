@@ -29,6 +29,7 @@ mod options;
 mod ribbon;
 mod settings;
 mod staging;
+mod templates;
 mod stencilhandles;
 mod stencilsave;
 mod svgimport;
@@ -6625,6 +6626,40 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_template_from_the_list_starts_a_new_drawing_and_the_template_file_is_not_changed() {
+        // our own template: a drawing made by the engine, its main part retyped as a template
+        let folder = std::env::temp_dir().join(format!("lc-template-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut maker = layoutcraft_engine::Engine::new();
+        maker.new_blank(5.0, 4.0, false, "Flow").unwrap();
+        let package = layoutcraft_vsdx::Package::from_bytes(maker.export().unwrap()).unwrap();
+        let types = package.text("[Content_Types].xml").unwrap().replace("ms-visio.drawing.main+xml", "ms-visio.template.main+xml");
+        let template = layoutcraft_vsdx::writer::write_package_edit(&package, [("[Content_Types].xml".to_string(), types.into_bytes())].into(), &[]).unwrap();
+        let file = folder.join("Flow chart.vstx");
+        std::fs::write(&file, &template).unwrap();
+
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::NewFromTemplate));
+        let window = driver.app.template_window.as_mut().expect("the template window opens");
+        window.folder = folder.display().to_string();
+        window.refresh();
+        driver.frames(3);
+        let entry = driver.named("Flow chart");
+        assert_eq!(entry.len(), 1, "the template is listed by name: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(entry[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].name, "Flow", "{}", driver.app.status);
+        assert!(driver.app.loaded_path.is_none(), "the new drawing belongs to no file, so Save asks for a name");
+        assert!(!driver.app.dirty && driver.app.template_window.is_none());
+        assert_eq!(std::fs::read(&file).unwrap(), template, "the template file is only read");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
         let (mut driver, ids) = Driver::new();
         let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
@@ -7959,6 +7994,25 @@ struct ShapeMetrics {
     text: Option<TextMetrics>,
 }
 
+/// The window of File > New from template.
+struct TemplateWindow {
+    folder: String,
+    query: String,
+    found: Vec<templates::TemplateEntry>,
+}
+
+impl TemplateWindow {
+    /// List again: the chosen folder, the usual Office template folders, and the search text.
+    fn refresh(&mut self) {
+        let mut folders: Vec<PathBuf> = Vec::new();
+        if !self.folder.trim().is_empty() {
+            folders.push(PathBuf::from(self.folder.trim()));
+        }
+        folders.extend(templates::usual_folders());
+        self.found = templates::find(&folders, &self.query);
+    }
+}
+
 #[derive(Clone)]
 enum PendingOpen {
     /// A new empty drawing of this page width and height (inches), in millimetres or not.
@@ -7967,6 +8021,8 @@ enum PendingOpen {
     Load(String),
     /// Open and Repair of this file.
     Repair(String),
+    /// A new drawing from this template file.
+    Template(String),
 }
 
 /// The style values the inspector edits for the selected shape; "Apply style" writes the ones that changed (one undo step).
@@ -8232,6 +8288,8 @@ struct LayoutCraftApp {
     doc_props_draft: Option<Vec<(&'static str, String)>>,
     /// The result of File > Check a file: the file's name and the report of the package check, shown in a window.
     package_report: Option<(String, serde_json::Value)>,
+    /// File > New from template: the folder shown, the search text and the templates found.
+    template_window: Option<TemplateWindow>,
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
     repair_report: Option<(String, serde_json::Value)>,
     help_shortcuts_open: bool,
@@ -8524,6 +8582,7 @@ impl LayoutCraftApp {
             doc_props_open: false,
             doc_props_draft: None,
             package_report: None,
+            template_window: None,
             repair_report: None,
             help_shortcuts_open: false,
             focus_at_frame_start: false,
@@ -8774,6 +8833,33 @@ impl LayoutCraftApp {
             self.status = format!("Could not create a drawing: {error}");
             return;
         }
+        self.show_new_drawing(ctx, "New drawing; Save as keeps it.".to_string());
+    }
+
+    /// A new drawing from the template file at `path`. The file is only read: the drawing has no file name, so Save asks for one.
+    fn new_from_template(&mut self, ctx: &egui::Context, path: &Path) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.status = format!("Could not read the template {name}: {error}");
+                return;
+            }
+        };
+        if let Err(error) = self.engine.new_from_template(bytes) {
+            self.status = format!("Could not start from the template {name}: {error}");
+            return;
+        }
+        self.template_window = None;
+        let notice = self.engine.open_notice().map(|notice| format!(" {notice}")).unwrap_or_default();
+        self.show_new_drawing(ctx, format!("New drawing from the template {name}; Save as keeps it.{notice}"));
+    }
+
+    /// The state of the window after the engine started a new drawing.
+    fn show_new_drawing(&mut self, ctx: &egui::Context, status: String) {
         self.forget_drawing_state();
         self.baseline = self.engine.document().cloned();
         self.loaded_path = None;
@@ -8786,7 +8872,7 @@ impl LayoutCraftApp {
         self.dirty = false;
         self.pending_open = None;
         self.build_page(ctx, true);
-        self.status = "New drawing; Save as keeps it.".to_string();
+        self.status = status;
     }
 
     /// The open drawing's own shapes (its masters) as the first group of the stencil list, the way Visio lists the document's shapes beside
@@ -11002,6 +11088,7 @@ impl LayoutCraftApp {
             PendingOpen::Reload => self.reload(ctx),
             PendingOpen::Load(path) => self.load(ctx, Path::new(&path)),
             PendingOpen::Repair(path) => self.load_repaired(ctx, Path::new(&path)),
+            PendingOpen::Template(path) => self.new_from_template(ctx, Path::new(&path)),
         }
     }
 }
@@ -16827,6 +16914,60 @@ impl eframe::App for LayoutCraftApp {
             self.doc_props_open = open;
         }
 
+        if self.template_window.is_some() {
+            let mut open = true;
+            let mut chosen = None;
+            let mut blank = false;
+            if let Some(window) = self.template_window.as_mut() {
+                egui::Window::new("New from template").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    let mut changed = false;
+                    ui.horizontal(|ui| {
+                        ui.label("Folder");
+                        changed |= ui.add(egui::TextEdit::singleline(&mut window.folder).desired_width(300.0).hint_text("Type the path of a folder with .vstx templates")).changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Search");
+                        changed |= ui.add(egui::TextEdit::singleline(&mut window.query).desired_width(300.0).hint_text("Part of a template name")).changed();
+                    });
+                    if changed {
+                        templates::remember_folder(&window.folder);
+                        window.refresh();
+                    }
+                    ui.separator();
+                    if window.found.is_empty() {
+                        ui.label("No templates found. Choose a folder with .vstx files; the usual Office template folders are looked at too.");
+                    }
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        for entry in &window.found {
+                            if ui.button(entry.name.as_str()).on_hover_text(entry.path.display().to_string()).clicked() {
+                                chosen = Some(entry.path.display().to_string());
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Choose a template file...").clicked() {
+                            if let Some(path) = file_dialog::open_package() {
+                                chosen = Some(path.display().to_string());
+                            }
+                        }
+                        if ui.button("Blank drawing").clicked() {
+                            blank = true;
+                        }
+                    });
+                });
+            }
+            if let Some(path) = chosen {
+                action = Some(Action::UseTemplate(path));
+            } else if blank {
+                self.template_window = None;
+                action = Some(Action::NewDrawing);
+            }
+            if !open {
+                self.template_window = None;
+            }
+        }
         if self.package_report.is_some() {
             let mut open = true;
             let mut copy = None;
@@ -16994,6 +17135,21 @@ impl LayoutCraftApp {
                     self.pending_open = Some(PendingOpen::New(11.0, 8.5, false));
                 } else {
                     self.new_drawing(&ctx);
+                }
+            }
+            Some(Action::NewFromTemplate) => {
+                if !self.master_view_blocks() {
+                    let folder = templates::remembered_folder().unwrap_or_default();
+                    let mut window = TemplateWindow { folder, query: String::new(), found: Vec::new() };
+                    window.refresh();
+                    self.template_window = Some(window);
+                }
+            }
+            Some(Action::UseTemplate(ref path)) => {
+                if self.dirty {
+                    self.pending_open = Some(PendingOpen::Template(path.clone()));
+                } else {
+                    self.new_from_template(&ctx, Path::new(path));
                 }
             }
             Some(Action::NewSized(width, height, metric)) => {
@@ -17283,6 +17439,10 @@ enum Action {
     /// Put the selected shape on (`true`) or take it off (`false`) the layer with this index.
     LayerShape(usize, bool),
     NewDrawing,
+    /// File > New from template...: the window that lists templates.
+    NewFromTemplate,
+    /// A new drawing from this template file.
+    UseTemplate(String),
     /// A new empty drawing of this page width and height (inches), in millimetres or not.
     NewSized(f64, f64, bool),
     /// File > Check a file...: the package check of one file chosen in a dialog.

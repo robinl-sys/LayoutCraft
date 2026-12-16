@@ -89,7 +89,7 @@ commands exist; a new button changes those lists, so say so in the pull request.
 ## Partly there (P0 and P1)
 
 - Dynamic grid and AutoConnect: simpler than described in 43.
-- Task panes menu, comments pane (no replies, not docked), Shape Data window (one shape at a time, not docked), New (blank pages only, no templates), help
+- Task panes menu, comments pane (no replies, not docked), Shape Data window (one shape at a time, not docked), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
   pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
   are kept in the file but not glued to).
 - Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
@@ -174,3 +174,14 @@ commands.
 - Scripted Visio checks: Windows PowerShell 5.1 can loop for ever in its own COM binding when it opens a file; call
   `Documents.OpenEx` through `[System.__ComObject].InvokeMember(...)` instead, under a time limit, in a hidden instance of
   its own.
+
+## New from template
+
+Added 2026-12-16 (todo T2-02). File > New from template... opens a window with a folder field (remembered between runs), a search box over the template names, the list of `.vstx` files found below that folder (three levels deep, at most 500) and below the usual Office template folders (`Documents\Custom Office Templates`, `%APPDATA%\Microsoft\Templates`), a button to choose one template file, and a Blank drawing button. Choosing one starts a new drawing with the template's pages, styles and shapes.
+
+- The template file is only read. The new drawing has no file name, so Save asks for one, and it is saved as a drawing (`.vsdx`): the engine retypes the main part from template to drawing (`layoutcraft_vsdx::template::template_as_drawing`, `Engine::new_from_template`).
+- A macro-enabled template (`.vstm`) is refused in plain words (its macros would not be run or kept); a stencil is refused as not a template; a plain drawing is accepted as a model. Old-format templates (`.vst`) are converted as when opening them.
+- Unsaved changes: the usual question is asked first.
+- Tests: `layoutcraft-vsdx/tests/template.rs` and `layoutcraft-engine/tests/new_from_template.rs` (templates made by our own writer), the list and search in `layoutcraft-app/src/templates.rs`, and the window end to end in `layoutcraft-app` (`a_template_from_the_list_starts_a_new_drawing_and_the_template_file_is_not_changed`).
+- Not done: a gallery with previews (the list is names only), a folder picker button (the folder is typed; on Windows the app has no folder dialog yet), Visio's own template folders by install path, and shipping our own templates (T3-04).
+

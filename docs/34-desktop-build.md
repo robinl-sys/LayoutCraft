@@ -136,7 +136,9 @@ Tab strip is unchanged (y=68; File 34, Home 85, Insert 143, Draw 199, Design 258
 | `shape=curlyBracket` | an open `{` line through the box (two rounded corners at each end, the point mid-left) | `size` (0.5) |
 | `shape=umlFrame` | a box with a tab at the top left, its lower right corner cut | `width` (60), `height` (30) |
 
-The shapes are written from public descriptions of the draw.io styles, not from draw.io's source. How they look in draw.io itself was not compared in a picture.
+The shapes are written from public descriptions of the draw.io styles, not from draw.io's source.
+
+Compared with the draw.io desktop app's own picture of the same file (2026-12-16; `draw.io.exe -x -f png -s 2`, run on a copy of the hand-written test file, nothing sent anywhere): the outlines match. The module's tabs sit at the same heights and widths and its box starts half a tab in; the bracket opens the same way with its point at the middle of the left side; the frame's tab has the same size and the cut corner. Two differences in the text, not fixed: draw.io puts a UML frame's label inside its tab, we centre it in the whole box; and a module label with `spacingLeft` starts to the right of the tabs in draw.io, ours starts over the tab edge. The font also differs (draw.io's default against ours), which is not specific to these shapes.
 
 Export: a frame or a module with the default style sizes is recognised and written as `shape=module` or `shape=umlFrame`; with other sizes they go out as a box and separate small shapes (the same picture, not one shape). A curly bracket is never named on export: its own box has no line, so the name would give draw.io an invisible shape; it goes out as the line it is. Not done: annotation stencils (`mxgraph.basic.annotation`-style callouts) and a loss report on the export side (the import already lists what it approximated).
 

@@ -108,7 +108,7 @@ setup are not carried over; connectors keep only their current route; the theme 
 | No Visio round trip in CI | Code | CI runs the tests on three systems and the public conformance fixtures |
 | No XSD validation against [MS-VSDX] | Code | The package layer of [53](53-package-check.md) exists; required elements and attributes are not checked |
 | Tests that need the private corpus do not run without it | Code | `cfg(private_fixtures)`, [38](38-private-fixtures.md) |
-| No test for very large documents or memory use | Unverified | |
+| Very large documents and memory use | Measured once, 2026-12-16 (section "Large drawings" at the end): one slow step and a slow rebuild | Interactions over 100 ms from 500 shapes up |
 | No accessibility review of the canvas and ribbon | Unverified | |
 | Windows builds are not code-signed | Code | [36](36-packaging.md), [50](50-code-signing-policy.md) |
 
@@ -161,4 +161,46 @@ file format itself decides the answer).
   document's list (the last entry, 163) and draws with its stand-in for a missing font. We also take the value as a face name, and draw
   with our fallback for an unknown face. So the case is the "missing font" one (see `65-document-parity.md`), not a rule of its own; no
   change.
+
+## Dropping vendor stencil shapes, against Visio (todo T1-10), 2026-12-16
+
+Twenty-one shapes from six vendor stencils (Cisco SAFE icons, CommScope fibre panels, Dell PowerEdge rack servers, HPE Apollo 80, Lenovo
+ThinkAgile VX, a Datwyler rack part): the first, last and two shapes between from each stencil, each dropped once on an empty 8 x 6 inch page in
+LayoutCraft, saved, opened in a hidden Visio and exported as a picture there. Compared: the shape of the ink box (aspect), the share of
+the box that is inked and the mean colour of the ink. Visio's export is cropped to the drawing and small, so this is a coarse check of
+what is drawn, not a pixel comparison; look at a pair by eye where it flags one.
+
+| Result | Shapes |
+|---|---|
+| Same look | 18 of the 21: icons, fibre panels and modules, rack servers front and rear, blade fillers, drive bays, the rack part |
+| Found and fixed | The "read-me" / revision-history sheets of three stencils (Dell, HPE, Lenovo). Their title shape has a red or blue `TextBkgnd`; Visio draws that block behind the title, we drew nothing (the rule for a plain shape ignored every block colour). A coloured block of a plain shape is now drawn; a white one still is not (`text_background_in`, unit test `a_plain_shape_shows_a_block_colour_that_is_not_white`). After the fix two of the three (Dell, Lenovo) still flag on mean colour only; by eye they match, the difference is the small export's anti-aliasing |
+
+Not covered: connection points, shape data and text of these shapes; only what is drawn. Each further failure would be its own issue.
+
+## Large drawings (todo T1-11), measured 2026-12-16
+
+`cargo run --release -p layoutcraft-engine --example large_drawing_bench -- --runs 3 100 500 2000` builds a drawing of N boxes with a label
+each and a glued connector from every box to the next (made by the engine's own commands, no third-party file), then times: save, open,
+draw the page as SVG and as PNG at half size, move ten shapes, undo. Median of three runs; peak memory is the process's peak working set.
+Machine: Intel Core i5-8250U (4 cores, 1.6 GHz), 16 GB, Windows 11, release build. Nothing else was run on purpose, but the 500 row was
+measured while the machine was also compiling, so read it as a rough upper bound. The editor (egui window) and the browser build were not
+timed: these are engine and renderer steps only.
+
+| Shapes | Build (N edits) | Save | Open | SVG | PNG (0.5x) | Move 10 | Undo | Peak memory |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 4.9 s | cached | 25 ms | 3 ms | 19 ms | 70 ms | 22 ms | 49 MB |
+| 500 | 115 s | cached | 119 ms | 15 ms | 100 ms | 345 ms | 101 ms | 199 MB |
+| 2000 | 2324 s | cached | 633 ms | 66 ms | 399 ms | 1984 ms | 632 ms | 813 MB |
+
+What it says:
+
+- **Opening, drawing and saving scale roughly with the size** and stay under a second at 2000 shapes (save returns the bytes kept after the
+  last edit, so its time is not a measure).
+- **Every edit rewrites the page**: moving ten shapes takes 70 ms at 100 shapes, 345 ms at 500 and 2 s at 2000, undo likewise, and
+  building a drawing one command at a time grows with the square of its size (2000 shapes: 39 minutes). An interactive edit above about
+  100 ms is felt: that starts at a few hundred shapes. Memory is about 0.4 MB per shape.
+- Not measured: a drag with the pointer in the app (the engine is called once per drop, not per mouse move), zoom and pan, drawings with
+  many pictures, the browser build, and Visio on the same drawings, so there is no claim against Visio here.
+- To file as issues: edit cost proportional to the page size (patching the changed shape instead of rewriting the page), and the
+  quadratic cost of building a drawing by commands (MCP and scripted use).
 

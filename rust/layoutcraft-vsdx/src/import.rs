@@ -2880,13 +2880,16 @@ fn text_background(node: &ResolvedShape, theme: &Theme) -> Option<String> {
 fn text_background_in(node: &ResolvedShape, theme: &Theme, text_styles: &[&BTreeMap<String, Cell>]) -> Option<String> {
     // A group's label is drawn over the members and a line's over the line itself. A plain 2-D shape's block lies over its own fill, which
     // the cell's white default (a themed background colour on most styles) leaves unchanged on a white page.
-    if node.children.is_empty() && !node.cells.contains_key("BeginX") {
-        return None;
-    }
+    let plain = node.children.is_empty() && !node.cells.contains_key("BeginX");
     // a connector takes the label background of its text style when it has none of its own (the Connector style of the swimlane
     // flowcharts: the label hides the line behind it, white)
     let cell = |name: &str| node.cells.get(name).or_else(|| find_extra(name, &[text_styles]));
     let colour = text_background_colour(cell("TextBkgnd")?.value.as_deref()?, theme)?;
+    // a plain shape shows a block colour of its own that is not white (the red title bar of a stencil's read-me sheet, measured in Visio
+    // on a Lenovo stencil master: the block is drawn at the text's width and height); white leaves its fill as it is
+    if plain && (colour.eq_ignore_ascii_case("#ffffff") || node.cells.get("TextBkgnd").is_none()) {
+        return None;
+    }
     let transparent = numeric_cell(cell("TextBkgndTrans")).is_some_and(|value| value >= 0.995);
     (!transparent).then_some(colour)
 }
@@ -5062,6 +5065,15 @@ mod text_background_tests {
         assert_eq!(line("0"), None, "0 is no background");
         let transparent = shape(&[("BeginX", "0.5"), ("TextBkgnd", "2"), ("TextBkgndTrans", "1")]);
         assert_eq!(text_background(&transparent, &theme), None);
+    }
+
+    /// A coloured block of a plain shape is drawn (the red title bar of a read-me sheet in a vendor stencil); a white one is not.
+    #[test]
+    fn a_plain_shape_shows_a_block_colour_that_is_not_white() {
+        let theme = Theme::default();
+        assert_eq!(text_background(&shape(&[("TextBkgnd", "#ff0000")]), &theme).as_deref(), Some("#ff0000"));
+        assert_eq!(text_background(&shape(&[("TextBkgnd", "#FFFFFF")]), &theme), None);
+        assert_eq!(text_background(&shape(&[("TextBkgnd", "#ff0000"), ("TextBkgndTrans", "1")]), &theme), None, "a transparent block shows nothing");
     }
 
     #[test]

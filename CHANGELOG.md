@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- A coloured text background of a plain shape is drawn (the red or blue title bar of the read-me sheet at the start of several vendor stencils was missing); a white one still is not.
 - A theme whose scheme numbers are written with spaces around `=` or in double quotes is read (a drawing with such a theme lost its colours).
 - An unfilled label on a drawing with several theme parts takes the variation colour darkened by its font style, as Visio draws it
   (the labels of some Azure drawings were pale grey).

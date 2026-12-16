@@ -1,0 +1,109 @@
+//! Times the everyday steps on generated drawings of 100, 500 and 2000 shapes with glued connectors: build, save, open, draw the page (SVG and
+//! PNG), move a selection, undo. Prints a Markdown table (median of the runs) and, on Windows, the peak memory of the process.
+//!
+//! usage: cargo run --release -p layoutcraft-engine --example large_drawing_bench -- [--runs N] [sizes...]
+//!
+//! The drawings are made here (a grid of boxes with a label each, a connector from every box to the next), so no third-party file is used.
+//! Timing code lives in this example, not in the library (AGENTS.md rule 9).
+use std::time::Instant;
+
+use layoutcraft_engine::{Engine, EndTarget};
+
+fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    values[values.len() / 2]
+}
+
+fn build(count: usize) -> Engine {
+    let mut engine = Engine::new();
+    engine.new_blank(60.0, 60.0, false, "Page-1").unwrap();
+    let columns = (count as f64).sqrt().ceil() as usize;
+    let mut ids = Vec::with_capacity(count);
+    for n in 0..count {
+        let (column, row) = ((n % columns) as f64, (n / columns) as f64);
+        let (x, y) = (1.0 + column * 1.2, 1.0 + row * 1.0);
+        let id = engine.draw(0, 0, x, y, x + 0.8, y + 0.5).unwrap();
+        engine.edit(0, 8, &format!("{id}\nBox {n}"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        ids.push(id);
+    }
+    for pair in ids.windows(2) {
+        engine.add_connector_between(0, &EndTarget::Glue(pair[0].clone(), None), &EndTarget::Glue(pair[1].clone(), None)).unwrap();
+    }
+    engine
+}
+
+#[cfg(windows)]
+fn peak_memory_mb() -> f64 {
+    #[repr(C)]
+    struct Counters {
+        size: u32,
+        page_faults: u32,
+        peak_working_set: usize,
+        rest: [usize; 7],
+    }
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, size: u32) -> i32;
+    }
+    let mut counters = Counters { size: std::mem::size_of::<Counters>() as u32, page_faults: 0, peak_working_set: 0, rest: [0; 7] };
+    // SAFETY: the structure has the layout of PROCESS_MEMORY_COUNTERS (cb, PageFaultCount, then seven size_t fields) and `size` says so.
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.size) };
+    counters.peak_working_set as f64 / 1_048_576.0
+}
+
+#[cfg(not(windows))]
+fn peak_memory_mb() -> f64 {
+    f64::NAN
+}
+
+fn main() {
+    let mut runs = 3usize;
+    let mut sizes = Vec::new();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--runs" {
+            runs = args.next().and_then(|n| n.parse().ok()).unwrap_or(3);
+        } else if let Ok(n) = arg.parse::<usize>() {
+            sizes.push(n);
+        }
+    }
+    if sizes.is_empty() {
+        sizes = vec![100, 500, 2000];
+    }
+    println!("| shapes | build s | save ms | open ms | svg ms | png ms | move 10 ms | undo ms | peak MB |");
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for count in sizes {
+        let start = Instant::now();
+        let mut engine = build(count);
+        let build_s = start.elapsed().as_secs_f64();
+        let (mut save, mut open, mut svg, mut png, mut moved, mut undo) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+        let time = |f: &mut dyn FnMut()| {
+            let start = Instant::now();
+            f();
+            start.elapsed().as_secs_f64() * 1000.0
+        };
+        for _ in 0..runs {
+            let mut bytes = Vec::new();
+            save.push(time(&mut || bytes = engine.export().unwrap().to_vec()));
+            open.push(time(&mut || {
+                let mut other = Engine::new();
+                other.open(bytes.clone()).unwrap();
+            }));
+            svg.push(time(&mut || {
+                engine.svg(0, false).unwrap().unwrap();
+            }));
+            png.push(time(&mut || {
+                engine.png(0, 0.5).unwrap().unwrap();
+            }));
+            let ids: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
+            moved.push(time(&mut || engine.edit(0, 5, &ids.join("\n"), 0.1, 0.0, 0.0, 0.0, 0).unwrap()));
+            undo.push(time(&mut || {
+                engine.undo().unwrap();
+            }));
+        }
+        println!(
+            "| {count} | {build_s:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
+            median(save), median(open), median(svg), median(png), median(moved), median(undo), peak_memory_mb()
+        );
+    }
+}

@@ -2860,6 +2860,8 @@ mod app_frame_tests {
         commands: Vec<egui::ViewportCommand>,
         /// The controls the last frame named for assistive technology (after `ctx.enable_accesskit()`): name, box, selected.
         named: Vec<(String, egui::Rect, bool)>,
+        /// Controls of the last frame that a screen reader would meet without a name: (role, box).
+        unnamed: Vec<(String, egui::Rect)>,
     }
 
     impl Driver {
@@ -2876,7 +2878,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             }
             app.baseline = app.engine.document().cloned();
             app.build_page(&ctx, true);
-            let mut driver = Driver { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0, modifiers: Modifiers::NONE, width: 1400.0, drawn: Vec::new(), title: None, commands: Vec::new(), named: Vec::new() };
+            let mut driver = Driver { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0, modifiers: Modifiers::NONE, width: 1400.0, drawn: Vec::new(), title: None, commands: Vec::new(), named: Vec::new(), unnamed: Vec::new() };
             driver.frames(3);
             (driver, ids)
         }
@@ -2909,6 +2911,18 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
                         let (label, bounds) = (node.label()?, node.bounds()?);
                         let rect = egui::Rect::from_min_max(pos2(bounds.x0 as f32, bounds.y0 as f32), pos2(bounds.x1 as f32, bounds.y1 as f32));
                         Some((label.to_string(), rect, node.is_selected() == Some(true)))
+                    })
+                    .collect();
+                const CONTROLS: [&str; 12] = ["Button", "CheckBox", "RadioButton", "TextInput", "MultilineTextInput", "SearchInput", "ComboBox", "Slider", "SpinButton", "Tab", "MenuItem", "Link"];
+                self.unnamed = update
+                    .nodes
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        let role = format!("{:?}", node.role());
+                        let named = node.label().is_some_and(|label| !label.trim().is_empty()) || node.value().is_some_and(|value| !value.trim().is_empty()) || node.description().is_some() || !node.labelled_by().is_empty();
+                        let bounds = node.bounds()?;
+                        let rect = egui::Rect::from_min_max(pos2(bounds.x0 as f32, bounds.y0 as f32), pos2(bounds.x1 as f32, bounds.y1 as f32));
+                        (CONTROLS.contains(&role.as_str()) && !named && rect.width() > 0.0).then_some((role, rect))
                     })
                     .collect();
             }
@@ -3872,6 +3886,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let ctx = driver.ctx.clone();
         driver.app.undo(&ctx);
         assert_eq!(driver.app.hover_tip_of(&ids[0]), "", "the cached tip is dropped when the drawing changes");
+    }
+
+    #[test]
+    fn every_control_of_the_main_screens_has_a_name_for_assistive_technology() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.selected = Some(ids[0].clone());
+        let mut findings = Vec::new();
+        let mut look = |driver: &mut Driver, state: &str| {
+            driver.frames(4);
+            for (role, rect) in &driver.unnamed {
+                let inside: Vec<String> = driver.drawn.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) if rect.contains(t.pos + t.galley.rect.center().to_vec2()) => Some(t.galley.text().to_string()), _ => None }).collect();
+                findings.push(format!("{state}: {role} at {:?} text {inside:?}", (rect.min.x as i32, rect.min.y as i32, rect.width() as i32, rect.height() as i32)));
+            }
+        };
+        look(&mut driver, "start");
+        driver.app.inspector_open = true;
+        look(&mut driver, "inspector");
+        driver.app.data_pane = Some(DataPane::default());
+        look(&mut driver, "shape fields");
+        driver.app.template_window = Some(crate::TemplateWindow { folder: String::new(), query: String::new(), found: Vec::new() });
+        look(&mut driver, "templates");
+        assert!(findings.is_empty(), "controls without a name:\n{}", findings.join("\n"));
     }
 
     #[test]
@@ -11820,6 +11857,10 @@ impl LayoutCraftApp {
             }
             None => ui.add_enabled(enabled, egui::Button::new(label.clone()).selected(selected)),
         };
+        if compact {
+            // an icon only: the command's name for assistive technology
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(label.clone()));
+        }
         let response = if enabled {
             response.on_hover_text(label)
         } else {
@@ -13689,7 +13730,8 @@ impl LayoutCraftApp {
             }
         }
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.layer_name).desired_width(90.0).hint_text("Layer name"));
+            let layer_name = ui.add(egui::TextEdit::singleline(&mut self.layer_name).desired_width(90.0).hint_text("Layer name"));
+            ui.ctx().accesskit_node_builder(layer_name.id, |node| node.set_label("Layer name"));
             if ui.add_enabled(!self.layer_name.trim().is_empty() && self.texture.is_some(), egui::Button::new("+ Layer")).clicked() {
                 *action = Some(Action::LayerOp(7, 0, self.layer_name.trim().to_string()));
                 self.layer_name.clear();
@@ -15226,7 +15268,8 @@ impl eframe::App for LayoutCraftApp {
                         }
                     });
                 });
-                ui.add(egui::TextEdit::singleline(&mut self.shape_search).hint_text("Search shapes").desired_width(f32::INFINITY));
+                let search = ui.add(egui::TextEdit::singleline(&mut self.shape_search).hint_text("Search shapes").desired_width(f32::INFINITY));
+                ui.ctx().accesskit_node_builder(search.id, |node| node.set_label("Search shapes"));
                 ui.menu_button("More shapes \u{25b8}", |ui| {
                     if ui.button("Open stencil file\u{2026}").clicked() {
                         open_stencil = true;
@@ -16982,12 +17025,12 @@ impl eframe::App for LayoutCraftApp {
                     ui.set_max_width(520.0);
                     let mut changed = false;
                     ui.horizontal(|ui| {
-                        ui.label("Folder");
-                        changed |= ui.add(egui::TextEdit::singleline(&mut window.folder).desired_width(300.0).hint_text("Type the path of a folder with .vstx templates")).changed();
+                        let label = ui.label("Folder");
+                        changed |= ui.add(egui::TextEdit::singleline(&mut window.folder).desired_width(300.0).hint_text("Type the path of a folder with .vstx templates")).labelled_by(label.id).changed();
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Search");
-                        changed |= ui.add(egui::TextEdit::singleline(&mut window.query).desired_width(300.0).hint_text("Part of a template name")).changed();
+                        let label = ui.label("Search");
+                        changed |= ui.add(egui::TextEdit::singleline(&mut window.query).desired_width(300.0).hint_text("Part of a template name")).labelled_by(label.id).changed();
                     });
                     if changed {
                         templates::remember_folder(&window.folder);

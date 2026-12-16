@@ -109,7 +109,7 @@ setup are not carried over; connectors keep only their current route; the theme 
 | No XSD validation against [MS-VSDX] | Code | The package layer of [53](53-package-check.md) exists; required elements and attributes are not checked |
 | Tests that need the private corpus do not run without it | Code | `cfg(private_fixtures)`, [38](38-private-fixtures.md) |
 | Very large documents and memory use | Measured once, 2026-12-16 (section "Large drawings" at the end): one slow step and a slow rebuild | Interactions over 100 ms from 500 shapes up |
-| No accessibility review of the canvas and ribbon | Unverified | |
+| Accessibility review of the canvas and ribbon | Done by tests and reading on 2026-12-16 ([69](69-accessibility-review.md)); no screen reader tried | Keyboard-only create and connect (#327), shapes for screen readers (#328) |
 | Windows builds are not code-signed | Code | [36](36-packaging.md), [50](50-code-signing-policy.md) |
 
 ## Next steps

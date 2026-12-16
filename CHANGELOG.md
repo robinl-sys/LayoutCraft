@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Accessibility review: the shape search, layer name and icon-only ribbon buttons now have names for screen readers, a test checks the control names of the main screens, and the findings are in `docs/69`.
 - Hover tips on shapes: a "Screen tip" field in the Shape Fields window, stored in the shape's `Comment` cell as Visio does, and shown when the pointer rests on the shape.
 - draw.io import: the module, curly bracket and UML frame shapes are drawn as themselves instead of a plain box.
 - File > New from template...: a list of `.vstx` templates from a chosen folder and the usual Office template folders, with a search box; the new drawing is unsaved and the template file is not changed.

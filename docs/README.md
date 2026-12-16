@@ -158,3 +158,4 @@ Further notes (research, working logs, legal and release preparation) are kept i
 5. Work through the checklist in [Testing](06-testing.md).
 6. Record every Visio repair prompt or visual mismatch in
    [Known gaps](07-known-gaps.md) before changing code.
+- [69 Accessibility review](69-accessibility-review.md) — what was checked in the desktop app, the control-name test, the gaps filed

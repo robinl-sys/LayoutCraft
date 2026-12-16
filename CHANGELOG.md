@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Print on Windows sends the pages to the chosen printer through the print spooler (a picture of each page at up to 300 dpi, with the header and footer as text); "Open as PDF" stays as a second button.
 - Print and PDF pages can carry a header and a footer (left, centre, right; `{title}`, `{date}`, `{page}`, `{pages}`), set in the Print dialog.
 - Right-click a page tab: Move the selection here / Copy the selection here (one undo step; connectors between the shapes go along).
 - Accessibility review: the shape search, layer name and icon-only ribbon buttons now have names for screen readers, a test checks the control names of the main screens, and the findings are in `docs/69`.

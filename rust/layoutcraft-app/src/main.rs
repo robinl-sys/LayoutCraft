@@ -8558,12 +8558,9 @@ struct LayoutCraftApp {
     options_open: bool,
     hidden_commands: std::collections::BTreeSet<String>,
     qat_commands: Vec<String>,
-    #[cfg(not(windows))]
     print_printers: print::Printers,
     /// The chosen printer; `None` is the default one.
-    #[cfg(not(windows))]
     print_choice: Option<String>,
-    #[cfg(not(windows))]
     print_copies: u32,
     /// The header and footer text of Print (kept for the session).
     print_marks: layoutcraft_engine::pdf::PageMarks,
@@ -8786,11 +8783,8 @@ impl LayoutCraftApp {
             options_open: false,
             hidden_commands: Default::default(),
             qat_commands: options::default_qat(),
-            #[cfg(not(windows))]
             print_printers: print::Printers::default(),
-            #[cfg(not(windows))]
             print_choice: None,
-            #[cfg(not(windows))]
             print_copies: 1,
             print_marks: layoutcraft_engine::pdf::PageMarks::default(),
             export_format: 0,

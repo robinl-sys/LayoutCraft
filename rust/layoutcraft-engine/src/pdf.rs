@@ -263,7 +263,8 @@ impl PageMarks {
         self.header.iter().chain(self.footer.iter()).all(|part| part.trim().is_empty())
     }
 
-    fn expand(&self, template: &str, title: &str, page: usize, pages: usize) -> String {
+    /// `template` with `{title}`, `{date}`, `{page}` and `{pages}` filled in (for a host that prints the marks itself).
+    pub fn expand(&self, template: &str, title: &str, page: usize, pages: usize) -> String {
         template.replace("{title}", title).replace("{date}", &self.date).replace("{page}", &page.to_string()).replace("{pages}", &pages.to_string())
     }
 

@@ -30,6 +30,8 @@ fn temp_pdf() -> PathBuf {
 
 #[cfg(not(windows))]
 pub(crate) use cups::{printers, send, Printers};
+#[cfg(windows)]
+pub(crate) use spooler::{printers, Printers};
 
 #[cfg(not(windows))]
 mod cups {
@@ -106,6 +108,275 @@ mod cups {
     }
 }
 
+/// Windows: the pages go to the printer through the print spooler. Each page is drawn as a picture at up to 300 dpi and sent with GDI
+/// (`StartDoc`, `StartPage`, `StretchDIBits`), so any printer with a driver prints it, whether or not it reads PDF. The header and footer are
+/// drawn as text with the printer's own fonts. The job is built on the calling thread: a long drawing holds the window for a moment.
+#[cfg(windows)]
+pub(crate) mod spooler {
+    use std::ptr::{null, null_mut};
+
+    use layoutcraft_engine::pdf::PageMarks;
+    use layoutcraft_engine::Engine;
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateDCW, CreateFontW, DeleteDC, DeleteObject, GetDeviceCaps, GetTextExtentPoint32W, SelectObject, SetBkMode, SetStretchBltMode, SetTextColor, StretchDIBits, TextOutW, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, PHYSICALWIDTH, SRCCOPY, TRANSPARENT, VERTRES,
+    };
+    use windows_sys::Win32::Foundation::SIZE;
+    use windows_sys::Win32::Graphics::Printing::{EnumPrintersW, GetDefaultPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_INFO_4W};
+    use windows_sys::Win32::Storage::Xps::{AbortDoc, EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
+
+    /// The most dots per inch a page is drawn at: a page at 600 dpi would be a 100 MB picture.
+    const MAX_DPI: f64 = 300.0;
+
+    /// The printers Windows lists, and its default.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub(crate) struct Printers {
+        pub names: Vec<String>,
+        pub default: Option<String>,
+        /// Why the list is empty, when it could not be read.
+        pub problem: Option<String>,
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// The text of a zero-terminated UTF-16 string at `at`.
+    unsafe fn from_wide(at: *const u16) -> String {
+        if at.is_null() {
+            return String::new();
+        }
+        let mut length = 0;
+        while *at.add(length) != 0 {
+            length += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(at, length))
+    }
+
+    fn default_printer() -> Option<String> {
+        let mut length = 0u32;
+        // SAFETY: the first call only asks how long the name is
+        unsafe { GetDefaultPrinterW(null_mut(), &mut length) };
+        if length == 0 {
+            return None;
+        }
+        let mut buffer = vec![0u16; length as usize];
+        // SAFETY: the buffer holds `length` UTF-16 units, as the call asked
+        let ok = unsafe { GetDefaultPrinterW(buffer.as_mut_ptr(), &mut length) };
+        (ok != 0).then(|| String::from_utf16_lossy(&buffer[..buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len())])).filter(|name| !name.is_empty())
+    }
+
+    /// Ask the spooler for the printers (read only: nothing is printed).
+    pub(crate) fn printers() -> Printers {
+        let flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
+        let (mut needed, mut returned) = (0u32, 0u32);
+        // SAFETY: the first call only asks for the size of the list
+        unsafe { EnumPrintersW(flags, null(), 4, null_mut(), 0, &mut needed, &mut returned) };
+        if needed == 0 {
+            return Printers { default: default_printer(), problem: Some("Windows lists no printers".to_string()), ..Default::default() };
+        }
+        // 8-byte units: the list is an array of structures with pointers
+        let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
+        // SAFETY: the buffer is at least `needed` bytes
+        let ok = unsafe { EnumPrintersW(flags, null(), 4, buffer.as_mut_ptr().cast(), needed, &mut needed, &mut returned) };
+        if ok == 0 {
+            return Printers { default: default_printer(), problem: Some("Windows could not list the printers".to_string()), ..Default::default() };
+        }
+        let list = buffer.as_ptr().cast::<PRINTER_INFO_4W>();
+        // SAFETY: `returned` structures were written at the start of the buffer, and their names point into it
+        let mut names: Vec<String> = (0..returned as usize).map(|at| unsafe { from_wide((*list.add(at)).pPrinterName) }).filter(|name| !name.is_empty()).collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        let problem = names.is_empty().then(|| "Windows lists no printers".to_string());
+        Printers { names, default: default_printer(), problem }
+    }
+
+    /// Where a page of `inches` goes on a printable area of `area` dots: its own size when it fits, else scaled down to fit, centred.
+    /// `(x, y, width, height)` in dots from the area's corner, and whether it had to be scaled.
+    pub(super) fn fit_page(inches: (f64, f64), dpi: (f64, f64), area: (f64, f64)) -> ((i32, i32, i32, i32), bool) {
+        let (width, height) = (inches.0 * dpi.0, inches.1 * dpi.1);
+        let factor = (area.0 / width).min(area.1 / height).min(1.0);
+        let (w, h) = ((width * factor).round(), (height * factor).round());
+        ((((area.0 - w) / 2.0).round() as i32, ((area.1 - h) / 2.0).round() as i32, w as i32, h as i32), factor < 0.999)
+    }
+
+    /// RGBA rows as the 32 bit rows (blue, green, red, unused) that a device independent bitmap has.
+    pub(super) fn bgra_from_rgba(rgba: &[u8]) -> Vec<u8> {
+        rgba.chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0], 0]).collect()
+    }
+
+    /// Where the text of a mark starts across the printable width: left, centre or right, with `margin` at the sides.
+    pub(super) fn mark_x(place: usize, text_width: f64, area_width: f64, margin: f64) -> i32 {
+        let x = match place {
+            0 => margin,
+            1 => (area_width - text_width) / 2.0,
+            _ => area_width - margin - text_width,
+        };
+        x.max(0.0).round() as i32
+    }
+
+    struct Device(windows_sys::Win32::Graphics::Gdi::HDC);
+
+    impl Drop for Device {
+        fn drop(&mut self) {
+            // SAFETY: the device context was made by CreateDCW and is deleted once
+            unsafe { DeleteDC(self.0) };
+        }
+    }
+
+    /// Print every page of the drawing `copies` times as one job named `title` on `printer` (the default one when `None`). The answer says
+    /// how many pages went to which printer.
+    pub(crate) fn print(engine: &Engine, printer: Option<&str>, copies: u32, title: &str, marks: &PageMarks) -> Result<String, String> {
+        let name = printer.map(str::to_string).or_else(default_printer).ok_or_else(|| "there is no printer to print to".to_string())?;
+        let count = engine.page_count().ok_or("no drawing is open")?;
+        let copies = copies.clamp(1, 99);
+        let driver = wide("WINSPOOL");
+        let device = wide(&name);
+        // SAFETY: both names are zero-terminated and outlive the call
+        let hdc = unsafe { CreateDCW(driver.as_ptr(), device.as_ptr(), null(), null()) };
+        if hdc.is_null() {
+            return Err(format!("Windows could not open the printer {name}"));
+        }
+        let device = Device(hdc);
+        // SAFETY: plain queries of the device
+        let (dpi, area, paper, offset) = unsafe {
+            (
+                (f64::from(GetDeviceCaps(hdc, LOGPIXELSX as i32)), f64::from(GetDeviceCaps(hdc, LOGPIXELSY as i32))),
+                (f64::from(GetDeviceCaps(hdc, HORZRES as i32)), f64::from(GetDeviceCaps(hdc, VERTRES as i32))),
+                (f64::from(GetDeviceCaps(hdc, PHYSICALWIDTH as i32)), f64::from(GetDeviceCaps(hdc, PHYSICALHEIGHT as i32))),
+                (f64::from(GetDeviceCaps(hdc, PHYSICALOFFSETX as i32)), f64::from(GetDeviceCaps(hdc, PHYSICALOFFSETY as i32))),
+            )
+        };
+        if dpi.0 < 1.0 || dpi.1 < 1.0 || area.0 < 1.0 || area.1 < 1.0 {
+            return Err(format!("the printer {name} gave no usable page size"));
+        }
+        let job = wide(title);
+        let info = DOCINFOW { cbSize: std::mem::size_of::<DOCINFOW>() as i32, lpszDocName: job.as_ptr(), lpszOutput: null(), lpszDatatype: null(), fwType: 0 };
+        // SAFETY: `info` and the name it points to live until the call returns
+        if unsafe { StartDocW(hdc, &info) } <= 0 {
+            return Err(format!("the printer {name} did not accept the job"));
+        }
+        let outcome = (|| -> Result<bool, String> {
+            let mut scaled = false;
+            let raster = (dpi.0.min(MAX_DPI) / 96.0).max(0.5);
+            for _ in 0..copies {
+                for page in 0..count {
+                    let (width, height, rgba) = engine.print_page_rgba(page, raster)?;
+                    let pixels = bgra_from_rgba(&rgba);
+                    let inches = (f64::from(width) / raster / 96.0, f64::from(height) / raster / 96.0);
+                    let (place, shrunk) = fit_page(inches, dpi, area);
+                    scaled |= shrunk;
+                    // SAFETY: the page is started and ended here; the bitmap rows and header outlive the call
+                    unsafe {
+                        if StartPage(hdc) <= 0 {
+                            return Err("the printer stopped the job".to_string());
+                        }
+                        let mut header: BITMAPINFO = std::mem::zeroed();
+                        header.bmiHeader = BITMAPINFOHEADER {
+                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                            biWidth: width as i32,
+                            biHeight: -(height as i32),
+                            biPlanes: 1,
+                            biBitCount: 32,
+                            biCompression: BI_RGB,
+                            ..std::mem::zeroed()
+                        };
+                        SetStretchBltMode(hdc, HALFTONE);
+                        StretchDIBits(hdc, place.0, place.1, place.2, place.3, 0, 0, width as i32, height as i32, pixels.as_ptr().cast(), &header, DIB_RGB_COLORS, SRCCOPY);
+                        draw_marks(hdc, marks, title, page + 1, count, dpi, area, paper, offset);
+                        if EndPage(hdc) <= 0 {
+                            return Err("the printer stopped the job".to_string());
+                        }
+                    }
+                }
+            }
+            Ok(scaled)
+        })();
+        match outcome {
+            Ok(scaled) => {
+                // SAFETY: the job was started above
+                unsafe { EndDoc(hdc) };
+                drop(device);
+                let each = if copies > 1 { format!(" x {copies}") } else { String::new() };
+                Ok(format!("Sent {count} page(s){each} to {name}{}", if scaled { "; pages larger than the paper were scaled down to fit" } else { "" }))
+            }
+            Err(error) => {
+                // SAFETY: the job was started above
+                unsafe { AbortDoc(hdc) };
+                Err(error)
+            }
+        }
+    }
+
+    /// The header and the footer of one page, as text in the printer's own font (Arial, 9 pt, dark grey) inside the printable area.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_marks(hdc: windows_sys::Win32::Graphics::Gdi::HDC, marks: &PageMarks, title: &str, number: usize, pages: usize, dpi: (f64, f64), area: (f64, f64), paper: (f64, f64), offset: (f64, f64)) {
+        if marks.is_empty() {
+            return;
+        }
+        let height = (9.0 * dpi.1 / 72.0).round() as i32;
+        let face = wide("Arial");
+        let font = CreateFontW(-height, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0x20, face.as_ptr());
+        let before = SelectObject(hdc, font);
+        SetTextColor(hdc, 0x004d_4d4d);
+        SetBkMode(hdc, TRANSPARENT as i32);
+        let margin = (24.0 * dpi.0 / 72.0 - offset.0).max(0.0);
+        // the header's top edge 15 pt below the top of the paper; the footer's bottom edge 15 pt above its bottom
+        let top = (15.0 * dpi.1 / 72.0 - offset.1).max(0.0);
+        let bottom = (paper.1 - offset.1 - 15.0 * dpi.1 / 72.0 - f64::from(height)).min(area.1 - f64::from(height)).max(0.0);
+        for (parts, y) in [(&marks.header, top), (&marks.footer, bottom)] {
+            for (place, part) in parts.iter().enumerate() {
+                let text = marks.expand(part, title, number, pages);
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let units: Vec<u16> = text.encode_utf16().collect();
+                let mut size = SIZE { cx: 0, cy: 0 };
+                GetTextExtentPoint32W(hdc, units.as_ptr(), units.len() as i32, &mut size);
+                let x = mark_x(place, f64::from(size.cx), area.0.min(paper.0 - offset.0), margin);
+                TextOutW(hdc, x, y.round() as i32, units.as_ptr(), units.len() as i32);
+            }
+        }
+        SelectObject(hdc, before);
+        DeleteObject(font);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_page_that_fits_keeps_its_size_and_a_larger_one_is_scaled_down_and_centred() {
+            // 8.5 x 11 in at 300 dpi on a 2400 x 3300 dot area: it fits as it is
+            let ((x, y, w, h), scaled) = fit_page((8.0, 10.0), (300.0, 300.0), (2550.0, 3300.0));
+            assert_eq!((w, h, scaled), (2400, 3000, false));
+            assert_eq!((x, y), (75, 150), "centred");
+            // a 17 in wide page on the same area is made smaller, in proportion, and still inside
+            let ((x, _, w, h), scaled) = fit_page((17.0, 11.0), (300.0, 300.0), (2550.0, 3300.0));
+            assert!(scaled && w <= 2550 && h <= 3300 && x >= 0);
+            assert!((f64::from(w) / f64::from(h) - 17.0 / 11.0).abs() < 0.01, "the shape is kept");
+        }
+
+        #[test]
+        fn rows_are_turned_into_blue_green_red() {
+            assert_eq!(bgra_from_rgba(&[1, 2, 3, 255, 10, 20, 30, 255]), [3, 2, 1, 0, 30, 20, 10, 0]);
+        }
+
+        #[test]
+        fn marks_start_left_centre_and_right_inside_the_width() {
+            let across: Vec<i32> = (0..3).map(|place| mark_x(place, 100.0, 1000.0, 50.0)).collect();
+            assert_eq!(across, [50, 450, 850]);
+            assert_eq!(mark_x(2, 2000.0, 1000.0, 50.0), 0, "never left of the printable area");
+        }
+
+        /// Read only: asking Windows for the printers prints nothing. Whatever the machine has, the answer is a list or a reason.
+        #[test]
+        fn the_printer_list_is_a_list_or_a_reason() {
+            let found = printers();
+            assert!(!found.names.is_empty() || found.problem.is_some(), "{found:?}");
+        }
+    }
+}
+
 /// Windows: write the PDF and open it in the system's PDF viewer; the file it opened.
 #[cfg(windows)]
 pub(crate) fn open_in_viewer(pdf: &[u8]) -> Result<PathBuf, String> {
@@ -145,10 +416,7 @@ impl super::LayoutCraftApp {
             self.status = "Open a drawing to print it.".to_string();
             return;
         }
-        #[cfg(not(windows))]
-        {
-            self.print_printers = printers();
-        }
+        self.print_printers = printers();
         self.print_open = true;
     }
 
@@ -233,11 +501,13 @@ impl super::LayoutCraftApp {
         if !self.print_open {
             return;
         }
-        let (mut open, mut go, mut cancel, mut preview) = (true, false, false, false);
+        let (mut open, mut go, mut cancel, mut preview, mut viewer) = (true, false, false, false, false);
         egui::Window::new("Print").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            #[cfg(not(windows))]
             {
+                #[cfg(not(windows))]
                 ui.label("Every page of the drawing goes to the print queue, as the PDF that File > Export makes.");
+                #[cfg(windows)]
+                ui.label("Every page of the drawing goes to the printer through the Windows print spooler, as a picture of the page (up to 300 dpi).");
                 egui::Grid::new("print-grid").num_columns(2).show(ui, |ui| {
                     let label = ui.label("Printer");
                     let default = match &self.print_printers.default {
@@ -282,10 +552,12 @@ impl super::LayoutCraftApp {
                     ui.end_row();
                 }
             });
-            #[cfg(windows)]
-            ui.label("LayoutCraft cannot send a drawing to a printer on Windows yet. It can open every page as a PDF in your PDF viewer, to print it from there.");
             ui.horizontal(|ui| {
-                go = ui.button(if cfg!(windows) { "Open as PDF" } else { "Print" }).clicked();
+                go = ui.button("Print").clicked();
+                #[cfg(windows)]
+                {
+                    viewer = ui.button("Open as PDF").on_hover_text("Open every page as a PDF in your PDF viewer, with the header and footer").clicked();
+                }
                 preview = ui.button("Preview...").clicked();
                 cancel = ui.button("Cancel").clicked();
             });
@@ -293,13 +565,32 @@ impl super::LayoutCraftApp {
         if go {
             self.print_now();
         }
+        #[cfg(windows)]
+        if viewer {
+            self.print_in_viewer();
+        }
+        let _ = viewer;
         if preview {
             self.print_open = false;
             self.open_print_preview();
         }
-        self.print_open = open && !go && !cancel && !preview;
+        self.print_open = open && !go && !cancel && !preview && !viewer;
     }
 
+    /// Windows: print through the spooler. Nothing is exported as a PDF on this route.
+    #[cfg(windows)]
+    fn print_now(&mut self) {
+        let mut marks = self.print_marks.clone();
+        marks.date = today();
+        let title = self.engine.document().and_then(|document| document.pages.first()).map_or_else(|| "Drawing".to_string(), |page| page.name.clone());
+        let printer = self.print_choice.clone();
+        self.status = match spooler::print(&self.engine, printer.as_deref(), self.print_copies, &title, &marks) {
+            Ok(answer) => answer,
+            Err(error) => format!("Could not print: {error}"),
+        };
+    }
+
+    #[cfg(not(windows))]
     fn print_now(&mut self) {
         let mut marks = self.print_marks.clone();
         marks.date = today();
@@ -322,17 +613,24 @@ impl super::LayoutCraftApp {
                 Err(error) => format!("Could not print: {error}"),
             };
         }
-        #[cfg(windows)]
-        {
-            self.status = match open_in_viewer(&export.bytes) {
-                Ok(file) => format!(
-                    "Opened the drawing as a PDF ({}){}; print it from your PDF viewer. LayoutCraft cannot print directly on Windows yet.",
-                    file.display(),
-                    picture_pages(&export)
-                ),
-                Err(error) => format!("Could not open the PDF: {error}"),
-            };
-        }
+    }
+
+    /// Windows: the pages as a PDF (with the header and footer) opened in the PDF viewer, to print from there.
+    #[cfg(windows)]
+    fn print_in_viewer(&mut self) {
+        let mut marks = self.print_marks.clone();
+        marks.date = today();
+        let export = match self.engine.export_pdf_marked(2.0, "#ffffff", None, &std::collections::HashMap::new(), &marks) {
+            Ok(export) => export,
+            Err(error) => {
+                self.status = format!("Could not make the PDF: {error}");
+                return;
+            }
+        };
+        self.status = match open_in_viewer(&export.bytes) {
+            Ok(file) => format!("Opened the drawing as a PDF ({}){}; print it from your PDF viewer.", file.display(), picture_pages(&export)),
+            Err(error) => format!("Could not open the PDF: {error}"),
+        };
     }
 }
 

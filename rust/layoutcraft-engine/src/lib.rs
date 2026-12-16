@@ -1798,6 +1798,78 @@ impl Engine {
         Ok(id)
     }
 
+    /// Put the page-level shapes `ids` (in this order) into a new list, ONE undo step; returns the list's ID. `direction` is 0 left to right,
+    /// 1 right to left, 2 top to bottom, 3 bottom to top. As in Visio (`docs/45-containers.md`): the first item stays where it is, each next
+    /// one follows it 1.5 mm further on, lined up with the first one's edge, and the list is the box round the items (no margin).
+    pub fn list_create(&mut self, page: usize, ids: &[String], direction: u32) -> Result<String, String> {
+        use layoutcraft_vsdx::containers::{create_list, LIST_GAP};
+        let boxes = self.boxes(page);
+        let page_shapes = self.document.as_ref().and_then(|d| d.pages.get(page)).ok_or("no such page")?;
+        let mut items: Vec<String> = Vec::new();
+        for id in ids {
+            if items.contains(id) || !page_shapes.shapes.iter().any(|shape| shape.visio_id.as_deref() == Some(id.as_str()) && shape.group.is_none()) {
+                continue;
+            }
+            items.push(id.clone());
+        }
+        if items.is_empty() {
+            return Err("select the shapes to put in a list".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let height = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.height.unwrap_or(11.0);
+        // scene pixels (96 to the inch, y down) to page inches (y up): boxes as (left, bottom, right, top)
+        let to_page = |b: &Bounds| (b.0 / 96.0, height - b.3 / 96.0, b.2 / 96.0, height - b.1 / 96.0);
+        let first = boxes.get(&items[0]).map(to_page).ok_or("the first shape is not on the page")?;
+        let (mut placed, mut cursor) = (Vec::new(), (first.0, first.3));
+        for (n, id) in items.iter().enumerate() {
+            let b = boxes.get(id).map(to_page).ok_or("a shape is not on the page")?;
+            let (w, h) = (b.2 - b.0, b.3 - b.1);
+            // the item's own box (left, bottom, right, top) in the list
+            let at = match direction {
+                0 => (cursor.0, first.3 - h),
+                1 => (cursor.0 - w, first.3 - h),
+                2 => (first.0, cursor.1 - h),
+                _ => (first.0, cursor.1),
+            };
+            let rect = (at.0, at.1, at.0 + w, at.1 + h);
+            if n == 0 {
+                // the first item stays; the cursor then runs from its far edge
+            }
+            cursor = match direction {
+                0 => (rect.2 + LIST_GAP, cursor.1),
+                1 => (rect.0 - LIST_GAP, cursor.1),
+                2 => (cursor.0, rect.1 - LIST_GAP),
+                _ => (cursor.0, rect.3 + LIST_GAP),
+            };
+            placed.push((id.clone(), rect));
+        }
+        // item 0 keeps its place exactly (the cursor started at its top left; bottom up directions anchor at its bottom, so redo that one)
+        if direction == 3 {
+            let shift = first.1 - placed[0].1 .1;
+            for (_, r) in placed.iter_mut() {
+                r.1 += shift;
+                r.3 += shift;
+            }
+        }
+        if direction == 1 {
+            let shift = first.2 - placed[0].1 .2;
+            for (_, r) in placed.iter_mut() {
+                r.0 += shift;
+                r.2 += shift;
+            }
+        }
+        let all = placed.iter().map(|(_, r)| *r).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))).ok_or("no items")?;
+        let (bytes, list) = create_list(package, page, &items, all.0, all.1, all.2 - all.0, all.3 - all.1, direction).map_err(|e| e.to_string())?;
+        let package = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let patches: Vec<layoutcraft_vsdx::writer::ShapeCellPatch> = placed
+            .iter()
+            .map(|(id, r)| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set_cached("PinX", format!("{}", (r.0 + r.2) / 2.0)).set_cached("PinY", format!("{}", (r.1 + r.3) / 2.0)))
+            .collect();
+        let bytes = patch_page_cells(&package, page, &patches).map_err(|e| e.to_string())?;
+        self.commit(bytes)?;
+        Ok(list)
+    }
+
     /// Whether the container `id` of `page` says so itself (it has the cells of a container, not only members), and if so
     /// whether its membership is locked.
     pub fn container_lock(&self, page: usize, id: &str) -> Option<bool> {

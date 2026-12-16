@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Lists: the MCP tool `create_list` puts shapes into a list that lines them up in one direction with Visio's gap (the engine can do it; no desktop menu entry yet).
 - MCP: tools to list, add, attach and detach callouts (a shape tied to a target, with a tail that follows it).
 - Connector routing: measured in Visio that a connector with a bend keeps clear of the other shapes on the page and a straight one does not. The engine can now do the same (`avoid_shapes`, off by default until the conformance gate has been run).
 - When the open file is changed on disk by something else (a cloud drive, a colleague), the app asks: reload it, keep your version, or save yours as a copy. A Save never writes over such a change without asking.

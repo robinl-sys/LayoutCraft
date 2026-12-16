@@ -171,6 +171,17 @@ automation (the application's drag was not measured; as for containers, automati
 | Move list and items together | all move; membership is not restored once lost |
 | Write an item's `Width` | refused: "Cell is guarded" (an item of a vertical list takes the width Visio gives it) |
 
+### How LayoutCraft does it: lists (2026-12-16)
+
+- `layoutcraft-vsdx::containers::create_list` writes a list shape (our own plain box, `User.msvStructureType` "List", `msvSDListDirection`,
+  `msvSDListSpacing` 1.5 mm, margin 0) whose `Relationships` holds the items in term 2 and gives each item term 5 naming the list, as measured. The
+  reader already marked such shapes as lists.
+- `Engine::list_create(page, ids, direction)` (0 right, 1 left, 2 down, 3 up) lays the items out as measured: the first stays, each next follows with
+  the 1.5 mm gap, items are lined up on the first one's left edge (vertical) or top edge (horizontal), the list is the box round them with no margin.
+  One undo step. MCP: `create_list` (tool 90).
+- Not built: adding an item at an index to an existing list, closing up after a delete, growing the list when an item changes, the guarded width of
+  an item, a menu entry in the desktop app, and the swimlane measurement.
+
 Not established: the application's own drag of an item into or within a list (reordering), what the application does on deleting an item, a
 horizontal list's treatment of items of unequal height, and swimlanes.
 

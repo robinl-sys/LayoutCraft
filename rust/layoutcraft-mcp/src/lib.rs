@@ -1097,6 +1097,18 @@ impl Server {
                 let id = self.engine.insert_container(p, &ids_of(a)?)?;
                 Ok(pretty(&json!({ "id": id })))
             }
+            "create_list" => {
+                let p = self.page(a)?;
+                let direction = match a.get("direction").and_then(Value::as_str).unwrap_or("down") {
+                    "right" => 0,
+                    "left" => 1,
+                    "down" => 2,
+                    "up" => 3,
+                    _ => return Err("direction must be right, left, down or up".into()),
+                };
+                let id = self.engine.list_create(p, &ids_of(a)?, direction)?;
+                Ok(pretty(&json!({ "id": id })))
+            }
             "fit_container" => {
                 let p = self.page(a)?;
                 self.engine.fit_container(p, &required_text(a, "id")?)?;
@@ -1351,7 +1363,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 89);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 90);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1380,6 +1392,22 @@ mod tests {
         assert!(call(&mut s, "detach_callout", json!({"callout":callout.clone()})).0, "it has none now");
         assert!(!call(&mut s, "attach_callout", json!({"callout":callout,"target":target})).0);
         assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_callouts", json!({})).1).unwrap().as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_list_lines_its_items_up_in_the_direction_given() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":6,"x1":2,"y1":7})).1);
+        let b = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":5,"y0":2,"x1":6,"y1":3})).1);
+        let (err, text) = call(&mut s, "create_list", json!({"ids":[a.clone(), b.clone()],"direction":"right"}));
+        assert!(!err, "{text}");
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let at = |wanted: &str| shapes.as_array().unwrap().iter().find(|r| r["id"] == wanted).unwrap().clone();
+        let (first, second) = (at(&a), at(&b));
+        assert!(second["x"].as_f64().unwrap() > first["x"].as_f64().unwrap() + first["w"].as_f64().unwrap(), "the second item follows on the right");
+        assert_eq!(first["y"], second["y"], "the items line up on the first one's top");
+        assert!(call(&mut s, "create_list", json!({"ids":[a],"direction":"sideways"})).0);
     }
 
     #[test]

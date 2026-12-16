@@ -44,8 +44,8 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
 
 - Align, distribute and rotate containers: how Visio moves a container's members under Align, Distribute and Rotate has
   not been measured. Measure it before building; do not guess.
-- Callouts, lists and swimlanes: `docs/45-containers.md` records them under "Not established". Measure how Visio writes
-  and treats them before building.
+- Callouts and lists were measured through automation on 2026-12-16 (`docs/45-containers.md`, "Callouts and lists"); not built yet. Swimlanes and the
+  application's own drag of callouts and list items are still unmeasured.
 
 ## Missing in the desktop app
 

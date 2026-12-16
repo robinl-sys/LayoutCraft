@@ -112,6 +112,53 @@ LayoutCraft follows this since the same day: a member leaves when its centre lea
 Align and Distribute move a container alone and drop the members it left behind, and turning a selection with a container is
 refused with a message. Joining by a move still needs the shape wholly inside (dragging in was not measurable through automation).
 
+## Callouts and lists (2026-12-16)
+
+Measured through the automation interface in a hidden instance of our own (version 16.0). Callouts: the built-in callout stencil (14 masters,
+all with `User.msvStructureType` "Callout"), `Page.DropCallout(master, target)`. Lists: the built-in legend stencil (masters "Inner list" and
+"Outer list", `msvStructureType` "List", and the "Text item" master), `Page.DropIntoList(master, list, index)`. Both stencils are Visio's; only what
+was measured is recorded here, no geometry.
+
+### Callouts
+
+| Action | Seen |
+| --- | --- |
+| `DropCallout` on a 1 x 1 in target at (5..6, 5..6) | the callout (0.984 x 0.315 in, Text Callout) sits with its left edge 0.554 in right of the target's left edge and its bottom edge 0.252 in above the target's top; the second callout on a target at another place has the same offset from that target. Word Balloon (left edge 0.905 in right of the target's left edge, bottom edge 0.763 in above the target's bottom) and Price Tag (1.256 right, bottom 0.55 above the target's bottom) land elsewhere, so the offset is per master |
+| How the two are tied | no `Connect` row. The callout's `Relationships` cell is `SUM(DEPENDSON(6,Sheet.<target>!SheetRef()))`; the target's is `SUM(DEPENDSON(3,Sheet.<callout>!SheetRef(),...))` (type 3 lists its callouts, 6 names its target). A callout has user cells `msvStructureType="Callout"` and `msvSDTargetIntersection=PNT(x,y)`, and a control point `Association` (its tail) |
+| Move the target alone (`Selection.Move`, or a `PinX` write) | the callout **stays**; only its tail (control `Association`) follows the target, so the leader stretches |
+| Move the callout alone | it moves; its tail still points at the target (control and `msvSDTargetIntersection` recomputed), and the callout is still attached |
+| Move target and callout together | both move, tail unchanged |
+| Widen, or turn by 90 degrees, the target | the callout stays; the tail's point is not changed |
+| Delete the target | the callouts **stay** as shapes (two callouts left, still marked as callouts) |
+| Two callouts on one target | `CalloutsAssociated` of the target lists both; the target's `Relationships` lists both |
+| `Selection.Duplicate` of the target alone | its callouts are duplicated with it (callouts on the page went from 2 to 4) and attach to the duplicate |
+| `Selection.Duplicate` of a callout alone | a second callout, also attached to the same target |
+| Copy and paste of target and one callout | the copy of the target has the copy of that callout only (the other callout of the target stayed behind) |
+| `Page.Drop` of a callout master | an ordinary shape with `IsCallout` true and no target |
+
+So a callout is a shape attached to a target by relationship cells, not a child of it: the target's position does not drag it along through
+automation (the application's drag was not measured; as for containers, automation and the application may differ).
+
+### Lists
+
+| Action | Seen |
+| --- | --- |
+| Drop the "Inner list" master (0.984 x 0.236 in) | an empty list; `GetListMembers` is empty. Direction `User.msvSDListDirection` 2 (top to bottom), spacing `msvSDListSpacing` 1.5 mm, margin 0 |
+| `DropIntoList(item, list, 1)` for the first item | the list shrinks to the item's size (0.472 x 0.189 in) and keeps its top left corner |
+| More items at the end | each goes below the last with the 1.5 mm (0.059 in) gap; the list grows downward to hold all (3 items: 0.472 x 0.685 in) and keeps its top |
+| `DropIntoList` at index 1 of three | the new item is first, the others move down one place; the list grows by one item and a gap |
+| Direction 0, 1, 2, 3 (set before the items) | left to right, right to left, top to bottom, bottom to top; the list is anchored where the first item is, and items follow in that direction with the same gap |
+| Relationships | the list: `SUM(DEPENDSON(2, item, item, ...))` in list order (the same type 2 a container uses); each item: `SUM(DEPENDSON(5, list))` (type 5, not the 1 of container members) |
+| Delete an item in the middle (`Shape.Delete`) | the items after it do **not** close up and the list does not shrink (through automation) |
+| Move an item out of the list (`Selection.Move`) | the list and the other items stay as they were; the item is no longer a member |
+| Write the list's `Width` | every member leaves the list (members 3 to 0), the list is resized, the items stay where they were. A container does not do this on a resize |
+| Move the list alone | the list moves, the items stay and are no longer members (as for a container moved alone) |
+| Move list and items together | all move; membership is not restored once lost |
+| Write an item's `Width` | refused: "Cell is guarded" (an item of a vertical list takes the width Visio gives it) |
+
+Not established: the application's own drag of an item into or within a list (reordering), what the application does on deleting an item, a
+horizontal list's treatment of items of unequal height, and swimlanes.
+
 ## Not established
 
 - Moving through automation: moving a selection that holds only the container (a page selection or the window's selection) did **not** move the
@@ -121,4 +168,4 @@ refused with a message. Joining by a move still needs the shape wholly inside (d
 - Automation moves added no member, unlike dragging in the application.
 - Copy and paste: pasting after copying a selection of only the container through automation gave one shape whose term held
   unresolved references. What the application's own copy does was not measured.
-- Lists, swimlanes and callouts.
+- Swimlanes; the application's drag of callouts and list items (see the section above for the automation measurements).

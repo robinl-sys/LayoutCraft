@@ -25,6 +25,7 @@ mod masteredit;
 mod mcpinfo;
 mod myshapes;
 mod print;
+mod quick_shapes;
 mod options;
 mod ribbon;
 mod settings;
@@ -6209,6 +6210,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_most_placed_shapes_head_quick_shapes_and_are_counted_by_name() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.stencils.clear();
+        driver.app.recent_masters.clear();
+        driver.app.quick_counts = crate::quick_shapes::Counts::default();
+        driver.app.open_builtin_stencil();
+        driver.frames(3);
+        assert!(driver.texts("Quick Shapes").is_empty(), "nothing placed yet, nothing to offer");
+        let (stencil, first, second) = {
+            let entry = &driver.app.stencils[0];
+            (entry.name.clone(), entry.masters[0].clone(), entry.masters[1].clone())
+        };
+        let index = driver.app.stencils[0].index;
+        for (master, times) in [(&first, 1), (&second, 3)] {
+            for _ in 0..times {
+                driver.app.remember_master(index, &master.0);
+            }
+        }
+        assert_eq!((driver.app.quick_counts.count(&stencil, &first.1), driver.app.quick_counts.count(&stencil, &second.1)), (1, 3));
+        driver.frames(3);
+        assert_eq!(driver.texts("Quick Shapes").len(), 1, "the area appears once something was placed");
+        let shown = driver.app.quick_counts.top(driver.app.stencils[0].masters.iter().map(|(_, name)| (stencil.as_str(), name.as_str())), crate::quick_shapes::SHOWN);
+        assert_eq!(shown.first().map(|pair| pair.1), Some(second.1.as_str()), "the most placed comes first");
+    }
+
+    #[test]
     fn a_placed_shape_is_kept_under_recently_used() {
         let (mut driver, _ids) = Driver::new();
         driver.app.stencils.clear();
@@ -6230,7 +6257,8 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         place(&mut driver, &names[1], 0.7);
         let kept = |driver: &Driver| driver.app.recent_masters.iter().map(|(.., name)| name.clone()).collect::<Vec<_>>();
         assert_eq!(kept(&driver), [names[1].clone(), names[0].clone()], "{}", driver.app.status);
-        assert_eq!((driver.texts("Recently used").len(), driver.texts(&names[0]).len()), (1, 2));
+        // each placed shape is listed under Quick Shapes, Recently used and in its stencil
+        assert_eq!((driver.texts("Recently used").len(), driver.texts("Quick Shapes").len(), driver.texts(&names[0]).len()), (1, 1, 3));
         // using one again moves it to the front, once
         place(&mut driver, &names[0], 0.5);
         assert_eq!(kept(&driver), [names[0].clone(), names[1].clone()]);
@@ -8052,6 +8080,11 @@ struct StencilEntry {
     path: Option<std::path::PathBuf>,
 }
 
+/// The name of the master at the head of the recently used list.
+fn name_of_master(recent: &[(usize, String, String)]) -> String {
+    recent.first().map(|(.., name)| name.clone()).unwrap_or_default()
+}
+
 /// The file that remembers the opened stencils (one path per line): `stencils.txt` in the settings folder (`settings.rs`).
 fn stencil_memory_file() -> Option<std::path::PathBuf> {
     settings::file("stencils.txt")
@@ -8463,6 +8496,10 @@ struct LayoutCraftApp {
     also_shown: Vec<usize>,
     /// The masters placed last, newest first, as (stencil, master, name); kept while the app runs.
     recent_masters: Vec<(usize, String, String)>,
+    /// How often each master was placed, kept between sessions (the Quick Shapes area).
+    quick_counts: quick_shapes::Counts,
+    /// Which half of a metric / US stencil pair to open.
+    stencil_variant: quick_shapes::Variant,
     /// The path of the lasso being drawn, in scene pixels.
     lasso: Vec<egui::Pos2>,
     /// The Pencil's corners so far (scene px); empty when no polyline is being drawn.
@@ -8739,6 +8776,8 @@ impl LayoutCraftApp {
             my_shapes_filter: String::new(),
             also_shown: Vec::new(),
             recent_masters: Vec::new(),
+            quick_counts: quick_shapes::Counts::load(),
+            stencil_variant: quick_shapes::Variant::load(),
             lasso: Vec::new(),
             pencil: Vec::new(),
             stroke: Vec::new(),
@@ -12767,6 +12806,15 @@ impl LayoutCraftApp {
 
     /// Open the stencil file `path` into the pane and remember it for the next session.
     fn open_stencil_path(&mut self, path: PathBuf) {
+        // a metric / US pair opens the half the user prefers (Options)
+        let (path, swapped) = quick_shapes::preferred(&path, self.stencil_variant, |other| other.is_file());
+        if swapped {
+            if let Some(entry) = self.stencils.iter().find(|entry| entry.path.as_deref() == Some(path.as_path())) {
+                self.open_stencil_shown = Some(entry.index);
+                self.status = format!("The stencil {} is open already.", entry.name);
+                return;
+            }
+        }
         let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Stencil".to_string());
         let mut converted = String::new();
         let mut empty = false;
@@ -12886,6 +12934,10 @@ impl LayoutCraftApp {
         self.recent_masters.retain(|(other, id, _)| (*other, id.as_str()) != (index, master));
         self.recent_masters.insert(0, (index, master.to_string(), name));
         self.recent_masters.truncate(RECENT_MASTERS);
+        if let Some(stencil) = self.stencils.iter().find(|stencil| stencil.index == index).map(|stencil| stencil.name.clone()) {
+            self.quick_counts.bump(&stencil, &name_of_master(&self.recent_masters));
+            self.quick_counts.save();
+        }
     }
 
     /// The thumbnail of a master as a texture rendered once when the cell is first shown, large enough for the biggest card on a dense screen.
@@ -15480,6 +15532,19 @@ impl eframe::App for LayoutCraftApp {
                     // lists of (heading, shapes): the recently used ones, then the chosen stencil; a search instead shows the
                     // matches of every stencil under its name
                     let mut lists: Vec<(Option<String>, Vec<(usize, String, String)>)> = Vec::new();
+                    if !searching {
+                        // the most used masters of the open stencils, kept between sessions
+                        let candidates: Vec<(&str, &str)> = self.stencils.iter().flat_map(|stencil| stencil.masters.iter().map(move |(_, mname)| (stencil.name.as_str(), mname.as_str()))).collect();
+                        let quick: Vec<(usize, String, String)> = self
+                            .quick_counts
+                            .top(candidates, quick_shapes::SHOWN)
+                            .into_iter()
+                            .filter_map(|(sname, mname)| self.stencils.iter().find(|s| s.name == sname).and_then(|s| s.masters.iter().find(|(_, n)| n == mname).map(|(id, n)| (s.index, id.clone(), n.clone()))))
+                            .collect();
+                        if !quick.is_empty() {
+                            lists.push((Some("Quick Shapes".to_string()), quick));
+                        }
+                    }
                     if !searching && !self.recent_masters.is_empty() {
                         lists.push((Some("Recently used".to_string()), self.recent_masters.clone()));
                     }

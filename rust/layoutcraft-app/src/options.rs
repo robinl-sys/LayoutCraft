@@ -4,7 +4,7 @@ use std::path::Path;
 
 use eframe::egui;
 
-use super::{ribbon, settings, LayoutCraftApp};
+use super::{quick_shapes, ribbon, settings, LayoutCraftApp};
 
 /// The commands the quick access toolbar holds until the user changes them.
 const QAT_DEFAULT: [&str; 3] = ["save", "undo", "redo"];
@@ -159,6 +159,22 @@ impl LayoutCraftApp {
             if ui.button("Restore the defaults").clicked() {
                 restore = true;
             }
+            ui.horizontal(|ui| {
+                let before = self.stencil_variant;
+                let label = ui.label("Stencil pairs (US units and metric)");
+                egui::ComboBox::from_id_salt("stencil-variant")
+                    .selected_text(self.stencil_variant.label())
+                    .show_ui(ui, |ui| {
+                        for variant in quick_shapes::Variant::ALL {
+                            ui.selectable_value(&mut self.stencil_variant, variant, variant.label());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+                if before != self.stencil_variant {
+                    self.stencil_variant.save();
+                }
+            });
         });
         if let Some(index) = remove {
             self.qat_commands.remove(index);

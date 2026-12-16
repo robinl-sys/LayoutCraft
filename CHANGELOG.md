@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Shapes pane: a Quick Shapes area (the most placed shapes of the open stencils, kept between sessions) and an Options choice of US or metric for stencil pairs.
 - Diagram from a table: File > "Diagram from a table..." and the MCP tool `import_table` draw a box per CSV row and a connector from each row's parent (a tree), with a preview and warnings, as one undo step.
 - Print on Windows sends the pages to the chosen printer through the print spooler (a picture of each page at up to 300 dpi, with the header and footer as text); "Open as PDF" stays as a second button.
 - Print and PDF pages can carry a header and a footer (left, centre, right; `{title}`, `{date}`, `{page}`, `{pages}`), set in the Print dialog.

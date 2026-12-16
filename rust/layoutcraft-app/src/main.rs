@@ -5674,6 +5674,24 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         }
     }
 
+    /// The document properties window edits the properties; Apply writes them as one step that undo takes back.
+    #[test]
+    fn the_document_properties_window_edits_and_applies() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.doc_props_open = true;
+        driver.frames(3);
+        let draft = driver.app.doc_props_draft.as_mut().expect("the window fills its fields from the document");
+        draft.iter_mut().find(|(key, _)| *key == "title").unwrap().1 = "Network plan".to_string();
+        let apply = *driver.texts("Apply").first().expect("an Apply button");
+        driver.click(apply.center(), Modifiers::NONE);
+        driver.frames(3);
+        let props: serde_json::Value = serde_json::from_str(&driver.app.engine.doc_props_json().unwrap()).unwrap();
+        assert_eq!(props["title"], "Network plan", "{}", driver.app.status);
+        assert!(driver.app.engine.undo().unwrap());
+        let props: serde_json::Value = serde_json::from_str(&driver.app.engine.doc_props_json().unwrap()).unwrap();
+        assert_ne!(props["title"], "Network plan", "one undo takes the properties back");
+    }
+
     /// The right-click menu of a connector offers to keep its route, and once kept, to give it back to the router.
     #[test]
     fn the_context_menu_of_a_connector_keeps_its_route_and_gives_it_back() {
@@ -8125,6 +8143,8 @@ struct LayoutCraftApp {
     /// The fonts of the open page that are not installed here, with what is drawn instead.
     font_warnings: Vec<FontSubstitution>,
     doc_props_open: bool,
+    /// What is typed in the document properties window (key, text) while it is open; `None` until it is filled from the document.
+    doc_props_draft: Option<Vec<(&'static str, String)>>,
     /// The result of File > Check a file: the file's name and the report of the package check, shown in a window.
     package_report: Option<(String, serde_json::Value)>,
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
@@ -8416,6 +8436,7 @@ impl LayoutCraftApp {
             font_filter: String::new(),
             font_warnings: Vec::new(),
             doc_props_open: false,
+            doc_props_draft: None,
             package_report: None,
             repair_report: None,
             help_shortcuts_open: false,
@@ -16657,20 +16678,38 @@ impl eframe::App for LayoutCraftApp {
             self.mcp_open = open;
         }
         if self.doc_props_open {
-            let props = self.engine.doc_props_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+            const FIELDS: [(&str, &str); 8] = [("Title", "title"), ("Subject", "subject"), ("Creator", "creator"), ("Keywords", "keywords"), ("Description", "description"), ("Category", "category"), ("Manager", "manager"), ("Company", "company")];
+            if self.doc_props_draft.is_none() {
+                let props = self.engine.doc_props_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+                self.doc_props_draft = Some(FIELDS.iter().map(|(_, key)| (*key, props.as_ref().and_then(|props| props.get(*key)).and_then(|value| value.as_str()).unwrap_or("").to_string())).collect());
+            }
             let mut open = true;
-            egui::Window::new("Document properties").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| {
-                ui.set_max_width(480.0);
-                egui::Grid::new("doc-props").num_columns(2).show(ui, |ui| {
-                    for (label, key) in [("Title", "title"), ("Subject", "subject"), ("Creator", "creator"), ("Keywords", "keywords"), ("Description", "description"), ("Category", "category"), ("Manager", "manager"), ("Company", "company")] {
-                        ui.label(label);
-                        let value = props.as_ref().and_then(|props| props.get(key)).and_then(|value| value.as_str()).unwrap_or("");
-                        ui.add(egui::Label::new(if value.is_empty() { "-" } else { value }).wrap());
-                        ui.end_row();
+            let mut apply = false;
+            if let Some(draft) = self.doc_props_draft.as_mut() {
+                egui::Window::new("Document properties").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| {
+                    ui.set_max_width(480.0);
+                    egui::Grid::new("doc-props").num_columns(2).show(ui, |ui| {
+                        for ((label, _), (_, value)) in FIELDS.iter().zip(draft.iter_mut()) {
+                            let name = ui.label(*label).id;
+                            let edit = if *label == "Description" { egui::TextEdit::multiline(value).desired_rows(3) } else { egui::TextEdit::singleline(value) };
+                            ui.add(edit.desired_width(340.0)).labelled_by(name);
+                            ui.end_row();
+                        }
+                    });
+                    if ui.button("Apply").clicked() {
+                        apply = true;
                     }
                 });
-                ui.label(egui::RichText::new("Read-only in this version.").small().weak());
-            });
+            }
+            if apply {
+                let json: serde_json::Map<String, serde_json::Value> = self.doc_props_draft.iter().flatten().map(|(key, value)| ((*key).to_string(), serde_json::Value::String(value.clone()))).collect();
+                let result = self.engine.page_op(11, self.page_index, 0, &serde_json::Value::Object(json).to_string()).map(|_| ());
+                let selected = self.selected.clone();
+                self.finish_edit(&ctx, result, "Changed the document properties", selected);
+            }
+            if !open {
+                self.doc_props_draft = None;
+            }
             self.doc_props_open = open;
         }
 

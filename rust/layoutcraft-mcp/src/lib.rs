@@ -971,6 +971,21 @@ impl Server {
                 self.engine.reverse_ends(p, &id)?;
                 Ok("ok".into())
             }
+            "document_properties" => {
+                const KEYS: [&str; 8] = ["title", "subject", "creator", "keywords", "description", "category", "manager", "company"];
+                let mut props: Value = serde_json::from_str(&self.engine.doc_props_json()?).map_err(|e| e.to_string())?;
+                let mut changed = false;
+                for key in KEYS {
+                    if let Some(given) = a.get(key).filter(|v| !v.is_null()) {
+                        props[key] = Value::String(given.as_str().ok_or_else(|| format!("{key} must be text"))?.to_string());
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.engine.page_op(11, 0, 0, &props.to_string())?;
+                }
+                Ok(pretty(&serde_json::from_str::<Value>(&self.engine.doc_props_json()?).map_err(|e| e.to_string())?))
+            }
             "set_connector_route" => {
                 let p = self.page(a)?;
                 let mode = required_text(a, "mode")?;
@@ -1179,7 +1194,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 75);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 76);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1276,6 +1291,19 @@ mod tests {
         assert!(!err && text.starts_with("wrote out/a.drawio"), "{text}");
         assert!(root.join("out/a.drawio").exists());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn document_properties_are_read_and_set_and_kept_in_the_saved_file() {
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, text) = call(&mut s, "document_properties", json!({"title":"Plan","company":"Acme"}));
+        assert!(!err, "{text}");
+        let props: Value = serde_json::from_str(&text).unwrap();
+        assert!(props["title"] == "Plan" && props["company"] == "Acme", "{text}");
+        let (err, text) = call(&mut s, "document_properties", json!({"keywords":"a, b"}));
+        let props: Value = serde_json::from_str(&text).unwrap();
+        assert!(!err && props["keywords"] == "a, b" && props["title"] == "Plan", "a field not given keeps its value: {text}");
+        assert!(call(&mut s, "document_properties", json!({"title":5})).0, "a number is not text");
     }
 
     #[test]

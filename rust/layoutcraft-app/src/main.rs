@@ -5648,6 +5648,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.connector_route_pinned(0, &connector), Some(false), "undo takes the move and the pin back");
     }
 
+    /// The right-click menu of the empty page keeps every route or gives every route back to the router.
+    #[test]
+    fn the_page_menu_keeps_all_routes_and_gives_them_back() {
+        let (mut driver, ids) = Driver::new();
+        let first = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        let second = driver.app.engine.add_connector(0, &ids[1], None, &ids[0], None).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        // an empty spot of the page: the right-click clears the selection and shows the page menu
+        let at = driver.app.scene_to_screen(egui::pos2(40.0, 40.0), image);
+        for (label, pinned) in [("Keep all routes", true), ("Route all connectors automatically", false)] {
+            driver.run(vec![Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+            }
+            driver.frames(3);
+            let item = *driver.texts(label).first().unwrap_or_else(|| panic!("the page menu offers {label}: {}", driver.app.status));
+            driver.click(item.center(), Modifiers::NONE);
+            driver.frames(3);
+            for connector in [&first, &second] {
+                assert_eq!(driver.app.engine.connector_route_pinned(0, connector), Some(pinned), "{label}: {}", driver.app.status);
+            }
+        }
+    }
+
     /// The right-click menu of a connector offers to keep its route, and once kept, to give it back to the router.
     #[test]
     fn the_context_menu_of_a_connector_keeps_its_route_and_gives_it_back() {
@@ -15353,6 +15379,7 @@ impl eframe::App for LayoutCraftApp {
                 let can_paste = self.engine.clipboard_count() > 0;
                 // a connector says whether its route is kept (pinned) or made by the router (docs/66-connector-reroute.md)
                 let route_pinned = self.selected.as_ref().and_then(|id| self.engine.connector_route_pinned(self.page_index, id));
+                let several = !self.extra_selected.is_empty();
                 let switches = self.selected.clone().map(|id| (self.handles_of(&id).actions, id));
                 let mut switched = None;
                 if !magnifier {
@@ -15382,6 +15409,10 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Reset scale and rotation", true, Action::ResetToMaster);
                             if let Some(pinned) = route_pinned {
                                 pick(ui, if pinned { "Route automatically" } else { "Keep this route" }, true, Action::PinRoute(!pinned));
+                            }
+                            if several {
+                                pick(ui, "Keep the routes of the selected connectors", true, Action::PinRoutes { all: false, pinned: true });
+                                pick(ui, "Route the selected connectors automatically", true, Action::PinRoutes { all: false, pinned: false });
                             }
                             if is_container {
                                 ui.separator();
@@ -15430,6 +15461,9 @@ impl eframe::App for LayoutCraftApp {
                                 }
                             };
                             pick(ui, "Paste", can_paste, Action::Paste);
+                            ui.separator();
+                            pick(ui, "Keep all routes", true, Action::PinRoutes { all: true, pinned: true });
+                            pick(ui, "Route all connectors automatically", true, Action::PinRoutes { all: true, pinned: false });
                             ui.separator();
                             pick(ui, "Page setup...", true, Action::PageSetup);
                             pick(ui, "Fit page to window", true, Action::Fit);
@@ -16755,6 +16789,12 @@ impl LayoutCraftApp {
                 };
                 self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
             }
+            Some(Action::PinRoutes { all, pinned }) => {
+                let selected = self.selected.clone();
+                let ids = if all { Vec::new() } else { self.all_selected() };
+                let result = self.engine.set_connectors_route_pinned(self.page_index, &ids, pinned).map(|_| ());
+                self.finish_edit(&ctx, result, if pinned { "Kept the routes of the connectors" } else { "The connectors are routed automatically" }, selected);
+            }
             Some(Action::NewDrawing) => {
                 if self.dirty {
                     self.pending_open = Some(PendingOpen::New(11.0, 8.5, false));
@@ -16986,6 +17026,8 @@ enum Action {
     ResetToMaster,
     /// Keep the selected connector's route (true) or give it back to the router (false).
     PinRoute(bool),
+    /// Keep (or give back to the router) the routes of the selected connectors, or of every connector of the page.
+    PinRoutes { all: bool, pinned: bool },
     /// Take the lasso: the next drag selects what it encloses.
     Lasso,
     /// Choose a picture file and put it on the page.

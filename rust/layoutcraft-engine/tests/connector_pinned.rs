@@ -88,3 +88,18 @@ fn moving_a_segment_pins_the_connector_and_a_later_move_keeps_the_corridor_while
     assert!(engine.connector_move_segment(0, &connector, 7, 1.0).is_err());
     assert!(engine.connector_move_segment(0, &_a, 0, 1.0).is_err(), "not a connector");
 }
+
+#[test]
+fn many_connectors_are_kept_or_given_back_in_one_undo_step() {
+    let (mut engine, a, b, first) = setup();
+    let second = engine.add_connector(0, &b, None, &a, None).unwrap();
+    let depth = engine.undo_depth();
+    // the shapes among the ids are passed over; no ids means every connector of the page
+    assert_eq!(engine.set_connectors_route_pinned(0, &[a.clone()], true).unwrap(), 0);
+    assert_eq!(engine.undo_depth(), depth, "nothing changed, no undo step");
+    assert_eq!(engine.set_connectors_route_pinned(0, &[], true).unwrap(), 2);
+    assert_eq!(engine.undo_depth(), depth + 1);
+    assert_eq!((engine.connector_route_pinned(0, &first), engine.connector_route_pinned(0, &second)), (Some(true), Some(true)));
+    assert_eq!(engine.set_connectors_route_pinned(0, &[first.clone()], false).unwrap(), 1);
+    assert_eq!((engine.connector_route_pinned(0, &first), engine.connector_route_pinned(0, &second)), (Some(false), Some(true)));
+}

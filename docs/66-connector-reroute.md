@@ -85,6 +85,11 @@ connector splitting, jump lines, and curved or straight connectors (`ConLineRout
 - Desktop, second step: the selected connector shows a handle in the middle of each horizontal or vertical segment of a route with a corner; dragging
   it moves the segment sideways (preview while dragging, one undo step on release, the connector is pinned). A pinned connector shows the words
   "Route kept" next to its start (a word, not a colour). Not reachable by keyboard yet: the menu entries are, the segment move is not.
-- Not built: "Reset route" for a selection or the page, the setting for new connectors, constraint routing between pinned segments, repair of one end
-  leg, a keyboard way to move a segment. Nothing here was checked in Visio after writing: a pinned route is written with `ConFixedCode` 2 and plain
-  geometry rows, as `follow_one_glued_end` already writes them.
+- Bulk: `Engine::set_connectors_route_pinned(page, ids, pinned)` (no ids: every connector of the page; shapes that are not connectors are passed over;
+  one undo step, none when nothing changes). Desktop: the right-click menu of a selection of several shapes ("Keep the routes of the selected
+  connectors", "Route the selected connectors automatically") and of the empty page ("Keep all routes", "Route all connectors automatically").
+- MCP: `set_connector_route` (mode keep or auto, optional ids, no ids = the page) and `move_connector_segment` (id, segment, offset in inches); the
+  tool list now has 75 tools.
+- Not built: the setting for new connectors, constraint routing between pinned segments, repair of one end leg, a keyboard way to move a segment.
+  Nothing here was checked in Visio after writing: a pinned route is written with `ConFixedCode` 2 and plain geometry rows, as
+  `follow_one_glued_end` already writes them.

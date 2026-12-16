@@ -1003,19 +1003,37 @@ impl Engine {
         if !self.is_connector(page, id) {
             return Err("that shape is not a connector".to_string());
         }
-        if self.connector_route_pinned(page, id) == Some(pinned) {
-            return Ok(());
+        self.set_connectors_route_pinned(page, &[id.to_string()], pinned).map(|_| ())
+    }
+
+    /// The same for several shapes (the connectors among `ids` are changed, the others are passed over) or, when `ids` is empty, for every connector
+    /// of the page; ONE undo step. The number of connectors whose state changed; nothing is written, and no undo step made, when it is 0.
+    pub fn set_connectors_route_pinned(&mut self, page: usize, ids: &[String], pinned: bool) -> Result<usize, String> {
+        let wanted: Vec<String> = {
+            let document = self.document.as_ref().ok_or("no document")?;
+            let shown = document.pages.get(page).ok_or("no such page")?;
+            shown
+                .connectors
+                .iter()
+                .filter_map(|connector| connector.visio_id.clone().map(|id| (id, connector.con_fixed_code)))
+                .filter(|(id, code)| (ids.is_empty() || ids.contains(id)) && matches!(code, Some(2 | 3)) != pinned)
+                .map(|(id, _)| id)
+                .collect()
+        };
+        if wanted.is_empty() {
+            return Ok(0);
         }
         let package = self.package.as_ref().ok_or("no document")?;
         let code = if pinned { PINNED_CODE } else { AUTOMATIC_CODE };
-        let mut bytes = patch_page_cells(package, page, &[layoutcraft_vsdx::writer::ShapeCellPatch::new(id).set("ConFixedCode", code.to_string())]).map_err(|e| e.to_string())?;
+        let patches: Vec<layoutcraft_vsdx::writer::ShapeCellPatch> = wanted.iter().map(|id| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set("ConFixedCode", code.to_string())).collect();
+        let mut bytes = patch_page_cells(package, page, &patches).map_err(|e| e.to_string())?;
         if !pinned {
             let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
             let part = moved.pages().map_err(|e| e.to_string())?[page].part.clone();
             let connects = moved.connects(&part).map_err(|e| e.to_string())?;
             let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
             let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
-            let reroutes = editor.reroute_connectors_after(&connects, &jump, &[id.to_string()]);
+            let reroutes = editor.reroute_connectors_after(&connects, &jump, &wanted);
             if !reroutes.is_empty() {
                 bytes = patch_page_cells(&moved, page, &reroutes).map_err(|e| e.to_string())?;
             }
@@ -1023,7 +1041,7 @@ impl Engine {
         let previous = self.bytes.clone();
         self.adopt(bytes)?;
         self.history.push(previous);
-        Ok(())
+        Ok(wanted.len())
     }
 }
 

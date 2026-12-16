@@ -971,6 +971,27 @@ impl Server {
                 self.engine.reverse_ends(p, &id)?;
                 Ok("ok".into())
             }
+            "set_connector_route" => {
+                let p = self.page(a)?;
+                let mode = required_text(a, "mode")?;
+                let pinned = match mode.as_str() {
+                    "keep" => true,
+                    "auto" => false,
+                    _ => return Err("mode must be \"keep\" or \"auto\"".into()),
+                };
+                // no ids: every connector of the page
+                let ids = if a.get("ids").is_some_and(|v| !v.is_null()) { ids_of(a)? } else { Vec::new() };
+                let changed = self.engine.set_connectors_route_pinned(p, &ids, pinned)?;
+                Ok(pretty(&json!({ "changed": changed })))
+            }
+            "move_connector_segment" => {
+                let p = self.page(a)?;
+                let id = required_text(a, "id")?;
+                let segment = a.get("segment").and_then(Value::as_u64).ok_or("segment is required (0 = the first segment of the route)")? as usize;
+                let offset = a.get("offset").and_then(Value::as_f64).ok_or("offset is required (inches)")?;
+                self.engine.connector_move_segment(p, &id, segment, offset)?;
+                Ok("ok".into())
+            }
             "insert_container" => {
                 let p = self.page(a)?;
                 let id = self.engine.insert_container(p, &ids_of(a)?)?;
@@ -1158,7 +1179,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 73);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 75);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1255,6 +1276,28 @@ mod tests {
         assert!(!err && text.starts_with("wrote out/a.drawio"), "{text}");
         assert!(root.join("out/a.drawio").exists());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_connector_route_is_kept_moved_by_a_segment_and_given_back() {
+        let mut s = Server::new(std::env::temp_dir());
+        let shape = |s: &mut Server, x: f64, y: f64| serde_json::from_str::<Value>(&call(s, "draw_shape", json!({"kind":"rectangle","x0":x,"y0":y,"x1":x + 1.0,"y1":y + 1.0})).1).unwrap()["id"].clone();
+        let (a, b) = (shape(&mut s, 1.0, 6.0), shape(&mut s, 5.0, 2.0));
+        let (_, text) = call(&mut s, "add_connector", json!({"from":{"id":a.clone()},"to":{"id":b.clone()}}));
+        let line = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        // a shape that is not a connector is passed over, so nothing changes
+        let (err, text) = call(&mut s, "set_connector_route", json!({"mode":"keep","ids":[a.clone()]}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["changed"] == 0, "{text}");
+        let (err, text) = call(&mut s, "set_connector_route", json!({"mode":"sideways"}));
+        assert!(err && text.contains("keep"), "{text}");
+        // moving a segment keeps the route; "auto" for the whole page gives it back
+        let (err, text) = call(&mut s, "move_connector_segment", json!({"id":line.clone(),"segment":0,"offset":0.5}));
+        assert!(!err, "{text}");
+        let (err, text) = call(&mut s, "set_connector_route", json!({"mode":"keep"}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["changed"] == 0, "it was kept already: {text}");
+        let (err, text) = call(&mut s, "set_connector_route", json!({"mode":"auto"}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["changed"] == 1, "{text}");
+        assert!(call(&mut s, "move_connector_segment", json!({"id":a.clone(),"segment":0,"offset":0.5})).0, "a rectangle is not a connector");
     }
 
     #[test]

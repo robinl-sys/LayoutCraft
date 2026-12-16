@@ -37,6 +37,8 @@ pub struct CommentInfo {
     pub date: String,
     pub edit_date: String,
     pub text: String,
+    /// The comment this one answers (a reply); None for a comment that starts a thread.
+    pub parent_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +155,7 @@ pub fn list_comments(package: &Package) -> Result<Vec<CommentInfo>> {
             date: e.get("Date").unwrap_or("").to_string(),
             edit_date: e.get("EditDate").unwrap_or("").to_string(),
             text: e.text.clone(),
+            parent_id: e.get("ParentCommentID").map(str::to_string),
         });
     }
     Ok(out)
@@ -276,10 +279,65 @@ pub fn set_comment_text(package: &Package, id: &str, text: &str, now: &str) -> R
 /// Delete comment `id` (its author stays in the author list, as Visio keeps it).
 pub fn delete_comment(package: &Package, id: &str) -> Result<Vec<u8>> {
     let mut parsed = load(package)?.ok_or_else(|| Error("the drawing has no comments".to_string()))?;
-    let before = parsed.entries.len();
-    parsed.entries.retain(|e| e.get("CommentID") != Some(id));
-    if parsed.entries.len() == before {
+    if !parsed.entries.iter().any(|e| e.get("CommentID") == Some(id)) {
         return Err(Error(format!("no comment {id}")));
     }
+    // the replies of a comment (and theirs) go with it
+    let mut gone = vec![id.to_string()];
+    loop {
+        let more: Vec<String> = parsed
+            .entries
+            .iter()
+            .filter(|e| e.get("ParentCommentID").is_some_and(|parent| gone.iter().any(|g| g == parent)))
+            .filter_map(|e| e.get("CommentID").map(str::to_string))
+            .filter(|child| !gone.contains(child))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        gone.extend(more);
+    }
+    parsed.entries.retain(|e| !e.get("CommentID").is_some_and(|own| gone.iter().any(|g| g == own)));
     write_back(package, &parsed)
+}
+
+/// Add a reply by `author` to comment `parent`: a comment on the same page and shape (so Visio shows it as a comment of its own), carrying the extra
+/// attribute `ParentCommentID`. Visio opens such a file and shows every reply as a plain comment, but drops the attribute when it saves the file
+/// (measured on a hidden Visio instance, 2026-12-16): a drawing saved by Visio keeps the replies as separate comments. Returns the new bytes and the ID.
+pub fn add_reply(package: &Package, parent: &str, author: &str, initials: &str, text: &str, now: &str) -> Result<(Vec<u8>, String)> {
+    check_text(text)?;
+    check_name("author", author)?;
+    check_name("initials", initials)?;
+    check_date(now)?;
+    let mut parsed = load(package)?.ok_or_else(|| Error("the drawing has no comments".to_string()))?;
+    let (page_id, shape) = {
+        let entry = parsed.entries.iter().find(|e| e.get("CommentID") == Some(parent)).ok_or_else(|| Error(format!("no comment {parent}")))?;
+        (entry.get("PageID").unwrap_or("").to_string(), entry.get("ShapeID").map(str::to_string))
+    };
+    if parsed.entries.len() >= MAX_COMMENTS {
+        return Err(Error(format!("a drawing can have at most {MAX_COMMENTS} comments")));
+    }
+    let author_id = match parsed.authors.iter().find(|a| a.get("Name") == author) {
+        Some(a) => a.id.clone(),
+        None => {
+            let id = next_id(parsed.authors.iter().map(|a| a.id.as_str())).to_string();
+            let resolution = format!("<resolutionId provider=\"None\"><localId name=\"{}\"/></resolutionId>", escape_attr(author));
+            parsed.authors.push(Author { id: id.clone(), attrs: vec![("Name".into(), author.to_string()), ("Initials".into(), initials.to_string()), ("ResolutionID".into(), resolution), ("ID".into(), id.clone())] });
+            id
+        }
+    };
+    let id = next_id(parsed.entries.iter().filter_map(|e| e.get("CommentID"))).to_string();
+    let mut attrs = vec![("AuthorID".to_string(), author_id), ("PageID".to_string(), page_id)];
+    if let Some(shape) = shape {
+        attrs.push(("ShapeID".to_string(), shape));
+    }
+    attrs.extend([
+        ("Date".to_string(), now.to_string()),
+        ("EditDate".to_string(), now.to_string()),
+        ("CommentID".to_string(), id.clone()),
+        ("AutoCommentType".to_string(), "0".to_string()),
+        ("ParentCommentID".to_string(), parent.to_string()),
+    ]);
+    parsed.entries.push(Entry { attrs, text: text.to_string() });
+    Ok((write_back(package, &parsed)?, id))
 }

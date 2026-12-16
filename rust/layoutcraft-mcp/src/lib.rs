@@ -1161,6 +1161,19 @@ impl Server {
                 self.engine.page_op(21, 0, 0, &format!("{id}|{}|{}", now(), required_text(a, "text")?))?;
                 Ok("ok".into())
             }
+            "reply_comment" => {
+                let parent = required_text(a, "id")?;
+                let text = required_text(a, "text")?;
+                let author = a.get("author").map(id_text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "AI assistant".to_string());
+                let initials = a.get("initials").map(id_text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| author.split_whitespace().filter_map(|w| w.chars().next()).collect::<String>().to_uppercase());
+                if [&parent, &author, &initials].iter().any(|field| field.contains('|')) {
+                    return Err("id, author and initials cannot contain |".into());
+                }
+                let before = self.comment_ids()?;
+                self.engine.page_op(47, 0, 0, &format!("{}|{author}|{initials}|{}|{text}", parent.trim(), now()))?;
+                let id = self.comment_ids()?.into_iter().find(|id| !before.contains(id)).unwrap_or_default();
+                Ok(pretty(&json!({ "id": id })))
+            }
             "delete_comment" => {
                 self.engine.page_op(22, 0, 0, &required_text(a, "id")?)?;
                 Ok("ok".into())
@@ -1278,7 +1291,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 80);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 81);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1567,8 +1580,17 @@ mod tests {
         assert!(!call(&mut s, "edit_comment", json!({"id":note,"text":"done"})).0);
         let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
         assert!(list.as_array().unwrap().iter().any(|c| c["text"] == "done"));
+        // a reply names its parent and goes with it
+        let (err, text) = call(&mut s, "reply_comment", json!({"id":note.clone(),"text":"agreed","author":"Bo Li"}));
+        assert!(!err, "{text}");
+        let reply = id(&text);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
+        let entry = list.as_array().unwrap().iter().find(|c| id_text(&c["id"]) == reply).unwrap().clone();
+        assert_eq!((id_text(&entry["parent"]), entry["initials"].as_str(), id_text(&entry["shape"])), (note.clone(), Some("BL"), a.clone()));
+        assert!(call(&mut s, "reply_comment", json!({"id":"999","text":"x"})).0, "no such comment");
+        assert!(call(&mut s, "reply_comment", json!({"id":note.clone(),"text":"x","author":"A|B"})).0, "a separator in the author is refused");
         assert!(!call(&mut s, "delete_comment", json!({"id":note})).0);
-        assert!(call(&mut s, "list_comments", json!({})).1.trim() == "[]");
+        assert!(call(&mut s, "list_comments", json!({})).1.trim() == "[]", "the reply went with its comment");
         assert!(call(&mut s, "add_comment", json!({"text":"x","author":"A|B"})).0, "a separator in the author is refused");
         // guides
         let (err, text) = call(&mut s, "add_guide", json!({"vertical":true,"at":2.5}));

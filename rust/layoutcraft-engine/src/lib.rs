@@ -1483,6 +1483,14 @@ impl Engine {
                 (layoutcraft_vsdx::comments::set_comment_text(package, parts[0].trim(), parts[2], parts[1]).map_err(|e| e.to_string())?, a)
             }
             22 => (layoutcraft_vsdx::comments::delete_comment(package, name.trim()).map_err(|e| e.to_string())?, a),
+            // 47: reply to a comment, from the text "parent comment id|author|initials|YYYY-MM-DDTHH:MM:SS|reply text" (page `a` is only used to name the page's undo step)
+            47 => {
+                let parts: Vec<&str> = name.splitn(5, '|').collect();
+                if parts.len() != 5 {
+                    return Err("expected parent id|author|initials|date|text".to_string());
+                }
+                (layoutcraft_vsdx::comments::add_reply(package, parts[0].trim(), parts[1], parts[2], parts[4], parts[3]).map_err(|e| e.to_string())?.0, a)
+            }
             // 15: the drawing scale of page `a` from the text "paper,paperUnit,drawing,drawingUnit" (units in ft mm cm m)
             15 => {
                 let parts: Vec<&str> = name.split(',').collect();
@@ -2953,7 +2961,14 @@ impl Engine {
         Ok(
             serde_json::Value::Array(
                 list.into_iter()
-                    .map(|c| serde_json::json!({"id": c.id, "author": c.author, "initials": c.initials, "page": c.page_index.map(|i| i as i64).unwrap_or(-1), "shape": c.shape_id, "date": c.date, "editDate": c.edit_date, "text": c.text}))
+                    .map(|c| {
+                        let mut entry = serde_json::json!({"id": c.id, "author": c.author, "initials": c.initials, "page": c.page_index.map(|i| i as i64).unwrap_or(-1), "shape": c.shape_id, "date": c.date, "editDate": c.edit_date, "text": c.text});
+                        // only a reply names its parent: a comment that starts a thread is listed exactly as before
+                        if let Some(parent) = &c.parent_id {
+                            entry["parent"] = serde_json::json!(parent);
+                        }
+                        entry
+                    })
                     .collect(),
             )
             .to_string(),

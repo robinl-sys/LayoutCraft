@@ -39,6 +39,30 @@ mod svgimport;
 mod system_theme;
 
 /// The current time as `YYYY-MM-DDTHH:MM:SS` (UTC; no date-time dependency: days since 1970 -> civil date).
+/// The comments in reading order for the Comments window: each comment that starts a thread, then its replies (and theirs) one level further in.
+/// A reply whose parent is gone is shown as a comment of its own, so nothing is hidden.
+fn comment_threads(list: &[serde_json::Value]) -> Vec<(usize, serde_json::Value)> {
+    let id_of = |comment: &serde_json::Value| comment["id"].as_str().map_or_else(|| comment["id"].to_string(), str::to_string);
+    let known: Vec<String> = list.iter().map(&id_of).collect();
+    let mut out = Vec::with_capacity(list.len());
+    let mut stack: Vec<(usize, &serde_json::Value)> = list
+        .iter()
+        .rev()
+        .filter(|comment| comment["parent"].as_str().is_none_or(|parent| !known.iter().any(|id| id == parent)))
+        .map(|comment| (0, comment))
+        .collect();
+    while let Some((depth, comment)) = stack.pop() {
+        out.push((depth, comment.clone()));
+        let id = id_of(comment);
+        for reply in list.iter().rev().filter(|reply| reply["parent"].as_str() == Some(id.as_str())) {
+            if depth < 12 && !out.iter().any(|(_, seen)| id_of(seen) == id_of(reply)) {
+                stack.push((depth + 1, reply));
+            }
+        }
+    }
+    out
+}
+
 fn iso_now() -> String {
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     iso_from_unix(seconds)
@@ -4484,6 +4508,45 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn comments_are_listed_thread_by_thread() {
+        let make = |id: &str, parent: Option<&str>| match parent {
+            Some(parent) => serde_json::json!({"id": id, "parent": parent}),
+            None => serde_json::json!({"id": id}),
+        };
+        let list = vec![make("1", None), make("2", None), make("3", Some("1")), make("4", Some("3")), make("5", Some("99")), make("6", Some("1"))];
+        let order: Vec<(usize, String)> = super::comment_threads(&list).into_iter().map(|(depth, comment)| (depth, comment["id"].as_str().unwrap().to_string())).collect();
+        let want: Vec<(usize, String)> = [(0, "1"), (1, "3"), (2, "4"), (1, "6"), (0, "2"), (0, "5")].iter().map(|(d, id)| (*d, id.to_string())).collect();
+        assert_eq!(order, want, "a thread together, replies further in, a reply whose parent is gone shown on its own");
+    }
+
+    #[test]
+    fn a_comment_can_be_answered_and_the_reply_goes_when_the_comment_does() {
+        let (mut driver, _) = Driver::new();
+        driver.app.comments_open = true;
+        driver.app.comment_text = "Is this right?".to_string();
+        driver.frames(4);
+        let press = |driver: &mut Driver, label: &str| {
+            let button = *driver.texts(label).first().unwrap_or_else(|| panic!("no {label:?} button"));
+            driver.click(button.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        let list = |driver: &Driver| -> Vec<serde_json::Value> { serde_json::from_str::<serde_json::Value>(&driver.app.engine.comments_json().unwrap()).unwrap().as_array().unwrap().clone() };
+        press(&mut driver, "Add comment");
+        press(&mut driver, "Reply");
+        assert!(driver.app.comment_reply.is_some(), "the reply field opens");
+        driver.app.comment_reply.as_mut().unwrap().1 = "Yes | it is".to_string();
+        driver.frames(2);
+        press(&mut driver, "Send reply");
+        let all = list(&driver);
+        assert_eq!((all.len(), all[1]["text"].as_str(), all[1]["parent"] == all[0]["id"]), (2, Some("Yes | it is"), true), "{}", driver.app.status);
+        assert!(driver.app.comment_reply.is_none());
+        let depth = driver.app.engine.undo_depth();
+        press(&mut driver, "Delete comment");
+        assert!(list(&driver).is_empty(), "the reply went with it: {}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1);
+    }
+
+    #[test]
     fn a_comment_can_be_added_changed_and_deleted() {
         let (mut driver, _) = Driver::new();
         driver.app.comments_open = true;
@@ -8728,6 +8791,8 @@ struct LayoutCraftApp {
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
     comments_open: bool,
+    /// The comment being answered and the reply typed so far.
+    comment_reply: Option<(String, String)>,
     comment_text: String,
     /// The comment whose text is being changed: its ID and the text in the field.
     comment_edit: Option<(String, String)>,
@@ -8959,6 +9024,7 @@ impl LayoutCraftApp {
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             comments_open: false,
+            comment_reply: None,
             comment_text: String::new(),
             comment_edit: None,
             help_about_open: false,
@@ -17071,6 +17137,11 @@ impl eframe::App for LayoutCraftApp {
             if self.comment_edit.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
                 self.comment_edit = None;
             }
+            if self.comment_reply.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
+                self.comment_reply = None;
+            }
+            let threads = comment_threads(&list);
+            let (mut reply_to, mut send_reply, mut cancel_reply): (Option<String>, bool, bool) = (None, false, false);
             let mut change: Option<(String, String)> = None;
             let mut delete: Option<String> = None;
             let (mut save, mut cancel) = (false, false);
@@ -17078,19 +17149,40 @@ impl eframe::App for LayoutCraftApp {
                 if list.is_empty() {
                     ui.label("No comments yet.");
                 }
-                for comment in &list {
-                    let page = comment["page"].as_i64().map_or("-".to_string(), |page| (page + 1).to_string());
-                    let shape = comment["shape"].as_str().map_or("the page".to_string(), |shape| format!("shape {shape}"));
-                    let author = comment["author"].as_str().unwrap_or("");
-                    ui.label(egui::RichText::new(format!("{author} on {shape} (page {page}), {}", comment["date"].as_str().unwrap_or(""))).small().weak());
-                    ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
-                    ui.horizontal(|ui| {
-                        if ui.small_button("Edit comment").on_hover_text(format!("Change the text of this comment by {author}")).clicked() {
-                            change = Some((id_of(comment), comment["text"].as_str().unwrap_or("").to_string()));
-                        }
-                        if ui.small_button("Delete comment").on_hover_text(format!("Delete this comment by {author} (Undo brings it back)")).clicked() {
-                            delete = Some(id_of(comment));
-                        }
+                for (depth, comment) in &threads {
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(16.0 * (*depth).min(6) as f32);
+                        ui.vertical(|ui| {
+                            let page = comment["page"].as_i64().map_or("-".to_string(), |page| (page + 1).to_string());
+                            let shape = comment["shape"].as_str().map_or("the page".to_string(), |shape| format!("shape {shape}"));
+                            let author = comment["author"].as_str().unwrap_or("");
+                            let head = if *depth > 0 { format!("{author} replied, {}", comment["date"].as_str().unwrap_or("")) } else { format!("{author} on {shape} (page {page}), {}", comment["date"].as_str().unwrap_or("")) };
+                            ui.label(egui::RichText::new(head).small().weak());
+                            ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Reply").on_hover_text(format!("Answer this comment by {author}")).clicked() {
+                                    reply_to = Some(id_of(comment));
+                                }
+                                if ui.small_button("Edit comment").on_hover_text(format!("Change the text of this comment by {author}")).clicked() {
+                                    change = Some((id_of(comment), comment["text"].as_str().unwrap_or("").to_string()));
+                                }
+                                if ui.small_button("Delete comment").on_hover_text(format!("Delete this comment by {author} and its replies (Undo brings them back)")).clicked() {
+                                    delete = Some(id_of(comment));
+                                }
+                            });
+                            if let Some((parent, text)) = self.comment_reply.as_mut() {
+                                if *parent == id_of(comment) {
+                                    let label = ui.label("Your reply:");
+                                    ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(360.0)).labelled_by(label.id);
+                                    ui.horizontal(|ui| {
+                                        send_reply = ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Send reply")).clicked();
+                                        if ui.button("Cancel reply").clicked() {
+                                            cancel_reply = true;
+                                        }
+                                    });
+                                }
+                            }
+                        });
                     });
                     ui.separator();
                 }
@@ -17123,6 +17215,14 @@ impl eframe::App for LayoutCraftApp {
                     self.comment_text.clear();
                 }
                 self.finish_edit(&ctx, result, "Comment added", selected);
+            } else if send_reply {
+                if let Some((parent, text)) = self.comment_reply.clone() {
+                    let result = self.engine.page_op(47, page, 0, &format!("{parent}|Me|ME|{}|{}", iso_now(), text.trim())).map(|_| ());
+                    if result.is_ok() {
+                        self.comment_reply = None;
+                    }
+                    self.finish_edit(&ctx, result, "Reply added", selected);
+                }
             } else if let Some(id) = delete {
                 let result = self.engine.page_op(22, page, 0, &id).map(|_| ());
                 self.finish_edit(&ctx, result, "Comment deleted", selected);
@@ -17143,6 +17243,12 @@ impl eframe::App for LayoutCraftApp {
             }
             if cancel {
                 self.comment_edit = None;
+            }
+            if cancel_reply {
+                self.comment_reply = None;
+            }
+            if let Some(parent) = reply_to {
+                self.comment_reply = Some((parent, String::new()));
             }
             if change.is_some() {
                 self.comment_edit = change;

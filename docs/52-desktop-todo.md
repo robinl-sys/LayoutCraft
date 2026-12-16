@@ -89,7 +89,7 @@ commands exist; a new button changes those lists, so say so in the pull request.
 ## Partly there (P0 and P1)
 
 - Dynamic grid and AutoConnect: simpler than described in 43.
-- Task panes menu, comments pane (no replies, not docked), Shape Data window (one shape at a time, not docked), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
+- Task panes menu, comments pane (replies since T3-12 step 1; not docked), Shape Data window (one shape at a time, not docked), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
   pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
   are kept in the file but not glued to).
 - Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
@@ -206,4 +206,14 @@ Todo T2-10, 2026-12-16. What was done and what was not:
 | (c) Page link with a back button | **Not built** |
 
 Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, undo and redo, refusals, page size and its undo) and `the_selection_can_be_moved_or_copied_to_another_page_in_one_undo_step` in `layoutcraft-app`.
+
+## Comment replies (todo T3-12 step 1)
+
+2026-12-16. A comment can be answered. **Where Visio keeps replies: nowhere we could find.** Visio's `comments.xml` (read from a Visio-made file, `docs/48` and `layoutcraft-vsdx/src/comments.rs`) has no field for a parent. So a reply is a comment of its own, on the same page and shape as the comment it answers, with one extra attribute `ParentCommentID`. **Measured on a hidden Visio instance of our own (2026-12-16):** a file with that attribute on one comment opens in Visio, all five comments are listed with their texts, and Visio drops the attribute when it saves the file. So Visio shows our replies as separate comments, and a drawing saved by Visio keeps the replies but not which comment they answer. Nothing else about the file changes.
+
+- **Engine:** `page_op(47, ...)` with `parent id|author|initials|YYYY-MM-DDTHH:MM:SS|text` (the text may hold `|`); `comments_json` lists `parent` for a reply and nothing for a comment that starts a thread (so existing output is unchanged). Deleting a comment deletes its replies and theirs, in one undo step. Replying to a missing comment, with no text or with a malformed argument is refused and changes nothing.
+- **MCP:** `reply_comment` (`id`, `text`, optional `author`, `initials`); 81 tools.
+- **Desktop:** the Comments window shows each thread together, replies indented, with a Reply button (an inline field with Send reply and Cancel reply); Delete comment says it removes the replies too.
+- **Tests:** `layoutcraft-engine/tests/comment_replies.rs` (same shape, thread of three, reopen, cascade delete and one undo, refusals), the MCP tool test, the app tests (thread order, answering and deleting). The Visio probe was run by hand, not in a test (it needs Visio).
+- **Not built:** the **docked** comments pane (the Comments window is still a floating window); resolving a thread; editing the author name (the app writes "Me").
 

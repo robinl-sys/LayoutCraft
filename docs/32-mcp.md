@@ -33,6 +33,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 ## Tools
 
 |
+| `reply_comment` | answer a comment: a comment on the same page and shape that names its parent (`parent` in `list_comments`); deleting a comment deletes its replies ([52](52-desktop-todo.md)) |
 | `import_mermaid` | draw a Mermaid flowchart (text or a file below the root) on a new page as one undo step; returns {page, nodes, connectors, losses} ([48](48-features.md)) |
 | `import_table` | draw a diagram from CSV text or a file below the root (a box per row, a connector from each row's parent; `preview` true only reports) as one undo step ([48](48-features.md)) |
 | `validate_package` | check a Visio package below the root without opening it: ZIP, content types, relationships, XML; returns `{opens, errors, warnings, diagnostics}` in a fixed order ([53](53-package-check.md)) | Tool | What it does |

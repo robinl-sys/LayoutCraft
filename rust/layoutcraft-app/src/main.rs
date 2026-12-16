@@ -15502,6 +15502,10 @@ impl eframe::App for LayoutCraftApp {
                             ui.checkbox(&mut self.snap_grid, "Snap to grid");
                             ui.checkbox(&mut self.snap_shapes, "Snap to shapes");
                             ui.checkbox(&mut self.snap_guides, "Snap to guides");
+                            let mut keep = self.engine.pin_edited_routes();
+                            if ui.checkbox(&mut keep, "Keep a route I edit").changed() {
+                                self.engine.set_pin_edited_routes(keep);
+                            }
                             if ui.button("Snap and Attach...").clicked() {
                                 self.snap_open = true;
                                 ui.close();

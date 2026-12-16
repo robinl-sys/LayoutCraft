@@ -103,3 +103,16 @@ fn many_connectors_are_kept_or_given_back_in_one_undo_step() {
     assert_eq!(engine.set_connectors_route_pinned(0, &[first.clone()], false).unwrap(), 1);
     assert_eq!((engine.connector_route_pinned(0, &first), engine.connector_route_pinned(0, &second)), (Some(false), Some(true)));
 }
+
+#[test]
+fn with_the_setting_off_a_hand_edit_does_not_pin_the_connector() {
+    let (mut engine, _a, _b, connector) = setup();
+    assert!(engine.pin_edited_routes(), "on by default");
+    engine.set_pin_edited_routes(false);
+    engine.connector_move_segment(0, &connector, 0, 0.9).unwrap();
+    assert_eq!(engine.connector_route_pinned(0, &connector), Some(false), "the edit is written, the connector stays automatic");
+    assert!(corners(&engine, &connector).len() > 3, "the moved segment is in the route");
+    engine.set_pin_edited_routes(true);
+    engine.connector_move_segment(0, &connector, 0, 0.3).unwrap();
+    assert_eq!(engine.connector_route_pinned(0, &connector), Some(true));
+}

@@ -140,6 +140,8 @@ pub struct Engine {
     pub builtin_stencil: Option<usize>,
     /// The other shipped stencils (`layoutcraft_vsdx::builtin::bundled_names`) by name, once opened: read only, like the built-in one.
     bundled_stencils: std::collections::BTreeMap<String, usize>,
+    /// A setting of the host: a route edited by hand leaves the connector automatic instead of keeping it (off by default; `docs/66-connector-reroute.md`).
+    leave_edited_routes: bool,
     /// `Connect` rows (old ids) of the connectors on the clipboard whose ends stay glued.
     pub clipboard_connects: Vec<String>,
     /// The move preview: the page, the fingerprint of the bytes, the editor of that page and its `Connect` rows.
@@ -1093,6 +1095,17 @@ const PINNED_CODE: u32 = 2;
 const AUTOMATIC_CODE: u32 = 6;
 
 impl Engine {
+    /// Whether a route edited by hand (a segment moved, a point edited) keeps the connector as it is. On by default; when off the edit is written but
+    /// the connector stays as it was, so the router may make its route again at the next move (Visio's default).
+    pub fn pin_edited_routes(&self) -> bool {
+        !self.leave_edited_routes
+    }
+
+    /// Set `pin_edited_routes`.
+    pub fn set_pin_edited_routes(&mut self, pin: bool) {
+        self.leave_edited_routes = !pin;
+    }
+
     fn is_connector(&self, page: usize, id: &str) -> bool {
         self.document.as_ref().and_then(|document| document.pages.get(page)).is_some_and(|page| page.connectors.iter().any(|connector| connector.visio_id.as_deref() == Some(id)))
     }
@@ -1114,7 +1127,7 @@ impl Engine {
         let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
         let route = editor.connector_route(id).ok_or("this connector's route is not stored as plain lines")?;
         let moved = layoutcraft_vsdx::routeedit::move_segment(&route, segment, offset)?;
-        let patch = editor.pinned_route_patch(id, &moved).ok_or("the route does not start and end at the connector's ends")?;
+        let patch = editor.pinned_route_patch(id, &moved, self.pin_edited_routes()).ok_or("the route does not start and end at the connector's ends")?;
         let bytes = patch_page_cells(package, page, &[patch]).map_err(|e| e.to_string())?;
         let previous = self.bytes.clone();
         self.adopt(bytes)?;
@@ -1511,7 +1524,7 @@ impl Engine {
                 };
                 let mut bytes = layoutcraft_vsdx::groupedit::vertices::edit_vertices(package, a, parts[0].trim(), edit).map_err(|e| e.to_string())?;
                 // a route edited by hand is kept: the connector is pinned in the same step, so the reroute below and every later move leave it be (docs/66)
-                if self.is_connector(a, parts[0].trim()) {
+                if self.pin_edited_routes() && self.is_connector(a, parts[0].trim()) {
                     let edited = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
                     bytes = patch_page_cells(&edited, a, &[layoutcraft_vsdx::writer::ShapeCellPatch::new(parts[0].trim()).set("ConFixedCode", PINNED_CODE.to_string())]).map_err(|e| e.to_string())?;
                 }
@@ -2517,6 +2530,7 @@ impl Engine {
         std::mem::swap(&mut self.stencils, &mut other.stencils);
         std::mem::swap(&mut self.builtin_stencil, &mut other.builtin_stencil);
         std::mem::swap(&mut self.bundled_stencils, &mut other.bundled_stencils);
+        std::mem::swap(&mut self.leave_edited_routes, &mut other.leave_edited_routes);
         std::mem::swap(&mut self.stencil_history, &mut other.stencil_history);
     }
 

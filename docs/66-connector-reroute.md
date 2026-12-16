@@ -90,6 +90,9 @@ connector splitting, jump lines, and curved or straight connectors (`ConLineRout
   connectors", "Route the selected connectors automatically") and of the empty page ("Keep all routes", "Route all connectors automatically").
 - MCP: `set_connector_route` (mode keep or auto, optional ids, no ids = the page) and `move_connector_segment` (id, segment, offset in inches); the
   tool list now has 75 tools.
-- Not built: the setting for new connectors, constraint routing between pinned segments, repair of one end leg, a keyboard way to move a segment.
+- Setting: "Keep a route I edit" (the empty-page right-click menu; `Engine::pin_edited_routes` / `set_pin_edited_routes`, on by default, kept for the
+  session only like the snap settings). Off: a segment move or point edit is written but the connector stays automatic, so the router may make its
+  route again at the next move (Visio's default). No separate app test for the check box; the engine test covers the behaviour.
+- Not built: constraint routing between pinned segments, repair of one end leg, a keyboard way to move a segment.
   Nothing here was checked in Visio after writing: a pinned route is written with `ConFixedCode` 2 and plain geometry rows, as
   `follow_one_glued_end` already writes them.

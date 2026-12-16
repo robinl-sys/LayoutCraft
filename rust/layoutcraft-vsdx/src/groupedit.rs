@@ -1671,10 +1671,10 @@ impl GroupEditor {
         Some(route.into_iter().map(|p| (p.0 + off.0, p.1 + off.1)).collect())
     }
 
-    /// The patch that writes `route` (page inches) as the geometry of connector `id` and pins it (`ConFixedCode` 2, the route is kept). The first
+    /// The patch that writes `route` (page inches) as the geometry of connector `id` and, with `pin`, pins it (`ConFixedCode` 2, the route is kept). The first
     /// and the last point are the ends and must be where the connector's ends are now: a route changes the way between glued ends, not the ends.
     /// `None` when the shape is no connector or an end differs.
-    pub fn pinned_route_patch(&self, id: &str, route: &[(f64, f64)]) -> Option<ShapeCellPatch> {
+    pub fn pinned_route_patch(&self, id: &str, route: &[(f64, f64)], pin: bool) -> Option<ShapeCellPatch> {
         let (node, off) = self.connector_nodes().into_iter().find(|(node, _)| node.id == id)?;
         let (old, _, _) = stored_base_route(node)?;
         let (first, last) = (*route.first()?, *route.last()?);
@@ -1690,9 +1690,10 @@ impl GroupEditor {
             .map(|(i, p)| GeometryRow::new(if i == 0 { "MoveTo" } else { "LineTo" }, (i + 1).to_string()).set("X", fmt(p.0 - first.0)).set("Y", fmt(p.1 - first.1)))
             .collect();
         let rows = without_inherited_tail(node, rows);
+        let patch = ShapeCellPatch::new(node.id.clone());
+        let patch = if pin { patch.set("ConFixedCode", "2") } else { patch };
         Some(
-            ShapeCellPatch::new(node.id.clone())
-                .set("ConFixedCode", "2")
+            patch
                 .set_cached("BeginX", fmt(first.0 - off.0))
                 .set_cached("BeginY", fmt(first.1 - off.1))
                 .set_cached("EndX", fmt(last.0 - off.0))

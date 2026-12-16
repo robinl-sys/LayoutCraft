@@ -1187,6 +1187,40 @@ impl Server {
                 let made = self.engine.review_reject()?;
                 Ok(format!("rejected {made} edit(s); one undo brings them back"))
             }
+            "list_callouts" => {
+                let p = self.page(a)?;
+                Ok(pretty(&serde_json::from_str::<Value>(&self.engine.callouts_json(p)?).map_err(|e| e.to_string())?))
+            }
+            "add_callout" => {
+                let p = self.page(a)?;
+                let target = required_text(a, "target")?;
+                let size: Value = serde_json::from_str(&self.engine.page_size_json(p)?).map_err(|e| e.to_string())?;
+                let page_h = size["h"].as_f64().unwrap_or(0.0);
+                let names: Value = serde_json::from_str(&self.engine.shape_names_json(p)?).map_err(|e| e.to_string())?;
+                let model = self.model();
+                let row = model["pages"][p]["shapes"]
+                    .as_array()
+                    .and_then(|list| list.iter().map(|s| shape_row(s, page_h, &names)).find(|r| r["id"].as_str() == Some(target.trim())))
+                    .ok_or_else(|| format!("no shape {target}"))?;
+                let f = |k: &str| row[k].as_f64().unwrap_or(0.0);
+                // placed as Visio places a callout dropped on a target: its left edge 0.55 in right of the target's left edge and its bottom 0.25 in above the target's top
+                let (w, h) = (num(a, "width").unwrap_or(1.5), num(a, "height").unwrap_or(0.5));
+                let (x0, y0) = (f("x") + 0.554, f("y") + f("h") + 0.252);
+                let id = self.engine.draw(p, 1, x0, y0, x0 + w, y0 + h)?;
+                self.engine.edit(p, 8, &format!("{id}\n{}", required_text(a, "text")?), 0.0, 0.0, 0.0, 0.0, 0)?;
+                self.engine.callout_attach(p, &id, target.trim())?;
+                Ok(pretty(&json!({ "id": id })))
+            }
+            "attach_callout" => {
+                let p = self.page(a)?;
+                self.engine.callout_attach(p, required_text(a, "callout")?.trim(), required_text(a, "target")?.trim())?;
+                Ok("ok".into())
+            }
+            "detach_callout" => {
+                let p = self.page(a)?;
+                self.engine.callout_detach(p, required_text(a, "callout")?.trim())?;
+                Ok("ok".into())
+            }
             "reply_comment" => {
                 let parent = required_text(a, "id")?;
                 let text = required_text(a, "text")?;
@@ -1317,12 +1351,35 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 85);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 89);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
         let r = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})).unwrap()["result"].clone();
         (r["isError"] == json!(true), r["content"][0]["text"].as_str().unwrap_or("").to_string())
+    }
+
+    #[test]
+    fn a_callout_is_drawn_attached_listed_and_let_go() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let target = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":2,"y0":2,"x1":3,"y1":3})).1);
+        let (err, text) = call(&mut s, "add_callout", json!({"target":target.clone(),"text":"check this"}));
+        assert!(!err, "{text}");
+        let callout = id(&text);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_callouts", json!({})).1).unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+        assert_eq!((id_text(&list[0]["callout"]), id_text(&list[0]["target"])), (callout.clone(), target.clone()));
+        // up and to the right of its target, not on it
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let find = |wanted: &str| shapes.as_array().unwrap().iter().find(|r| r["id"] == wanted).unwrap().clone();
+        assert!(find(&callout)["y"].as_f64().unwrap() > 3.0 && find(&callout)["x"].as_f64().unwrap() > 2.0);
+        assert!(call(&mut s, "add_callout", json!({"target":"999","text":"x"})).0, "no such target");
+        assert!(!call(&mut s, "detach_callout", json!({"callout":callout.clone()})).0);
+        assert_eq!(call(&mut s, "list_callouts", json!({})).1.trim(), "[]");
+        assert!(call(&mut s, "detach_callout", json!({"callout":callout.clone()})).0, "it has none now");
+        assert!(!call(&mut s, "attach_callout", json!({"callout":callout,"target":target})).0);
+        assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_callouts", json!({})).1).unwrap().as_array().unwrap().len(), 1);
     }
 
     #[test]

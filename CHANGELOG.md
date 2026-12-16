@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- MCP: tools to list, add, attach and detach callouts (a shape tied to a target, with a tail that follows it).
 - Connector routing: measured in Visio that a connector with a bend keeps clear of the other shapes on the page and a straight one does not. The engine can now do the same (`avoid_shapes`, off by default until the conformance gate has been run).
 - When the open file is changed on disk by something else (a cloud drive, a colleague), the app asks: reload it, keep your version, or save yours as a copy. A Save never writes over such a change without asking.
 - Review changes: File > Review changes... marks the drawing as Before, lists what was added, removed or changed afterwards, and keeps the whole batch as one undo step or puts the drawing back (one Undo brings the rejected changes back). The MCP tools `review_begin`, `review_changes`, `review_accept` and `review_reject` do the same for an AI assistant.

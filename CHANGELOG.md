@@ -1,0 +1,77 @@
+# Changelog
+
+What changed for people who use LayoutCraft, newest first. Each line names the pull request it came from. The last release is
+**0.2.0** (12 December 2026); everything below it that is not part of an earlier release is **not released yet**. How a release is
+put together: [docs/68-release-checklist.md](docs/68-release-checklist.md).
+
+Entries up to 322 were written from the titles and descriptions of the merged pull requests; the notes of the earlier releases are on
+the GitHub releases page.
+
+## Not released yet (after 0.2.0)
+
+### Highlights
+
+- **Connectors you can pin.** A connector can keep the route you gave it instead of being rerouted automatically (#322, measured
+  against Visio's reroute settings in #321).
+- **Open and edit a part of a group** on the desktop, and select, move, align and format shapes with Visio's keys (#268, #266, #265).
+- **Visio's drawing windows on the desktop:** Page Overview, Snap and Attach, Ruler and Grid, Text, Styles, Shape Formulas (#275, #274,
+  #280, #276, #283, #286).
+- **Older and more formats:** a reader for AutoCAD drawings (R13 to R2018, #315), and draw.io and Excalidraw files that say what was
+  left out when they are opened (#313, #312).
+- **A bigger MCP toolbox for AI assistants:** open, save and compare the model file, containers, comments, guides, quick styles,
+  Change Shape, Tidy Spacing, a picture of a page, editable document properties (#314, #288, #287, #289, #322).
+- **Built-in stencils in the Shapes panel**, with connection points taken from their SVG sources (#317, #316).
+
+### New in the desktop app
+
+- File > Export offers PNG (#322). Document properties (title, subject, author, keywords, company, description) can be edited (#322).
+- Command search finds a command even with a one-letter typo (#322).
+- Draw tab with the drawing tools; Pencil, Freeform and Arc tools; Edit Points can add a point on a line and bend a line into an arc;
+  Edit Points works on shapes with several geometry sections (#291, #269, #270, #284).
+- Connection Point tool places points on turned and flipped shapes (#277). Ctrl+Shift+4 picks the text block tool (#285).
+- Layers: Active, Snap and Glue switches, kept in the file (#278). Select menu: by layer and by master (#272).
+- Rulers count in the drawing's unit on a scaled page (#279); ruler guides can be added and moved by keyboard (#281).
+- Shape Data: number and date fields, rename, move a field up or down (#271). Copy Format also copies gradients, patterns, effects and
+  line ends (#273). Copy as Picture copies the selection (#282).
+- Callouts: the relationship, the tail, attach and detach (#320).
+- Opening draw.io and Excalidraw tells you what was left out (#313).
+- My Shapes: a long folder scrolls and can be searched (#304); the menu has a fixed width (#319); one arrow on submenus (#301).
+- Stencil equipment labels can be shown, hidden and moved (#302).
+- Save writes over the opened drawing (#265).
+
+### Better fidelity with Visio drawings
+
+- Document parity D to H: hidden labels of stencil masters, legacy drawing text and the Segoe stand-in, turned text blocks and
+  missing-font stand-ins, theme line styles of the named theme part, text reflections, ports of scaled old stencils (#257, #262, #267,
+  #294, #299).
+- Containers measured and matched; Visio-measured notes on callouts, lists and reroute settings (#316, #318, #321).
+- A glued connector end follows its shape when the other end is loose (#264). Align follows the shape selected first (#266).
+- Stencils: connection points from SVG sources and built-in stencils in the panel (#317).
+
+### MCP server (for AI assistants)
+
+- Tools for containers, comments and ruler guides (#288); quick styles, line ends and reversing a connector (#287); Change Shape, Tidy
+  Spacing and moving a text block (#289); open, save and compare the model file (#314).
+- `page_picture` returns a bounded PNG of a page; `document_properties` reads and edits the properties (#322).
+- Pinned connector routes: `set_connector_route` and `move_connector_segment` (#322).
+
+### Exports
+
+- The document description goes into the exported SVG (a `<desc>`) (#322).
+
+### Fixes and small changes
+
+- Delete of a member picked inside a group leaves no residue (#293). Issue triage fixes (#305, #307).
+- README: a search-friendly first screen, alt text and a FAQ (#303, #260).
+
+### On a branch, not merged yet
+
+- A theme whose scheme numbers are written with spaces around `=` or in double quotes is read (a drawing with such a theme lost its colours).
+- An unfilled label on a drawing with several theme parts takes the variation colour darkened by its font style, as Visio draws it
+  (the labels of some Azure drawings were pale grey).
+- MCP `shape_parts` lists the painted parts of a stencil shape so one part can be recoloured alone with `style_shapes`; the desktop inspector has a Parts list with a colour and an Apply button per part (one undo step each).
+- A keyboard shortcuts manual ([docs/67-keyboard-shortcuts.md](docs/67-keyboard-shortcuts.md)) and a release checklist.
+
+## 0.2.0 and earlier
+
+See the [releases page](https://github.com/taron-sys/LayoutCraft/releases).

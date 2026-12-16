@@ -134,3 +134,19 @@ Carried over; the reasons still apply, the details are **unverified** for the Ru
 - **Do not write `LineColor="none"` or `Color="none"`.** Use a valid colour with `LinePattern` 0.
 - **Preserve package entries you do not edit.** Regenerating document, theme or master parts loses fidelity.
 - **A LibreOffice success is not a Visio success**, and neither is a successful re-import.
+
+## Master-import checklist (todo T1-06), checked 2026-12-16
+
+Cases that broke other Visio importers, tried against ours with small drawings made here (no Visio comparison was needed where the
+file format itself decides the answer).
+
+| # | Case | Result |
+|---|---|---|
+| 1 | A geometry row marked `Del='1'` stays deleted on the instance | Matches: deleted in the master and deleted in the instance both drop the row (`layoutcraft-vsdx/tests/geometry_row_deleted.rs`) |
+| 2 | A stretched master instance does not scale cells that must not scale | Not checked yet |
+| 3 | `PolylineTo`, even-odd `Ellipse` holes, `Rounding`, one-dimensional fills | Covered by existing tests (`electrical_symbols.rs`, `rounded_lines.rs`, `line_jumps.rs`); one-dimensional fills not separately checked |
+| 4 | A fill that comes from the page theme is not white | Covered (`paired_theme_parts.rs`, `whole_theme_part.rs`, `style_variation.rs`) |
+| 5 | A theme whose numbers are written with spaces around `=` or double quotes still parses | **Was a bug**: `schemeEnum = "34"` was not read, so the page lost its theme part. Fixed (`styles::scheme_numbers`), test `font_style_text_colour.rs` |
+| 6 | Straight connectors with duplicate geometry rows keep their arrowheads | Matches: the arrowhead and the end are the same with a repeated row (`connector_repeated_row.rs`; the stale-path case is `connector_redundant_point.rs`) |
+| 7 | A growing text block (`TxtWidth = TEXTWIDTH(TheText)`) does not wrap per character | Covered (`text_fit_label.rs`) |
+| 8 | Thin lines stay one pixel when zoomed out | Not checked yet |

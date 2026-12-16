@@ -22,3 +22,13 @@ shape's rotation is taken into account). A shape with a picture or text is still
 under the pointer the topmost frame wins, as before (the inside of an unfilled box on an empty page still selects it).
 
 The browser shell already picked by what is drawn: it asks the browser which drawn element is under the pointer.
+
+## Recolouring one part of a stencil shape
+
+A shape placed from a stencil (a server symbol: body, front, lights) is one group of painted parts. Visio's Format Shape colours the
+whole shape; to colour one part the app has a **Parts** list in the inspector (`Engine::shape_parts_json`, MCP `shape_parts`): each
+editable part has a colour and an Apply button, named for assistive technology ("Colour of Part 3, fill", "Apply the colour of Part 3,
+fill"). Apply writes the colour on the page-level shape that holds that part's paint (`edit` op 10 on that id), so the other parts
+and the other copies of the stencil shape keep their colours, and it is one undo step. The list appears when a shape has at least two
+editable parts; tint parts (derived from the fill) and parts without a page-level shape are left out. Picking a part with Ctrl+click
+inside the group is not built; the list does not need it.

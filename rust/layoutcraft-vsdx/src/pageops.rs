@@ -1141,8 +1141,7 @@ pub fn apply_theme_page(package: &Package, name: &str, page: Option<usize>) -> R
     let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let enum_of = |part: &str| -> Option<u32> {
         let text = package.text(part).ok()?;
-        let at = text.find("schemeEnum=")? + "schemeEnum=".len() + 1;
-        text[at..].split(['"', '\'']).next()?.parse().ok()
+        crate::styles::scheme_numbers(&text).next()
     };
     // one page: reuse the part of this theme when there is one, otherwise add the next theme part beside the others
     let mut new_part: Option<String> = None;

@@ -146,6 +146,19 @@ mod tests {
         }
     }
 
+    /// The manual (`docs/67-keyboard-shortcuts.md`) lists every row of the table the app shows, with the same words.
+    #[test]
+    fn the_keyboard_manual_has_every_row_of_the_table() {
+        let manual = include_str!("../../../docs/67-keyboard-shortcuts.md");
+        for (group, rows) in SHORTCUTS {
+            assert!(manual.contains(&format!("## {group}")), "the manual has the group {group}");
+            for (keys, what) in *rows {
+                let row = format!("| {} | {} |", keys.replace('|', "\\|"), what.replace('|', "\\|"));
+                assert!(manual.contains(&row), "the manual has the row {keys} / {what}");
+            }
+        }
+    }
+
     #[test]
     fn about_names_the_product_and_the_privacy_line() {
         assert_eq!(PRODUCT, "LayoutCraft");

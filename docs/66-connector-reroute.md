@@ -1,0 +1,71 @@
+# Connector rerouting: what Visio does, and a way to do better
+
+Measured 2026-12-16 through the automation interface in a hidden instance of our own (version 16.0), one probe at a time. A dynamic connector
+(`Application.ConnectorToolDataObject`) glued to two rectangles with `GlueTo`; the route read back as the connector's Geometry vertices turned
+into page coordinates (`Shape.XYToPage`). The cell is `ConFixedCode` of the Shape Layout section. Microsoft documents its values as 0 free,
+1 as needed, 2 never, 3 on crossover, 4 to 6 reserved
+([ConFixedCode](https://learn.microsoft.com/en-us/office/client-developer/visio/confixedcode-cell-shape-layout-section)).
+
+## Why this note exists
+
+Users complain that connectors "have a will of their own" (Microsoft Q&A: every new connector defaults to free rerouting and the user changes two
+settings on each one; Visio Guy forum: adding a connection reroutes the others, a flip scrambles them; Office-Forums: no global "never
+reroute"). The claim that a placed connector cannot be adjusted is **not** right: Visio lets you drag a segment, has Format > Behavior >
+Connector > Reroute and "Reset Connector". What is true is that the control is per connector, hidden, defaults to automatic, and (below) loses
+manual work silently.
+
+## Measured
+
+| Setting (`ConFixedCode`) | Shape moves, glue sides still fit | A glued shape moves so the old exit sides no longer fit | A vertex written by formula |
+| --- | --- | --- | --- |
+| a new dynamic connector | 6 (not one of the documented values) | the route is computed again from the router (moving B by (4, 4): the route became three vertices) | the write is **discarded** the moment Visio lays the route out again: the vertex stayed where the router had it |
+| 6 free, set to 0 or 4 | Visio writes 6 back | as 6 | as 6 |
+| 1 as needed | the stored route keeps its shape: the end vertex slides with the shape, the legs stay | rerouted, and the cell reads **6** afterwards | not measured |
+| 2 never | as 1 | **not rerouted**: the route keeps its shape, and the end stays on the connection point it was glued to even when that puts the line through the shape (A moved to the right of B: the end stayed on B's left side) | kept, and kept through later moves (the edited vertex stayed at its x while B moved by (0, -0.5) and (4, 4)) |
+| 3 on crossover | as 1 | rerouted, and the cell reads **6** afterwards | not measured |
+
+More: drawing a shape across a connector did not reroute it for 6, 2 or 3, and turned a connector set to 1 back to 6. Drawing or moving an
+obstacle never made Visio route round it (no code dodges other shapes by itself when the connector is not touched).
+
+So, in practice: "never" (2) is the only setting that keeps manual work for good, and it also gives up all repair (a line through a shape).
+"As needed" and "on crossover" keep it only until Visio decides to reroute once, then silently go back to free. Free throws a hand edit away.
+
+## What LayoutCraft does today
+
+`groupedit.rs` keeps the stored route of a connector with `ConFixedCode` 2 or 3 when its ends move (the ends follow, the points next to them
+slide: `keep_stored_route`), and routes every other connector with its own router (`router.rs`). The desktop app can edit a connector's points
+(`edit_points`, `MoveVertex`, `InsertVertex`, `DeleteVertex`); nothing tells the user whether the route is automatic, and an edit on an automatic
+connector is undone by the next reroute, as in Visio. The value 1 is treated as automatic, which the measurement says is wrong while the stored
+route still fits (it slides like 2 and 3).
+
+## A way to improve on it
+
+The aim: a connector is either **automatic** or **pinned**, the user can see which, and nothing ever flips it behind their back.
+
+1. **Two states, shown.** Automatic (the router draws it) and Pinned (the user's route is kept). A pinned connector has a small marker on
+   its middle handle and the status bar says "route kept; Reset route to let LayoutCraft route it". Writing a pinned route into a file uses
+   `ConFixedCode` 2, so Visio keeps it too; reading maps 2 and 3 to pinned and 0, 1, 4, 5, 6 to automatic.
+2. **A manual edit pins at once.** Dragging a segment, moving a vertex, adding or deleting a point sets the state to pinned in the same undo
+   step. The user never has to find a dialog, and the edit cannot be thrown away by the next shape move (the Visio default for free connectors).
+3. **Constraints instead of all-or-nothing.** Store what the user fixed, not only the final polyline: for an orthogonal route, which
+   segments are pinned and at which coordinate (kept in user cells of the connector, `User.lcPinned`, ignored by Visio). When an end moves
+   the router recomputes only the free part between pinned segments (fixed-segment routing, as in constraint routers), so a user-placed
+   corridor survives a move and the ends still reach their shapes.
+4. **Repair only what is broken.** Visio's "never" lets an end stay on a side that now faces away from the other shape, drawing through
+   the shape. For a pinned connector LayoutCraft keeps the pinned segments and replaces only the end leg whose exit direction became
+   impossible (nearest valid side), and says so once ("one end was moved to the shape's left side"); it does not touch the rest.
+5. **Explicit, reversible, bulk.** "Reset route" (back to automatic, one undo step), "Pin routes" and "Route automatically" for a selection
+   or the page, and a setting "new connectors: automatic / pinned after I edit them" (default: pinned after an edit).
+6. **Lane tidying, optional.** Parallel pinned connectors in one corridor are spread evenly (the same gap) and bundled ends are ordered so they
+   do not cross, the other frequent complaint about automatic routing.
+
+### Smallest first slice
+
+1. Engine: `connector_route_mode(page, id)` and a setter (automatic ↔ pinned) mapped to `ConFixedCode` 6 ↔ 2, in one undo step; the follow
+   rule treats 1 like 2 and 3 while the stored route fits (measured).
+2. Every point edit of a connector (`edit_points`, the app's handle drag) pins it.
+3. `Reset route` and the marker in the app.
+4. Then constraints (3) and end-leg repair (4), each with a measurement against Visio first where Visio is the reference.
+
+Not measured: the application's own drag of a segment (does it set 3? the support text says so), what "as needed" does besides the cases above,
+connector splitting, jump lines, and curved or straight connectors (`ConLineRouteExt`).

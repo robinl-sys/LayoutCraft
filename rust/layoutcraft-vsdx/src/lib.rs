@@ -22,6 +22,7 @@ pub(crate) const REL_NS: &str =
 pub mod colorexpr;
 pub mod callouts;
 pub mod containers;
+pub mod routeedit;
 pub mod comments;
 pub mod docprops;
 pub mod emf;

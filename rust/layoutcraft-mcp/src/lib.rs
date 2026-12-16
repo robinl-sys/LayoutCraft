@@ -17,6 +17,27 @@ pub struct Server {
 
 type ToolResult = Result<String, String>;
 
+/// The most pixels a picture returned to an assistant may have on a side, and the most bytes it may have.
+const PICTURE_MAX_SIDE: u32 = 3000;
+const PICTURE_MAX_BYTES: usize = 3_000_000;
+
+/// Standard base64 with padding.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if i <= chunk.len() {
+                out.push(ALPHABET[((n >> shift) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn text_result(r: ToolResult) -> Value {
     match r {
         Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
@@ -180,6 +201,35 @@ impl Server {
         Ok(format!("wrote {shown} ({} bytes)", bytes.len()))
     }
 
+    /// The picture of a page for an assistant: an MCP image block (base64 PNG) after a text line with its size. Refused, with the reason, when the
+    /// picture would be wider or higher than `PICTURE_MAX_SIDE` pixels or larger than `PICTURE_MAX_BYTES`.
+    fn page_picture(&mut self, a: &Value) -> Value {
+        let made = (|| -> Result<(Vec<u8>, u32, u32), String> {
+            let page = self.page(a)?;
+            let scale = match a.get("scale") {
+                None | Some(Value::Null) => 1.0,
+                Some(value) => value.as_f64().filter(|scale| (0.1..=4.0).contains(scale)).ok_or("scale must be from 0.1 to 4")?,
+            };
+            let bytes = self.engine.png(page, scale).ok_or("no document")??;
+            let side = |at: usize| bytes.get(at..at + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+            let (width, height) = (side(16), side(20));
+            if width > PICTURE_MAX_SIDE || height > PICTURE_MAX_SIDE {
+                return Err(format!("the picture would be {width} x {height} pixels; the most is {PICTURE_MAX_SIDE} on a side. Use a smaller scale."));
+            }
+            if bytes.len() > PICTURE_MAX_BYTES {
+                return Err(format!("the picture is {} bytes; the most is {PICTURE_MAX_BYTES}. Use a smaller scale.", bytes.len()));
+            }
+            Ok((bytes, width, height))
+        })();
+        match made {
+            Ok((bytes, width, height)) => json!({ "content": [
+                { "type": "text", "text": format!("{width} x {height} pixels") },
+                { "type": "image", "data": base64(&bytes), "mimeType": "image/png" },
+            ] }),
+            Err(error) => text_result(Err(error)),
+        }
+    }
+
     fn page(&self, a: &Value) -> Result<usize, String> {
         let count = self.engine.page_count().unwrap_or(0);
         let n = match a.get("page") {
@@ -233,6 +283,9 @@ impl Server {
                     Some(v) if !v.is_null() => v.clone(),
                     _ => json!({}),
                 };
+                if name == "page_picture" {
+                    return ok(self.page_picture(&args));
+                }
                 ok(text_result(self.call_tool(name, &args)))
             }
             "resources/list" => {
@@ -345,7 +398,7 @@ impl Server {
                     return self.export_png(a, p);
                 }
                 let text = match format {
-                    "svg" => self.engine.svg(p, false).ok_or("no document")??,
+                    "svg" => self.engine.svg_described(p, false).ok_or("no document")??,
                     "dxf" => self.engine.export_dxf(p)?.dxf,
                     "drawio" => self.engine.export_drawio()?,
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
@@ -971,6 +1024,42 @@ impl Server {
                 self.engine.reverse_ends(p, &id)?;
                 Ok("ok".into())
             }
+            "document_properties" => {
+                const KEYS: [&str; 8] = ["title", "subject", "creator", "keywords", "description", "category", "manager", "company"];
+                let mut props: Value = serde_json::from_str(&self.engine.doc_props_json()?).map_err(|e| e.to_string())?;
+                let mut changed = false;
+                for key in KEYS {
+                    if let Some(given) = a.get(key).filter(|v| !v.is_null()) {
+                        props[key] = Value::String(given.as_str().ok_or_else(|| format!("{key} must be text"))?.to_string());
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.engine.page_op(11, 0, 0, &props.to_string())?;
+                }
+                Ok(pretty(&serde_json::from_str::<Value>(&self.engine.doc_props_json()?).map_err(|e| e.to_string())?))
+            }
+            "set_connector_route" => {
+                let p = self.page(a)?;
+                let mode = required_text(a, "mode")?;
+                let pinned = match mode.as_str() {
+                    "keep" => true,
+                    "auto" => false,
+                    _ => return Err("mode must be \"keep\" or \"auto\"".into()),
+                };
+                // no ids: every connector of the page
+                let ids = if a.get("ids").is_some_and(|v| !v.is_null()) { ids_of(a)? } else { Vec::new() };
+                let changed = self.engine.set_connectors_route_pinned(p, &ids, pinned)?;
+                Ok(pretty(&json!({ "changed": changed })))
+            }
+            "move_connector_segment" => {
+                let p = self.page(a)?;
+                let id = required_text(a, "id")?;
+                let segment = a.get("segment").and_then(Value::as_u64).ok_or("segment is required (0 = the first segment of the route)")? as usize;
+                let offset = a.get("offset").and_then(Value::as_f64).ok_or("offset is required (inches)")?;
+                self.engine.connector_move_segment(p, &id, segment, offset)?;
+                Ok("ok".into())
+            }
             "insert_container" => {
                 let p = self.page(a)?;
                 let id = self.engine.insert_container(p, &ids_of(a)?)?;
@@ -1158,7 +1247,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 73);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 77);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1255,6 +1344,59 @@ mod tests {
         assert!(!err && text.starts_with("wrote out/a.drawio"), "{text}");
         assert!(root.join("out/a.drawio").exists());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn document_properties_are_read_and_set_and_kept_in_the_saved_file() {
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, text) = call(&mut s, "document_properties", json!({"title":"Plan","company":"Acme"}));
+        assert!(!err, "{text}");
+        let props: Value = serde_json::from_str(&text).unwrap();
+        assert!(props["title"] == "Plan" && props["company"] == "Acme", "{text}");
+        let (err, text) = call(&mut s, "document_properties", json!({"keywords":"a, b"}));
+        let props: Value = serde_json::from_str(&text).unwrap();
+        assert!(!err && props["keywords"] == "a, b" && props["title"] == "Plan", "a field not given keeps its value: {text}");
+        assert!(call(&mut s, "document_properties", json!({"title":5})).0, "a number is not text");
+    }
+
+    #[test]
+    fn page_picture_returns_a_bounded_png_image_and_refuses_the_rest() {
+        let mut s = Server::new(std::env::temp_dir());
+        call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":0.5,"y0":0.5,"x1":10.5,"y1":8.0}));
+        let r = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"page_picture","arguments":{"scale":0.5}}})).unwrap()["result"].clone();
+        assert_ne!(r["isError"], json!(true), "{r}");
+        assert_eq!(r["content"][1]["mimeType"], "image/png");
+        let data = r["content"][1]["data"].as_str().unwrap();
+        assert!(data.starts_with("iVBORw0KGgo"), "a base64 PNG: {}", &data[..20.min(data.len())]);
+        let (err, text) = call(&mut s, "page_picture", json!({"scale":4}));
+        assert!(err && text.contains("Use a smaller scale"), "a picture past the bound is refused: {text}");
+        assert!(call(&mut s, "page_picture", json!({"scale":50})).0, "a scale out of range is refused");
+        assert!(call(&mut s, "page_picture", json!({"page":9})).0, "no such page");
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"M"), "TQ==");
+    }
+
+    #[test]
+    fn a_connector_route_is_kept_moved_by_a_segment_and_given_back() {
+        let mut s = Server::new(std::env::temp_dir());
+        let shape = |s: &mut Server, x: f64, y: f64| serde_json::from_str::<Value>(&call(s, "draw_shape", json!({"kind":"rectangle","x0":x,"y0":y,"x1":x + 1.0,"y1":y + 1.0})).1).unwrap()["id"].clone();
+        let (a, b) = (shape(&mut s, 1.0, 6.0), shape(&mut s, 5.0, 2.0));
+        let (_, text) = call(&mut s, "add_connector", json!({"from":{"id":a.clone()},"to":{"id":b.clone()}}));
+        let line = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        // a shape that is not a connector is passed over, so nothing changes
+        let (err, text) = call(&mut s, "set_connector_route", json!({"mode":"keep","ids":[a.clone()]}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["changed"] == 0, "{text}");
+        let (err, text) = call(&mut s, "set_connector_route", json!({"mode":"sideways"}));
+        assert!(err && text.contains("keep"), "{text}");
+        // moving a segment keeps the route; "auto" for the whole page gives it back
+        let (err, text) = call(&mut s, "move_connector_segment", json!({"id":line.clone(),"segment":0,"offset":0.5}));
+        assert!(!err, "{text}");
+        let (err, text) = call(&mut s, "set_connector_route", json!({"mode":"keep"}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["changed"] == 0, "it was kept already: {text}");
+        let (err, text) = call(&mut s, "set_connector_route", json!({"mode":"auto"}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["changed"] == 1, "{text}");
+        assert!(call(&mut s, "move_connector_segment", json!({"id":a.clone(),"segment":0,"offset":0.5})).0, "a rectangle is not a connector");
     }
 
     #[test]

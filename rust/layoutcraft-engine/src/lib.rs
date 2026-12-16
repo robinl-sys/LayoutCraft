@@ -140,6 +140,8 @@ pub struct Engine {
     pub builtin_stencil: Option<usize>,
     /// The other shipped stencils (`layoutcraft_vsdx::builtin::bundled_names`) by name, once opened: read only, like the built-in one.
     bundled_stencils: std::collections::BTreeMap<String, usize>,
+    /// A setting of the host: a route edited by hand leaves the connector automatic instead of keeping it (off by default; `docs/66-connector-reroute.md`).
+    leave_edited_routes: bool,
     /// `Connect` rows (old ids) of the connectors on the clipboard whose ends stay glued.
     pub clipboard_connects: Vec<String>,
     /// The move preview: the page, the fingerprint of the bytes, the editor of that page and its `Connect` rows.
@@ -362,6 +364,28 @@ impl Engine {
     /// One page as SVG; `print` leaves out shapes on non-printing layers. `None` when nothing is open.
     pub fn svg(&self, page: usize, print: bool) -> Option<Result<String, String>> {
         self.page_scene(page, print).map(|scene| scene.map(|scene| to_svg(&scene)))
+    }
+
+    /// The SVG file to hand out (an export): `svg` with the document's description (its properties) as the `<desc>` of the picture, so that a viewer can say what the drawing is about.
+    pub fn svg_described(&self, page: usize, print: bool) -> Option<Result<String, String>> {
+        self.svg(page, print).map(|svg| svg.map(|svg| self.with_description(svg)))
+    }
+
+    fn with_description(&self, svg: String) -> String {
+        let description = self.package.as_ref().map(|package| layoutcraft_vsdx::docprops::read_doc_props(package).description).unwrap_or_default();
+        let description = description.trim();
+        if description.is_empty() {
+            return svg;
+        }
+        let escaped = description.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let svg = svg.replacen("aria-labelledby=\"vl-title\"", "aria-labelledby=\"vl-title\" aria-describedby=\"vl-desc\"", 1);
+        match svg.find("</title>") {
+            Some(at) => {
+                let at = at + "</title>".len();
+                format!("{}<desc id=\"vl-desc\">{escaped}</desc>{}", &svg[..at], &svg[at..])
+            }
+            None => svg,
+        }
     }
 
     /// The page as a PNG, `scale` pixels for each of the 96 per inch of the page. `None` when no document is open.
@@ -1088,6 +1112,99 @@ impl Engine {
     }
 }
 
+/// `ConFixedCode` of a pinned connector (Visio: never reroute) and of an automatic one (what a new dynamic connector has).
+const PINNED_CODE: u32 = 2;
+const AUTOMATIC_CODE: u32 = 6;
+
+impl Engine {
+    /// Whether a route edited by hand (a segment moved, a point edited) keeps the connector as it is. On by default; when off the edit is written but
+    /// the connector stays as it was, so the router may make its route again at the next move (Visio's default).
+    pub fn pin_edited_routes(&self) -> bool {
+        !self.leave_edited_routes
+    }
+
+    /// Set `pin_edited_routes`.
+    pub fn set_pin_edited_routes(&mut self, pin: bool) {
+        self.leave_edited_routes = !pin;
+    }
+
+    fn is_connector(&self, page: usize, id: &str) -> bool {
+        self.document.as_ref().and_then(|document| document.pages.get(page)).is_some_and(|page| page.connectors.iter().any(|connector| connector.visio_id.as_deref() == Some(id)))
+    }
+
+    /// Whether the connector `id` keeps the route it has (`ConFixedCode` 2 never or 3 on crossover, what Visio writes for a route changed by hand) rather
+    /// than being routed again whenever a shape it is glued to moves; `None` for a shape that is not a connector (`docs/66-connector-reroute.md`).
+    pub fn connector_route_pinned(&self, page: usize, id: &str) -> Option<bool> {
+        let connector = self.document.as_ref()?.pages.get(page)?.connectors.iter().find(|connector| connector.visio_id.as_deref() == Some(id))?;
+        Some(matches!(connector.con_fixed_code, Some(2 | 3)))
+    }
+
+    /// Move one segment of the route of the glued connector `id` sideways by `offset` inches (up or right, see `routeedit::move_segment`), ONE undo
+    /// step. The connector is pinned by it, so nothing routes it again until `set_connector_route_pinned(.., false)`. Its ends stay glued where they are.
+    pub fn connector_move_segment(&mut self, page: usize, id: &str, segment: usize, offset: f64) -> Result<(), String> {
+        if !self.is_connector(page, id) {
+            return Err("that shape is not a connector".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        let route = editor.connector_route(id).ok_or("this connector's route is not stored as plain lines")?;
+        let moved = layoutcraft_vsdx::routeedit::move_segment(&route, segment, offset)?;
+        let patch = editor.pinned_route_patch(id, &moved, self.pin_edited_routes()).ok_or("the route does not start and end at the connector's ends")?;
+        let bytes = patch_page_cells(package, page, &[patch]).map_err(|e| e.to_string())?;
+        let previous = self.bytes.clone();
+        self.adopt(bytes)?;
+        self.history.push(previous);
+        Ok(())
+    }
+
+    /// Pin the connector `id` (its route is kept: written as `ConFixedCode` 2, so Visio keeps it too) or let the router have it again (6; the route
+    /// is made again at once), ONE undo step. An error for a shape that is not a connector.
+    pub fn set_connector_route_pinned(&mut self, page: usize, id: &str, pinned: bool) -> Result<(), String> {
+        if !self.is_connector(page, id) {
+            return Err("that shape is not a connector".to_string());
+        }
+        self.set_connectors_route_pinned(page, &[id.to_string()], pinned).map(|_| ())
+    }
+
+    /// The same for several shapes (the connectors among `ids` are changed, the others are passed over) or, when `ids` is empty, for every connector
+    /// of the page; ONE undo step. The number of connectors whose state changed; nothing is written, and no undo step made, when it is 0.
+    pub fn set_connectors_route_pinned(&mut self, page: usize, ids: &[String], pinned: bool) -> Result<usize, String> {
+        let wanted: Vec<String> = {
+            let document = self.document.as_ref().ok_or("no document")?;
+            let shown = document.pages.get(page).ok_or("no such page")?;
+            shown
+                .connectors
+                .iter()
+                .filter_map(|connector| connector.visio_id.clone().map(|id| (id, connector.con_fixed_code)))
+                .filter(|(id, code)| (ids.is_empty() || ids.contains(id)) && matches!(code, Some(2 | 3)) != pinned)
+                .map(|(id, _)| id)
+                .collect()
+        };
+        if wanted.is_empty() {
+            return Ok(0);
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let code = if pinned { PINNED_CODE } else { AUTOMATIC_CODE };
+        let patches: Vec<layoutcraft_vsdx::writer::ShapeCellPatch> = wanted.iter().map(|id| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set("ConFixedCode", code.to_string())).collect();
+        let mut bytes = patch_page_cells(package, page, &patches).map_err(|e| e.to_string())?;
+        if !pinned {
+            let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+            let part = moved.pages().map_err(|e| e.to_string())?[page].part.clone();
+            let connects = moved.connects(&part).map_err(|e| e.to_string())?;
+            let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
+            let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
+            let reroutes = editor.reroute_connectors_after(&connects, &jump, &wanted);
+            if !reroutes.is_empty() {
+                bytes = patch_page_cells(&moved, page, &reroutes).map_err(|e| e.to_string())?;
+            }
+        }
+        let previous = self.bytes.clone();
+        self.adopt(bytes)?;
+        self.history.push(previous);
+        Ok(wanted.len())
+    }
+}
+
 /// A box in scene pixels: left, top, right, bottom.
 type Bounds = (f64, f64, f64, f64);
 
@@ -1427,7 +1544,12 @@ impl Engine {
                     (34, 3) => layoutcraft_vsdx::groupedit::vertices::VertexEdit::Bulge { segment: idx(parts[1])?, bow: num(parts[2])? },
                     _ => return Err("expected shape id|index|x|y (or shape id|index for a delete)".to_string()),
                 };
-                let bytes = layoutcraft_vsdx::groupedit::vertices::edit_vertices(package, a, parts[0].trim(), edit).map_err(|e| e.to_string())?;
+                let mut bytes = layoutcraft_vsdx::groupedit::vertices::edit_vertices(package, a, parts[0].trim(), edit).map_err(|e| e.to_string())?;
+                // a route edited by hand is kept: the connector is pinned in the same step, so the reroute below and every later move leave it be (docs/66)
+                if self.pin_edited_routes() && self.is_connector(a, parts[0].trim()) {
+                    let edited = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+                    bytes = patch_page_cells(&edited, a, &[layoutcraft_vsdx::writer::ShapeCellPatch::new(parts[0].trim()).set("ConFixedCode", PINNED_CODE.to_string())]).map_err(|e| e.to_string())?;
+                }
                 let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
                 let part = moved.pages().map_err(|e| e.to_string())?[a].part.clone();
                 let connects = moved.connects(&part).map_err(|e| e.to_string())?;
@@ -2430,6 +2552,7 @@ impl Engine {
         std::mem::swap(&mut self.stencils, &mut other.stencils);
         std::mem::swap(&mut self.builtin_stencil, &mut other.builtin_stencil);
         std::mem::swap(&mut self.bundled_stencils, &mut other.bundled_stencils);
+        std::mem::swap(&mut self.leave_edited_routes, &mut other.leave_edited_routes);
         std::mem::swap(&mut self.stencil_history, &mut other.stencil_history);
     }
 

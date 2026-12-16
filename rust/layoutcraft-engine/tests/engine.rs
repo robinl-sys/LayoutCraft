@@ -694,3 +694,18 @@ fn page_setup_size_and_comments_on_the_example_drawing() {
     assert!(comments(&engine).iter().any(|c| c["text"] == "About the page" && c["shape"].is_null()));
     assert!(engine.page_op(20, 0, 0, "too|few|fields").is_err());
 }
+
+#[test]
+fn document_properties_are_written_survive_a_save_and_one_undo_takes_them_back() {
+    let mut engine = Engine::default();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let before = engine.doc_props_json().unwrap();
+    engine.page_op(11, 0, 0, r#"{"title":"Plan","creator":"Ada","company":"Acme"}"#).unwrap();
+    let saved = engine.bytes.clone();
+    let mut other = Engine::default();
+    other.open(saved).unwrap();
+    let props: serde_json::Value = serde_json::from_str(&other.doc_props_json().unwrap()).unwrap();
+    assert!(props["title"] == "Plan" && props["creator"] == "Ada" && props["company"] == "Acme", "{props}");
+    assert!(engine.undo().unwrap());
+    assert_eq!(engine.doc_props_json().unwrap(), before);
+}

@@ -5620,6 +5620,112 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(by_key, all, "Ctrl+A picks what Select all picks");
     }
 
+    /// A handle in the middle of a segment of the selected connector's route moves the segment sideways with the mouse; the route is then kept,
+    /// the status bar and the badge on the connector say so, and one undo takes the move back.
+    #[test]
+    fn dragging_the_handle_of_a_segment_moves_it_and_keeps_the_route() {
+        let (mut driver, _ids) = Driver::new();
+        let a = driver.app.engine.draw(0, 0, 1.0, 6.0, 2.0, 7.0).unwrap();
+        let b = driver.app.engine.draw(0, 0, 5.0, 2.0, 6.0, 3.0).unwrap();
+        let connector = driver.app.engine.add_connector(0, &a, None, &b, None).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        driver.app.selected = Some(connector.clone());
+        driver.frames(2);
+        let handles = driver.app.segment_handles(&connector);
+        assert!(!handles.is_empty(), "a route with a corner has handles");
+        let (segment, middle) = handles[0];
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let from = driver.app.scene_to_screen(middle, image);
+        let before = driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).unwrap().1;
+        // diagonal: whichever way the segment runs, its sideways part is 40 px
+        driver.drag(from, from + egui::vec2(40.0, 40.0));
+        driver.frames(3);
+        assert_eq!(driver.app.engine.connector_route_pinned(0, &connector), Some(true), "{}", driver.app.status);
+        let after = driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).unwrap().1;
+        assert_ne!(before, after, "segment {segment} moved");
+        assert!(driver.app.engine.undo().unwrap());
+        assert_eq!(driver.app.engine.connector_route_pinned(0, &connector), Some(false), "undo takes the move and the pin back");
+    }
+
+    /// The right-click menu of the empty page keeps every route or gives every route back to the router.
+    #[test]
+    fn the_page_menu_keeps_all_routes_and_gives_them_back() {
+        let (mut driver, ids) = Driver::new();
+        let first = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        let second = driver.app.engine.add_connector(0, &ids[1], None, &ids[0], None).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        // an empty spot of the page: the right-click clears the selection and shows the page menu
+        let at = driver.app.scene_to_screen(egui::pos2(40.0, 40.0), image);
+        for (label, pinned) in [("Keep all routes", true), ("Route all connectors automatically", false)] {
+            driver.run(vec![Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+            }
+            driver.frames(3);
+            let item = *driver.texts(label).first().unwrap_or_else(|| panic!("the page menu offers {label}: {}", driver.app.status));
+            driver.click(item.center(), Modifiers::NONE);
+            driver.frames(3);
+            for connector in [&first, &second] {
+                assert_eq!(driver.app.engine.connector_route_pinned(0, connector), Some(pinned), "{label}: {}", driver.app.status);
+            }
+        }
+    }
+
+    /// The document properties window edits the properties; Apply writes them as one step that undo takes back.
+    #[test]
+    fn the_document_properties_window_edits_and_applies() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.doc_props_open = true;
+        driver.frames(3);
+        let draft = driver.app.doc_props_draft.as_mut().expect("the window fills its fields from the document");
+        draft.iter_mut().find(|(key, _)| *key == "title").unwrap().1 = "Network plan".to_string();
+        let apply = *driver.texts("Apply").first().expect("an Apply button");
+        driver.click(apply.center(), Modifiers::NONE);
+        driver.frames(3);
+        let props: serde_json::Value = serde_json::from_str(&driver.app.engine.doc_props_json().unwrap()).unwrap();
+        assert_eq!(props["title"], "Network plan", "{}", driver.app.status);
+        assert!(driver.app.engine.undo().unwrap());
+        let props: serde_json::Value = serde_json::from_str(&driver.app.engine.doc_props_json().unwrap()).unwrap();
+        assert_ne!(props["title"], "Network plan", "one undo takes the properties back");
+    }
+
+    /// The Export window offers PNG, and the engine makes a real picture of the page for it.
+    #[test]
+    fn the_export_window_offers_png() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.export_open = true;
+        driver.frames(3);
+        assert!(!driver.texts("PNG (the current page as a picture, twice the screen size)").is_empty(), "the Export window lists PNG");
+        let png = driver.app.engine.png(0, 2.0).unwrap().unwrap();
+        assert!(png.starts_with(b"\x89PNG"), "the engine makes a PNG");
+    }
+
+    /// The right-click menu of a connector offers to keep its route, and once kept, to give it back to the router.
+    #[test]
+    fn the_context_menu_of_a_connector_keeps_its_route_and_gives_it_back() {
+        let (mut driver, ids) = Driver::new();
+        let connector = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let route = driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).expect("the connector is drawn").1;
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let at = driver.app.scene_to_screen(route[0] + (route[1] - route[0]) * 0.5, image);
+        for (label, pinned) in [("Keep this route", true), ("Route automatically", false)] {
+            driver.run(vec![Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+            }
+            driver.frames(3);
+            let item = *driver.texts(label).first().unwrap_or_else(|| panic!("the menu offers {label}: {}", driver.app.status));
+            driver.click(item.center(), Modifiers::NONE);
+            driver.frames(3);
+            assert_eq!(driver.app.engine.connector_route_pinned(0, &connector), Some(pinned), "{}", driver.app.status);
+        }
+    }
+
     /// The right-click command puts a shape placed from a master back to the master's size and angle, keeping its pin.
     #[test]
     fn the_context_menu_resets_a_master_instance_scale_and_rotation() {
@@ -7691,6 +7797,8 @@ enum DragMode {
     Vertex(usize),
     /// Edit Points: bends segment `n` (from vertex n to the next) into an arc through the pointer.
     Bow(usize),
+    /// Drag the handle in the middle of segment `n` of the selected connector's route sideways: the route is kept (pinned) there.
+    Segment(usize),
 }
 
 /// A connector end being dragged: which end, and where the other end stays (scene px).
@@ -8046,6 +8154,8 @@ struct LayoutCraftApp {
     /// The fonts of the open page that are not installed here, with what is drawn instead.
     font_warnings: Vec<FontSubstitution>,
     doc_props_open: bool,
+    /// What is typed in the document properties window (key, text) while it is open; `None` until it is filled from the document.
+    doc_props_draft: Option<Vec<(&'static str, String)>>,
     /// The result of File > Check a file: the file's name and the report of the package check, shown in a window.
     package_report: Option<(String, serde_json::Value)>,
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
@@ -8337,6 +8447,7 @@ impl LayoutCraftApp {
             font_filter: String::new(),
             font_warnings: Vec::new(),
             doc_props_open: false,
+            doc_props_draft: None,
             package_report: None,
             repair_report: None,
             help_shortcuts_open: false,
@@ -9074,6 +9185,38 @@ impl LayoutCraftApp {
 
     fn is_connector(&self, id: &str) -> bool {
         self.connector_routes().iter().any(|(other, _)| other == id)
+    }
+
+    /// The handles on the segments of the selected connector's route that can be dragged sideways: the number of the segment and the middle of it
+    /// (scene px). Only a horizontal or vertical segment of a route with a corner has one (`routeedit::move_segment`).
+    fn segment_handles(&self, id: &str) -> Vec<(usize, egui::Pos2)> {
+        let Some((_, route)) = self.connector_routes().into_iter().find(|(other, _)| other == id) else { return Vec::new() };
+        if route.len() < 3 {
+            return Vec::new();
+        }
+        route
+            .windows(2)
+            .enumerate()
+            .filter(|(_, pair)| {
+                let (dx, dy) = ((pair[1].x - pair[0].x).abs(), (pair[1].y - pair[0].y).abs());
+                (dx < 0.5 && dy >= 12.0) || (dy < 0.5 && dx >= 12.0)
+            })
+            .map(|(segment, pair)| (segment, pair[0] + (pair[1] - pair[0]) * 0.5))
+            .collect()
+    }
+
+    /// While a segment is dragged: the route it would have (scene px) and how far the segment moved sideways (inches, in scene direction: right, down).
+    fn segment_drag_route(&self, drag: &DragState) -> Option<(Vec<egui::Pos2>, f64)> {
+        let DragMode::Segment(segment) = drag.mode else { return None };
+        let (_, route) = self.connector_routes().into_iter().find(|(other, _)| *other == drag.visio_id)?;
+        let ppi = self.ppi();
+        let (a, b) = (*route.get(segment)?, *route.get(segment + 1)?);
+        let horizontal = (b.y - a.y).abs() < 0.5;
+        let moved = drag.end_pointer - drag.start_pointer;
+        let offset = f64::from(if horizontal { moved.y } else { moved.x }) / ppi;
+        let in_inches: Vec<(f64, f64)> = route.iter().map(|p| (f64::from(p.x) / ppi, f64::from(p.y) / ppi)).collect();
+        let shown = layoutcraft_vsdx::routeedit::move_segment(&in_inches, segment, offset).ok()?;
+        Some((shown.into_iter().map(|p| egui::pos2((p.0 * ppi) as f32, (p.1 * ppi) as f32)).collect(), offset))
     }
 
     /// The connector whose route passes within a few screen pixels of the point (scene px).
@@ -10000,6 +10143,12 @@ impl LayoutCraftApp {
                     }
                 }
             }
+            if let Some(segment) = self.segment_handles(&selected_id).into_iter().find(|(_, middle)| (self.scene_to_screen(*middle, image_rect) - pointer).length() <= 9.0).map(|(segment, _)| segment) {
+                let start = egui::Rect::from_min_size(scene_pointer, egui::Vec2::ZERO);
+                self.drag = Some(DragState { visio_id: selected_id.clone(), mode: DragMode::Segment(segment), start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: start });
+                self.status = "Drag the segment sideways; release to keep the route.".to_string();
+                return;
+            }
             if self.press_label_handle(pointer, image_rect) || self.press_end_handle(pointer, image_rect) {
                 return;
             }
@@ -10122,7 +10271,7 @@ impl LayoutCraftApp {
                 start_rect
             }
             DragMode::TextBlock => egui::Rect::from_min_size(drag.start_rect.min + (pointer - drag.start_pointer), drag.start_rect.size()),
-            DragMode::Vertex(_) | DragMode::Bow(_) => egui::Rect::from_min_size(pointer, egui::Vec2::ZERO),
+            DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) => egui::Rect::from_min_size(pointer, egui::Vec2::ZERO),
             DragMode::Move => {
                 let raw = pointer - drag.start_pointer;
                 let (mut delta, mut found) = self.snapped_move(drag.start_rect, raw);
@@ -10145,7 +10294,7 @@ impl LayoutCraftApp {
                 }
             }
         };
-        self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::ShapeEnd | DragMode::Label) { None } else { Some(rect) };
+        self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) | DragMode::ShapeEnd | DragMode::Label) { None } else { Some(rect) };
         self.snap_guide = guides;
         // the connectors glued to the shapes being moved follow live (Engine::preview_move keeps its editor between calls)
         let move_start = match &self.drag {
@@ -10204,6 +10353,17 @@ impl LayoutCraftApp {
             let bow = layoutcraft_engine::arc_bow_through(a, b, self.scene_to_page(drag.end_pointer));
             let result = self.engine.page_op(34, self.page_index, 0, &format!("{}|{segment}|{bow}", drag.visio_id)).map(|_| ());
             self.finish_edit(ctx, result, "Bent the segment", Some(drag.visio_id));
+            return;
+        }
+        if let DragMode::Segment(segment) = drag.mode {
+            self.preview = None;
+            let Some((_, offset)) = self.segment_drag_route(&drag) else { return };
+            if offset.abs() < 0.005 {
+                return;
+            }
+            // the scene runs down and the page up: a segment dragged down by `offset` inches (scene) is `-offset` up
+            let result = self.engine.connector_move_segment(self.page_index, &drag.visio_id, segment, -offset);
+            self.finish_edit(ctx, result, "Moved the segment; the route is kept", Some(drag.visio_id));
             return;
         }
         if let DragMode::Vertex(index) = drag.mode {
@@ -10305,7 +10465,7 @@ impl LayoutCraftApp {
         let verb = match drag.mode {
             DragMode::Move => "Moved",
             DragMode::Resize(_) => "Resized",
-            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) => "Drew",
+            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) => "Drew",
         };
         let resized = matches!(drag.mode, DragMode::Resize(_));
         self.commit_rect(ctx, &drag.visio_id, rect, verb, resized);
@@ -15266,8 +15426,9 @@ impl eframe::App for LayoutCraftApp {
                                 self.selected = Some(id);
                                 self.extra_selected.clear();
                             }
+                            // a connector is not a shape of the scene: a right click on its line selects it, so its menu can offer to keep its route
                             None => {
-                                self.selected = None;
+                                self.selected = self.pick_connector(at);
                                 self.extra_selected.clear();
                             }
                             _ => {}
@@ -15278,6 +15439,9 @@ impl eframe::App for LayoutCraftApp {
                 let is_container = self.selected_container().is_some();
                 let lock = self.selected_container().and_then(|(id, _)| self.engine.container_lock(self.page_index, &id));
                 let can_paste = self.engine.clipboard_count() > 0;
+                // a connector says whether its route is kept (pinned) or made by the router (docs/66-connector-reroute.md)
+                let route_pinned = self.selected.as_ref().and_then(|id| self.engine.connector_route_pinned(self.page_index, id));
+                let several = !self.extra_selected.is_empty();
                 let switches = self.selected.clone().map(|id| (self.handles_of(&id).actions, id));
                 let mut switched = None;
                 if !magnifier {
@@ -15305,6 +15469,13 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Duplicate", true, Action::Duplicate);
                             pick(ui, "Delete", true, Action::DeleteSelected);
                             pick(ui, "Reset scale and rotation", true, Action::ResetToMaster);
+                            if let Some(pinned) = route_pinned {
+                                pick(ui, if pinned { "Route automatically" } else { "Keep this route" }, true, Action::PinRoute(!pinned));
+                            }
+                            if several {
+                                pick(ui, "Keep the routes of the selected connectors", true, Action::PinRoutes { all: false, pinned: true });
+                                pick(ui, "Route the selected connectors automatically", true, Action::PinRoutes { all: false, pinned: false });
+                            }
                             if is_container {
                                 ui.separator();
                                 pick(ui, "Select contents", true, Action::SelectContents);
@@ -15353,6 +15524,9 @@ impl eframe::App for LayoutCraftApp {
                             };
                             pick(ui, "Paste", can_paste, Action::Paste);
                             ui.separator();
+                            pick(ui, "Keep all routes", true, Action::PinRoutes { all: true, pinned: true });
+                            pick(ui, "Route all connectors automatically", true, Action::PinRoutes { all: true, pinned: false });
+                            ui.separator();
                             pick(ui, "Page setup...", true, Action::PageSetup);
                             pick(ui, "Fit page to window", true, Action::Fit);
                             ui.separator();
@@ -15360,6 +15534,10 @@ impl eframe::App for LayoutCraftApp {
                             ui.checkbox(&mut self.snap_grid, "Snap to grid");
                             ui.checkbox(&mut self.snap_shapes, "Snap to shapes");
                             ui.checkbox(&mut self.snap_guides, "Snap to guides");
+                            let mut keep = self.engine.pin_edited_routes();
+                            if ui.checkbox(&mut keep, "Keep a route I edit").changed() {
+                                self.engine.set_pin_edited_routes(keep);
+                            }
                             if ui.button("Snap and Attach...").clicked() {
                                 self.snap_open = true;
                                 ui.close();
@@ -15515,7 +15693,30 @@ impl eframe::App for LayoutCraftApp {
                             painter.circle_filled(end, 5.5, appearance::mark::HANDLE);
                             painter.circle_stroke(end, 5.5, egui::Stroke::new(1.5, appearance::mark::HANDLE_RIM));
                         }
+                        // a route kept by hand says so in words (not by colour), and shows a handle in the middle of each segment that can be moved
+                        if self.engine.connector_route_pinned(self.page_index, &selected) == Some(true) {
+                            if let Some(first) = screen.first().copied() {
+                                let anchor = first + egui::vec2(8.0, -8.0);
+                                let galley = painter.layout_no_wrap("Route kept".to_string(), egui::FontId::proportional(11.0), egui::Color32::BLACK);
+                                let frame = egui::Rect::from_min_size(anchor - egui::vec2(0.0, galley.size().y), galley.size()).expand(3.0);
+                                painter.rect_filled(frame, 3.0, egui::Color32::WHITE);
+                                painter.rect_stroke(frame, 3.0, egui::Stroke::new(1.0, appearance::mark::HANDLE_RIM), egui::StrokeKind::Inside);
+                                painter.galley(frame.min + egui::vec2(3.0, 3.0), galley, egui::Color32::BLACK);
+                            }
+                        }
+                        for (_, middle) in self.segment_handles(&selected) {
+                            let at = self.scene_to_screen(middle, image_rect);
+                            let handle = egui::Rect::from_center_size(at, egui::vec2(9.0, 9.0));
+                            painter.rect_filled(handle, 1.0, appearance::mark::HANDLE);
+                            painter.rect_stroke(handle, 1.0, egui::Stroke::new(1.5, appearance::mark::HANDLE_RIM), egui::StrokeKind::Inside);
+                        }
                         painter.add(egui::Shape::line(screen, egui::Stroke::new(3.0, appearance::mark::SELECTED)));
+                    }
+                }
+                if let Some(drag) = self.drag.as_ref().filter(|drag| matches!(drag.mode, DragMode::Segment(_))) {
+                    if let Some((route, _)) = self.segment_drag_route(drag) {
+                        let screen: Vec<egui::Pos2> = route.iter().map(|p| self.scene_to_screen(*p, image_rect)).collect();
+                        painter.add(egui::Shape::line(screen, egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED)));
                     }
                 }
                 // a connector end being dragged: a line from the other end to the pointer; connectors of moved shapes follow live
@@ -15940,7 +16141,7 @@ impl eframe::App for LayoutCraftApp {
         if self.export_open {
             let mut open = true;
             let mut go = false;
-            const FORMATS: [(&str, &str, &str); 6] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files")];
+            const FORMATS: [(&str, &str, &str); 7] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files")];
             egui::Window::new("Export").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 ui.label("Export the current page as:");
                 for (i, (text, _, _)) in FORMATS.iter().enumerate() {
@@ -15971,12 +16172,18 @@ impl eframe::App for LayoutCraftApp {
                         let notice = self.engine.export_notice("excalidraw", page).map(|n| format!(" ({n})")).unwrap_or_default();
                         serde_json::to_string_pretty(&scene).map(|text| (text.into_bytes(), format!("{n} elements{notice}"))).map_err(|e| e.to_string())
                     })
+                } else if ext == "png" {
+                    match self.engine.png(page, 2.0) {
+                        Some(Ok(bytes)) => Ok((bytes, "the page as a picture".to_string())),
+                        Some(Err(error)) => Err(error),
+                        None => Err("no document".to_string()),
+                    }
                 } else if ext == "html" {
                     self.engine.export_webpage().map(|w| (w.html.clone().into_bytes(), format!("{} link(s) in a web page", w.links)))
                 } else if ext == "dxf" {
                     self.engine.export_dxf(page).map(|d| (d.dxf.clone().into_bytes(), format!("{} polylines, {} circles, {} texts", d.polylines, d.circles, d.texts)))
                 } else {
-                    match self.engine.svg(page, true) {
+                    match self.engine.svg_described(page, true) {
                         Some(Ok(text)) => Ok((text.into_bytes(), "the page".to_string())),
                         Some(Err(error)) => Err(error),
                         None => Err("no document".to_string()),
@@ -16488,20 +16695,38 @@ impl eframe::App for LayoutCraftApp {
             self.mcp_open = open;
         }
         if self.doc_props_open {
-            let props = self.engine.doc_props_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+            const FIELDS: [(&str, &str); 8] = [("Title", "title"), ("Subject", "subject"), ("Creator", "creator"), ("Keywords", "keywords"), ("Description", "description"), ("Category", "category"), ("Manager", "manager"), ("Company", "company")];
+            if self.doc_props_draft.is_none() {
+                let props = self.engine.doc_props_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+                self.doc_props_draft = Some(FIELDS.iter().map(|(_, key)| (*key, props.as_ref().and_then(|props| props.get(*key)).and_then(|value| value.as_str()).unwrap_or("").to_string())).collect());
+            }
             let mut open = true;
-            egui::Window::new("Document properties").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| {
-                ui.set_max_width(480.0);
-                egui::Grid::new("doc-props").num_columns(2).show(ui, |ui| {
-                    for (label, key) in [("Title", "title"), ("Subject", "subject"), ("Creator", "creator"), ("Keywords", "keywords"), ("Description", "description"), ("Category", "category"), ("Manager", "manager"), ("Company", "company")] {
-                        ui.label(label);
-                        let value = props.as_ref().and_then(|props| props.get(key)).and_then(|value| value.as_str()).unwrap_or("");
-                        ui.add(egui::Label::new(if value.is_empty() { "-" } else { value }).wrap());
-                        ui.end_row();
+            let mut apply = false;
+            if let Some(draft) = self.doc_props_draft.as_mut() {
+                egui::Window::new("Document properties").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| {
+                    ui.set_max_width(480.0);
+                    egui::Grid::new("doc-props").num_columns(2).show(ui, |ui| {
+                        for ((label, _), (_, value)) in FIELDS.iter().zip(draft.iter_mut()) {
+                            let name = ui.label(*label).id;
+                            let edit = if *label == "Description" { egui::TextEdit::multiline(value).desired_rows(3) } else { egui::TextEdit::singleline(value) };
+                            ui.add(edit.desired_width(340.0)).labelled_by(name);
+                            ui.end_row();
+                        }
+                    });
+                    if ui.button("Apply").clicked() {
+                        apply = true;
                     }
                 });
-                ui.label(egui::RichText::new("Read-only in this version.").small().weak());
-            });
+            }
+            if apply {
+                let json: serde_json::Map<String, serde_json::Value> = self.doc_props_draft.iter().flatten().map(|(key, value)| ((*key).to_string(), serde_json::Value::String(value.clone()))).collect();
+                let result = self.engine.page_op(11, self.page_index, 0, &serde_json::Value::Object(json).to_string()).map(|_| ());
+                let selected = self.selected.clone();
+                self.finish_edit(&ctx, result, "Changed the document properties", selected);
+            }
+            if !open {
+                self.doc_props_draft = None;
+            }
             self.doc_props_open = open;
         }
 
@@ -16645,6 +16870,20 @@ impl LayoutCraftApp {
                     self.engine.edit(self.page_index, 45, &ids.join("\n"), 0.0, 0.0, 0.0, 0.0, 0)
                 };
                 self.finish_edit(&ctx, result, "Reset the scale and rotation", selected);
+            }
+            Some(Action::PinRoute(pin)) => {
+                let selected = self.selected.clone();
+                let result = match &selected {
+                    Some(id) => self.engine.set_connector_route_pinned(self.page_index, id, pin),
+                    None => Err("no connector is selected".to_string()),
+                };
+                self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
+            }
+            Some(Action::PinRoutes { all, pinned }) => {
+                let selected = self.selected.clone();
+                let ids = if all { Vec::new() } else { self.all_selected() };
+                let result = self.engine.set_connectors_route_pinned(self.page_index, &ids, pinned).map(|_| ());
+                self.finish_edit(&ctx, result, if pinned { "Kept the routes of the connectors" } else { "The connectors are routed automatically" }, selected);
             }
             Some(Action::NewDrawing) => {
                 if self.dirty {
@@ -16875,6 +17114,10 @@ enum Action {
     SelectKind(Kind),
     /// Reset the selected shapes' scale and rotation to their master's, as a fresh drop would, keeping their pins.
     ResetToMaster,
+    /// Keep the selected connector's route (true) or give it back to the router (false).
+    PinRoute(bool),
+    /// Keep (or give back to the router) the routes of the selected connectors, or of every connector of the page.
+    PinRoutes { all: bool, pinned: bool },
     /// Take the lasso: the next drag selects what it encloses.
     Lasso,
     /// Choose a picture file and put it on the page.

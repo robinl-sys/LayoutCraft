@@ -69,3 +69,30 @@ The aim: a connector is either **automatic** or **pinned**, the user can see whi
 
 Not measured: the application's own drag of a segment (does it set 3? the support text says so), what "as needed" does besides the cases above,
 connector splitting, jump lines, and curved or straight connectors (`ConLineRouteExt`).
+
+## Built: first slice (2026-12-16)
+
+- `Engine::connector_route_pinned` / `set_connector_route_pinned`: pinned is `ConFixedCode` 2 or 3 on reading, 2 on writing; automatic is 6, and
+  resetting routes the connector again at once. One undo step each.
+- `Engine::connector_move_segment` (with `layoutcraft-vsdx::routeedit::move_segment`): a horizontal or vertical segment of a glued connector's
+  route moves sideways and the route stays at right angles; a segment at an end leaves its shape by a short stub (0.2 in) first, the ends never
+  move. It pins the connector. A move of a glued shape then keeps the corridor and only what touches the moved end follows.
+- A point edit of a connector (page ops 27 to 29, 34) pins it too; glued connectors have no edit points there, so the segment move is how a glued
+  route is changed by hand.
+- Reading: the follow rule keeps the stored route for `ConFixedCode` 1, 2 and 3 (1 was automatic before; measured above to slide like 2 and 3 while the
+  glue sides still fit).
+- Desktop: a right click on a connector's line selects it, and its menu offers "Keep this route" or "Route automatically".
+- Desktop, second step: the selected connector shows a handle in the middle of each horizontal or vertical segment of a route with a corner; dragging
+  it moves the segment sideways (preview while dragging, one undo step on release, the connector is pinned). A pinned connector shows the words
+  "Route kept" next to its start (a word, not a colour). Not reachable by keyboard yet: the menu entries are, the segment move is not.
+- Bulk: `Engine::set_connectors_route_pinned(page, ids, pinned)` (no ids: every connector of the page; shapes that are not connectors are passed over;
+  one undo step, none when nothing changes). Desktop: the right-click menu of a selection of several shapes ("Keep the routes of the selected
+  connectors", "Route the selected connectors automatically") and of the empty page ("Keep all routes", "Route all connectors automatically").
+- MCP: `set_connector_route` (mode keep or auto, optional ids, no ids = the page) and `move_connector_segment` (id, segment, offset in inches); the
+  tool list now has 75 tools.
+- Setting: "Keep a route I edit" (the empty-page right-click menu; `Engine::pin_edited_routes` / `set_pin_edited_routes`, on by default, kept for the
+  session only like the snap settings). Off: a segment move or point edit is written but the connector stays automatic, so the router may make its
+  route again at the next move (Visio's default). No separate app test for the check box; the engine test covers the behaviour.
+- Not built, and not started overnight on purpose: constraint routing between pinned segments (a route that keeps the segments the user moved
+  and routes only the legs between them) and repair of one end leg. Both need a router that takes fixed segments as input and a Visio measurement
+  of what a rerouted connector does with a pinned middle; neither is a small change. They are the next slices, after the first four have been tried by hand.

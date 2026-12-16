@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- MCP tool `import_mermaid`: a Mermaid flowchart becomes a new page of shapes and connectors in one undo step, with a report of what was not drawn.
 - AutoRecover: unsaved changes are copied to a recovery folder every few minutes (Options: on/off and interval); after a crash the app offers the copies and opens one as an unsaved drawing, never over the original.
 - Shapes pane: a Quick Shapes area (the most placed shapes of the open stencils, kept between sessions) and an Options choice of US or metric for stencil pairs.
 - Diagram from a table: File > "Diagram from a table..." and the MCP tool `import_table` draw a box per CSV row and a connector from each row's parent (a tree), with a preview and warnings, as one undo step.

@@ -94,3 +94,25 @@ Help > AI assistant (MCP) window shows the client configuration.
 - **Tests.** The setting; a copy written and the app "killed" (no discard) found by a later run, holding exactly what was written, with the original byte for byte unchanged; a running app's copy not offered; a clean save and a half-written file; the app writes a copy of an edited drawing, not of a clean one, respects the interval and removes the copy when switched off; a recovered copy opens unsaved with no path. **Not done:** a test that kills a real process (the kill is simulated by not cleaning up), and a manual check in the running app.
 - **Not covered:** only the one open drawing is copied (the app has one drawing window); the copy is a whole file each time (a very large drawing takes as long as a save, on the window's thread); the browser shell has no AutoRecover.
 
+## Mermaid flowchart import (todo T2-03)
+
+2026-12-16. The MCP tool `import_mermaid` (engine: `layoutcraft-engine/src/mermaid.rs`, `Engine::import_mermaid`) draws Mermaid flowchart text on a **new page** as one undo step and returns `{page, nodes, connectors, losses}`. The first page and everything else in the drawing are left alone. There is no window for it in the desktop app yet: the engine call is there for one.
+
+| Mermaid | Becomes |
+|---|---|
+| `flowchart` / `graph` with `TD`, `TB`, `BT`, `LR`, `RL` (default TD; fenced ```` ```mermaid ```` text accepted) | the direction of the layers |
+| `A`, `A[text]`, `A("text")`, `A{text}`, `A((text))` | rectangle, rounded box, diamond, ellipse |
+| `A([text])` stadium, `A[[text]]`, `A[(text)]`, `A[/text/]`, `A>text]`, `A{{text}}`, `A(((text)))` | a rounded box, plain box, plain box, plain box, plain box, diamond, ellipse; **reported** as drawn plainer |
+| `-->`, `---`, `-.->`, `==>`, `--o`, `--x`, `<-->` | a connector; dotted, thick, circle/cross ends and two-way arrows are **reported** as drawn plain |
+| `-->|text|`, `-- text -->`, `-. text .->`, `== text ==>` | the connector's text |
+| `A --> B --> C`, `A & B --> C & D`, `;` between statements | chains and groups: a connector for every pair |
+| quoted labels `A["text (with) brackets"]`, `<br/>` | the label, with a line break |
+| `%% comment` | ignored |
+| `subgraph ... end`, `direction` in a subgraph | **not drawn as a frame**; the nodes are drawn, reported |
+| `style`, `classDef`, `class`, `linkStyle`, `click` | ignored, reported once each kind |
+| other diagram types (`sequenceDiagram`, `classDiagram`, ...) | refused with a message naming the kind |
+
+Layout: layers by the longest path from a node nothing points at (a link back to an earlier node is ignored for the layers), nodes of a layer in the order the text first names them, layers centred, 1.6 x 0.7 in boxes; the page is made large enough. A later mention of a node with a label names it. Limits: 200 nodes, 200 KB; more is refused, not cut. A line that cannot be read stops the import with its line number and nothing is added.
+
+Tests: the reader (shapes, labels, chains, quotes, comments, the loss messages, refusals, layers with a loop), the new page and its one undo step down to the bytes, the directions, a refused text adds nothing, and the MCP tool (new page, losses, below the root, not both inputs). **Not built:** subgraph frames, link and node styles, sequence and class diagrams, **export** as Mermaid text, a window in the app; the writer's connector styles are not set (all links are plain arrows).
+

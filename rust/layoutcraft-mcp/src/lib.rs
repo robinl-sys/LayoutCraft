@@ -902,6 +902,15 @@ impl Server {
                 let report: Value = serde_json::from_str(&self.engine.open_repaired(bytes, extension.as_deref())?).map_err(|e| e.to_string())?;
                 Ok(pretty(&report))
             }
+            "import_mermaid" => {
+                let text = match (a.get("text").and_then(Value::as_str), a.get("path")) {
+                    (Some(text), None) => text.to_string(),
+                    (None, Some(path)) => std::fs::read_to_string(self.inside(Some(path))?).map_err(|e| format!("could not read the text: {e}"))?,
+                    _ => return Err("give the diagram as either `text` or `path`".into()),
+                };
+                let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Mermaid");
+                Ok(pretty(&self.engine.import_mermaid(&text, name)?.to_json()))
+            }
             "import_table" => {
                 let text = match (a.get("csv").and_then(Value::as_str), a.get("path")) {
                     (Some(text), None) => text.to_string(),
@@ -1269,7 +1278,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 79);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 80);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1661,6 +1670,24 @@ mod tests {
     }
 
     /// The package check reads only below the root, changes nothing, and tells a healthy file from a damaged one.
+    #[test]
+    fn import_mermaid_draws_a_new_page_reports_losses_and_stays_below_the_root() {
+        let dir = std::env::temp_dir().join(format!("lc-mcp-mermaid-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f.mmd"), "flowchart LR\nA[One] --> B{Two}\nstyle A fill:#f00").unwrap();
+        let mut s = Server::new(dir.clone());
+        call(&mut s, "new_drawing", json!({}));
+        let (bad, text) = call(&mut s, "import_mermaid", json!({"path":"f.mmd","name":"Flow"}));
+        assert!(!bad, "{text}");
+        let made: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((made["page"].as_u64(), made["nodes"].as_u64(), made["connectors"].as_u64()), (Some(1), Some(2), Some(1)), "{text}");
+        assert!(made["losses"].to_string().contains("style"), "{text}");
+        assert!(call(&mut s, "import_mermaid", json!({"text":"sequenceDiagram\nA->>B: x"})).0, "other diagrams are refused");
+        assert!(call(&mut s, "import_mermaid", json!({"path":"../f.mmd"})).0, "outside the root");
+        assert!(call(&mut s, "import_mermaid", json!({})).0 && call(&mut s, "import_mermaid", json!({"text":"a","path":"f.mmd"})).0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn import_table_previews_then_draws_below_the_root_only() {
         let dir = std::env::temp_dir().join(format!("lc-mcp-table-{}", std::process::id()));

@@ -34,6 +34,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A run normally takes 10 to 25 minutes. The limit stops a stuck job from holding a runner for the default six hours.
     timeout-minutes: 60
+    # macOS does not block the run: GitHub's macOS runners were short of capacity and the job was cancelled after 15 minutes without a runner
+    # (no step ran). A real macOS failure still shows as a failed job in the run; read it, it is just not a required result.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:

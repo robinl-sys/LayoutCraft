@@ -150,3 +150,15 @@ file format itself decides the answer).
 | 6 | Straight connectors with duplicate geometry rows keep their arrowheads | Matches: the arrowhead and the end are the same with a repeated row (`connector_repeated_row.rs`; the stale-path case is `connector_redundant_point.rs`) |
 | 7 | A growing text block (`TxtWidth = TEXTWIDTH(TheText)`) does not wrap per character | Covered (`text_fit_label.rs`) |
 | 8 | Thin lines stay one pixel when zoomed out | Matches: the floor is one device pixel at every raster scale (`layoutcraft-render/tests/hairline_floor.rs`) |
+
+## Two image and text checks (todo T1-05), 2026-12-16
+
+- **A 32-bit BMP whose alpha byte is ignored draws transparent areas black.** Ours reads the fourth byte of a 40-byte-header 32-bit BMP and
+  keeps the transparency (`layoutcraft-vsdx/tests/bmp_alpha.rs`, BMPs built by hand). No difference found; no change.
+- **Text with `Font` 0.** Measured in a hidden Visio on a drawing made here (a shape with `Font` V=`0`, one with `Font` V=`Arial`, one with
+  the cell left out): `Font` is a number that indexes the application's font list (Arial reads back as 21; the cell left out is the
+  theme's, `THEMEVAL()`). A `Font` of `0` written in the file is not the theme's or a default face: Visio adds a font named "0" to the
+  document's list (the last entry, 163) and draws with its stand-in for a missing font. We also take the value as a face name, and draw
+  with our fallback for an unknown face. So the case is the "missing font" one (see `65-document-parity.md`), not a rule of its own; no
+  change.
+

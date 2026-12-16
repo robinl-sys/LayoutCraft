@@ -69,3 +69,19 @@ The aim: a connector is either **automatic** or **pinned**, the user can see whi
 
 Not measured: the application's own drag of a segment (does it set 3? the support text says so), what "as needed" does besides the cases above,
 connector splitting, jump lines, and curved or straight connectors (`ConLineRouteExt`).
+
+## Built: first slice (2026-12-16)
+
+- `Engine::connector_route_pinned` / `set_connector_route_pinned`: pinned is `ConFixedCode` 2 or 3 on reading, 2 on writing; automatic is 6, and
+  resetting routes the connector again at once. One undo step each.
+- `Engine::connector_move_segment` (with `layoutcraft-vsdx::routeedit::move_segment`): a horizontal or vertical segment of a glued connector's
+  route moves sideways and the route stays at right angles; a segment at an end leaves its shape by a short stub (0.2 in) first, the ends never
+  move. It pins the connector. A move of a glued shape then keeps the corridor and only what touches the moved end follows.
+- A point edit of a connector (page ops 27 to 29, 34) pins it too; glued connectors have no edit points there, so the segment move is how a glued
+  route is changed by hand.
+- Reading: the follow rule keeps the stored route for `ConFixedCode` 1, 2 and 3 (1 was automatic before; measured above to slide like 2 and 3 while the
+  glue sides still fit).
+- Desktop: a right click on a connector's line selects it, and its menu offers "Keep this route" or "Route automatically".
+- Not built: dragging a segment with the mouse (the engine call exists), the marker on a pinned connector, "Reset route" for a selection, the
+  setting for new connectors, constraint routing between pinned segments, repair of one end leg. Nothing here was checked in Visio after writing:
+  a pinned route is written with `ConFixedCode` 2 and plain geometry rows, as `follow_one_glued_end` already writes them.

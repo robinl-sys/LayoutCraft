@@ -6584,6 +6584,47 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_parts_list_recolours_one_part_of_a_stencil_shape_and_no_other() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        // a stencil shape of two painted parts, dropped twice
+        let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
+        let group = group.trim_matches('"').to_string();
+        let opened: serde_json::Value = serde_json::from_str(&driver.app.engine.stencil_new().unwrap()).unwrap();
+        let stencil = opened["index"].as_u64().unwrap() as usize;
+        let added: serde_json::Value = serde_json::from_str(&driver.app.engine.stencil_add_master(stencil, 0, &[group], "Pair").unwrap()).unwrap();
+        let master = added["id"].as_str().map_or_else(|| added["id"].to_string(), str::to_string);
+        let first = driver.app.engine.stencil_drop(0, stencil, &master, 3.0, 6.5).unwrap();
+        let second = driver.app.engine.stencil_drop(0, stencil, &master, 8.0, 6.5).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, true);
+        driver.app.selected = Some(first.clone());
+        driver.app.inspector_open = true;
+        driver.frames(4);
+        let fills = |driver: &Driver, id: &str| -> Vec<String> {
+            let parts: serde_json::Value = serde_json::from_str(&driver.app.engine.shape_parts_json(0, id).unwrap()).unwrap();
+            parts.as_array().unwrap().iter().map(|part| part["fill"].as_str().unwrap_or("").to_string()).collect()
+        };
+        let (before_first, before_second) = (fills(&driver, &first), fills(&driver, &second));
+        let rows = driver.app.parts_list.as_ref().map(|(_, rows)| rows.len()).unwrap_or(0);
+        assert!(rows >= 2, "the inspector lists the parts: {rows}");
+        // choose another colour for the second body (part 3), then press its Apply
+        driver.app.parts_list.as_mut().unwrap().1[2].color = [200, 10, 10];
+        driver.frames(2);
+        let apply = driver.named("Apply the colour of Part 3, fill");
+        assert_eq!(apply.len(), 1, "the Apply button of part 3 is named: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).filter(|name| name.contains("Part")).collect::<Vec<_>>());
+        driver.click(apply[0].0.center(), Modifiers::NONE);
+        driver.frames(2);
+        let (after_first, after_second) = (fills(&driver, &first), fills(&driver, &second));
+        assert_eq!(before_first.iter().zip(&after_first).filter(|(a, b)| a != b).count(), 1, "one part changed: {before_first:?} -> {after_first:?}");
+        assert!(after_first.iter().any(|fill| fill.eq_ignore_ascii_case("#c80a0a")), "{after_first:?}");
+        assert_eq!(before_second, after_second, "the other copy keeps its colours");
+        // one undo step brings the part back
+        driver.app.undo(&ctx);
+        assert_eq!(fills(&driver, &first), before_first);
+    }
+
+    #[test]
     fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
         let (mut driver, ids) = Driver::new();
         let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
@@ -7941,6 +7982,37 @@ struct StyleDraft {
     initial: ([u8; 3], bool, [u8; 3], bool, f64, u32),
 }
 
+/// One painted part of a stencil shape in the inspector: `id` is the shape that holds its paint, `role` is `fill` or `stroke`.
+#[derive(Clone)]
+struct PartRow {
+    id: String,
+    role: String,
+    color: [u8; 3],
+    initial: [u8; 3],
+}
+
+/// The editable parts of shape `id` as rows (a shape with fewer than two has nothing to choose between).
+fn part_rows(engine: &layoutcraft_engine::Engine, page: usize, id: &str) -> Vec<PartRow> {
+    let Ok(text) = engine.shape_parts_json(page, id) else { return Vec::new() };
+    let Ok(serde_json::Value::Array(parts)) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
+    let rows: Vec<PartRow> = parts
+        .iter()
+        .filter(|part| part["editable"] == serde_json::json!(true))
+        .filter_map(|part| {
+            let role = part["role"].as_str()?.to_string();
+            let paint = part[if role == "fill" { "fill" } else { "stroke" }].as_str().and_then(parse_hex).unwrap_or([128, 128, 128]);
+            Some(PartRow { id: part["id"].as_str()?.to_string(), role, color: paint, initial: paint })
+        })
+        .collect();
+    if rows.len() < 2 { Vec::new() } else { rows }
+}
+
+/// The style edit that gives a part its colour: a body takes a fill, a line takes a line colour.
+fn part_style_json(role: &str, color: [u8; 3]) -> String {
+    let hex = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
+    if role == "fill" { serde_json::json!({ "fill": hex }).to_string() } else { serde_json::json!({ "line": hex }).to_string() }
+}
+
 const LINE_PATTERNS: [(u32, &str); 4] = [(1, "Solid"), (2, "Dashed"), (3, "Dotted"), (4, "Dash-dot")];
 
 fn parse_hex(text: &str) -> Option<[u8; 3]> {
@@ -8124,6 +8196,8 @@ struct LayoutCraftApp {
     pending_open: Option<PendingOpen>,
     text_editor: Option<TextEditor>,
     style_draft: Option<StyleDraft>,
+    /// The painted parts of the selected stencil shape, for the Parts list of the inspector (`Engine::shape_parts_json`); dropped after any edit.
+    parts_list: Option<(String, Vec<PartRow>)>,
     /// The page name being edited in the Rename page window.
     page_rename: Option<String>,
     /// The name typed for a new layer.
@@ -8429,6 +8503,7 @@ impl LayoutCraftApp {
             pending_open: None,
             text_editor: None,
             style_draft: None,
+            parts_list: None,
             page_rename: None,
             layer_name: String::new(),
             layer_rename: None,
@@ -14418,6 +14493,7 @@ impl LayoutCraftApp {
             _ => self.extra_selected.clear(),
         }
         self.selected = selected;
+        self.parts_list = None;
         self.drag = None;
         self.preview = None;
         self.build_page(ctx, false);
@@ -14870,6 +14946,27 @@ impl eframe::App for LayoutCraftApp {
                                 if ui.add_enabled(draft.changes().is_some(), egui::Button::new("Apply style")).clicked() {
                                     action = Some(Action::ApplyStyle);
                                 }
+                            }
+                        }
+                        if self.parts_list.as_ref().is_none_or(|(id, _)| *id != selected) {
+                            self.parts_list = Some((selected.clone(), part_rows(&self.engine, self.page_index, &selected)));
+                        }
+                        if let Some((_, rows)) = self.parts_list.as_mut().filter(|(_, rows)| !rows.is_empty()) {
+                            ui.separator();
+                            ui.label("Parts (recolour one part; the other parts and the other copies stay as they are)");
+                            for (number, row) in rows.iter_mut().enumerate() {
+                                ui.horizontal(|ui| {
+                                    let what = if row.role == "fill" { "fill" } else { "line" };
+                                    let name = format!("Part {}, {what}", number + 1);
+                                    ui.label(&name);
+                                    let swatch = ui.color_edit_button_srgb(&mut row.color);
+                                    ui.ctx().accesskit_node_builder(swatch.id, |node| node.set_label(format!("Colour of {name}")));
+                                    let apply = ui.add_enabled(row.color != row.initial, egui::Button::new("Apply"));
+                                    ui.ctx().accesskit_node_builder(apply.id, |node| node.set_label(format!("Apply the colour of {name}")));
+                                    if apply.clicked() {
+                                        action = Some(Action::ApplyPart(row.id.clone(), part_style_json(&row.role, row.color)));
+                                    }
+                                });
                             }
                         }
                     } else {
@@ -16860,6 +16957,13 @@ impl LayoutCraftApp {
             Some(Action::DeleteSelected) => self.delete_selected(&ctx),
             Some(Action::EditText) => self.open_text_editor(),
             Some(Action::ApplyStyle) => self.apply_style(&ctx),
+            Some(Action::ApplyPart(ref part, ref json)) => {
+                let page = self.page_index;
+                let selected = self.selected.clone();
+                let result = self.engine.edit(page, 10, &format!("{part}\n{json}"), 0.0, 0.0, 0.0, 0.0, 0);
+                self.parts_list = None;
+                self.finish_edit(&ctx, result, "Recoloured the part", selected);
+            }
             Some(Action::Arrange(command)) => self.arrange(&ctx, command),
             Some(Action::ResetToMaster) => {
                 let ids = self.all_selected();
@@ -17167,6 +17271,8 @@ enum Action {
     DeleteSelected,
     EditText,
     ApplyStyle,
+    /// Recolour one part of the selected stencil shape: the id of the shape that holds its paint and the style edit.
+    ApplyPart(String, String),
     PageAdd,
     PageDuplicate,
     PageDelete,

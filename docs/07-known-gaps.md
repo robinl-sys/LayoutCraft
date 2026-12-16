@@ -204,3 +204,7 @@ What it says:
 - To file as issues: edit cost proportional to the page size (patching the changed shape instead of rewriting the page), and the
   quadratic cost of building a drawing by commands (MCP and scripted use).
 
+## Browser preferences between visits (todo T2-12), checked 2026-12-16
+
+Not built, on purpose. The operator decided on 2026-12-13 that the JavaScript shell in `web/` is to be replaced by the egui app on wasm, and `AGENTS.md` rule 10 allows changes to the shell only for a proven shell bug. A new "clear my settings" button in `web/` would be new behaviour in the code that is going away. What the shell keeps today in the browser's local storage (read from `web/*.js`): `layoutcraft-options` (view options), `layoutcraft-data-sets`, `layoutcraft-ribbon-collapsed`, `layoutcraft-palette`, `layoutcraft-qat` (quick access toolbar), `layoutcraft-favourite-shapes`, `layoutcraft-mcp`, `layoutcraft-author`, `layoutcraft-tip-delay`. Not kept: a language (there is none yet, T3-05), recent files (a browser cannot reopen a file by path; only names could be kept). Carry into the egui-on-wasm host: the same settings through the app's own settings module, a recent-files list of names that reopens through a file picker, and one button that clears all of it. Maintainer decision needed if the old shell should get the clear button meanwhile.
+

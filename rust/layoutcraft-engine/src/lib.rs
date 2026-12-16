@@ -2053,6 +2053,54 @@ impl Engine {
         Ok(ids)
     }
 
+    /// Move (or, with `keep`, copy) the shapes `ids` of page `from` to page `to`, ONE undo step. They keep their place on the page; the clipboard is
+    /// left as it was. Connectors between the shapes go with them; a connector to a shape that stays behind is not carried. Returns the new ids on `to`.
+    pub fn move_shapes_to_page(&mut self, from: usize, ids: &[String], to: usize, keep: bool) -> Result<Vec<String>, String> {
+        if from == to {
+            return Err("the shapes are on that page already".to_string());
+        }
+        if ids.is_empty() {
+            return Err("select a shape first".to_string());
+        }
+        if to >= self.page_count().ok_or("no document")? {
+            return Err(format!("page {to} does not exist"));
+        }
+        // a connector with both ends on the moved shapes goes with them (selecting the shapes does not select it)
+        let mut ids: Vec<String> = ids.to_vec();
+        if let Some(page) = self.document().and_then(|document| document.pages.get(from)) {
+            // an endpoint names its shape as "shape:visio:<id>"
+            let both = |end: &layoutcraft_model::Endpoint| end.shape_id.as_deref().and_then(|id| id.strip_prefix("shape:visio:")).is_some_and(|id| ids.iter().any(|moved| moved == id));
+            let carried: Vec<String> = page.connectors.iter().filter(|c| both(&c.r#from) && both(&c.to)).filter_map(|c| c.visio_id.clone()).filter(|id| !ids.contains(id)).collect();
+            ids.extend(carried);
+        }
+        let ids = &ids[..];
+        let (saved, saved_rows) = (self.clipboard.clone(), self.clipboard_connects.clone());
+        let depth = self.undo_depth();
+        let result = (|| {
+            self.copy(from, ids)?;
+            let pasted = self.paste(to, 0.0, 0.0)?;
+            if !keep {
+                self.edit(from, 6, &ids.join("\n"), 0.0, 0.0, 0.0, 0.0, 0)?;
+            }
+            Ok(pasted)
+        })();
+        self.clipboard = saved;
+        self.clipboard_connects = saved_rows;
+        match result {
+            Ok(pasted) => {
+                self.collapse_history(depth);
+                Ok(pasted)
+            }
+            Err(error) => {
+                // nothing half done: back to where it was
+                while self.undo_depth() > depth {
+                    let _ = self.undo();
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Number of shapes on the clipboard.
     pub fn clipboard_count(&self) -> usize {
         self.clipboard.len()

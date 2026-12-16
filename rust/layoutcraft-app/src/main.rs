@@ -3866,6 +3866,24 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_selection_can_be_moved_or_copied_to_another_page_in_one_undo_step() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.engine.page_op(1, 0, 0, "Second").unwrap();
+        driver.app.selected = Some(ids[0].clone());
+        let pages = |driver: &Driver| driver.app.engine.document().unwrap().pages.iter().map(|page| page.shapes.len()).collect::<Vec<_>>();
+        let before = pages(&driver);
+        driver.app.selection_to_page(&ctx, 1, true);
+        assert_eq!((pages(&driver)[0], pages(&driver)[1]), (before[0], before[1] + 1), "a copy: {}", driver.app.status);
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.selection_to_page(&ctx, 1, false);
+        assert_eq!((pages(&driver)[0], pages(&driver)[1]), (before[0] - 1, before[1] + 2), "a move: {}", driver.app.status);
+        assert!(driver.app.selected.is_none(), "nothing left here to select");
+        driver.app.undo(&ctx);
+        assert_eq!((pages(&driver)[0], pages(&driver)[1]), (before[0], before[1] + 1), "one undo takes back the move only");
+    }
+
+    #[test]
     fn a_screen_tip_typed_in_the_shape_fields_is_kept_and_shown_for_that_shape_only() {
         let (mut driver, ids) = Driver::new();
         driver.app.selected = Some(ids[0].clone());
@@ -14093,7 +14111,11 @@ impl LayoutCraftApp {
                         dropped = ui.ctx().pointer_latest_pos().map(|pointer| (at, pointer));
                     }
                     tab.context_menu(|ui| {
+                        // the selected shapes of the shown page go to this one (Ctrl+drag onto the tab does the same, later)
+                        let elsewhere = at != self.page_index && !self.all_selected().is_empty();
                         for (name, enabled, command) in [
+                            ("Move the selection here", elsewhere, Action::SelectionToPage(at, false)),
+                            ("Copy the selection here", elsewhere, Action::SelectionToPage(at, true)),
                             ("Add a page", true, Action::PageAdd),
                             ("Duplicate the page", true, Action::PageDuplicate),
                             ("Rename the page", true, Action::PageRename),
@@ -14664,6 +14686,17 @@ impl LayoutCraftApp {
     }
 
     /// After an engine edit: redraw the page and update the selection and the status line.
+    /// The selected shapes of the shown page to page `to`, moved or copied (one undo step); the page shown stays.
+    fn selection_to_page(&mut self, ctx: &egui::Context, to: usize, keep: bool) {
+        let ids = self.all_selected();
+        let name = self.engine.document().and_then(|document| document.pages.get(to)).map(|page| page.name.clone()).unwrap_or_default();
+        let result = self.engine.move_shapes_to_page(self.page_index, &ids, to, keep);
+        let verb = if keep { format!("Copied {} shape(s) to {name}", ids.len()) } else { format!("Moved {} shape(s) to {name}", ids.len()) };
+        // a copy leaves the shapes where they are, selected; a move leaves nothing here to select
+        let selected = if keep { self.selected.clone() } else { None };
+        self.finish_edit(ctx, result.map(|_| ()), &verb, selected);
+    }
+
     fn finish_edit(&mut self, ctx: &egui::Context, result: Result<(), String>, verb: &str, selected: Option<String>) {
         if let Err(error) = result {
             self.status = format!("{verb} failed: {error}");
@@ -17361,6 +17394,7 @@ impl LayoutCraftApp {
             Some(Action::PageRename) => self.open_page_rename(),
             Some(Action::PageMove(direction)) => self.move_page(&ctx, direction),
             Some(Action::PageReorder(from, to)) => self.run_page_op(&ctx, 4, from, to, "", "Moved page"),
+            Some(Action::SelectionToPage(to, keep)) => self.selection_to_page(&ctx, to, keep),
             Some(Action::Reload) => {
                 if self.dirty {
                     self.pending_open = Some(PendingOpen::Reload);
@@ -17453,6 +17487,8 @@ enum Action {
     ReverseEnds,
     /// Move the page at the first position to the second.
     PageReorder(usize, usize),
+    /// Move (or, with `true`, copy) the selected shapes to this page.
+    SelectionToPage(usize, bool),
     /// Show the page at this percentage of actual size.
     ZoomTo(u32),
     ZoomDialog,

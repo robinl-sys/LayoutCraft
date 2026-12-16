@@ -195,3 +195,15 @@ Added 2026-12-16 (todo T2-08). A shape can carry a tip that shows when the point
 - **Limits:** at most 1,024 characters; the tip of a group's member is not the group's (only the shape's own cells are read); no MCP tool yet, no hover tip in the web shell, no tips on connectors.
 - **Tests:** `layoutcraft-vsdx/src/screentip.rs` (cell placement, group members, a `Comment` cell in a section is no tip), `layoutcraft-engine/tests/shape_tip.rs` (save, reopen, remove, refuse an unknown shape), and the window and the hover lookup in `layoutcraft-app`.
 
+## Pages: move shapes to another page, page size
+
+Todo T2-10, 2026-12-16. What was done and what was not:
+
+| Part | State |
+|---|---|
+| (a) Move or copy the selected shapes to another page | **Engine and menu.** `Engine::move_shapes_to_page(from, ids, to, keep)`: the shapes keep their place, a connector with both ends on them goes along, the clipboard is left as it was, ONE undo step, a refused request leaves no trace. In the app: right-click a page tab > Move the selection here / Copy the selection here. **Not built:** dragging shapes from the canvas onto a tab (Ctrl: copy) |
+| (b) Resize the page | **Engine only.** `page_op(6, page, 0, "w,h")` already existed and is one undo step (now tested). **Not built:** Ctrl+drag of a page edge |
+| (c) Page link with a back button | **Not built** |
+
+Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, undo and redo, refusals, page size and its undo) and `the_selection_can_be_moved_or_copied_to_another_page_in_one_undo_step` in `layoutcraft-app`.
+

@@ -4578,6 +4578,40 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab() {
+        let (mut driver, _) = Driver::new();
+        driver.frames(3);
+        assert!(driver.texts("N").is_empty(), "no key tips before Alt is tapped");
+        let tap = |driver: &mut Driver| {
+            driver.modifiers = Modifiers::ALT;
+            driver.frames(1);
+            driver.modifiers = Modifiers::NONE;
+            driver.frames(2);
+        };
+        tap(&mut driver);
+        assert!(!driver.texts("N").is_empty() && !driver.texts("H").is_empty() && !driver.texts("W").is_empty(), "a letter over the Insert, Home and View tabs");
+        // a letter picks the tab and puts the tips away
+        let insert = driver.app.ribbon.tabs.iter().position(|tab| tab.name == "Insert").unwrap();
+        assert_ne!(driver.app.ribbon_tab, insert);
+        driver.run(vec![Event::Text("n".to_string())]);
+        driver.frames(2);
+        assert_eq!(driver.app.ribbon_tab, insert);
+        assert!(driver.texts("N").is_empty(), "the tips are gone after a letter");
+        // Esc puts them away without choosing
+        tap(&mut driver);
+        assert!(!driver.texts("H").is_empty());
+        driver.key(Key::Escape, Modifiers::NONE);
+        assert!(driver.texts("H").is_empty());
+        assert_eq!(driver.app.ribbon_tab, insert);
+        // Alt used with another key (Alt+Q is the command search) is not a tap
+        driver.modifiers = Modifiers::ALT;
+        driver.run(vec![Event::Key { key: Key::Q, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT }]);
+        driver.modifiers = Modifiers::NONE;
+        driver.frames(3);
+        assert!(driver.texts("H").is_empty(), "Alt+Q does not show the tips");
+    }
+
+    #[test]
     fn a_file_changed_on_disk_is_never_written_over_without_asking() {
         let (mut driver, _) = Driver::new();
         let ctx = driver.ctx.clone();
@@ -8883,6 +8917,11 @@ struct LayoutCraftApp {
     /// The open file as it was last seen on disk, the time it was last looked at, and a change found by looking (the window asks what to do).
     disk_seen: Option<filewatch::Seen>,
     disk_checked: std::time::Instant,
+    /// Key tips (Alt tapped on its own): the letters over the ribbon tabs are shown, and a letter picks its tab. `alt_armed` is an Alt that went down and
+    /// has not been used with another key yet.
+    key_tips: bool,
+    alt_armed: bool,
+    alt_was_down: bool,
     disk_changed: Option<filewatch::Finding>,
     /// The Review window (a review of a batch of changes, `layoutcraft-engine/src/review.rs`) is shown.
     review_open: bool,
@@ -9121,6 +9160,9 @@ impl LayoutCraftApp {
             comments_open: false,
             disk_seen: None,
             disk_checked: std::time::Instant::now(),
+            key_tips: false,
+            alt_armed: false,
+            alt_was_down: false,
             disk_changed: None,
             review_open: false,
             comment_reply: None,
@@ -9152,6 +9194,44 @@ impl LayoutCraftApp {
             app.recovery_offer = autorecover::find_left(&folder, recovery.id(), std::time::SystemTime::now());
         }
         app
+    }
+
+    /// Key tips: tapping Alt on its own shows a letter over each ribbon tab, the letter picks the tab, Esc or a click puts them away. An Alt that is used
+    /// with another key (Alt+Q for the search, Alt+letter shortcuts) is not a tap. Nothing happens while a text box has the keyboard.
+    fn key_tip_input(&mut self, ctx: &egui::Context, letters: &[char]) {
+        let (alt, typed, esc, pressed, alt_key) = ctx.input(|input| {
+            let typed: Vec<char> = input.events.iter().filter_map(|event| if let egui::Event::Text(text) = event { text.chars().next() } else { None }).collect();
+            let alt_key = input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.alt));
+            (input.modifiers.alt, typed, input.key_pressed(egui::Key::Escape), input.pointer.any_pressed(), alt_key)
+        });
+        if alt && !self.alt_was_down {
+            self.alt_armed = !ctx.egui_wants_keyboard_input();
+        }
+        if alt_key && alt {
+            self.alt_armed = false;
+        }
+        if !alt && self.alt_was_down {
+            if self.alt_armed {
+                self.key_tips = !self.key_tips;
+            }
+            self.alt_armed = false;
+        }
+        self.alt_was_down = alt;
+        if !self.key_tips || alt {
+            return;
+        }
+        if esc || pressed {
+            self.key_tips = false;
+            return;
+        }
+        for c in typed {
+            if let Some(index) = letters.iter().position(|letter| letter.eq_ignore_ascii_case(&c)) {
+                self.ribbon_tab = index;
+                self.ribbon_peek = self.ribbon_collapsed;
+                self.key_tips = false;
+                return;
+            }
+        }
     }
 
     /// Look at the open file every couple of seconds (see `filewatch.rs`). A file that was saved under a new name (Save as) is simply followed.
@@ -11881,11 +11961,23 @@ impl LayoutCraftApp {
             }
         });
         let mut search_field = None;
+        let tip_letters = {
+            let names: Vec<&str> = self.ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
+            ribbon::key_tip_letters(&names)
+        };
+        self.key_tip_input(&ctx, &tip_letters);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             for index in 0..self.ribbon.tabs.len() {
                 let name = self.ribbon.tabs[index].name.clone();
-                if ribbon_tab(ui, &name, self.ribbon_tab == index).clicked() {
+                let response = ribbon_tab(ui, &name, self.ribbon_tab == index);
+                if self.key_tips {
+                    // the letter sits under the tab's name, in a small box so that it reads on any background
+                    let badge = egui::Rect::from_center_size(egui::pos2(response.rect.center().x, response.rect.bottom() + 2.0), egui::vec2(16.0, 16.0));
+                    ui.painter().rect(badge, 3.0, ui.visuals().extreme_bg_color, ui.visuals().widgets.active.fg_stroke, egui::StrokeKind::Inside);
+                    ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, tip_letters[index].to_string(), egui::FontId::proportional(12.0), ui.visuals().strong_text_color());
+                }
+                if response.clicked() {
                     if self.ribbon_collapsed && self.ribbon_peek && self.ribbon_tab == index {
                         self.ribbon_peek = false;
                     } else {

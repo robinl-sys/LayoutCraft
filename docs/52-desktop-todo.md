@@ -249,3 +249,18 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
 - **Tests:** the stamp comparison (changed, quiet after it was seen, gone, never there) and an app test of the whole round: someone else writes the file, a Save writes nothing, Keep mine and Save writes, the own save is quiet, a second change and Reload opens their version.
 - **Not built:** a merge of the two versions, watching without polling (it looks every 2 s, also while the window is in the background), a notice for a changed file that is not the open one (stencils, templates), and a hand test with a real cloud drive (a sync tool that rewrites the file in two steps may ask twice).
 
+## Key tips (todo T3-06 step 1)
+
+2026-12-17. Tapping Alt on its own shows a letter under each ribbon tab (File F, Home H, Insert N, Draw D, Design G, Data A, Process P, Review R,
+View W, Help Y, the letters Visio uses; a tab Visio does not have takes the first free letter of its name; Q stays for the command search). A
+letter picks the tab and puts the letters away; Esc or a click puts them away without choosing. An Alt used with another key (Alt+Q, Alt+letter)
+is not a tap, and a tap while a text box has the keyboard does nothing. Code: `ribbon::key_tip_letters` and `App::key_tip_input`; tests in `ribbon.rs`
+and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab`.
+
+- **Not built:** the second level (the letters over the commands of the picked tab and over the quick access toolbar), a screen reader announcement of the
+  letters, and the letters of the File page entries.
+- **Spell check (F7) is not started and needs a decision:** it needs a word list per language. A list under a licence compatible with MIT OR Apache-2.0
+  (AGENTS.md 20) has to be found and recorded in `THIRD-PARTY-NOTICES.txt`, or the app asks the operating system's spell checker (different on each
+  platform). Which of the two is the maintainer's call.
+- **Options consolidation is not started:** the settings are spread over File > Options and several right-click menus; which ones move is a design choice.
+

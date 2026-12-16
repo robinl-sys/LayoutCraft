@@ -53,7 +53,7 @@ fn literal(text: &str) -> String {
 
 /// The PDF as bytes. Object numbers: 1 catalog, 2 page tree, 3 info, then per page the page, its content stream and either its picture or its fonts and patterns.
 pub fn build_pdf(pages: &[PdfPageOut], title: &str) -> Result<Vec<u8>, String> {
-    build_pdf_with(pages, title, None)
+    build_pdf_with(pages, title, "", None)
 }
 
 /// The numbers of the five objects of an embedded font: the Type0 font, the CID font, the descriptor, the subset file and the ToUnicode map.
@@ -67,7 +67,7 @@ struct EmbeddedNumbers {
 }
 
 /// `build_pdf` with the fonts the vector pages embed (`fonts`; the pages refer to them by index): each is written once for the whole file.
-pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts>) -> Result<Vec<u8>, String> {
+pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, subject: &str, fonts: Option<&PdfFonts>) -> Result<Vec<u8>, String> {
     if pages.is_empty() {
         return Err("A PDF needs at least one page".to_string());
     }
@@ -136,7 +136,8 @@ pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts
     begin(&mut out, &mut offsets, 2);
     out.extend_from_slice(format!("<< /Type /Pages /Kids [{}] /Count {} >>\nendobj\n", kids.join(" "), pages.len()).as_bytes());
     begin(&mut out, &mut offsets, 3);
-    out.extend_from_slice(format!("<< /Title {} /Producer (LayoutCraft) >>\nendobj\n", literal(title)).as_bytes());
+    let subject = if subject.is_empty() { String::new() } else { format!("/Subject {} ", literal(subject)) };
+    out.extend_from_slice(format!("<< /Title {} {subject}/Producer (LayoutCraft) >>\nendobj\n", literal(title)).as_bytes());
     for (p, n) in pages.iter().zip(&numbered) {
         match p {
             PdfPageOut::Vector(v) => {
@@ -304,8 +305,11 @@ impl Engine {
                 }
             }
         }
-        let title = names.get(0).and_then(serde_json::Value::as_str).filter(|n| !n.is_empty()).unwrap_or("Drawing").to_string();
-        let bytes = build_pdf_with(&pages, &title, fonts.as_ref())?;
+        let props = self.package.as_ref().map(layoutcraft_vsdx::docprops::read_doc_props).unwrap_or_default();
+        let named = names.get(0).and_then(serde_json::Value::as_str).filter(|n| !n.is_empty()).unwrap_or("Drawing");
+        let title = if props.title.is_empty() { named.to_string() } else { props.title.clone() };
+        let subject = if props.subject.is_empty() { props.description.clone() } else { props.subject.clone() };
+        let bytes = build_pdf_with(&pages, &title, &subject, fonts.as_ref())?;
         Ok(PdfExport { bytes, pages: count, vector_pages, fallbacks, embedded_fonts: fonts.as_ref().map_or(0, PdfFonts::embedded_count), drawn_pictures })
     }
 }

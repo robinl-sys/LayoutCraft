@@ -363,7 +363,25 @@ impl Engine {
 
     /// One page as SVG; `print` leaves out shapes on non-printing layers. `None` when nothing is open.
     pub fn svg(&self, page: usize, print: bool) -> Option<Result<String, String>> {
-        self.page_scene(page, print).map(|scene| scene.map(|scene| to_svg(&scene)))
+        self.page_scene(page, print).map(|scene| scene.map(|scene| self.with_description(to_svg(&scene))))
+    }
+
+    /// `svg` with the document's description (its properties) as the `<desc>` of the picture, so that a viewer can say what the drawing is about.
+    fn with_description(&self, svg: String) -> String {
+        let description = self.package.as_ref().map(|package| layoutcraft_vsdx::docprops::read_doc_props(package).description).unwrap_or_default();
+        let description = description.trim();
+        if description.is_empty() {
+            return svg;
+        }
+        let escaped = description.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let svg = svg.replacen("aria-labelledby=\"vl-title\"", "aria-labelledby=\"vl-title\" aria-describedby=\"vl-desc\"", 1);
+        match svg.find("</title>") {
+            Some(at) => {
+                let at = at + "</title>".len();
+                format!("{}<desc id=\"vl-desc\">{escaped}</desc>{}", &svg[..at], &svg[at..])
+            }
+            None => svg,
+        }
     }
 
     /// The page as a PNG, `scale` pixels for each of the 96 per inch of the page. `None` when no document is open.

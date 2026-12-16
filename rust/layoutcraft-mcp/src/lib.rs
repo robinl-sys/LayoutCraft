@@ -402,7 +402,8 @@ impl Server {
                     "dxf" => self.engine.export_dxf(p)?.dxf,
                     "drawio" => self.engine.export_drawio()?,
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
-                    _ => return Err("format must be svg, png, dxf, drawio or excalidraw".into()),
+                    "share" => self.engine.export_share_file()?.html,
+                    _ => return Err("format must be svg, png, dxf, drawio, excalidraw or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -1096,6 +1097,39 @@ impl Server {
                 let id = self.engine.insert_container(p, &ids_of(a)?)?;
                 Ok(pretty(&json!({ "id": id })))
             }
+            "create_list" => {
+                let p = self.page(a)?;
+                let direction = match a.get("direction").and_then(Value::as_str).unwrap_or("down") {
+                    "right" => 0,
+                    "left" => 1,
+                    "down" => 2,
+                    "up" => 3,
+                    _ => return Err("direction must be right, left, down or up".into()),
+                };
+                let id = self.engine.list_create(p, &ids_of(a)?, direction)?;
+                Ok(pretty(&json!({ "id": id })))
+            }
+            "create_table" => {
+                let p = self.page(a)?;
+                let count = |key: &str| a.get(key).and_then(Value::as_u64).filter(|n| *n >= 1).map(|n| n as usize).ok_or_else(|| format!("{key} must be a whole number of at least 1"));
+                let texts: Vec<Vec<String>> = a
+                    .get("cells")
+                    .and_then(Value::as_array)
+                    .map(|rows| rows.iter().map(|row| row.as_array().map_or_else(Vec::new, |cells| cells.iter().map(id_text).collect())).collect())
+                    .unwrap_or_default();
+                let id = self.engine.table_create(
+                    p,
+                    num(a, "left")?,
+                    num(a, "top")?,
+                    count("rows")?,
+                    count("columns")?,
+                    num(a, "cellWidth").unwrap_or(1.5),
+                    num(a, "cellHeight").unwrap_or(0.4),
+                    a.get("header").and_then(Value::as_bool).unwrap_or(true),
+                    &texts,
+                )?;
+                Ok(pretty(&json!({ "id": id })))
+            }
             "fit_container" => {
                 let p = self.page(a)?;
                 self.engine.fit_container(p, &required_text(a, "id")?)?;
@@ -1160,6 +1194,78 @@ impl Server {
                 }
                 self.engine.page_op(21, 0, 0, &format!("{id}|{}|{}", now(), required_text(a, "text")?))?;
                 Ok("ok".into())
+            }
+            "review_begin" => {
+                self.engine.review_begin()?;
+                Ok("review started: the drawing as it is now is Before".into())
+            }
+            "review_changes" => {
+                if let (Some(page), Some(shown)) = (a.get("page"), a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty())) {
+                    let page = page.as_u64().ok_or("page must be a page number")? as usize;
+                    let svg = self.engine.review_before_svg(page)?;
+                    let full = self.inside(Some(&json!(shown)))?;
+                    if let Some(dir) = full.parent() {
+                        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                    }
+                    craft_atomic::atomic_write(&full, svg.as_bytes()).map_err(|e| e.to_string())?;
+                    return Ok(format!("wrote the Before picture of page {page} to {shown}"));
+                }
+                Ok(pretty(&self.engine.review_changes()?.to_json()))
+            }
+            "review_accept" => {
+                let made = self.engine.review_accept()?;
+                Ok(format!("kept {made} edit(s) as one undo step"))
+            }
+            "review_reject" => {
+                let made = self.engine.review_reject()?;
+                Ok(format!("rejected {made} edit(s); one undo brings them back"))
+            }
+            "list_callouts" => {
+                let p = self.page(a)?;
+                Ok(pretty(&serde_json::from_str::<Value>(&self.engine.callouts_json(p)?).map_err(|e| e.to_string())?))
+            }
+            "add_callout" => {
+                let p = self.page(a)?;
+                let target = required_text(a, "target")?;
+                let size: Value = serde_json::from_str(&self.engine.page_size_json(p)?).map_err(|e| e.to_string())?;
+                let page_h = size["h"].as_f64().unwrap_or(0.0);
+                let names: Value = serde_json::from_str(&self.engine.shape_names_json(p)?).map_err(|e| e.to_string())?;
+                let model = self.model();
+                let row = model["pages"][p]["shapes"]
+                    .as_array()
+                    .and_then(|list| list.iter().map(|s| shape_row(s, page_h, &names)).find(|r| r["id"].as_str() == Some(target.trim())))
+                    .ok_or_else(|| format!("no shape {target}"))?;
+                let f = |k: &str| row[k].as_f64().unwrap_or(0.0);
+                // placed as Visio places a callout dropped on a target: its left edge 0.55 in right of the target's left edge and its bottom 0.25 in above the target's top
+                let (w, h) = (num(a, "width").unwrap_or(1.5), num(a, "height").unwrap_or(0.5));
+                let (x0, y0) = (f("x") + 0.554, f("y") + f("h") + 0.252);
+                let id = self.engine.draw(p, 1, x0, y0, x0 + w, y0 + h)?;
+                self.engine.edit(p, 8, &format!("{id}\n{}", required_text(a, "text")?), 0.0, 0.0, 0.0, 0.0, 0)?;
+                self.engine.callout_attach(p, &id, target.trim())?;
+                Ok(pretty(&json!({ "id": id })))
+            }
+            "attach_callout" => {
+                let p = self.page(a)?;
+                self.engine.callout_attach(p, required_text(a, "callout")?.trim(), required_text(a, "target")?.trim())?;
+                Ok("ok".into())
+            }
+            "detach_callout" => {
+                let p = self.page(a)?;
+                self.engine.callout_detach(p, required_text(a, "callout")?.trim())?;
+                Ok("ok".into())
+            }
+            "reply_comment" => {
+                let parent = required_text(a, "id")?;
+                let text = required_text(a, "text")?;
+                let author = a.get("author").map(id_text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "AI assistant".to_string());
+                let initials = a.get("initials").map(id_text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| author.split_whitespace().filter_map(|w| w.chars().next()).collect::<String>().to_uppercase());
+                if [&parent, &author, &initials].iter().any(|field| field.contains('|')) {
+                    return Err("id, author and initials cannot contain |".into());
+                }
+                let before = self.comment_ids()?;
+                self.engine.page_op(47, 0, 0, &format!("{}|{author}|{initials}|{}|{text}", parent.trim(), now()))?;
+                let id = self.comment_ids()?.into_iter().find(|id| !before.contains(id)).unwrap_or_default();
+                Ok(pretty(&json!({ "id": id })))
             }
             "delete_comment" => {
                 self.engine.page_op(22, 0, 0, &required_text(a, "id")?)?;
@@ -1278,12 +1384,64 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 80);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 91);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
         let r = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})).unwrap()["result"].clone();
         (r["isError"] == json!(true), r["content"][0]["text"].as_str().unwrap_or("").to_string())
+    }
+
+    #[test]
+    fn a_callout_is_drawn_attached_listed_and_let_go() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let target = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":2,"y0":2,"x1":3,"y1":3})).1);
+        let (err, text) = call(&mut s, "add_callout", json!({"target":target.clone(),"text":"check this"}));
+        assert!(!err, "{text}");
+        let callout = id(&text);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_callouts", json!({})).1).unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+        assert_eq!((id_text(&list[0]["callout"]), id_text(&list[0]["target"])), (callout.clone(), target.clone()));
+        // up and to the right of its target, not on it
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let find = |wanted: &str| shapes.as_array().unwrap().iter().find(|r| r["id"] == wanted).unwrap().clone();
+        assert!(find(&callout)["y"].as_f64().unwrap() > 3.0 && find(&callout)["x"].as_f64().unwrap() > 2.0);
+        assert!(call(&mut s, "add_callout", json!({"target":"999","text":"x"})).0, "no such target");
+        assert!(!call(&mut s, "detach_callout", json!({"callout":callout.clone()})).0);
+        assert_eq!(call(&mut s, "list_callouts", json!({})).1.trim(), "[]");
+        assert!(call(&mut s, "detach_callout", json!({"callout":callout.clone()})).0, "it has none now");
+        assert!(!call(&mut s, "attach_callout", json!({"callout":callout,"target":target})).0);
+        assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_callouts", json!({})).1).unwrap().as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_list_lines_its_items_up_in_the_direction_given() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":6,"x1":2,"y1":7})).1);
+        let b = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":5,"y0":2,"x1":6,"y1":3})).1);
+        let (err, text) = call(&mut s, "create_list", json!({"ids":[a.clone(), b.clone()],"direction":"right"}));
+        assert!(!err, "{text}");
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let at = |wanted: &str| shapes.as_array().unwrap().iter().find(|r| r["id"] == wanted).unwrap().clone();
+        let (first, second) = (at(&a), at(&b));
+        assert!(second["x"].as_f64().unwrap() > first["x"].as_f64().unwrap() + first["w"].as_f64().unwrap(), "the second item follows on the right");
+        assert_eq!(first["y"], second["y"], "the items line up on the first one's top");
+        assert!(call(&mut s, "create_list", json!({"ids":[a],"direction":"sideways"})).0);
+    }
+
+    #[test]
+    fn a_table_is_drawn_with_its_texts_as_one_group() {
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, text) = call(&mut s, "create_table", json!({"left":1,"top":6,"rows":2,"columns":2,"cells":[["Item","Qty"],["Bolt",4]]}));
+        assert!(!err, "{text}");
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let texts: Vec<&str> = shapes.as_array().unwrap().iter().filter_map(|r| r["text"].as_str()).collect();
+        for want in ["Item", "Qty", "Bolt", "4"] {
+            assert!(texts.contains(&want), "{want} in {texts:?}");
+        }
+        assert!(call(&mut s, "create_table", json!({"left":1,"top":6,"rows":0,"columns":2})).0);
     }
 
     #[test]
@@ -1567,8 +1725,17 @@ mod tests {
         assert!(!call(&mut s, "edit_comment", json!({"id":note,"text":"done"})).0);
         let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
         assert!(list.as_array().unwrap().iter().any(|c| c["text"] == "done"));
+        // a reply names its parent and goes with it
+        let (err, text) = call(&mut s, "reply_comment", json!({"id":note.clone(),"text":"agreed","author":"Bo Li"}));
+        assert!(!err, "{text}");
+        let reply = id(&text);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
+        let entry = list.as_array().unwrap().iter().find(|c| id_text(&c["id"]) == reply).unwrap().clone();
+        assert_eq!((id_text(&entry["parent"]), entry["initials"].as_str(), id_text(&entry["shape"])), (note.clone(), Some("BL"), a.clone()));
+        assert!(call(&mut s, "reply_comment", json!({"id":"999","text":"x"})).0, "no such comment");
+        assert!(call(&mut s, "reply_comment", json!({"id":note.clone(),"text":"x","author":"A|B"})).0, "a separator in the author is refused");
         assert!(!call(&mut s, "delete_comment", json!({"id":note})).0);
-        assert!(call(&mut s, "list_comments", json!({})).1.trim() == "[]");
+        assert!(call(&mut s, "list_comments", json!({})).1.trim() == "[]", "the reply went with its comment");
         assert!(call(&mut s, "add_comment", json!({"text":"x","author":"A|B"})).0, "a separator in the author is refused");
         // guides
         let (err, text) = call(&mut s, "add_guide", json!({"vertical":true,"at":2.5}));
@@ -1685,6 +1852,46 @@ mod tests {
         assert!(call(&mut s, "import_mermaid", json!({"text":"sequenceDiagram\nA->>B: x"})).0, "other diagrams are refused");
         assert!(call(&mut s, "import_mermaid", json!({"path":"../f.mmd"})).0, "outside the root");
         assert!(call(&mut s, "import_mermaid", json!({})).0 && call(&mut s, "import_mermaid", json!({"text":"a","path":"f.mmd"})).0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_share_writes_one_read_only_page_below_the_root() {
+        let dir = std::env::temp_dir().join(format!("lc-mcp-share-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Server::new(dir.clone());
+        call(&mut s, "new_drawing", json!({}));
+        let (bad, text) = call(&mut s, "export", json!({"format":"share","path":"look.html"}));
+        assert!(!bad, "{text}");
+        let html = std::fs::read_to_string(dir.join("look.html")).unwrap();
+        assert!(html.contains("Content-Security-Policy") && html.contains("id=\"share-data\""), "a share file");
+        assert!(call(&mut s, "export", json!({"format":"share","path":"../look.html"})).0, "outside the root");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_review_lists_the_changes_and_keeps_or_rejects_them() {
+        let dir = std::env::temp_dir().join(format!("lc-mcp-review-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Server::new(dir.clone());
+        call(&mut s, "new_drawing", json!({}));
+        assert!(call(&mut s, "review_changes", json!({})).0, "no review yet");
+        assert!(!call(&mut s, "review_begin", json!({})).0);
+        assert!(call(&mut s, "review_begin", json!({})).0, "one at a time");
+        let (bad, text) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2,"text":"Added"}));
+        assert!(!bad, "{text}");
+        let (bad, text) = call(&mut s, "review_changes", json!({}));
+        assert!(!bad, "{text}");
+        let seen: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((seen["added"].as_u64(), seen["removed"].as_u64()), (Some(1), Some(0)), "{text}");
+        let (bad, text) = call(&mut s, "review_changes", json!({"page":0,"path":"before.svg"}));
+        assert!(!bad && std::fs::read_to_string(dir.join("before.svg")).unwrap().starts_with("<svg"), "{text}");
+        assert!(call(&mut s, "review_changes", json!({"page":0,"path":"../before.svg"})).0, "outside the root");
+        let (bad, text) = call(&mut s, "review_reject", json!({}));
+        assert!(!bad, "{text}");
+        let shapes = |s: &mut Server| serde_json::from_str::<Value>(&call(s, "list_shapes", json!({})).1).map(|v| v.as_array().map_or(0, Vec::len)).unwrap_or(0);
+        assert_eq!(shapes(&mut s), 0, "rejected: the page is empty again");
+        assert!(call(&mut s, "review_accept", json!({})).0, "the review is over");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

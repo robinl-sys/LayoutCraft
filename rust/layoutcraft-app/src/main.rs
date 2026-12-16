@@ -17,6 +17,7 @@ mod autorecover;
 mod connectors;
 mod connpoints;
 mod filepage;
+mod filewatch;
 mod fonts;
 mod gallery;
 mod styles;
@@ -39,6 +40,30 @@ mod svgimport;
 mod system_theme;
 
 /// The current time as `YYYY-MM-DDTHH:MM:SS` (UTC; no date-time dependency: days since 1970 -> civil date).
+/// The comments in reading order for the Comments window: each comment that starts a thread, then its replies (and theirs) one level further in.
+/// A reply whose parent is gone is shown as a comment of its own, so nothing is hidden.
+fn comment_threads(list: &[serde_json::Value]) -> Vec<(usize, serde_json::Value)> {
+    let id_of = |comment: &serde_json::Value| comment["id"].as_str().map_or_else(|| comment["id"].to_string(), str::to_string);
+    let known: Vec<String> = list.iter().map(&id_of).collect();
+    let mut out = Vec::with_capacity(list.len());
+    let mut stack: Vec<(usize, &serde_json::Value)> = list
+        .iter()
+        .rev()
+        .filter(|comment| comment["parent"].as_str().is_none_or(|parent| !known.iter().any(|id| id == parent)))
+        .map(|comment| (0, comment))
+        .collect();
+    while let Some((depth, comment)) = stack.pop() {
+        out.push((depth, comment.clone()));
+        let id = id_of(comment);
+        for reply in list.iter().rev().filter(|reply| reply["parent"].as_str() == Some(id.as_str())) {
+            if depth < 12 && !out.iter().any(|(_, seen)| id_of(seen) == id_of(reply)) {
+                stack.push((depth + 1, reply));
+            }
+        }
+    }
+    out
+}
+
 fn iso_now() -> String {
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     iso_from_unix(seconds)
@@ -4484,6 +4509,133 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn comments_are_listed_thread_by_thread() {
+        let make = |id: &str, parent: Option<&str>| match parent {
+            Some(parent) => serde_json::json!({"id": id, "parent": parent}),
+            None => serde_json::json!({"id": id}),
+        };
+        let list = vec![make("1", None), make("2", None), make("3", Some("1")), make("4", Some("3")), make("5", Some("99")), make("6", Some("1"))];
+        let order: Vec<(usize, String)> = super::comment_threads(&list).into_iter().map(|(depth, comment)| (depth, comment["id"].as_str().unwrap().to_string())).collect();
+        let want: Vec<(usize, String)> = [(0, "1"), (1, "3"), (2, "4"), (1, "6"), (0, "2"), (0, "5")].iter().map(|(d, id)| (*d, id.to_string())).collect();
+        assert_eq!(order, want, "a thread together, replies further in, a reply whose parent is gone shown on its own");
+    }
+
+    #[test]
+    fn a_comment_can_be_answered_and_the_reply_goes_when_the_comment_does() {
+        let (mut driver, _) = Driver::new();
+        driver.app.comments_open = true;
+        driver.app.comment_text = "Is this right?".to_string();
+        driver.frames(4);
+        let press = |driver: &mut Driver, label: &str| {
+            let button = *driver.texts(label).first().unwrap_or_else(|| panic!("no {label:?} button"));
+            driver.click(button.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        let list = |driver: &Driver| -> Vec<serde_json::Value> { serde_json::from_str::<serde_json::Value>(&driver.app.engine.comments_json().unwrap()).unwrap().as_array().unwrap().clone() };
+        press(&mut driver, "Add comment");
+        press(&mut driver, "Reply");
+        assert!(driver.app.comment_reply.is_some(), "the reply field opens");
+        driver.app.comment_reply.as_mut().unwrap().1 = "Yes | it is".to_string();
+        driver.frames(2);
+        press(&mut driver, "Send reply");
+        let all = list(&driver);
+        assert_eq!((all.len(), all[1]["text"].as_str(), all[1]["parent"] == all[0]["id"]), (2, Some("Yes | it is"), true), "{}", driver.app.status);
+        assert!(driver.app.comment_reply.is_none());
+        let depth = driver.app.engine.undo_depth();
+        press(&mut driver, "Delete comment");
+        assert!(list(&driver).is_empty(), "the reply went with it: {}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1);
+    }
+
+    #[test]
+    fn a_review_lists_what_changed_and_keeping_or_rejecting_is_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        assert!(driver.app.engine.review_active() && driver.app.review_open, "{}", driver.app.status);
+        driver.frames(3);
+        assert!(!driver.texts("Keep the changes").is_empty() && !driver.texts("Reject the changes").is_empty());
+        let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.engine.draw(0, 0, 3.0, 1.0, 4.0, 2.0).unwrap();
+        driver.frames(3);
+        let reject = driver.texts("Reject the changes")[0];
+        driver.click(reject.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "{}", driver.app.status);
+        assert!(!driver.app.engine.review_active() && !driver.app.review_open);
+        // a second review, kept: the two edits are one undo step
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        let depth = driver.app.engine.undo_depth();
+        driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.engine.draw(0, 0, 3.0, 1.0, 4.0, 2.0).unwrap();
+        driver.frames(3);
+        let keep = driver.texts("Keep the changes")[0];
+        driver.click(keep.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "{}", driver.app.status);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before + 2);
+    }
+
+    #[test]
+    fn a_file_changed_on_disk_is_never_written_over_without_asking() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let dir = std::env::temp_dir().join(format!("lc-disk-change-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plan.vsdx");
+        std::fs::write(&path, driver.app.engine.export().unwrap()).unwrap();
+        driver.app.load(&ctx, &path);
+        let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(60);
+        driver.app.disk_checked = long_ago;
+        driver.app.disk_tick();
+        assert!(driver.app.disk_changed.is_none(), "an untouched file is quiet");
+        // somebody else saves a different version of the file
+        let mut theirs = layoutcraft_engine::Engine::default();
+        theirs.open(std::fs::read(&path).unwrap()).unwrap();
+        theirs.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        let theirs_bytes = theirs.export().unwrap().to_vec();
+        std::fs::write(&path, &theirs_bytes).unwrap();
+        driver.app.disk_checked = long_ago;
+        driver.app.disk_tick();
+        assert_eq!(driver.app.disk_changed, Some(crate::filewatch::Finding::Changed));
+        // my own edit, then Save: nothing is written while the question is open
+        let mine = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        driver.app.engine.draw(0, 0, 3.0, 3.0, 4.0, 4.0).unwrap();
+        driver.app.dirty = true;
+        driver.app.save();
+        assert_eq!(std::fs::read(&path).unwrap(), theirs_bytes, "their version is still what is on disk: {}", driver.app.status);
+        assert!(driver.app.dirty);
+        driver.frames(3);
+        assert!(!driver.texts("Keep mine (a Save writes over it)").is_empty() && !driver.texts("Save mine as a copy...").is_empty(), "the window asks");
+        // keep mine: the next Save writes
+        let keep = driver.texts("Keep mine (a Save writes over it)")[0];
+        driver.click(keep.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.disk_changed.is_none());
+        driver.app.save();
+        assert_ne!(std::fs::read(&path).unwrap(), theirs_bytes, "now my version was written: {}", driver.app.status);
+        assert!(!driver.app.dirty);
+        // my own save is not taken for somebody else's change
+        driver.app.disk_checked = long_ago;
+        driver.app.disk_tick();
+        assert!(driver.app.disk_changed.is_none());
+        // somebody changes it again and I reload
+        std::fs::write(&path, &theirs_bytes).unwrap();
+        driver.app.disk_checked = long_ago;
+        driver.app.disk_tick();
+        assert!(driver.app.disk_changed.is_some());
+        driver.frames(3);
+        let reload = driver.texts("Reload from disk")[0];
+        driver.click(reload.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.disk_changed.is_none());
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), mine + 1, "their version (one more shape than the original) is open: {}", driver.app.status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_comment_can_be_added_changed_and_deleted() {
         let (mut driver, _) = Driver::new();
         driver.app.comments_open = true;
@@ -8728,6 +8880,14 @@ struct LayoutCraftApp {
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
     comments_open: bool,
+    /// The open file as it was last seen on disk, the time it was last looked at, and a change found by looking (the window asks what to do).
+    disk_seen: Option<filewatch::Seen>,
+    disk_checked: std::time::Instant,
+    disk_changed: Option<filewatch::Finding>,
+    /// The Review window (a review of a batch of changes, `layoutcraft-engine/src/review.rs`) is shown.
+    review_open: bool,
+    /// The comment being answered and the reply typed so far.
+    comment_reply: Option<(String, String)>,
     comment_text: String,
     /// The comment whose text is being changed: its ID and the text in the field.
     comment_edit: Option<(String, String)>,
@@ -8959,6 +9119,11 @@ impl LayoutCraftApp {
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             comments_open: false,
+            disk_seen: None,
+            disk_checked: std::time::Instant::now(),
+            disk_changed: None,
+            review_open: false,
+            comment_reply: None,
             comment_text: String::new(),
             comment_edit: None,
             help_about_open: false,
@@ -8987,6 +9152,37 @@ impl LayoutCraftApp {
             app.recovery_offer = autorecover::find_left(&folder, recovery.id(), std::time::SystemTime::now());
         }
         app
+    }
+
+    /// Look at the open file every couple of seconds (see `filewatch.rs`). A file that was saved under a new name (Save as) is simply followed.
+    fn disk_tick(&mut self) {
+        if self.disk_checked.elapsed() < filewatch::EVERY {
+            return;
+        }
+        self.disk_checked = std::time::Instant::now();
+        let Some(path) = self.loaded_path.clone() else {
+            self.disk_seen = None;
+            return;
+        };
+        match &self.disk_seen {
+            Some(seen) if seen.path == path => {
+                if self.disk_changed.is_none() {
+                    let finding = filewatch::look(seen);
+                    if finding != filewatch::Finding::Same {
+                        self.disk_changed = Some(finding);
+                    }
+                }
+            }
+            _ => self.disk_seen = Some(filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(&path) }),
+        }
+    }
+
+    /// The person chose to go on with their own version: the file as it is now is the one that will be written over.
+    fn disk_keep_mine(&mut self) {
+        if let Some(path) = self.loaded_path.clone() {
+            self.disk_seen = Some(filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(&path) });
+        }
+        self.disk_changed = None;
     }
 
     /// AutoRecover, once per frame: a copy of a drawing with unsaved changes every interval, a beat so that a second app can tell this one is
@@ -9072,6 +9268,8 @@ impl LayoutCraftApp {
         self.forget_drawing_state();
         self.baseline = Some(document);
         self.loaded_path = if is_scene { None } else { Some(path.to_path_buf()) };
+        self.disk_changed = None;
+        self.disk_seen = self.loaded_path.as_ref().map(|path| filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(path) });
         self.path_input = path.display().to_string();
         self.page_index = 0;
         self.selected = None;
@@ -11253,11 +11451,21 @@ impl LayoutCraftApp {
             self.save_as_dialog();
             return;
         };
+        // never write over a change somebody else made to the file since it was opened or last saved: ask first
+        if let Some(seen) = self.disk_seen.as_ref().filter(|seen| seen.path == path) {
+            let finding = filewatch::look(seen);
+            if finding != filewatch::Finding::Same {
+                self.disk_changed = Some(finding);
+                self.status = "The file changed on disk since you opened it. Nothing was saved: choose what to do in the window.".to_string();
+                return;
+            }
+        }
         let Some(bytes) = self.engine.export().map(|bytes| bytes.to_vec()) else {
             return;
         };
         match craft_atomic::atomic_write(&path, &bytes) {
             Ok(()) => {
+                self.disk_seen = Some(filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(&path) });
                 self.baseline = self.engine.document.clone();
                 self.dirty = false;
                 self.status = format!("Saved {}", path.display());
@@ -14952,6 +15160,7 @@ impl eframe::App for LayoutCraftApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, window_frame: &mut eframe::Frame) {
         self.autorecover_tick();
+        self.disk_tick();
         let _frame_timer = Timer::new("frame", 16.0);
         let ctx = ui.ctx().clone();
         if titlebar::own_title_bar() {
@@ -16695,7 +16904,7 @@ impl eframe::App for LayoutCraftApp {
         if self.export_open {
             let mut open = true;
             let mut go = false;
-            const FORMATS: [(&str, &str, &str); 7] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files")];
+            const FORMATS: [(&str, &str, &str); 8] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files")];
             egui::Window::new("Export").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 ui.label("Export the current page as:");
                 for (i, (text, _, _)) in FORMATS.iter().enumerate() {
@@ -16732,6 +16941,8 @@ impl eframe::App for LayoutCraftApp {
                         Some(Err(error)) => Err(error),
                         None => Err("no document".to_string()),
                     }
+                } else if ext == "html" && self.export_format == 7 {
+                    self.engine.export_share_file().map(|s| (s.html.into_bytes(), format!("a read-only share file: {} page(s), {} comment(s)", s.pages, s.comments)))
                 } else if ext == "html" {
                     self.engine.export_webpage().map(|w| (w.html.clone().into_bytes(), format!("{} link(s) in a web page", w.links)))
                 } else if ext == "dxf" {
@@ -17071,6 +17282,11 @@ impl eframe::App for LayoutCraftApp {
             if self.comment_edit.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
                 self.comment_edit = None;
             }
+            if self.comment_reply.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
+                self.comment_reply = None;
+            }
+            let threads = comment_threads(&list);
+            let (mut reply_to, mut send_reply, mut cancel_reply): (Option<String>, bool, bool) = (None, false, false);
             let mut change: Option<(String, String)> = None;
             let mut delete: Option<String> = None;
             let (mut save, mut cancel) = (false, false);
@@ -17078,19 +17294,40 @@ impl eframe::App for LayoutCraftApp {
                 if list.is_empty() {
                     ui.label("No comments yet.");
                 }
-                for comment in &list {
-                    let page = comment["page"].as_i64().map_or("-".to_string(), |page| (page + 1).to_string());
-                    let shape = comment["shape"].as_str().map_or("the page".to_string(), |shape| format!("shape {shape}"));
-                    let author = comment["author"].as_str().unwrap_or("");
-                    ui.label(egui::RichText::new(format!("{author} on {shape} (page {page}), {}", comment["date"].as_str().unwrap_or(""))).small().weak());
-                    ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
-                    ui.horizontal(|ui| {
-                        if ui.small_button("Edit comment").on_hover_text(format!("Change the text of this comment by {author}")).clicked() {
-                            change = Some((id_of(comment), comment["text"].as_str().unwrap_or("").to_string()));
-                        }
-                        if ui.small_button("Delete comment").on_hover_text(format!("Delete this comment by {author} (Undo brings it back)")).clicked() {
-                            delete = Some(id_of(comment));
-                        }
+                for (depth, comment) in &threads {
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(16.0 * (*depth).min(6) as f32);
+                        ui.vertical(|ui| {
+                            let page = comment["page"].as_i64().map_or("-".to_string(), |page| (page + 1).to_string());
+                            let shape = comment["shape"].as_str().map_or("the page".to_string(), |shape| format!("shape {shape}"));
+                            let author = comment["author"].as_str().unwrap_or("");
+                            let head = if *depth > 0 { format!("{author} replied, {}", comment["date"].as_str().unwrap_or("")) } else { format!("{author} on {shape} (page {page}), {}", comment["date"].as_str().unwrap_or("")) };
+                            ui.label(egui::RichText::new(head).small().weak());
+                            ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Reply").on_hover_text(format!("Answer this comment by {author}")).clicked() {
+                                    reply_to = Some(id_of(comment));
+                                }
+                                if ui.small_button("Edit comment").on_hover_text(format!("Change the text of this comment by {author}")).clicked() {
+                                    change = Some((id_of(comment), comment["text"].as_str().unwrap_or("").to_string()));
+                                }
+                                if ui.small_button("Delete comment").on_hover_text(format!("Delete this comment by {author} and its replies (Undo brings them back)")).clicked() {
+                                    delete = Some(id_of(comment));
+                                }
+                            });
+                            if let Some((parent, text)) = self.comment_reply.as_mut() {
+                                if *parent == id_of(comment) {
+                                    let label = ui.label("Your reply:");
+                                    ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(360.0)).labelled_by(label.id);
+                                    ui.horizontal(|ui| {
+                                        send_reply = ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Send reply")).clicked();
+                                        if ui.button("Cancel reply").clicked() {
+                                            cancel_reply = true;
+                                        }
+                                    });
+                                }
+                            }
+                        });
                     });
                     ui.separator();
                 }
@@ -17123,6 +17360,14 @@ impl eframe::App for LayoutCraftApp {
                     self.comment_text.clear();
                 }
                 self.finish_edit(&ctx, result, "Comment added", selected);
+            } else if send_reply {
+                if let Some((parent, text)) = self.comment_reply.clone() {
+                    let result = self.engine.page_op(47, page, 0, &format!("{parent}|Me|ME|{}|{}", iso_now(), text.trim())).map(|_| ());
+                    if result.is_ok() {
+                        self.comment_reply = None;
+                    }
+                    self.finish_edit(&ctx, result, "Reply added", selected);
+                }
             } else if let Some(id) = delete {
                 let result = self.engine.page_op(22, page, 0, &id).map(|_| ());
                 self.finish_edit(&ctx, result, "Comment deleted", selected);
@@ -17143,6 +17388,12 @@ impl eframe::App for LayoutCraftApp {
             }
             if cancel {
                 self.comment_edit = None;
+            }
+            if cancel_reply {
+                self.comment_reply = None;
+            }
+            if let Some(parent) = reply_to {
+                self.comment_reply = Some((parent, String::new()));
             }
             if change.is_some() {
                 self.comment_edit = change;
@@ -17336,6 +17587,83 @@ impl eframe::App for LayoutCraftApp {
             }
             if !open {
                 self.template_window = None;
+            }
+        }
+        if let Some(finding) = self.disk_changed {
+            let name = self.loaded_path.as_ref().and_then(|path| path.file_name()).map_or_else(|| "the file".to_string(), |name| name.to_string_lossy().into_owned());
+            let (mut reload, mut keep, mut copy) = (false, false, false);
+            egui::Window::new("The file changed on disk").collapsible(false).resizable(false).show(&ctx, |ui| {
+                ui.label(match finding {
+                    filewatch::Finding::Gone => format!("{name} is not there any more: it was moved, renamed or deleted."),
+                    _ => format!("{name} was changed by something else (a cloud drive, a colleague, another program)."),
+                });
+                if self.dirty {
+                    ui.label("You have changes that are not saved. Reloading throws them away.");
+                }
+                ui.horizontal(|ui| {
+                    if finding != filewatch::Finding::Gone {
+                        reload = ui.button(if self.dirty { "Reload and drop my changes" } else { "Reload from disk" }).clicked();
+                    }
+                    copy = ui.button("Save mine as a copy...").clicked();
+                    keep = ui.button(if finding == filewatch::Finding::Gone { "Keep working" } else { "Keep mine (a Save writes over it)" }).clicked();
+                });
+            });
+            if reload {
+                self.disk_changed = None;
+                if let Some(path) = self.loaded_path.clone() {
+                    self.load(&ctx, &path);
+                }
+            } else if copy {
+                self.disk_changed = None;
+                self.save_as_dialog();
+                self.disk_keep_mine();
+            } else if keep {
+                self.disk_keep_mine();
+            }
+        }
+        if self.review_open {
+            let mut open = true;
+            let (mut keep, mut reject) = (false, false);
+            let changes = self.engine.review_changes();
+            egui::Window::new("Review changes").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| match &changes {
+                Ok(changes) => {
+                    ui.label(format!("Since the review began: {} added, {} removed, {} changed.", changes.added, changes.removed, changes.changed));
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        if changes.diffs.is_empty() {
+                            ui.label("Nothing has changed yet.");
+                        }
+                        for diff in changes.diffs.iter().take(200) {
+                            let line = format!("{}: {} {} {}{}", diff.page_name, diff.kind, diff.what, diff.label, if diff.detail.is_empty() { String::new() } else { format!(" ({})", diff.detail) });
+                            ui.add(egui::Label::new(line).wrap());
+                        }
+                        if changes.diffs.len() > 200 {
+                            ui.label(format!("... and {} more", changes.diffs.len() - 200));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        keep = ui.button("Keep the changes").on_hover_text("The changes stay, as one undo step").clicked();
+                        reject = ui.button("Reject the changes").on_hover_text("Go back to Before. Undo brings the changes back").clicked();
+                    });
+                }
+                Err(error) => {
+                    ui.label(format!("The review has ended: {error}"));
+                }
+            });
+            let selected = self.selected.clone();
+            if keep {
+                let result = self.engine.review_accept().map(|_| ());
+                self.review_open = false;
+                self.finish_edit(&ctx, result, "Changes kept", selected);
+            } else if reject {
+                let result = self.engine.review_reject().map(|_| ());
+                self.review_open = false;
+                self.finish_edit(&ctx, result, "Changes rejected", None);
+            } else if changes.is_err() {
+                self.review_open = false;
+            }
+            if !open {
+                // the window is only hidden: the review goes on until the changes are kept or rejected
+                self.review_open = false;
             }
         }
         if !self.recovery_offer.is_empty() {
@@ -17624,6 +17952,19 @@ impl LayoutCraftApp {
                     let mut window = TemplateWindow { folder, query: String::new(), found: Vec::new() };
                     window.refresh();
                     self.template_window = Some(window);
+                }
+            }
+            Some(Action::ReviewChanges) => {
+                if self.engine.export().is_none() {
+                    self.status = "Open or start a drawing first.".to_string();
+                } else if !self.master_view_blocks() {
+                    if !self.engine.review_active() {
+                        match self.engine.review_begin() {
+                            Ok(()) => self.status = "Review started: the drawing as it is now is Before. Make the changes, then keep or reject them in the Review window.".to_string(),
+                            Err(error) => self.status = format!("Could not start a review: {error}"),
+                        }
+                    }
+                    self.review_open = self.engine.review_active();
                 }
             }
             Some(Action::DiagramFromTable) => {
@@ -17933,6 +18274,7 @@ enum Action {
     /// File > New from template...: the window that lists templates.
     NewFromTemplate,
     DiagramFromTable,
+    ReviewChanges,
     /// A new drawing from this template file.
     UseTemplate(String),
     /// A new empty drawing of this page width and height (inches), in millimetres or not.

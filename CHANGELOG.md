@@ -66,6 +66,14 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Tables: the MCP tool `create_table` draws a table as a group of rectangles with its texts and a header row. Visio has no table object, so it opens there as ordinary shapes.
+- Lists: the MCP tool `create_list` puts shapes into a list that lines them up in one direction with Visio's gap (the engine can do it; no desktop menu entry yet).
+- MCP: tools to list, add, attach and detach callouts (a shape tied to a target, with a tail that follows it).
+- Connector routing: measured in Visio that a connector with a bend keeps clear of the other shapes on the page and a straight one does not. The engine can now do the same (`avoid_shapes`, off by default until the conformance gate has been run).
+- When the open file is changed on disk by something else (a cloud drive, a colleague), the app asks: reload it, keep your version, or save yours as a copy. A Save never writes over such a change without asking.
+- Review changes: File > Review changes... marks the drawing as Before, lists what was added, removed or changed afterwards, and keeps the whole batch as one undo step or puts the drawing back (one Undo brings the rejected changes back). The MCP tools `review_begin`, `review_changes`, `review_accept` and `review_reject` do the same for an AI assistant.
+- File > Export > Share file (and MCP `export` with format `share`): one read-only HTML page with page tabs, pan and zoom, shape data on click and the comments with their replies, for people without LayoutCraft or Visio. It loads nothing from anywhere.
+- Comments can be answered: a Reply button in the Comments window (threads are shown together) and the MCP tool `reply_comment`. Visio shows a reply as a comment of its own.
 - MCP tool `import_mermaid`: a Mermaid flowchart becomes a new page of shapes and connectors in one undo step, with a report of what was not drawn.
 - AutoRecover: unsaved changes are copied to a recovery folder every few minutes (Options: on/off and interval); after a crash the app offers the copies and opens one as an unsaved drawing, never over the original.
 - Shapes pane: a Quick Shapes area (the most placed shapes of the open stencils, kept between sessions) and an Options choice of US or metric for stencil pairs.

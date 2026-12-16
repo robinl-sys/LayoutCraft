@@ -33,6 +33,8 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 ## Tools
 
 |
+| `review_begin`, `review_changes`, `review_accept`, `review_reject` | review a batch of edits: mark Before, list what was added, removed or changed (and the Before picture of a page), then keep the batch as one undo step or put the drawing back ([52](52-desktop-todo.md)) |
+| `reply_comment` | answer a comment: a comment on the same page and shape that names its parent (`parent` in `list_comments`); deleting a comment deletes its replies ([52](52-desktop-todo.md)) |
 | `import_mermaid` | draw a Mermaid flowchart (text or a file below the root) on a new page as one undo step; returns {page, nodes, connectors, losses} ([48](48-features.md)) |
 | `import_table` | draw a diagram from CSV text or a file below the root (a box per row, a connector from each row's parent; `preview` true only reports) as one undo step ([48](48-features.md)) |
 | `validate_package` | check a Visio package below the root without opening it: ZIP, content types, relationships, XML; returns `{opens, errors, warnings, diagnostics}` in a fixed order ([53](53-package-check.md)) | Tool | What it does |
@@ -97,3 +99,11 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 
 * **Help > AI assistant (MCP)** in the desktop app (the native egui application, docs/17 and docs/34) opens a window with the configuration for a client: it fills in the path of the `layoutcraft-mcp` that sits next to the application (or you type the path), and you type the drawings folder, then copy the JSON block (Claude Desktop: Settings > Developer > Edit Config, then restart it) or the `claude mcp add` command (Claude Code). The server is started by the client, never by the application.
 * The browser shell has the same dialog (`web/mcpinfo.js`); there you type the path of the program, and the entries are remembered in the browser. A web page cannot start the server.
+
+## Callouts (2026-12-16)
+
+`list_callouts`, `add_callout` (target, text, optional width and height in inches), `attach_callout` (callout, target) and `detach_callout` (callout) work on the callout relationship of `docs/45-containers.md`. Attaching and detaching are one undo step each.
+
+`create_list` (ids, direction right, left, down or up): put shapes into a new list; the first stays, the rest follow with a 1.5 mm gap, the list is the box round them; one undo step.
+
+`create_table` (left, top, rows, columns, optional cellWidth, cellHeight, header, cells): draw a table as a group of rectangles; one undo step.

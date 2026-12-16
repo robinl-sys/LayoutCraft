@@ -151,7 +151,8 @@ automation (the application's drag was not measured; as for containers, automati
 - Deleting a target leaves its callouts (the delete already takes the references out). Pasting keeps a link only among the pasted shapes.
 - Not done: Visio keeps cached geometry rows with the leader's end point and does not recalculate on load, so a tail drawn by a shape's master
   geometry is stale in Visio until the shape is edited there (our own drawing recalculates). Duplicating a target does not duplicate its
-  callouts (Visio does). No callout masters of our own and no menu entry yet.
+  callouts (Visio does). No callout masters of our own and no menu entry in the desktop app yet.
+- MCP (2026-12-16): `list_callouts`, `add_callout` (draws a plain rectangle with the text 0.554 in right of the target's left edge and 0.252 in above its top, the measured offsets, and attaches it), `attach_callout`, `detach_callout`; the tool list has 89 tools. The shape drawn is our own rectangle, not a Visio callout shape: it has no speech-bubble outline, only the tail.
 
 ### Lists
 
@@ -170,8 +171,30 @@ automation (the application's drag was not measured; as for containers, automati
 | Move list and items together | all move; membership is not restored once lost |
 | Write an item's `Width` | refused: "Cell is guarded" (an item of a vertical list takes the width Visio gives it) |
 
+### How LayoutCraft does it: lists (2026-12-16)
+
+- `layoutcraft-vsdx::containers::create_list` writes a list shape (our own plain box, `User.msvStructureType` "List", `msvSDListDirection`,
+  `msvSDListSpacing` 1.5 mm, margin 0) whose `Relationships` holds the items in term 2 and gives each item term 5 naming the list, as measured. The
+  reader already marked such shapes as lists.
+- `Engine::list_create(page, ids, direction)` (0 right, 1 left, 2 down, 3 up) lays the items out as measured: the first stays, each next follows with
+  the 1.5 mm gap, items are lined up on the first one's left edge (vertical) or top edge (horizontal), the list is the box round them with no margin.
+  One undo step. MCP: `create_list` (tool 90).
+- Not built: adding an item at an index to an existing list, closing up after a delete, growing the list when an item changes, the guarded width of
+  an item, a menu entry in the desktop app, and the swimlane measurement.
+
 Not established: the application's own drag of an item into or within a list (reordering), what the application does on deleting an item, a
 horizontal list's treatment of items of unequal height, and swimlanes.
+
+## Tables (2026-12-16)
+
+Visio has no table object of its own. Its Chart stencil (`CHART_U.VSSX`, listed through automation in a hidden instance of our own) has the masters
+"Grid", "Row header", "Column header" and "Feature comparison" among bar and pie charts, and nothing named table; the Basic stencil has only plain shapes.
+A table in a Visio drawing is therefore ordinary shapes. LayoutCraft draws a table the same way: `Engine::table_create` (MCP `create_table`) draws
+rows x columns rectangles, one per cell, each with its text, a pale bold first row when asked, and groups them, in one undo step. A file with such a
+table opens in Visio as a group of rectangles that can be edited there.
+
+Not built: add or delete a row or column, merge cells, drag a boundary, banded styling, a desktop menu entry, and keeping the cells' sizes in step
+when one is resized (every cell is its own shape).
 
 ## Not established
 

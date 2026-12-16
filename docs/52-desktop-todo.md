@@ -89,7 +89,7 @@ commands exist; a new button changes those lists, so say so in the pull request.
 ## Partly there (P0 and P1)
 
 - Dynamic grid and AutoConnect: simpler than described in 43.
-- Task panes menu, comments pane (no replies, not docked), Shape Data window (one shape at a time, not docked), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
+- Task panes menu, comments pane (replies since T3-12 step 1; not docked), Shape Data window (one shape at a time, not docked), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
   pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
   are kept in the file but not glued to).
 - Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
@@ -206,4 +206,46 @@ Todo T2-10, 2026-12-16. What was done and what was not:
 | (c) Page link with a back button | **Not built** |
 
 Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, undo and redo, refusals, page size and its undo) and `the_selection_can_be_moved_or_copied_to_another_page_in_one_undo_step` in `layoutcraft-app`.
+
+## Comment replies (todo T3-12 step 1)
+
+2026-12-16. A comment can be answered. **Where Visio keeps replies: nowhere we could find.** Visio's `comments.xml` (read from a Visio-made file, `docs/48` and `layoutcraft-vsdx/src/comments.rs`) has no field for a parent. So a reply is a comment of its own, on the same page and shape as the comment it answers, with one extra attribute `ParentCommentID`. **Measured on a hidden Visio instance of our own (2026-12-16):** a file with that attribute on one comment opens in Visio, all five comments are listed with their texts, and Visio drops the attribute when it saves the file. So Visio shows our replies as separate comments, and a drawing saved by Visio keeps the replies but not which comment they answer. Nothing else about the file changes.
+
+- **Engine:** `page_op(47, ...)` with `parent id|author|initials|YYYY-MM-DDTHH:MM:SS|text` (the text may hold `|`); `comments_json` lists `parent` for a reply and nothing for a comment that starts a thread (so existing output is unchanged). Deleting a comment deletes its replies and theirs, in one undo step. Replying to a missing comment, with no text or with a malformed argument is refused and changes nothing.
+- **MCP:** `reply_comment` (`id`, `text`, optional `author`, `initials`); 81 tools.
+- **Desktop:** the Comments window shows each thread together, replies indented, with a Reply button (an inline field with Send reply and Cancel reply); Delete comment says it removes the replies too.
+- **Tests:** `layoutcraft-engine/tests/comment_replies.rs` (same shape, thread of three, reopen, cascade delete and one undo, refusals), the MCP tool test, the app tests (thread order, answering and deleting). The Visio probe was run by hand, not in a test (it needs Visio).
+- **Not built:** the **docked** comments pane (the Comments window is still a floating window); resolving a thread; editing the author name (the app writes "Me").
+
+## Read-only share file (todo T3-12 step 2)
+
+2026-12-16. File > Export > "Share file" and the MCP tool `export` with `format: "share"` (`layoutcraft-engine/src/sharefile.rs`, `Engine::export_share_file`) write ONE self-contained HTML file for people who have neither LayoutCraft nor Visio. It is a separate export from "Web page" (that one keeps the shapes' hyperlinks and is compared with the web shell's output; it is not changed).
+
+- **In the file:** a tab per page; the drawing as inline SVG; pan (drag), zoom (mouse wheel, + and - buttons, keys `+` `-` `0` and the arrows) and Fit; a click on a shape shows its text and its shape data (rows marked hidden are left out); the comments of the page, with replies indented (T3-12 step 1), and the comments of the clicked shape. The file cannot change the drawing.
+- **Reads nothing from anywhere:** no outside script, style, font or picture; a content security policy (`default-src 'none'`) tells the browser to allow no connection; there is no form. Text from the drawing reaches the page only through JSON that cannot end its script and through `textContent`. Tests check the forbidden words, the escaping, and that the script parses (`node --check`, skipped on a machine without node).
+- **Privacy:** the file holds the whole drawing's text, shape data and comments, whoever receives it can read them all. Nothing is uploaded by LayoutCraft.
+- **Tests:** `layoutcraft-engine/tests/share_file.rs`, unit tests of the escaping in `sharefile.rs`, the MCP export test (below the root), the Export window lists it.
+- **Not tried:** **in a browser** (no browser was driven here: the pan, zoom, click and keyboard behaviour is untested beyond the script parsing; please open one file by hand in two browsers and on a phone), shape names (the model has none, so a clicked shape is titled "Shape <id>"), hyperlinks (not kept), very large drawings (the file embeds every page's SVG), a print style, and high-contrast and screen-reader checks (the tabs and buttons have roles and names; the drawing itself is one image with a text alternative).
+
+## Review of a batch of changes (todo T3-09 and T3-12 step 3)
+
+2026-12-16. One review serves a person and an AI assistant (`layoutcraft-engine/src/review.rs`). Start it (the drawing as it is becomes **Before**), make the edits, look at what changed, then **keep** or **reject** the whole batch.
+
+- **Differences:** added, removed and changed shapes, connectors and pages since the start, with the same wording as File > Compare (`compare.rs`; one engine function feeds both). The **Before** picture of a page is available (`review_before_svg`, and through the MCP tool with a path).
+- **Keep:** everything done since the start becomes ONE undo step (`collapse_history`). **Reject:** the drawing goes back to Before; the batch is merged into one undo step and the return is one more, so a single Undo brings the rejected changes back. Rejecting when nothing changed adds no undo step.
+- **One review at a time.** Opening or creating another drawing ends it, and so does undoing past its start (the next call says so). A review is kept in memory only: closing the app ends it, the edits stay.
+- **Desktop:** File > "Review changes..." starts a review and opens the Review window (counts, the list of differences up to 200, Keep the changes, Reject the changes). Closing the window only hides it; File > Review changes shows it again.
+- **MCP:** `review_begin`, `review_changes` (the differences; with `page` and `path` the Before picture as SVG below the root), `review_accept`, `review_reject`: 85 tools. An assistant calls `review_begin` first, edits, and the person looks at the window and decides; the assistant should not accept for the person.
+- **Tests:** `layoutcraft-engine/tests/review.rs` (changes by kind, keep as one step, reject and its undo, nothing changed, the Before picture, ending a review), the MCP tool test (below the root, one at a time), the app test (reject, then keep as one undo step).
+- **Not built:** the Before and After pictures **side by side in the window** (the window lists differences only; the MCP tool gives the Before picture), changes marked on the drawing itself, accepting part of a batch, a review that survives closing the app, and a review that starts by itself when an assistant connects (the person starts it, or the assistant calls `review_begin`).
+
+## A file changed on disk (todo T3-12 step 5)
+
+2026-12-16. For co-working through a shared folder or a cloud drive (Dropbox, OneDrive, Syncthing) the app now notices that the open file was changed by something else, and never writes over it without asking. Code: `layoutcraft-app/src/filewatch.rs` and `main.rs`. Nothing is merged: LayoutCraft has no way to merge two Visio files, so the person chooses.
+
+- **How it notices:** every 2 seconds the app compares the open file's modification time and size with what it saw when it opened or last saved the file. A change that keeps both the same (the same size and the same clock tick) is not noticed. A file saved under a new name (Save as) is followed under the new name. The app's own saves are not mistaken for a change.
+- **What it asks:** a window "The file changed on disk" with **Reload from disk** (when there are unsaved changes the button says **Reload and drop my changes**), **Save mine as a copy...** and **Keep mine (a Save writes over it)**. A file that is gone says so and offers the copy or keeping on working.
+- **Save is guarded too:** a Save that finds the file changed since it was opened writes nothing, shows the same window and says so in the status line; after "Keep mine" the next Save writes.
+- **Tests:** the stamp comparison (changed, quiet after it was seen, gone, never there) and an app test of the whole round: someone else writes the file, a Save writes nothing, Keep mine and Save writes, the own save is quiet, a second change and Reload opens their version.
+- **Not built:** a merge of the two versions, watching without polling (it looks every 2 s, also while the window is in the background), a notice for a changed file that is not the open one (stencils, templates), and a hand test with a real cloud drive (a sync tool that rewrites the file in two steps may ask twice).
 

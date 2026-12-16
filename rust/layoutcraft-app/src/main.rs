@@ -13,6 +13,7 @@ use layoutcraft_vsdx::{
 };
 
 mod appearance;
+mod autorecover;
 mod connectors;
 mod connpoints;
 mod filepage;
@@ -25,10 +26,12 @@ mod masteredit;
 mod mcpinfo;
 mod myshapes;
 mod print;
+mod quick_shapes;
 mod options;
 mod ribbon;
 mod settings;
 mod staging;
+mod templates;
 mod stencilhandles;
 mod stencilsave;
 mod svgimport;
@@ -1457,6 +1460,9 @@ struct DataPane {
     new_hidden: bool,
     /// The name shown for that field (its label); the row's own name, which formulas use, stays.
     new_title: String,
+    /// The hover tip of the shape, as typed, and as the file has it.
+    tip: String,
+    tip_saved: String,
 }
 
 /// The types a new field can be given, with the numbers the file stores (`Prop.Type`).
@@ -2856,6 +2862,8 @@ mod app_frame_tests {
         commands: Vec<egui::ViewportCommand>,
         /// The controls the last frame named for assistive technology (after `ctx.enable_accesskit()`): name, box, selected.
         named: Vec<(String, egui::Rect, bool)>,
+        /// Controls of the last frame that a screen reader would meet without a name: (role, box).
+        unnamed: Vec<(String, egui::Rect)>,
     }
 
     impl Driver {
@@ -2872,7 +2880,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             }
             app.baseline = app.engine.document().cloned();
             app.build_page(&ctx, true);
-            let mut driver = Driver { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0, modifiers: Modifiers::NONE, width: 1400.0, drawn: Vec::new(), title: None, commands: Vec::new(), named: Vec::new() };
+            let mut driver = Driver { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0, modifiers: Modifiers::NONE, width: 1400.0, drawn: Vec::new(), title: None, commands: Vec::new(), named: Vec::new(), unnamed: Vec::new() };
             driver.frames(3);
             (driver, ids)
         }
@@ -2905,6 +2913,18 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
                         let (label, bounds) = (node.label()?, node.bounds()?);
                         let rect = egui::Rect::from_min_max(pos2(bounds.x0 as f32, bounds.y0 as f32), pos2(bounds.x1 as f32, bounds.y1 as f32));
                         Some((label.to_string(), rect, node.is_selected() == Some(true)))
+                    })
+                    .collect();
+                const CONTROLS: [&str; 12] = ["Button", "CheckBox", "RadioButton", "TextInput", "MultilineTextInput", "SearchInput", "ComboBox", "Slider", "SpinButton", "Tab", "MenuItem", "Link"];
+                self.unnamed = update
+                    .nodes
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        let role = format!("{:?}", node.role());
+                        let named = node.label().is_some_and(|label| !label.trim().is_empty()) || node.value().is_some_and(|value| !value.trim().is_empty()) || node.description().is_some() || !node.labelled_by().is_empty();
+                        let bounds = node.bounds()?;
+                        let rect = egui::Rect::from_min_max(pos2(bounds.x0 as f32, bounds.y0 as f32), pos2(bounds.x1 as f32, bounds.y1 as f32));
+                        (CONTROLS.contains(&role.as_str()) && !named && rect.width() > 0.0).then_some((role, rect))
                     })
                     .collect();
             }
@@ -3845,6 +3865,95 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let before = counts(&driver);
         drag_to(&mut driver, &|frame| pos2(frame.center().x, frame.bottom() + 120.0));
         assert_eq!(counts(&driver), (before.0 + 1, before.1), "{}", driver.app.status);
+    }
+
+    #[test]
+    fn the_selection_can_be_moved_or_copied_to_another_page_in_one_undo_step() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.engine.page_op(1, 0, 0, "Second").unwrap();
+        driver.app.selected = Some(ids[0].clone());
+        let pages = |driver: &Driver| driver.app.engine.document().unwrap().pages.iter().map(|page| page.shapes.len()).collect::<Vec<_>>();
+        let before = pages(&driver);
+        driver.app.selection_to_page(&ctx, 1, true);
+        assert_eq!((pages(&driver)[0], pages(&driver)[1]), (before[0], before[1] + 1), "a copy: {}", driver.app.status);
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.selection_to_page(&ctx, 1, false);
+        assert_eq!((pages(&driver)[0], pages(&driver)[1]), (before[0] - 1, before[1] + 2), "a move: {}", driver.app.status);
+        assert!(driver.app.selected.is_none(), "nothing left here to select");
+        driver.app.undo(&ctx);
+        assert_eq!((pages(&driver)[0], pages(&driver)[1]), (before[0], before[1] + 1), "one undo takes back the move only");
+    }
+
+    #[test]
+    fn a_screen_tip_typed_in_the_shape_fields_is_kept_and_shown_for_that_shape_only() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.data_pane = Some(DataPane::default());
+        driver.frames(4);
+        // type into the field named "Screen tip", then leave it (Tab) so it hands its text over
+        let label = driver.texts("Screen tip");
+        assert_eq!(label.len(), 1, "the label of the field is shown");
+        driver.click(pos2(label[0].right() + 80.0, label[0].center().y), Modifiers::NONE);
+        driver.write("Opens the form");
+        driver.key(Key::Tab, Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.shape_tip(0, &ids[0]).unwrap(), "Opens the form", "{}", driver.app.status);
+        assert_eq!(driver.app.engine.shape_tip(0, &ids[1]).unwrap(), "", "no other shape got it");
+        // the hover lookup follows the shape and the drawing, and one undo takes the tip away
+        assert_eq!(driver.app.hover_tip_of(&ids[0]), "Opens the form");
+        assert_eq!(driver.app.hover_tip_of(&ids[1]), "");
+        let ctx = driver.ctx.clone();
+        driver.app.undo(&ctx);
+        assert_eq!(driver.app.hover_tip_of(&ids[0]), "", "the cached tip is dropped when the drawing changes");
+    }
+
+    #[test]
+    fn every_control_of_the_main_screens_has_a_name_for_assistive_technology() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.selected = Some(ids[0].clone());
+        let mut findings = Vec::new();
+        let mut look = |driver: &mut Driver, state: &str| {
+            driver.frames(4);
+            for (role, rect) in &driver.unnamed {
+                let inside: Vec<String> = driver.drawn.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) if rect.contains(t.pos + t.galley.rect.center().to_vec2()) => Some(t.galley.text().to_string()), _ => None }).collect();
+                findings.push(format!("{state}: {role} at {:?} text {inside:?}", (rect.min.x as i32, rect.min.y as i32, rect.width() as i32, rect.height() as i32)));
+            }
+        };
+        look(&mut driver, "start");
+        driver.app.inspector_open = true;
+        look(&mut driver, "inspector");
+        driver.app.data_pane = Some(DataPane::default());
+        look(&mut driver, "shape fields");
+        driver.app.template_window = Some(crate::TemplateWindow { folder: String::new(), query: String::new(), found: Vec::new() });
+        look(&mut driver, "templates");
+        driver.app.template_window = None;
+        driver.app.print_open = true;
+        look(&mut driver, "print");
+        assert!(!driver.texts("Header").is_empty(), "the print dialog with its header and footer fields was drawn");
+        driver.app.print_open = false;
+        driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "id,name,boss\n1,Ada,\n2,Bo,1".to_string(), id_column: 1, label_column: 2, parent_column: 3, has_header: true, note: String::new() });
+        look(&mut driver, "table");
+        assert!(!driver.texts("Draw the diagram").is_empty(), "the table window with a preview and its button was drawn");
+        assert!(findings.is_empty(), "controls without a name:\n{}", findings.join("\n"));
+    }
+
+    #[test]
+    fn a_table_is_drawn_from_the_window_as_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "id,name,boss\n1,Ada,\n2,Bo,1\n3,Cy,1".to_string(), id_column: 1, label_column: 2, parent_column: 3, has_header: true, note: String::new() });
+        driver.frames(3);
+        let draw = driver.texts("Draw the diagram");
+        assert!(!draw.is_empty(), "the preview offers the button");
+        driver.click(draw[0].center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.table_window.is_none(), "the window closes after drawing");
+        let after = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        assert_eq!(after, before + 3, "three boxes");
+        assert!(driver.app.engine.undo().unwrap());
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "one undo takes the diagram back");
     }
 
     #[test]
@@ -6102,6 +6211,86 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_most_placed_shapes_head_quick_shapes_and_are_counted_by_name() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.stencils.clear();
+        driver.app.recent_masters.clear();
+        driver.app.quick_counts = crate::quick_shapes::Counts::default();
+        driver.app.open_builtin_stencil();
+        driver.frames(3);
+        assert!(driver.texts("Quick Shapes").is_empty(), "nothing placed yet, nothing to offer");
+        let (stencil, first, second) = {
+            let entry = &driver.app.stencils[0];
+            (entry.name.clone(), entry.masters[0].clone(), entry.masters[1].clone())
+        };
+        let index = driver.app.stencils[0].index;
+        for (master, times) in [(&first, 1), (&second, 3)] {
+            for _ in 0..times {
+                driver.app.remember_master(index, &master.0);
+            }
+        }
+        assert_eq!((driver.app.quick_counts.count(&stencil, &first.1), driver.app.quick_counts.count(&stencil, &second.1)), (1, 3));
+        driver.frames(3);
+        assert_eq!(driver.texts("Quick Shapes").len(), 1, "the area appears once something was placed");
+        let shown = driver.app.quick_counts.top(driver.app.stencils[0].masters.iter().map(|(_, name)| (stencil.as_str(), name.as_str())), crate::quick_shapes::SHOWN);
+        assert_eq!(shown.first().map(|pair| pair.1), Some(second.1.as_str()), "the most placed comes first");
+    }
+
+    #[test]
+    fn autorecover_keeps_a_copy_of_unsaved_changes_and_removes_it_when_clean() {
+        let (mut driver, ids) = Driver::new();
+        let dir = std::env::temp_dir().join(format!("lc-autorecover-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        driver.app.recovery = Some(crate::autorecover::Recovery::new(dir.clone()));
+        driver.app.autorecover = crate::autorecover::Setting { on: true, minutes: 1 };
+        let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        driver.app.recovery_written = long_ago;
+        // nothing changed: no copy
+        driver.app.dirty = false;
+        driver.app.autorecover_tick();
+        assert!(!driver.app.recovery.as_ref().unwrap().has_copy(), "a clean drawing has no copy");
+        // an edit: a copy of the drawing as it is now, and the file the drawing was opened from is not touched
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.dirty = true;
+        driver.app.recovery_written = long_ago;
+        driver.app.autorecover_tick();
+        let recovery = driver.app.recovery.as_ref().unwrap();
+        assert!(recovery.has_copy(), "{}", driver.app.status);
+        let copy = std::fs::read(dir.join(format!("{}.vsdx", recovery.id()))).unwrap();
+        assert_eq!(copy, driver.app.engine.export().unwrap(), "the copy is the drawing as it is");
+        // the interval is respected: right after a write nothing is written again
+        let stamp = std::fs::metadata(dir.join(format!("{}.vsdx", driver.app.recovery.as_ref().unwrap().id()))).unwrap().modified().unwrap();
+        driver.app.autorecover_tick();
+        assert_eq!(std::fs::metadata(dir.join(format!("{}.vsdx", driver.app.recovery.as_ref().unwrap().id()))).unwrap().modified().unwrap(), stamp);
+        // switched off, or saved: no copy
+        driver.app.autorecover.on = false;
+        driver.app.autorecover_tick();
+        assert!(!driver.app.recovery.as_ref().unwrap().has_copy(), "switching it off removes the copy");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_recovered_copy_opens_as_an_unsaved_drawing_and_never_replaces_the_original() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let dir = std::env::temp_dir().join(format!("lc-autorecover-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = dir.join("plan.vsdx");
+        std::fs::write(&original, b"the file on disk").unwrap();
+        let copy = dir.join("1-1.vsdx");
+        std::fs::write(&copy, driver.app.engine.export().unwrap()).unwrap();
+        let found = crate::autorecover::Found { id: "1-1".to_string(), copy, original: Some(original.clone()), saved: std::time::SystemTime::now() };
+        driver.app.loaded_path = None;
+        driver.app.open_recovered(&ctx, &found);
+        assert!(driver.app.loaded_path.is_none(), "Save asks for a name: the copy is not the file");
+        assert!(driver.app.dirty, "the drawing counts as unsaved");
+        assert!(driver.app.status.contains("plan.vsdx"), "{}", driver.app.status);
+        assert_eq!(std::fs::read(&original).unwrap(), b"the file on disk");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_placed_shape_is_kept_under_recently_used() {
         let (mut driver, _ids) = Driver::new();
         driver.app.stencils.clear();
@@ -6123,7 +6312,8 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         place(&mut driver, &names[1], 0.7);
         let kept = |driver: &Driver| driver.app.recent_masters.iter().map(|(.., name)| name.clone()).collect::<Vec<_>>();
         assert_eq!(kept(&driver), [names[1].clone(), names[0].clone()], "{}", driver.app.status);
-        assert_eq!((driver.texts("Recently used").len(), driver.texts(&names[0]).len()), (1, 2));
+        // each placed shape is listed under Quick Shapes, Recently used and in its stencil
+        assert_eq!((driver.texts("Recently used").len(), driver.texts("Quick Shapes").len(), driver.texts(&names[0]).len()), (1, 1, 3));
         // using one again moves it to the front, once
         place(&mut driver, &names[0], 0.5);
         assert_eq!(kept(&driver), [names[0].clone(), names[1].clone()]);
@@ -6622,6 +6812,40 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         // one undo step brings the part back
         driver.app.undo(&ctx);
         assert_eq!(fills(&driver, &first), before_first);
+    }
+
+    #[test]
+    fn a_template_from_the_list_starts_a_new_drawing_and_the_template_file_is_not_changed() {
+        // our own template: a drawing made by the engine, its main part retyped as a template
+        let folder = std::env::temp_dir().join(format!("lc-template-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut maker = layoutcraft_engine::Engine::new();
+        maker.new_blank(5.0, 4.0, false, "Flow").unwrap();
+        let package = layoutcraft_vsdx::Package::from_bytes(maker.export().unwrap()).unwrap();
+        let types = package.text("[Content_Types].xml").unwrap().replace("ms-visio.drawing.main+xml", "ms-visio.template.main+xml");
+        let template = layoutcraft_vsdx::writer::write_package_edit(&package, [("[Content_Types].xml".to_string(), types.into_bytes())].into(), &[]).unwrap();
+        let file = folder.join("Flow chart.vstx");
+        std::fs::write(&file, &template).unwrap();
+
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::NewFromTemplate));
+        let window = driver.app.template_window.as_mut().expect("the template window opens");
+        window.folder = folder.display().to_string();
+        window.refresh();
+        driver.frames(3);
+        let entry = driver.named("Flow chart");
+        assert_eq!(entry.len(), 1, "the template is listed by name: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(entry[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].name, "Flow", "{}", driver.app.status);
+        assert!(driver.app.loaded_path.is_none(), "the new drawing belongs to no file, so Save asks for a name");
+        assert!(!driver.app.dirty && driver.app.template_window.is_none());
+        assert_eq!(std::fs::read(&file).unwrap(), template, "the template file is only read");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -7911,6 +8135,11 @@ struct StencilEntry {
     path: Option<std::path::PathBuf>,
 }
 
+/// The name of the master at the head of the recently used list.
+fn name_of_master(recent: &[(usize, String, String)]) -> String {
+    recent.first().map(|(.., name)| name.clone()).unwrap_or_default()
+}
+
 /// The file that remembers the opened stencils (one path per line): `stencils.txt` in the settings folder (`settings.rs`).
 fn stencil_memory_file() -> Option<std::path::PathBuf> {
     settings::file("stencils.txt")
@@ -7959,6 +8188,49 @@ struct ShapeMetrics {
     text: Option<TextMetrics>,
 }
 
+/// The window of File > New from template.
+/// The "Diagram from a table" window (todo T2-04): the CSV text, which columns mean what, and the preview.
+struct TableWindow {
+    path: String,
+    text: String,
+    /// Columns counted from 1; the parent column 0 means none.
+    id_column: usize,
+    label_column: usize,
+    parent_column: usize,
+    has_header: bool,
+    note: String,
+}
+
+impl TableWindow {
+    fn spec(&self) -> layoutcraft_engine::table_import::TableSpec {
+        layoutcraft_engine::table_import::TableSpec {
+            id_column: self.id_column.saturating_sub(1),
+            label_column: self.label_column.saturating_sub(1),
+            parent_column: self.parent_column.checked_sub(1),
+            has_header: self.has_header,
+            delimiter: None,
+        }
+    }
+}
+
+struct TemplateWindow {
+    folder: String,
+    query: String,
+    found: Vec<templates::TemplateEntry>,
+}
+
+impl TemplateWindow {
+    /// List again: the chosen folder, the usual Office template folders, and the search text.
+    fn refresh(&mut self) {
+        let mut folders: Vec<PathBuf> = Vec::new();
+        if !self.folder.trim().is_empty() {
+            folders.push(PathBuf::from(self.folder.trim()));
+        }
+        folders.extend(templates::usual_folders());
+        self.found = templates::find(&folders, &self.query);
+    }
+}
+
 #[derive(Clone)]
 enum PendingOpen {
     /// A new empty drawing of this page width and height (inches), in millimetres or not.
@@ -7967,6 +8239,8 @@ enum PendingOpen {
     Load(String),
     /// Open and Repair of this file.
     Repair(String),
+    /// A new drawing from this template file.
+    Template(String),
 }
 
 /// The style values the inspector edits for the selected shape; "Apply style" writes the ones that changed (one undo step).
@@ -8232,6 +8506,11 @@ struct LayoutCraftApp {
     doc_props_draft: Option<Vec<(&'static str, String)>>,
     /// The result of File > Check a file: the file's name and the report of the package check, shown in a window.
     package_report: Option<(String, serde_json::Value)>,
+    /// File > New from template: the folder shown, the search text and the templates found.
+    template_window: Option<TemplateWindow>,
+    table_window: Option<TableWindow>,
+    /// The hover tip last read: (page, undo depth, shape, tip), so the page is not parsed on every frame.
+    hover_tip: std::cell::RefCell<Option<(usize, usize, String, String)>>,
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
     repair_report: Option<(String, serde_json::Value)>,
     help_shortcuts_open: bool,
@@ -8272,6 +8551,18 @@ struct LayoutCraftApp {
     also_shown: Vec<usize>,
     /// The masters placed last, newest first, as (stencil, master, name); kept while the app runs.
     recent_masters: Vec<(usize, String, String)>,
+    /// How often each master was placed, kept between sessions (the Quick Shapes area).
+    quick_counts: quick_shapes::Counts,
+    /// AutoRecover: the switch and interval, this run's copy, when it was last written and last beat, and the copies earlier runs left.
+    autorecover: autorecover::Setting,
+    recovery: Option<autorecover::Recovery>,
+    recovery_written: std::time::Instant,
+    recovery_beat: std::time::Instant,
+    recovery_offer: Vec<autorecover::Found>,
+    /// Copies that were opened from the offer: deleted when the run ends cleanly.
+    recovered_copies: Vec<String>,
+    /// Which half of a metric / US stencil pair to open.
+    stencil_variant: quick_shapes::Variant,
     /// The path of the lasso being drawn, in scene pixels.
     lasso: Vec<egui::Pos2>,
     /// The Pencil's corners so far (scene px); empty when no polyline is being drawn.
@@ -8413,13 +8704,12 @@ struct LayoutCraftApp {
     options_open: bool,
     hidden_commands: std::collections::BTreeSet<String>,
     qat_commands: Vec<String>,
-    #[cfg(not(windows))]
     print_printers: print::Printers,
     /// The chosen printer; `None` is the default one.
-    #[cfg(not(windows))]
     print_choice: Option<String>,
-    #[cfg(not(windows))]
     print_copies: u32,
+    /// The header and footer text of Print (kept for the session).
+    print_marks: layoutcraft_engine::pdf::PageMarks,
     export_format: usize,
     borders_open: bool,
     border_style: usize,
@@ -8524,6 +8814,9 @@ impl LayoutCraftApp {
             doc_props_open: false,
             doc_props_draft: None,
             package_report: None,
+            template_window: None,
+            table_window: None,
+            hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
             help_shortcuts_open: false,
             focus_at_frame_start: false,
@@ -8546,6 +8839,14 @@ impl LayoutCraftApp {
             my_shapes_filter: String::new(),
             also_shown: Vec::new(),
             recent_masters: Vec::new(),
+            quick_counts: quick_shapes::Counts::load(),
+            autorecover: autorecover::Setting::load(),
+            recovery: autorecover::folder().map(autorecover::Recovery::new),
+            recovery_written: std::time::Instant::now(),
+            recovery_beat: std::time::Instant::now(),
+            recovery_offer: Vec::new(),
+            recovered_copies: Vec::new(),
+            stencil_variant: quick_shapes::Variant::load(),
             lasso: Vec::new(),
             pencil: Vec::new(),
             stroke: Vec::new(),
@@ -8637,12 +8938,10 @@ impl LayoutCraftApp {
             options_open: false,
             hidden_commands: Default::default(),
             qat_commands: options::default_qat(),
-            #[cfg(not(windows))]
             print_printers: print::Printers::default(),
-            #[cfg(not(windows))]
             print_choice: None,
-            #[cfg(not(windows))]
             print_copies: 1,
+            print_marks: layoutcraft_engine::pdf::PageMarks::default(),
             export_format: 0,
             borders_open: false,
             border_style: 0,
@@ -8684,7 +8983,47 @@ impl LayoutCraftApp {
         if let Some(folder) = &settings::place().folder {
             staging::sweep_in_background(folder);
         }
+        if let (Some(recovery), Some(folder)) = (&app.recovery, autorecover::folder()) {
+            app.recovery_offer = autorecover::find_left(&folder, recovery.id(), std::time::SystemTime::now());
+        }
         app
+    }
+
+    /// AutoRecover, once per frame: a copy of a drawing with unsaved changes every interval, a beat so that a second app can tell this one is
+    /// running, and no copy of a drawing without unsaved changes.
+    fn autorecover_tick(&mut self) {
+        let Some(recovery) = &self.recovery else { return };
+        if !self.autorecover.on || !self.dirty {
+            if recovery.has_copy() {
+                recovery.discard();
+            }
+            return;
+        }
+        if self.recovery_written.elapsed() >= self.autorecover.interval() || !recovery.has_copy() && self.recovery_written.elapsed() >= std::time::Duration::from_secs(5) {
+            self.recovery_written = std::time::Instant::now();
+            self.recovery_beat = self.recovery_written;
+            if let Some(bytes) = self.engine.export() {
+                if let Err(error) = recovery.write(bytes, self.loaded_path.as_deref()) {
+                    self.status = format!("AutoRecover could not write its copy: {error}");
+                }
+            }
+        } else if self.recovery_beat.elapsed() >= autorecover::BEAT {
+            self.recovery_beat = std::time::Instant::now();
+            let _ = recovery.beat();
+        }
+    }
+
+    /// Open the copy `found` as an unsaved drawing, so that it is never saved over the original without a choice: Save asks for a name.
+    fn open_recovered(&mut self, ctx: &egui::Context, found: &autorecover::Found) {
+        self.load(ctx, &found.copy);
+        if self.loaded_path.as_deref() == Some(found.copy.as_path()) {
+            self.loaded_path = None;
+            self.dirty = true;
+            self.status = match &found.original {
+                Some(original) => format!("Recovered a copy of {}. Use Save as to keep it; the file itself was not changed.", original.display()),
+                None => "Recovered a drawing that was never saved. Use Save as to keep it.".to_string(),
+            };
+        }
     }
 
     fn load(&mut self, ctx: &egui::Context, path: &Path) {
@@ -8774,6 +9113,33 @@ impl LayoutCraftApp {
             self.status = format!("Could not create a drawing: {error}");
             return;
         }
+        self.show_new_drawing(ctx, "New drawing; Save as keeps it.".to_string());
+    }
+
+    /// A new drawing from the template file at `path`. The file is only read: the drawing has no file name, so Save asks for one.
+    fn new_from_template(&mut self, ctx: &egui::Context, path: &Path) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.status = format!("Could not read the template {name}: {error}");
+                return;
+            }
+        };
+        if let Err(error) = self.engine.new_from_template(bytes) {
+            self.status = format!("Could not start from the template {name}: {error}");
+            return;
+        }
+        self.template_window = None;
+        let notice = self.engine.open_notice().map(|notice| format!(" {notice}")).unwrap_or_default();
+        self.show_new_drawing(ctx, format!("New drawing from the template {name}; Save as keeps it.{notice}"));
+    }
+
+    /// The state of the window after the engine started a new drawing.
+    fn show_new_drawing(&mut self, ctx: &egui::Context, status: String) {
         self.forget_drawing_state();
         self.baseline = self.engine.document().cloned();
         self.loaded_path = None;
@@ -8786,7 +9152,7 @@ impl LayoutCraftApp {
         self.dirty = false;
         self.pending_open = None;
         self.build_page(ctx, true);
-        self.status = "New drawing; Save as keeps it.".to_string();
+        self.status = status;
     }
 
     /// The open drawing's own shapes (its masters) as the first group of the stencil list, the way Visio lists the document's shapes beside
@@ -11002,6 +11368,7 @@ impl LayoutCraftApp {
             PendingOpen::Reload => self.reload(ctx),
             PendingOpen::Load(path) => self.load(ctx, Path::new(&path)),
             PendingOpen::Repair(path) => self.load_repaired(ctx, Path::new(&path)),
+            PendingOpen::Template(path) => self.new_from_template(ctx, Path::new(&path)),
         }
     }
 }
@@ -11704,6 +12071,10 @@ impl LayoutCraftApp {
             }
             None => ui.add_enabled(enabled, egui::Button::new(label.clone()).selected(selected)),
         };
+        if compact {
+            // an icon only: the command's name for assistive technology
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(label.clone()));
+        }
         let response = if enabled {
             response.on_hover_text(label)
         } else {
@@ -12544,6 +12915,15 @@ impl LayoutCraftApp {
 
     /// Open the stencil file `path` into the pane and remember it for the next session.
     fn open_stencil_path(&mut self, path: PathBuf) {
+        // a metric / US pair opens the half the user prefers (Options)
+        let (path, swapped) = quick_shapes::preferred(&path, self.stencil_variant, |other| other.is_file());
+        if swapped {
+            if let Some(entry) = self.stencils.iter().find(|entry| entry.path.as_deref() == Some(path.as_path())) {
+                self.open_stencil_shown = Some(entry.index);
+                self.status = format!("The stencil {} is open already.", entry.name);
+                return;
+            }
+        }
         let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Stencil".to_string());
         let mut converted = String::new();
         let mut empty = false;
@@ -12663,6 +13043,10 @@ impl LayoutCraftApp {
         self.recent_masters.retain(|(other, id, _)| (*other, id.as_str()) != (index, master));
         self.recent_masters.insert(0, (index, master.to_string(), name));
         self.recent_masters.truncate(RECENT_MASTERS);
+        if let Some(stencil) = self.stencils.iter().find(|stencil| stencil.index == index).map(|stencil| stencil.name.clone()) {
+            self.quick_counts.bump(&stencil, &name_of_master(&self.recent_masters));
+            self.quick_counts.save();
+        }
     }
 
     /// The thumbnail of a master as a texture rendered once when the cell is first shown, large enough for the biggest card on a dense screen.
@@ -13221,12 +13605,15 @@ impl LayoutCraftApp {
                 rows.sort_by_key(|row| order.iter().position(|name| *name == row.name).unwrap_or(usize::MAX));
             }
             pane.rows = rows;
+            pane.tip = shape.as_deref().and_then(|id| self.engine.shape_tip(page, id).ok()).unwrap_or_default();
+            pane.tip_saved = pane.tip.clone();
             pane.key = key;
         }
         let mut open = true;
         // the row to write, or the name of the row to remove
         let mut write: Option<DataRow> = None;
         let mut reread = false;
+        let mut tip_write: Option<String> = None;
         let mut remove: Option<String> = None;
         let mut refused: Option<String> = None;
         // the row whose type and prompt are to be changed
@@ -13239,6 +13626,13 @@ impl LayoutCraftApp {
                 ui.label("Select one shape to see its fields.");
                 return;
             }
+            ui.horizontal(|ui| {
+                let label = ui.label("Screen tip");
+                let field = ui.add(egui::TextEdit::singleline(&mut pane.tip).desired_width(240.0).hint_text("Shown when the pointer rests on the shape")).labelled_by(label.id);
+                if field.lost_focus() && pane.tip != pane.tip_saved {
+                    tip_write = Some(pane.tip.clone());
+                }
+            });
             if pane.rows.is_empty() {
                 ui.label("This shape has no fields.");
             }
@@ -13403,6 +13797,8 @@ impl LayoutCraftApp {
                 Some(self.engine.edit(page, 18, &format!("{shape}\n{name}"), 0.0, 0.0, 0.0, 0.0, 0))
             } else if let Some((name, delta)) = shift {
                 Some(self.engine.move_data_row(page, &shape, &name, delta))
+            } else if let Some(tip) = tip_write {
+                Some(self.engine.page_op(46, page, 0, &format!("{shape}|{tip}")).map(|_| ()))
             } else {
                 write.map(|row| write_data_row(&mut self.engine, page, &shape, &row))
             };
@@ -13418,6 +13814,20 @@ impl LayoutCraftApp {
         if open {
             self.data_pane = Some(pane);
         }
+    }
+
+    /// The hover tip of a shape, read again only when the shape, the page or the drawing changed.
+    fn hover_tip_of(&self, shape: &str) -> String {
+        let key = (self.page_index, self.engine.undo_depth());
+        let mut cache = self.hover_tip.borrow_mut();
+        if let Some((page, depth, id, tip)) = cache.as_ref() {
+            if (*page, *depth) == key && id == shape {
+                return tip.clone();
+            }
+        }
+        let tip = self.engine.shape_tip(key.0, shape).unwrap_or_default();
+        *cache = Some((key.0, key.1, shape.to_string(), tip.clone()));
+        tip
     }
 
     /// Enter or leave the full-screen view.
@@ -13547,7 +13957,8 @@ impl LayoutCraftApp {
             }
         }
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.layer_name).desired_width(90.0).hint_text("Layer name"));
+            let layer_name = ui.add(egui::TextEdit::singleline(&mut self.layer_name).desired_width(90.0).hint_text("Layer name"));
+            ui.ctx().accesskit_node_builder(layer_name.id, |node| node.set_label("Layer name"));
             if ui.add_enabled(!self.layer_name.trim().is_empty() && self.texture.is_some(), egui::Button::new("+ Layer")).clicked() {
                 *action = Some(Action::LayerOp(7, 0, self.layer_name.trim().to_string()));
                 self.layer_name.clear();
@@ -13909,7 +14320,11 @@ impl LayoutCraftApp {
                         dropped = ui.ctx().pointer_latest_pos().map(|pointer| (at, pointer));
                     }
                     tab.context_menu(|ui| {
+                        // the selected shapes of the shown page go to this one (Ctrl+drag onto the tab does the same, later)
+                        let elsewhere = at != self.page_index && !self.all_selected().is_empty();
                         for (name, enabled, command) in [
+                            ("Move the selection here", elsewhere, Action::SelectionToPage(at, false)),
+                            ("Copy the selection here", elsewhere, Action::SelectionToPage(at, true)),
                             ("Add a page", true, Action::PageAdd),
                             ("Duplicate the page", true, Action::PageDuplicate),
                             ("Rename the page", true, Action::PageRename),
@@ -14480,6 +14895,17 @@ impl LayoutCraftApp {
     }
 
     /// After an engine edit: redraw the page and update the selection and the status line.
+    /// The selected shapes of the shown page to page `to`, moved or copied (one undo step); the page shown stays.
+    fn selection_to_page(&mut self, ctx: &egui::Context, to: usize, keep: bool) {
+        let ids = self.all_selected();
+        let name = self.engine.document().and_then(|document| document.pages.get(to)).map(|page| page.name.clone()).unwrap_or_default();
+        let result = self.engine.move_shapes_to_page(self.page_index, &ids, to, keep);
+        let verb = if keep { format!("Copied {} shape(s) to {name}", ids.len()) } else { format!("Moved {} shape(s) to {name}", ids.len()) };
+        // a copy leaves the shapes where they are, selected; a move leaves nothing here to select
+        let selected = if keep { self.selected.clone() } else { None };
+        self.finish_edit(ctx, result.map(|_| ()), &verb, selected);
+    }
+
     fn finish_edit(&mut self, ctx: &egui::Context, result: Result<(), String>, verb: &str, selected: Option<String>) {
         if let Err(error) = result {
             self.status = format!("{verb} failed: {error}");
@@ -14512,7 +14938,20 @@ impl eframe::App for LayoutCraftApp {
         }
     }
 
+    fn on_exit(&mut self) {
+        // a normal exit (after the question about unsaved changes) leaves no copy behind
+        if let Some(recovery) = &self.recovery {
+            recovery.discard();
+        }
+        if let Some(folder) = autorecover::folder() {
+            for id in std::mem::take(&mut self.recovered_copies) {
+                autorecover::discard_copy(&folder, &id);
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, window_frame: &mut eframe::Frame) {
+        self.autorecover_tick();
         let _frame_timer = Timer::new("frame", 16.0);
         let ctx = ui.ctx().clone();
         if titlebar::own_title_bar() {
@@ -15084,7 +15523,8 @@ impl eframe::App for LayoutCraftApp {
                         }
                     });
                 });
-                ui.add(egui::TextEdit::singleline(&mut self.shape_search).hint_text("Search shapes").desired_width(f32::INFINITY));
+                let search = ui.add(egui::TextEdit::singleline(&mut self.shape_search).hint_text("Search shapes").desired_width(f32::INFINITY));
+                ui.ctx().accesskit_node_builder(search.id, |node| node.set_label("Search shapes"));
                 ui.menu_button("More shapes \u{25b8}", |ui| {
                     if ui.button("Open stencil file\u{2026}").clicked() {
                         open_stencil = true;
@@ -15214,6 +15654,19 @@ impl eframe::App for LayoutCraftApp {
                     // lists of (heading, shapes): the recently used ones, then the chosen stencil; a search instead shows the
                     // matches of every stencil under its name
                     let mut lists: Vec<(Option<String>, Vec<(usize, String, String)>)> = Vec::new();
+                    if !searching {
+                        // the most used masters of the open stencils, kept between sessions
+                        let candidates: Vec<(&str, &str)> = self.stencils.iter().flat_map(|stencil| stencil.masters.iter().map(move |(_, mname)| (stencil.name.as_str(), mname.as_str()))).collect();
+                        let quick: Vec<(usize, String, String)> = self
+                            .quick_counts
+                            .top(candidates, quick_shapes::SHOWN)
+                            .into_iter()
+                            .filter_map(|(sname, mname)| self.stencils.iter().find(|s| s.name == sname).and_then(|s| s.masters.iter().find(|(_, n)| n == mname).map(|(id, n)| (s.index, id.clone(), n.clone()))))
+                            .collect();
+                        if !quick.is_empty() {
+                            lists.push((Some("Quick Shapes".to_string()), quick));
+                        }
+                    }
                     if !searching && !self.recent_masters.is_empty() {
                         lists.push((Some("Recently used".to_string()), self.recent_masters.clone()));
                     }
@@ -16102,8 +16555,12 @@ impl eframe::App for LayoutCraftApp {
                 } else if response.hovered() {
                     if let Some(pointer) = response.hover_pos() {
                         let scene_pointer = self.screen_to_scene(pointer, image_rect);
-                        if self.pick_shape(scene_pointer).is_some() {
+                        if let Some(under) = self.pick_shape(scene_pointer) {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                            let tip = self.hover_tip_of(&under);
+                            if !tip.is_empty() && self.drag.is_none() {
+                                response.clone().on_hover_text_at_pointer(tip);
+                            }
                         }
                     }
                 }
@@ -16827,6 +17284,171 @@ impl eframe::App for LayoutCraftApp {
             self.doc_props_open = open;
         }
 
+        if self.template_window.is_some() {
+            let mut open = true;
+            let mut chosen = None;
+            let mut blank = false;
+            if let Some(window) = self.template_window.as_mut() {
+                egui::Window::new("New from template").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    let mut changed = false;
+                    ui.horizontal(|ui| {
+                        let label = ui.label("Folder");
+                        changed |= ui.add(egui::TextEdit::singleline(&mut window.folder).desired_width(300.0).hint_text("Type the path of a folder with .vstx templates")).labelled_by(label.id).changed();
+                    });
+                    ui.horizontal(|ui| {
+                        let label = ui.label("Search");
+                        changed |= ui.add(egui::TextEdit::singleline(&mut window.query).desired_width(300.0).hint_text("Part of a template name")).labelled_by(label.id).changed();
+                    });
+                    if changed {
+                        templates::remember_folder(&window.folder);
+                        window.refresh();
+                    }
+                    ui.separator();
+                    if window.found.is_empty() {
+                        ui.label("No templates found. Choose a folder with .vstx files; the usual Office template folders are looked at too.");
+                    }
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        for entry in &window.found {
+                            if ui.button(entry.name.as_str()).on_hover_text(entry.path.display().to_string()).clicked() {
+                                chosen = Some(entry.path.display().to_string());
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Choose a template file...").clicked() {
+                            if let Some(path) = file_dialog::open_package() {
+                                chosen = Some(path.display().to_string());
+                            }
+                        }
+                        if ui.button("Blank drawing").clicked() {
+                            blank = true;
+                        }
+                    });
+                });
+            }
+            if let Some(path) = chosen {
+                action = Some(Action::UseTemplate(path));
+            } else if blank {
+                self.template_window = None;
+                action = Some(Action::NewDrawing);
+            }
+            if !open {
+                self.template_window = None;
+            }
+        }
+        if !self.recovery_offer.is_empty() {
+            let mut open = true;
+            let (mut opened, mut dropped) = (None, None);
+            egui::Window::new("Recovered drawings").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| {
+                ui.label("LayoutCraft did not close normally last time. These copies of drawings with unsaved changes were kept. The files themselves were not changed.");
+                for (at, found) in self.recovery_offer.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let age = found.saved.elapsed().map_or_else(|_| "just now".to_string(), |age| format!("{} min ago", age.as_secs() / 60));
+                        ui.label(format!("{} (kept {age})", found.name()));
+                        if ui.button("Open").on_hover_text("Open the copy as a new unsaved drawing").clicked() {
+                            opened = Some(at);
+                        }
+                        if ui.button("Discard").clicked() {
+                            dropped = Some(at);
+                        }
+                    });
+                }
+            });
+            if let Some(at) = opened {
+                let found = self.recovery_offer.remove(at);
+                self.open_recovered(&ctx, &found);
+                // the copy stays until this run ends cleanly, so a crash before the recovered drawing is saved loses nothing
+                self.recovered_copies.push(found.id);
+            }
+            if let Some(at) = dropped {
+                let found = self.recovery_offer.remove(at);
+                if let Some(folder) = autorecover::folder() {
+                    autorecover::discard_copy(&folder, &found.id);
+                }
+            }
+            if !open {
+                self.recovery_offer.clear();
+            }
+        }
+        if self.table_window.is_some() {
+            let mut open = true;
+            let mut draw = false;
+            if let Some(window) = self.table_window.as_mut() {
+                egui::Window::new("Diagram from a table").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    ui.label("Paste CSV text, or load a file. One box per row; a parent column joins each row to its parent. Up to 200 rows.");
+                    ui.horizontal(|ui| {
+                        let label = ui.label("File");
+                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv file")).labelled_by(label.id);
+                        if ui.button("Load").clicked() {
+                            window.note = match std::fs::read_to_string(window.path.trim()) {
+                                Ok(text) => {
+                                    window.text = text;
+                                    String::new()
+                                }
+                                Err(error) => format!("Could not read the file: {error}"),
+                            };
+                        }
+                    });
+                    let label = ui.label("Table text");
+                    egui::ScrollArea::vertical().max_height(120.0).id_salt("table-text").show(ui, |ui| {
+                        ui.add(egui::TextEdit::multiline(&mut window.text).desired_width(f32::INFINITY).desired_rows(5).font(egui::TextStyle::Monospace)).labelled_by(label.id);
+                    });
+                    ui.horizontal(|ui| {
+                        for (name, value, least) in [("Id column", &mut window.id_column, 1), ("Label column", &mut window.label_column, 1), ("Parent column (0 = none)", &mut window.parent_column, 0)] {
+                            let label = ui.label(name);
+                            ui.add(egui::DragValue::new(value).range(least..=64)).labelled_by(label.id);
+                        }
+                        ui.checkbox(&mut window.has_header, "First row is a header");
+                    });
+                    ui.separator();
+                    if window.text.trim().is_empty() {
+                        ui.label(if window.note.is_empty() { "Nothing to preview yet." } else { window.note.as_str() });
+                    } else {
+                        match layoutcraft_engine::table_import::preview(&window.text, &window.spec()) {
+                            Ok(preview) => {
+                                ui.label(format!("{} row(s): {} box(es), {} connector(s). Columns: {}", preview.rows, preview.boxes, preview.connectors, preview.columns.join(" | ")));
+                                for row in &preview.sample {
+                                    ui.label(row.join(" | "));
+                                }
+                                for warning in preview.warnings.iter().take(6) {
+                                    ui.label(format!("Note: {warning}"));
+                                }
+                                if preview.warnings.len() > 6 {
+                                    ui.label(format!("... and {} more notes", preview.warnings.len() - 6));
+                                }
+                                draw = ui.button("Draw the diagram").clicked();
+                            }
+                            Err(error) => {
+                                ui.label(format!("Cannot draw this table: {error}"));
+                            }
+                        }
+                    }
+                });
+            }
+            if draw {
+                if let Some(window) = self.table_window.take() {
+                    let result = self.engine.import_table(self.page_index, &window.text, &window.spec());
+                    match result {
+                        Ok(made) => {
+                            let note = if made.warnings.is_empty() { String::new() } else { format!(" ({} note(s) in the preview)", made.warnings.len()) };
+                            let verb = format!("Drew {} box(es) and {} connector(s) from the table{note}", made.boxes, made.connectors);
+                            self.finish_edit(&ctx, Ok(()), &verb, None);
+                            self.status = verb;
+                        }
+                        Err(error) => {
+                            self.status = format!("Could not draw the table: {error}");
+                            self.table_window = Some(window);
+                        }
+                    }
+                }
+            }
+            if !open {
+                self.table_window = None;
+            }
+        }
         if self.package_report.is_some() {
             let mut open = true;
             let mut copy = None;
@@ -16996,6 +17618,28 @@ impl LayoutCraftApp {
                     self.new_drawing(&ctx);
                 }
             }
+            Some(Action::NewFromTemplate) => {
+                if !self.master_view_blocks() {
+                    let folder = templates::remembered_folder().unwrap_or_default();
+                    let mut window = TemplateWindow { folder, query: String::new(), found: Vec::new() };
+                    window.refresh();
+                    self.template_window = Some(window);
+                }
+            }
+            Some(Action::DiagramFromTable) => {
+                if self.engine.export().is_none() {
+                    self.status = "Open or start a drawing first.".to_string();
+                } else if !self.master_view_blocks() {
+                    self.table_window = Some(TableWindow { path: String::new(), text: String::new(), id_column: 1, label_column: 1, parent_column: 0, has_header: true, note: String::new() });
+                }
+            }
+            Some(Action::UseTemplate(ref path)) => {
+                if self.dirty {
+                    self.pending_open = Some(PendingOpen::Template(path.clone()));
+                } else {
+                    self.new_from_template(&ctx, Path::new(path));
+                }
+            }
             Some(Action::NewSized(width, height, metric)) => {
                 if self.dirty {
                     self.pending_open = Some(PendingOpen::New(width, height, metric));
@@ -17103,6 +17747,7 @@ impl LayoutCraftApp {
             Some(Action::PageRename) => self.open_page_rename(),
             Some(Action::PageMove(direction)) => self.move_page(&ctx, direction),
             Some(Action::PageReorder(from, to)) => self.run_page_op(&ctx, 4, from, to, "", "Moved page"),
+            Some(Action::SelectionToPage(to, keep)) => self.selection_to_page(&ctx, to, keep),
             Some(Action::Reload) => {
                 if self.dirty {
                     self.pending_open = Some(PendingOpen::Reload);
@@ -17195,6 +17840,8 @@ enum Action {
     ReverseEnds,
     /// Move the page at the first position to the second.
     PageReorder(usize, usize),
+    /// Move (or, with `true`, copy) the selected shapes to this page.
+    SelectionToPage(usize, bool),
     /// Show the page at this percentage of actual size.
     ZoomTo(u32),
     ZoomDialog,
@@ -17283,6 +17930,11 @@ enum Action {
     /// Put the selected shape on (`true`) or take it off (`false`) the layer with this index.
     LayerShape(usize, bool),
     NewDrawing,
+    /// File > New from template...: the window that lists templates.
+    NewFromTemplate,
+    DiagramFromTable,
+    /// A new drawing from this template file.
+    UseTemplate(String),
     /// A new empty drawing of this page width and height (inches), in millimetres or not.
     NewSized(f64, f64, bool),
     /// File > Check a file...: the package check of one file chosen in a dialog.

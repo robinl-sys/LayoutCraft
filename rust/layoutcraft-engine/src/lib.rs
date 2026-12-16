@@ -20,6 +20,8 @@ pub mod inventory;
 mod not_a_drawing;
 mod painter;
 pub mod pdf;
+pub mod mermaid;
+pub mod table_import;
 pub mod svgpdf;
 pub mod ttf;
 pub mod svgutil;
@@ -303,6 +305,18 @@ impl Engine {
         let package = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
         let (document, import_state) = layoutcraft_vsdx::import_document_with(&package, None).map_err(|e| e.to_string())?;
         self.install(bytes, package, document, import_state);
+        Ok(())
+    }
+
+    /// Start a new drawing from a template's bytes (`.vstx`, or a drawing used as a model; old formats are converted first). The new
+    /// drawing has the template's pages, styles and shapes, is saved as a drawing and not as a template, and belongs to no file: the
+    /// template is only read.
+    pub fn new_from_template(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        self.not_while_editing_a_master()?;
+        let (bytes, conversion) = as_package_bytes(bytes)?;
+        let drawing = layoutcraft_vsdx::template::template_as_drawing(&bytes).map_err(|error| error.0)?;
+        self.open(drawing)?;
+        self.conversion = conversion;
         Ok(())
     }
 
@@ -1446,6 +1460,11 @@ impl Engine {
                 let (id, alt) = name.split_once('|').ok_or("expected shape id|alt text")?;
                 (layoutcraft_vsdx::alttext::set_alt_text(package, a, id.trim(), alt).map_err(|e| e.to_string())?, a)
             }
+            // 46: set the hover tip (the shape's `Comment` cell) of the shape named before the first `|` in the text to the text after it (empty = remove)
+            46 => {
+                let (id, tip) = name.split_once('|').ok_or("expected shape id|tip")?;
+                (layoutcraft_vsdx::screentip::set_tip(package, a, id.trim(), tip).map_err(|e| e.to_string())?, a)
+            }
             // 20: add a comment to page `a` from the text "shape id (empty = the page itself)|author|initials|YYYY-MM-DDTHH:MM:SS|comment text"
             20 => {
                 let parts: Vec<&str> = name.splitn(5, '|').collect();
@@ -2034,6 +2053,54 @@ impl Engine {
         let (bytes, ids) = layoutcraft_vsdx::writer::paste_shapes_with_connects(package, page, &self.clipboard, &self.clipboard_connects, dx, dy).map_err(|e| e.to_string())?;
         self.commit(bytes)?;
         Ok(ids)
+    }
+
+    /// Move (or, with `keep`, copy) the shapes `ids` of page `from` to page `to`, ONE undo step. They keep their place on the page; the clipboard is
+    /// left as it was. Connectors between the shapes go with them; a connector to a shape that stays behind is not carried. Returns the new ids on `to`.
+    pub fn move_shapes_to_page(&mut self, from: usize, ids: &[String], to: usize, keep: bool) -> Result<Vec<String>, String> {
+        if from == to {
+            return Err("the shapes are on that page already".to_string());
+        }
+        if ids.is_empty() {
+            return Err("select a shape first".to_string());
+        }
+        if to >= self.page_count().ok_or("no document")? {
+            return Err(format!("page {to} does not exist"));
+        }
+        // a connector with both ends on the moved shapes goes with them (selecting the shapes does not select it)
+        let mut ids: Vec<String> = ids.to_vec();
+        if let Some(page) = self.document().and_then(|document| document.pages.get(from)) {
+            // an endpoint names its shape as "shape:visio:<id>"
+            let both = |end: &layoutcraft_model::Endpoint| end.shape_id.as_deref().and_then(|id| id.strip_prefix("shape:visio:")).is_some_and(|id| ids.iter().any(|moved| moved == id));
+            let carried: Vec<String> = page.connectors.iter().filter(|c| both(&c.r#from) && both(&c.to)).filter_map(|c| c.visio_id.clone()).filter(|id| !ids.contains(id)).collect();
+            ids.extend(carried);
+        }
+        let ids = &ids[..];
+        let (saved, saved_rows) = (self.clipboard.clone(), self.clipboard_connects.clone());
+        let depth = self.undo_depth();
+        let result = (|| {
+            self.copy(from, ids)?;
+            let pasted = self.paste(to, 0.0, 0.0)?;
+            if !keep {
+                self.edit(from, 6, &ids.join("\n"), 0.0, 0.0, 0.0, 0.0, 0)?;
+            }
+            Ok(pasted)
+        })();
+        self.clipboard = saved;
+        self.clipboard_connects = saved_rows;
+        match result {
+            Ok(pasted) => {
+                self.collapse_history(depth);
+                Ok(pasted)
+            }
+            Err(error) => {
+                // nothing half done: back to where it was
+                while self.undo_depth() > depth {
+                    let _ = self.undo();
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Number of shapes on the clipboard.
@@ -2894,6 +2961,12 @@ impl Engine {
     }
 
     /// The hyperlinks of shape `id` as JSON. Read-only.
+    /// The hover tip of a shape (its `Comment` cell), empty when it has none.
+    pub fn shape_tip(&self, page: usize, id: &str) -> Result<String, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        Ok(layoutcraft_vsdx::screentip::read_tip(package, page, id).map_err(|e| e.to_string())?.unwrap_or_default())
+    }
+
     pub fn hyperlinks_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;
         let links = layoutcraft_vsdx::hyperlinks::read_hyperlinks(package, page, id).map_err(|e| e.to_string())?;

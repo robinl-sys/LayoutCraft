@@ -89,7 +89,7 @@ commands exist; a new button changes those lists, so say so in the pull request.
 ## Partly there (P0 and P1)
 
 - Dynamic grid and AutoConnect: simpler than described in 43.
-- Task panes menu, comments pane (no replies, not docked), Shape Data window (one shape at a time, not docked), New (blank pages only, no templates), help
+- Task panes menu, comments pane (no replies, not docked), Shape Data window (one shape at a time, not docked), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
   pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
   are kept in the file but not glued to).
 - Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
@@ -174,3 +174,36 @@ commands.
 - Scripted Visio checks: Windows PowerShell 5.1 can loop for ever in its own COM binding when it opens a file; call
   `Documents.OpenEx` through `[System.__ComObject].InvokeMember(...)` instead, under a time limit, in a hidden instance of
   its own.
+
+## New from template
+
+Added 2026-12-16 (todo T2-02). File > New from template... opens a window with a folder field (remembered between runs), a search box over the template names, the list of `.vstx` files found below that folder (three levels deep, at most 500) and below the usual Office template folders (`Documents\Custom Office Templates`, `%APPDATA%\Microsoft\Templates`), a button to choose one template file, and a Blank drawing button. Choosing one starts a new drawing with the template's pages, styles and shapes.
+
+- The template file is only read. The new drawing has no file name, so Save asks for one, and it is saved as a drawing (`.vsdx`): the engine retypes the main part from template to drawing (`layoutcraft_vsdx::template::template_as_drawing`, `Engine::new_from_template`).
+- A macro-enabled template (`.vstm`) is refused in plain words (its macros would not be run or kept); a stencil is refused as not a template; a plain drawing is accepted as a model. Old-format templates (`.vst`) are converted as when opening them.
+- Unsaved changes: the usual question is asked first.
+- Tests: `layoutcraft-vsdx/tests/template.rs` and `layoutcraft-engine/tests/new_from_template.rs` (templates made by our own writer), the list and search in `layoutcraft-app/src/templates.rs`, and the window end to end in `layoutcraft-app` (`a_template_from_the_list_starts_a_new_drawing_and_the_template_file_is_not_changed`).
+- Not done: a gallery with previews (the list is names only), a folder picker button (the folder is typed; on Windows the app has no folder dialog yet), Visio's own template folders by install path, and shipping our own templates (T3-04).
+
+## Hover tips on shapes
+
+Added 2026-12-16 (todo T2-08). A shape can carry a tip that shows when the pointer rests on it.
+
+- **Where Visio keeps it:** in the shape's own `Comment` cell. Measured on a hidden Visio instance of our own (2026-12-16): setting `Shape.CellsU("Comment").FormulaU` to a quoted text on a new rectangle and saving wrote `<Cell N='Comment' V='My screen tip'/>` among the shape's cells; there is no `Shape.Comment` property. That a Visio window shows this text on hover was not watched (a hidden instance has no pointer); it rests on Visio's documented use of that cell as the ScreenTip. A Shape Data field is not used. A shape named `DefaultLabel...` also uses the cell as its label (`import.rs`).
+- **Editing:** the Shape Fields window has a "Screen tip" field above the rows; leaving it writes the tip (one undo step). An empty field removes the cell. Engine: `Engine::page_op(46, page, 0, "id|tip")` writes, `Engine::shape_tip(page, id)` reads (`layoutcraft_vsdx::screentip`). The tip is read from the file's page, not from the model, so the model and its golden files are unchanged.
+- **Showing:** the canvas shows the tip as the pointer's tooltip over the picked shape (not while dragging). The lookup is cached per shape and drawing state, so the page is not parsed on every frame.
+- **Limits:** at most 1,024 characters; the tip of a group's member is not the group's (only the shape's own cells are read); no MCP tool yet, no hover tip in the web shell, no tips on connectors.
+- **Tests:** `layoutcraft-vsdx/src/screentip.rs` (cell placement, group members, a `Comment` cell in a section is no tip), `layoutcraft-engine/tests/shape_tip.rs` (save, reopen, remove, refuse an unknown shape), and the window and the hover lookup in `layoutcraft-app`.
+
+## Pages: move shapes to another page, page size
+
+Todo T2-10, 2026-12-16. What was done and what was not:
+
+| Part | State |
+|---|---|
+| (a) Move or copy the selected shapes to another page | **Engine and menu.** `Engine::move_shapes_to_page(from, ids, to, keep)`: the shapes keep their place, a connector with both ends on them goes along, the clipboard is left as it was, ONE undo step, a refused request leaves no trace. In the app: right-click a page tab > Move the selection here / Copy the selection here. **Not built:** dragging shapes from the canvas onto a tab (Ctrl: copy) |
+| (b) Resize the page | **Engine only.** `page_op(6, page, 0, "w,h")` already existed and is one undo step (now tested). **Not built:** Ctrl+drag of a page edge |
+| (c) Page link with a back button | **Not built** |
+
+Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, undo and redo, refusals, page size and its undo) and `the_selection_can_be_moved_or_copied_to_another_page_in_one_undo_step` in `layoutcraft-app`.
+

@@ -66,11 +66,24 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- MCP tool `import_mermaid`: a Mermaid flowchart becomes a new page of shapes and connectors in one undo step, with a report of what was not drawn.
+- AutoRecover: unsaved changes are copied to a recovery folder every few minutes (Options: on/off and interval); after a crash the app offers the copies and opens one as an unsaved drawing, never over the original.
+- Shapes pane: a Quick Shapes area (the most placed shapes of the open stencils, kept between sessions) and an Options choice of US or metric for stencil pairs.
+- Diagram from a table: File > "Diagram from a table..." and the MCP tool `import_table` draw a box per CSV row and a connector from each row's parent (a tree), with a preview and warnings, as one undo step.
+- Print on Windows sends the pages to the chosen printer through the print spooler (a picture of each page at up to 300 dpi, with the header and footer as text); "Open as PDF" stays as a second button.
+- Print and PDF pages can carry a header and a footer (left, centre, right; `{title}`, `{date}`, `{page}`, `{pages}`), set in the Print dialog.
+- Right-click a page tab: Move the selection here / Copy the selection here (one undo step; connectors between the shapes go along).
+- Accessibility review: the shape search, layer name and icon-only ribbon buttons now have names for screen readers, a test checks the control names of the main screens, and the findings are in `docs/69`.
+- Hover tips on shapes: a "Screen tip" field in the Shape Fields window, stored in the shape's `Comment` cell as Visio does, and shown when the pointer rests on the shape.
+- draw.io import: the module, curly bracket and UML frame shapes are drawn as themselves instead of a plain box.
+- File > New from template...: a list of `.vstx` templates from a chosen folder and the usual Office template folders, with a search box; the new drawing is unsaved and the template file is not changed.
+- The file check also reports, as warnings, a wrong root element, a page or master without an ID, a `Rel` without `r:id` or pointing at an undeclared relationship, and shapes, cells or connections missing a required attribute; none fired on 1,733 Visio-saved files.
+- A coloured text background of a plain shape is drawn (the red or blue title bar of the read-me sheet at the start of several vendor stencils was missing); a white one still is not.
 - A theme whose scheme numbers are written with spaces around `=` or in double quotes is read (a drawing with such a theme lost its colours).
 - An unfilled label on a drawing with several theme parts takes the variation colour darkened by its font style, as Visio draws it
   (the labels of some Azure drawings were pale grey).
 - MCP `shape_parts` lists the painted parts of a stencil shape so one part can be recoloured alone with `style_shapes`; the desktop inspector has a Parts list with a colour and an Apply button per part (one undo step each).
-- A keyboard shortcuts manual ([docs/67-keyboard-shortcuts.md](docs/67-keyboard-shortcuts.md)) and a release checklist.
+- A keyboard shortcuts manual ([docs/67-keyboard-shortcuts.md](docs/67-keyboard-shortcuts.md)), a release checklist and a draft of the next release's notes ([docs/70-release-draft-next.md](docs/70-release-draft-next.md)).
 
 ## 0.2.0 and earlier
 

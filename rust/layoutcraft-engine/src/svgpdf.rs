@@ -232,7 +232,7 @@ fn win_ansi(text: &str) -> Result<Vec<u32>, Unsupported> {
 }
 
 /// Width of the text in the standard font `base` (its regular metrics; bold faces are about 6 % wider).
-fn text_width(codes: &[u32], size: f64, base: &str) -> f64 {
+pub(crate) fn text_width(codes: &[u32], size: f64, base: &str) -> f64 {
     let times = base.starts_with("Times");
     let courier = base.starts_with("Courier");
     let wide = if base.contains("Bold") { 1.06 } else { 1.0 };

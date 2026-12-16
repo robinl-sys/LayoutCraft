@@ -313,6 +313,7 @@ pub fn validate_package(package: &Package) -> Report {
         report.push("vsdx-document-missing", Severity::Error, None, "visio/document.xml is missing");
     }
 
+    structure_findings(package, &names, &malformed, &mut report);
     drawing_findings(package, &names, &malformed, &mut report);
 
     report.sort();
@@ -347,10 +348,22 @@ fn drawing_findings(package: &Package, names: &[&str], malformed: &BTreeSet<Stri
         }
         let Ok(text) = package.text(name) else { continue };
         let Ok(document) = Document::parse(text) else { continue };
+        let root = document.root_element().tag_name().name();
+        let wanted_root = if is_page { "PageContents" } else { "MasterContents" };
+        if root != wanted_root {
+            report.push("vsdx-root-element", Severity::Warning, Some(name), format!("the part starts with <{root}>, a {} starts with <{wanted_root}>", if is_page { "page" } else { "master" }));
+        }
+        let cells_without_name = document.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Cell" && n.attribute("N").is_none()).count();
+        if cells_without_name > 0 {
+            report.push("vsdx-cell-without-name", Severity::Warning, Some(name), format!("{cells_without_name} cell(s) have no N (name) attribute"));
+        }
         let mut ids = BTreeSet::new();
         let mut repeated = BTreeSet::new();
         let mut uses_master: Vec<(String, String)> = Vec::new();
         for shape in document.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Shape") {
+            if shape.attribute("ID").is_none() {
+                report.push("vsdx-shape-without-id", Severity::Warning, Some(name), "a shape has no ID attribute");
+            }
             if let Some(id) = shape.attribute("ID") {
                 if !ids.insert(id.to_string()) && id != SENTINEL_ID {
                     repeated.insert(id.to_string());
@@ -366,6 +379,9 @@ fn drawing_findings(package: &Package, names: &[&str], malformed: &BTreeSet<Stri
             report.push("vsdx-duplicate-shape-id", Severity::Warning, Some(name), format!("more than one shape has the ID {id}"));
         }
         for connect in document.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Connect") {
+            if connect.attribute("FromSheet").is_none() || connect.attribute("ToSheet").is_none() {
+                report.push("vsdx-connect-incomplete", Severity::Warning, Some(name), "a connection has no FromSheet or no ToSheet");
+            }
             for (attribute, side) in [("FromSheet", "starts"), ("ToSheet", "ends")] {
                 if let Some(sheet) = connect.attribute(attribute) {
                     if !ids.contains(sheet) {
@@ -378,6 +394,62 @@ fn drawing_findings(package: &Package, names: &[&str], malformed: &BTreeSet<Stri
             for (shape, master) in uses_master {
                 if !masters.as_ref().is_some_and(|list| list.contains(&master)) {
                     report.push("vsdx-master-missing", Severity::Warning, Some(name), format!("shape {shape} is an instance of master {master}, which the drawing does not list"));
+                }
+            }
+        }
+    }
+}
+
+/// The relationship Ids that `rels_part` declares (empty when it is missing or unreadable).
+fn relationship_ids(package: &Package, rels_part: &str, malformed: &BTreeSet<String>) -> BTreeSet<String> {
+    if !package.contains(rels_part) || malformed.contains(rels_part) {
+        return BTreeSet::new();
+    }
+    let Ok(text) = package.text(rels_part) else { return BTreeSet::new() };
+    let Ok(document) = Document::parse(text) else { return BTreeSet::new() };
+    document.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Relationship").filter_map(|n| n.attribute("Id")).map(str::to_string).collect()
+}
+
+/// Layer 2: the elements and attributes the file format asks for in the parts that list pages and masters: the root element of each
+/// part, an `ID` for every `Page` and `Master`, and a `Rel` that names a relationship the part declares and has an `r:id` (an entry with no contents has no `Rel` at all), and a `Rel` that names a relationship the part declares. Warnings: whether
+/// Visio refuses such a file was not measured; files that Visio saved give none (docs/53).
+fn structure_findings(package: &Package, names: &[&str], malformed: &BTreeSet<String>, report: &mut Report) {
+    for (part, root, item, rels) in [
+        ("visio/document.xml", "VisioDocument", "", ""),
+        ("visio/pages/pages.xml", "Pages", "Page", "visio/pages/_rels/pages.xml.rels"),
+        ("visio/masters/masters.xml", "Masters", "Master", "visio/masters/_rels/masters.xml.rels"),
+    ] {
+        if !names.contains(&part) || malformed.contains(part) {
+            continue;
+        }
+        let Ok(text) = package.text(part) else { continue };
+        let Ok(document) = Document::parse(text) else { continue };
+        let found = document.root_element().tag_name().name();
+        if found != root {
+            report.push("vsdx-root-element", Severity::Warning, Some(part), format!("the part starts with <{found}>, not <{root}>"));
+        }
+        if item.is_empty() {
+            continue;
+        }
+        let declared = relationship_ids(package, rels, malformed);
+        for entry in document.descendants().filter(|n| n.is_element() && n.tag_name().name() == item) {
+            let label = entry.attribute("NameU").or_else(|| entry.attribute("Name")).or_else(|| entry.attribute("ID")).unwrap_or("?");
+            if entry.attribute("ID").is_none() {
+                report.push("vsdx-entry-without-id", Severity::Warning, Some(part), format!("a {item} ({label}) has no ID attribute"));
+            }
+            let rel = entry.children().find(|n| n.is_element() && n.tag_name().name() == "Rel");
+            match rel {
+                // a page or a master without contents has no Rel: stencils that Visio saved carry both (2 of 1,733 files had a master without one)
+                None => {}
+                Some(rel) => {
+                    let id = rel.attributes().find(|a| a.name() == "id").map(|a| a.value());
+                    match id {
+                        None => report.push("vsdx-entry-without-rel", Severity::Warning, Some(part), format!("the Rel of the {item} {label} has no r:id")),
+                        Some(id) if package.contains(rels) && !declared.contains(id) => {
+                            report.push("vsdx-rel-unresolved", Severity::Warning, Some(part), format!("the {item} {label} names relationship {id}, which {rels} does not declare"));
+                        }
+                        Some(_) => {}
+                    }
                 }
             }
         }

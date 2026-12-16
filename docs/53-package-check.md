@@ -22,8 +22,25 @@ repairs yet.
 Part names are compared without regard to case (OPC part names are case-insensitive). The report is ordered by part, rule and
 message, so the same bytes always give the same list.
 
-Not yet: layer 2 (required elements and attributes of the file format) and layer 3 (shape ids, master references, `Connects`
-targets, formulas that parse).
+## Layers 2 and 3: the drawing's own elements (warnings)
+
+Added 2026-12-16. Only parts that parse are looked at; all are warnings, because whether Visio refuses such a file was not measured.
+
+| Rule | Fires when |
+| --- | --- |
+| `vsdx-root-element` | the root element of `document.xml`, `pages.xml`, `masters.xml`, a page or a master is not the one the format names (`VisioDocument`, `Pages`, `Masters`, `PageContents`, `MasterContents`) |
+| `vsdx-entry-without-id` | a `Page` or `Master` entry has no `ID` |
+| `vsdx-entry-without-rel` | the `Rel` of a `Page` or `Master` has no `r:id` (an entry with no `Rel` at all is no finding: Visio-saved stencils have pages and masters with no contents) |
+| `vsdx-rel-unresolved` | the `r:id` names a relationship that the part's `.rels` does not declare |
+| `vsdx-shape-without-id`, `vsdx-cell-without-name`, `vsdx-connect-incomplete` | a `Shape` without `ID`, a `Cell` without `N`, a `Connect` without `FromSheet` or `ToSheet` |
+| `vsdx-duplicate-shape-id`, `vsdx-connect-dangling`, `vsdx-master-missing` | (layer 3, earlier) a repeated shape ID, a `Connect` to a shape that is not on the page, an instance of a master the drawing does not list |
+
+Measured on this machine (2026-12-16): every third file of the private `examples/` tree (1,733 `.vsdx/.vssx/.vstx/.vsdm/.vssm/.vstm`
+files). The first version of the rules also fired when a page or a master had no `Rel` (463 of 743 files in a first sweep, 2 of 1,733 for
+masters alone: stencils that Visio saved hold such entries), so that case is not a finding. With the final rules none of the new rules
+fired on any of the 1,733 files. Tests: `layoutcraft-vsdx/tests/validate.rs` (a package made by our writer, broken in one way each).
+
+Not yet: formulas that parse, and Open and Repair applying fixes for these findings (repair only applies fixes that have evidence).
 
 ## Where it is
 

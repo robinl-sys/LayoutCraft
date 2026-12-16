@@ -147,6 +147,6 @@ file format itself decides the answer).
 | 3 | `PolylineTo`, even-odd `Ellipse` holes, `Rounding`, one-dimensional fills | Covered by existing tests (`electrical_symbols.rs`, `rounded_lines.rs`, `line_jumps.rs`); one-dimensional fills not separately checked |
 | 4 | A fill that comes from the page theme is not white | Covered (`paired_theme_parts.rs`, `whole_theme_part.rs`, `style_variation.rs`) |
 | 5 | A theme whose numbers are written with spaces around `=` or double quotes still parses | **Was a bug**: `schemeEnum = "34"` was not read, so the page lost its theme part. Fixed (`styles::scheme_numbers`), test `font_style_text_colour.rs` |
-| 6 | Straight connectors with duplicate geometry rows keep their arrowheads | Not checked yet (the stored-path case is `connector_redundant_point.rs`) |
+| 6 | Straight connectors with duplicate geometry rows keep their arrowheads | Matches: the arrowhead and the end are the same with a repeated row (`connector_repeated_row.rs`; the stale-path case is `connector_redundant_point.rs`) |
 | 7 | A growing text block (`TxtWidth = TEXTWIDTH(TheText)`) does not wrap per character | Covered (`text_fit_label.rs`) |
 | 8 | Thin lines stay one pixel when zoomed out | Not checked yet |

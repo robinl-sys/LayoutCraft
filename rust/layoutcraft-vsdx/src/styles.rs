@@ -452,6 +452,9 @@ pub struct Theme {
     pub page_without_theme: bool,
     /// The package holds several theme parts that name different scheme numbers, so which part a page really follows is a guess (the older rule: the last part wins).
     pub parts_ambiguous: bool,
+    /// The font styles come from a theme part of their own (the page names the effect scheme of another part than its theme). Only then
+    /// do they darken the text colour: the one case measured in Visio.
+    pub font_styles_from_format_part: bool,
     pub colors: BTreeMap<String, String>,
     pub slots: BTreeMap<String, String>,
     pub variations: Vec<BTreeMap<String, String>>,
@@ -484,6 +487,9 @@ pub struct Theme {
     /// The `style` bits (Character.Style: 1 bold, 2 italic, 4 underline) of the theme's `vt:fontStyles` entries, which the
     /// variants' `fontIdx` select.
     pub font_styles: Vec<u32>,
+    /// The colour each `vt:fontStyles` entry gives text: `(colour, modifiers)` as in the theme (`phClr` with `lumMod` for a darker
+    /// text colour, `lt1` for light text).
+    pub font_colors: Vec<Option<(String, Vec<(String, f64)>)>>,
     /// Active theme embellishment (2 for Sequence, 3 for Linear themes).
     pub embellishment: f64,
     /// `a:fontScheme` latin typefaces of the theme part: the body (minor) and heading (major) fonts
@@ -646,6 +652,7 @@ impl Theme {
             theme.effect_styles.clear();
             theme.variation_style_schemes.clear();
             theme.font_styles.clear();
+            theme.font_colors.clear();
             theme.read_extras(&theme_doc, package);
         }
 
@@ -654,6 +661,11 @@ impl Theme {
             theme.line_styles.clear();
             theme.line_weights_pt.clear();
             theme.effect_styles.clear();
+            // the font styles belong to the same part as the fill, line and effect lists (Visio-checked: label colour 113D52 comes from the
+            // font styles of the part numbered 37, not those of the part numbered 34 that names the variation styles)
+            theme.font_styles.clear();
+            theme.font_colors.clear();
+            theme.font_styles_from_format_part = true;
             theme.read_extras(&doc, package);
         }
         if let Some(part) = colour_part {
@@ -815,6 +827,18 @@ impl Theme {
                     list.children()
                         .filter(|n| n.is_element() && n.tag_name().name() == "fontProps")
                         .map(|props| props.attribute("style").and_then(|value| value.parse::<u32>().ok()).unwrap_or(0))
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        if self.font_colors.is_empty() {
+            self.font_colors = doc
+                .descendants()
+                .find(|n| n.is_element() && n.tag_name().name() == "fontStyles")
+                .map(|list| {
+                    list.children()
+                        .filter(|n| n.is_element() && n.tag_name().name() == "fontProps")
+                        .map(|props| read_color_ref(props).map(|(color, modifiers, _)| (color, modifiers)))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -1317,6 +1341,29 @@ impl Theme {
         self.font_styles.get(index).copied()
     }
 
+    /// The colour the theme gives text through its font matrix when the entry darkens the shape's colour (`phClr` with `lumMod`, as
+    /// the effect scheme 37 does): `base` with those modifiers. `None` when the entry is plain, light (`lt1`) or not there, so that the
+    /// older rules decide. Visio-checked on a Visio-made Azure drawing: label colour 113D52 from the variation colour 257CA7.
+    pub fn font_style_color(&self, matrix: Option<f64>, base: &str) -> Option<String> {
+        if !self.font_styles_from_format_part {
+            return None;
+        }
+        let value = matrix?.round();
+        let index = if (1.0..=6.0).contains(&value) {
+            value as usize - 1
+        } else if (100.0..=103.0).contains(&value) {
+            let scheme_index = self.style_variation.unwrap_or(self.active_variation).min(self.variation_style_schemes.len().saturating_sub(1));
+            self.variation_style_schemes.get(scheme_index)?.variants.get(value as usize - 100)?.font_idx.saturating_sub(1)
+        } else {
+            return None;
+        };
+        let (color, modifiers) = self.font_colors.get(index)?.as_ref()?;
+        if !color.eq_ignore_ascii_case("phClr") || modifiers.is_empty() {
+            return None;
+        }
+        self.resolve_color_ref_with(color, modifiers, base, true)
+    }
+
     /// The gradient of the fill style `matrix` selects, built on the colour `base`.
     pub fn quick_fill_gradient(&self, matrix: Option<f64>, base: &str) -> Option<Value> {
         self.quick_style(matrix, "fill")?.gradient.as_ref().map(|gradient| self.gradient_json(gradient, base))
@@ -1583,6 +1630,7 @@ fn office_theme_with_colors(colors: BTreeMap<String, String>) -> Theme {
         legacy_shadow_offset: None,
         page_without_theme: false,
         parts_ambiguous: false,
+        font_styles_from_format_part: false,
         colors,
         slots,
         variations,
@@ -1600,6 +1648,7 @@ fn office_theme_with_colors(colors: BTreeMap<String, String>) -> Theme {
         effect_styles: Vec::new(),
         variation_style_schemes: Vec::new(),
         font_styles: Vec::new(),
+        font_colors: Vec::new(),
         embellishment: 3.0,
         minor_font: None,
         major_font: None,
@@ -2258,6 +2307,37 @@ mod quick_fill_tests {
         assert_eq!(theme.quick_fill_paint(Some(1.0), Some(2.0)).map(|paint| paint.color).as_deref(), Some("#ffffff"));
         // no quick fill colour of its own: the theme's white stays
         assert_eq!(theme.quick_fill_paint(Some(1.0), None).map(|paint| paint.color).as_deref(), Some("#ffffff"));
+    }
+}
+
+#[cfg(test)]
+mod font_style_colour_tests {
+    use super::*;
+
+    fn theme_with_fonts() -> Theme {
+        let mut theme = office_theme();
+        theme.present = true;
+        theme.variation_style_schemes = vec![VariationStyleScheme {
+            variants: vec![VariationStyle { fill_idx: 1, line_idx: 1, effect_idx: 1, font_idx: 1 }, VariationStyle { fill_idx: 1, line_idx: 1, effect_idx: 1, font_idx: 2 }, VariationStyle { fill_idx: 1, line_idx: 1, effect_idx: 1, font_idx: 3 }],
+            ..VariationStyleScheme::default()
+        }];
+        theme.font_colors = vec![Some(("phClr".to_string(), vec![("lumMod".to_string(), 49000.0)])), Some(("lt1".to_string(), vec![])), Some(("phClr".to_string(), vec![]))];
+        theme
+    }
+
+    /// A font style that darkens the variation colour gives a darker text colour; a light or plain entry leaves the older rules to decide
+    /// (Visio: the label of an Azure drawing is 113D52 on the variation colour 257CA7).
+    #[test]
+    fn a_darkening_font_style_makes_the_text_colour_darker_and_a_plain_one_does_not() {
+        let mut theme = theme_with_fonts();
+        assert_eq!(theme.font_style_color(Some(100.0), "#257ca7"), None, "a theme whose font styles are its own keeps the older rule");
+        theme.font_styles_from_format_part = true;
+        let darker = theme.font_style_color(Some(100.0), "#257ca7").expect("a darker colour");
+        let (base, dark) = (hex_channels("#257ca7").unwrap(), hex_channels(&darker).unwrap());
+        assert!(dark.0 < base.0 && dark.1 < base.1 && dark.2 < base.2, "{darker} is darker than the variation colour");
+        assert_eq!(theme.font_style_color(Some(101.0), "#257ca7"), None, "light text is the older rule's");
+        assert_eq!(theme.font_style_color(Some(102.0), "#257ca7"), None, "an entry without modifiers changes nothing");
+        assert_eq!(theme.font_style_color(None, "#257ca7"), None);
     }
 }
 

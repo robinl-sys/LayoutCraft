@@ -18,7 +18,7 @@
 //! angle and takes the factors Visio gives it (`own_scale`, measured on Visio).
 use std::collections::BTreeMap;
 
-use crate::router::{route_between_shapes, route_right_angle, Rect, Site};
+use crate::router::{route_between_shapes, route_between_shapes_round, route_right_angle, Rect, Site};
 use layoutcraft_model::LineJump;
 use crate::writer::{GeometryRow, ShapeCellPatch};
 use crate::{Connect, Error, MasterCatalog, Package, ResolvedShape, Result};
@@ -835,6 +835,8 @@ pub struct GroupEditor {
     roots: Vec<ResolvedShape>,
     /// Shapes that are taken to be moved by a page delta while a preview is computed (`preview_connector_routes`); `None` otherwise.
     shift: std::cell::RefCell<Option<(Vec<String>, (f64, f64))>>,
+    /// Route a connector round the other shapes of the page as well, not only round the two it is glued to (`set_avoid_shapes`, docs/66).
+    avoid: std::cell::Cell<bool>,
 }
 
 /// The cells that move shape `id`'s text block by `world_delta` page inches (y up), keeping its size. The block is
@@ -940,12 +942,23 @@ fn facing(own: Rect, other: Rect) -> (i8, i8) {
 /// glued to a connection point, several for one glued to the whole shape) and its page box. Shapes in a turned group have their
 /// sites off the sides of the axis-aligned page box, which the side router cannot use: then the two sites that lie closest
 /// together are taken and routed between.
-fn route_ends(from_sites: &[Site], a: Rect, to_sites: &[Site], b: Rect) -> Option<(Site, Site, Vec<(f64, f64)>, bool)> {
+///
+/// `others` are the boxes of the other shapes of the page (empty unless the editor avoids shapes). Measured in Visio (docs/66): a route
+/// that is a straight line goes through them; a route with a bend keeps 0.15 in clear of them, as of the two glued shapes.
+fn route_ends(from_sites: &[Site], a: Rect, to_sites: &[Site], b: Rect, others: &[Rect]) -> Option<(Site, Site, Vec<(f64, f64)>, bool)> {
     let origin = ((a.x0 + a.x1) / 2.0, (a.y0 + a.y1) / 2.0);
+    let with_others: Vec<Rect> = [a, b].into_iter().chain(others.iter().copied()).collect();
     if from_sites.len() == 1 && to_sites.len() == 1 {
-        return Some((from_sites[0], to_sites[0], route_right_angle(from_sites[0], to_sites[0], &[a, b], origin), false));
+        let plain = route_right_angle(from_sites[0], to_sites[0], &[a, b], origin);
+        let route = if plain.len() <= 2 || others.is_empty() { plain } else { route_right_angle(from_sites[0], to_sites[0], &with_others, origin) };
+        return Some((from_sites[0], to_sites[0], route, false));
     }
     if let Some((f, t, route)) = route_between_shapes(from_sites, a, to_sites, b) {
+        if route.len() > 2 && !others.is_empty() {
+            if let Some((f, t, route)) = route_between_shapes_round(from_sites, a, to_sites, b, others) {
+                return Some((f, t, route, false));
+            }
+        }
         return Some((f, t, route, false));
     }
     let mut best: Option<(f64, Site, Site)> = None;
@@ -962,6 +975,49 @@ fn route_ends(from_sites: &[Site], a: Rect, to_sites: &[Site], b: Rect) -> Optio
 }
 
 impl GroupEditor {
+    /// Route connectors round the other shapes of the page too (default: only round the two they are glued to). Visio does (docs/66).
+    pub fn set_avoid_shapes(&self, avoid: bool) {
+        self.avoid.set(avoid);
+    }
+
+    /// The boxes of the shapes a connector between `from_id` and `to_id` keeps clear of besides the two glued ones: the other shapes at the top
+    /// of the page (a group counts as one box), not connectors, not shapes that let connectors pass (`ShapePermeableX` and `Y`), not containers
+    /// or any shape that holds an end shape, and not shapes without a size. Empty unless `set_avoid_shapes(true)`.
+    fn obstacle_boxes(&self, from_id: &str, to_id: &str, a: Rect, b: Rect) -> Vec<Rect> {
+        if !self.avoid.get() {
+            return Vec::new();
+        }
+        let connectors: Vec<&str> = self.connector_nodes().iter().map(|(node, _)| node.id.as_str()).collect();
+        let ends: Vec<&str> = [from_id, to_id].iter().filter_map(|id| self.chain(id).map(|chain| chain[0].id.as_str())).collect();
+        let holds = |outer: &Rect, inner: &Rect| outer.x0 <= inner.x0 && outer.y0 <= inner.y0 && outer.x1 >= inner.x1 && outer.y1 >= inner.y1;
+        let mut out = Vec::new();
+        for node in &self.roots {
+            if connectors.contains(&node.id.as_str()) || ends.contains(&node.id.as_str()) {
+                continue;
+            }
+            let permeable = |name: &str| num(node, name).is_some_and(|v| v != 0.0);
+            if permeable("ShapePermeableX") && permeable("ShapePermeableY") {
+                continue;
+            }
+            let container = node
+                .sections
+                .iter()
+                .filter(|section| section.name == "User")
+                .flat_map(|section| section.rows.iter())
+                .any(|row| row.name.as_deref() == Some("msvStructureType") && row.cells.get("Value").and_then(|cell| cell.value.as_deref()).is_some_and(|v| v.trim_matches('"') == "Container"));
+            if container {
+                continue;
+            }
+            let Ok(frame) = frame_of(node) else { continue };
+            let Some(rect) = self.page_box(&node.id, &frame) else { continue };
+            if (rect.x1 - rect.x0) < 0.01 || (rect.y1 - rect.y0) < 0.01 || holds(&rect, &a) || holds(&rect, &b) {
+                continue;
+            }
+            out.push(rect);
+        }
+        out
+    }
+
     pub fn open(package: &Package, page_index: usize) -> Result<Self> {
         let catalog = MasterCatalog::load(package)?;
         Self::open_with_catalog(package, page_index, &catalog)
@@ -969,7 +1025,7 @@ impl GroupEditor {
 
     /// An editor over page shapes that were resolved already (the import has them: resolving the page again took 0.6 s on a page of 426 shapes).
     pub(crate) fn from_roots(roots: Vec<ResolvedShape>) -> Self {
-        Self { roots, shift: Default::default() }
+        Self { roots, shift: Default::default(), avoid: Default::default() }
     }
 
     /// The resolved page shapes the editor was made from.
@@ -984,7 +1040,7 @@ impl GroupEditor {
             .get(page_index)
             .ok_or_else(|| Error(format!("page {page_index} does not exist")))?;
         let tree = package.page_shapes(&page.part)?;
-        Ok(Self { roots: catalog.resolve(&tree)?, shift: Default::default() })
+        Ok(Self { roots: catalog.resolve(&tree)?, shift: Default::default(), avoid: Default::default() })
     }
 
     /// What a UI draws on a selected or hovered shape of the page besides its frame: the Begin / End points of a
@@ -1251,7 +1307,8 @@ impl GroupEditor {
             }
             let (Some(from_end), Some(to_end)) = (self.end_sites(from_id, from_n), self.end_sites(to_id, to_n)) else { continue };
             let ((from_sites, a), (to_sites, b)) = settle_ends(from_end, to_end);
-            let Some((_, _, route, _)) = route_ends(&from_sites, a, &to_sites, b) else { continue };
+            let others = self.obstacle_boxes(from_id, to_id, a, b);
+            let Some((_, _, route, _)) = route_ends(&from_sites, a, &to_sites, b, &others) else { continue };
             let _ = off;
             out.push((node.id.clone(), route));
         }
@@ -1369,7 +1426,8 @@ impl GroupEditor {
             })
         };
         let ((from_sites, a), (to_sites, b)) = settle_ends(ends(from.0, from.1)?, ends(to.0, to.1)?);
-        let (begin, end, route, _) = route_ends(&from_sites, a, &to_sites, b).ok_or_else(|| Error("no route between these shapes".to_string()))?;
+        let others = self.obstacle_boxes(from.0, to.0, a, b);
+        let (begin, end, route, _) = route_ends(&from_sites, a, &to_sites, b, &others).ok_or_else(|| Error("no route between these shapes".to_string()))?;
         Ok(ConnectorPlan { begin: begin.point, end: end.point, route })
     }
 
@@ -1521,7 +1579,8 @@ impl GroupEditor {
             }
             let (Some(from_end), Some(to_end)) = (self.end_sites(from_id, from_n), self.end_sites(to_id, to_n)) else { continue };
             let ((from_sites, a), (to_sites, b)) = settle_ends(from_end, to_end);
-            let Some((begin, end, route, nearest)) = route_ends(&from_sites, a, &to_sites, b) else { continue };
+            let others = self.obstacle_boxes(from_id, to_id, a, b);
+            let Some((begin, end, route, nearest)) = route_ends(&from_sites, a, &to_sites, b, &others) else { continue };
             // The side router had no answer (members of a turned group) and the nearest sites were taken: that is a guess, so it is only
             // made when an end has really left its shape (a member moved). A connector whose ends still sit on connection points of
             // its shapes - what Visio's own ungroup of a turned group leaves - is kept as it is.

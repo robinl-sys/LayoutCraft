@@ -25,7 +25,7 @@ manual work silently.
 | 3 on crossover | as 1 | rerouted, and the cell reads **6** afterwards | not measured |
 
 More: drawing a shape across a connector did not reroute it for 6, 2 or 3, and turned a connector set to 1 back to 6. Drawing or moving an
-obstacle never made Visio route round it (no code dodges other shapes by itself when the connector is not touched).
+obstacle never made Visio route round it **while the connector was not routed again** (see "Third shapes" below for what happens when it is).
 
 So, in practice: "never" (2) is the only setting that keeps manual work for good, and it also gives up all repair (a line through a shape).
 "As needed" and "on crossover" keep it only until Visio decides to reroute once, then silently go back to free. Free throws a hand edit away.
@@ -96,3 +96,41 @@ connector splitting, jump lines, and curved or straight connectors (`ConLineRout
 - Not built, and not started overnight on purpose: constraint routing between pinned segments (a route that keeps the segments the user moved
   and routes only the legs between them) and repair of one end leg. Both need a router that takes fixed segments as input and a Visio measurement
   of what a rerouted connector does with a pinned middle; neither is a small change. They are the next slices, after the first four have been tried by hand.
+
+## Third shapes: does the router keep clear of them? (measured 2026-12-16)
+
+Same method (hidden instance of our own, 16.0, one probe at a time, `ShapeRouteStyle` right angle, point glue from the right side of A to the left
+side of B, rectangles 2 x 1 in, route read from the connector's Geometry rows). Probe script kept outside the repository (scratch).
+
+| Case | Route (page inches) | Reading |
+| --- | --- | --- |
+| B level with A, a 2 x 2 in shape between | straight line through the shape | a route without a bend ignores third shapes |
+| B level with A, B moved up 0.3 in, shape between | bends round the shape: legs 0.15 in outside its left edge and above its top | with a bend, a third shape is an obstacle |
+| B 3 in higher, no third shape | one stub, a vertical, then across | the base route |
+| B 3 in higher, a 2 x 5 in shape on the long horizontal | goes left of the shape (0.15 in clear), over its top (0.15 in clear), down to B's side | clearance is the stub, 3.75 mm, the same as for the glued shapes |
+| the same, two tall shapes side by side | round both, over their common top, 0.15 in clear | the box of all of them counts |
+| the same, the shape has `ShapePermeableX` and `Y` true | as without the shape | permeable shapes are no obstacle |
+| the shape is a group of two with a gap between its members | round the group's whole box | a group is one obstacle |
+| a plain line shape across the route | as without the line | one-dimensional shapes are no obstacle |
+| another connector across the route | the route crosses it, with a line jump | connectors are not obstacles |
+| an obstacle that only touches the first leg's side but not the route | unchanged | only what is in the way matters |
+| the obstacle moved onto the stored route afterwards (connector free, `ConFixedCode` 6) | the route was laid out again, round the shape | with the free setting a move of a third shape reroutes the connector (the earlier note, which says it does not, was about shapes that are not in the way) |
+
+Not measured: containers (Visio's container shapes; we leave them out as obstacles), shapes locked or hidden by layers, text blocks, and a pinned
+connector (`ConFixedCode` 2 keeps its route, as above).
+
+### Built: `avoid_shapes` (off by default)
+
+- `GroupEditor::set_avoid_shapes` and `Engine::avoid_shapes` / `set_avoid_shapes`. When on, a route computed by a reroute (a move or resize of a glued
+  shape, `reroute_connectors`, the preview of a drag) keeps 0.15 in clear of the boxes of the other shapes at the top of the page: not connectors,
+  not shapes that are permeable in both directions, not containers, not shapes that hold one of the two end shapes, not shapes without a size; a
+  group counts as one box. A route that is a straight line is not changed (measured above).
+- The router (`router.rs`, `route_between_shapes_round`) takes the extra boxes as obstacles in its search; the cost is still length plus one unit per
+  bend, so the cheapest way round is taken, and when no way round exists it falls back to the plain route.
+- Tests: `layoutcraft-engine/tests/avoid_shapes.rs` (a bent route goes through a shape with the setting off and round it with the setting on; a
+  straight route is not touched).
+- **Off by default** because the conformance sweeps against recorded Visio routes (`cargo test` with the private corpus, `route_sweep`) have not been run
+  with it on; a maintainer runs that gate before the default is changed.
+- Not built: a connector added with `add_connector` is drawn with the plain route and goes round shapes only at the next reroute; the setting has
+  no switch in the desktop app or the MCP server yet; the cases listed under "Not measured".
+

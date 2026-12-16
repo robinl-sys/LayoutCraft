@@ -148,6 +148,8 @@ pub struct Engine {
     bundled_stencils: std::collections::BTreeMap<String, usize>,
     /// A setting of the host: a route edited by hand leaves the connector automatic instead of keeping it (off by default; `docs/66-connector-reroute.md`).
     leave_edited_routes: bool,
+    /// Route connectors round the other shapes of the page (`set_avoid_shapes`, docs/66). Off by default until the conformance gate has been run.
+    avoid_shapes: bool,
     /// `Connect` rows (old ids) of the connectors on the clipboard whose ends stay glued.
     pub clipboard_connects: Vec<String>,
     /// The move preview: the page, the fingerprint of the bytes, the editor of that page and its `Connect` rows.
@@ -990,6 +992,7 @@ impl Engine {
                 }
                 .map_err(|e| e.to_string())?;
                 let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
+                editor.set_avoid_shapes(self.avoid_shapes);
                 let reroutes = editor.reroute_connectors_after(&connects, &jump, &changed);
                 if !reroutes.is_empty() {
                     bytes = patch_page_cells(&moved, page, &reroutes).map_err(|e| e.to_string())?;
@@ -1142,6 +1145,17 @@ impl Engine {
         !self.leave_edited_routes
     }
 
+    /// Whether a connector that has a bend keeps clear of the other shapes of the page, as Visio's does (measured, docs/66), and not only of
+    /// the two shapes it is glued to. Off by default; a straight connector is never moved by it. Applies to the next route computed.
+    pub fn avoid_shapes(&self) -> bool {
+        self.avoid_shapes
+    }
+
+    /// Set `avoid_shapes`.
+    pub fn set_avoid_shapes(&mut self, avoid: bool) {
+        self.avoid_shapes = avoid;
+    }
+
     /// Set `pin_edited_routes`.
     pub fn set_pin_edited_routes(&mut self, pin: bool) {
         self.leave_edited_routes = !pin;
@@ -1212,6 +1226,7 @@ impl Engine {
             let connects = moved.connects(&part).map_err(|e| e.to_string())?;
             let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
             let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
+            editor.set_avoid_shapes(self.avoid_shapes);
             let reroutes = editor.reroute_connectors_after(&connects, &jump, &wanted);
             if !reroutes.is_empty() {
                 bytes = patch_page_cells(&moved, page, &reroutes).map_err(|e| e.to_string())?;
@@ -1551,6 +1566,7 @@ impl Engine {
                 let connects = moved.connects(&part).map_err(|e| e.to_string())?;
                 let editor = GroupEditor::open(&moved, a).map_err(|e| e.to_string())?;
                 let jump = moved.pages().map_err(|e| e.to_string())?[a].line_jump.clone().unwrap_or_default();
+                editor.set_avoid_shapes(self.avoid_shapes);
                 let reroutes = editor.reroute_connectors(&connects, &jump);
                 (if reroutes.is_empty() { bytes } else { patch_page_cells(&moved, a, &reroutes).map_err(|e| e.to_string())? }, a)
             }
@@ -1587,6 +1603,7 @@ impl Engine {
                 let connects = moved.connects(&part).map_err(|e| e.to_string())?;
                 let editor = GroupEditor::open(&moved, a).map_err(|e| e.to_string())?;
                 let jump = moved.pages().map_err(|e| e.to_string())?[a].line_jump.clone().unwrap_or_default();
+                editor.set_avoid_shapes(self.avoid_shapes);
                 let reroutes = editor.reroute_connectors(&connects, &jump);
                 (if reroutes.is_empty() { bytes } else { patch_page_cells(&moved, a, &reroutes).map_err(|e| e.to_string())? }, a)
             }
@@ -1707,6 +1724,7 @@ impl Engine {
             let connects = moved.connects(&part).map_err(|e| e.to_string())?;
             let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
             let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
+            editor.set_avoid_shapes(self.avoid_shapes);
             let reroutes = editor.reroute_connectors(&connects, &jump);
             if reroutes.is_empty() { bytes } else { patch_page_cells(&moved, page, &reroutes).map_err(|e| e.to_string())? }
         } else {
@@ -2633,6 +2651,7 @@ impl Engine {
         std::mem::swap(&mut self.builtin_stencil, &mut other.builtin_stencil);
         std::mem::swap(&mut self.bundled_stencils, &mut other.bundled_stencils);
         std::mem::swap(&mut self.leave_edited_routes, &mut other.leave_edited_routes);
+        std::mem::swap(&mut self.avoid_shapes, &mut other.avoid_shapes);
         std::mem::swap(&mut self.stencil_history, &mut other.stencil_history);
     }
 
@@ -2845,6 +2864,7 @@ impl Engine {
         let connects = moved.connects(&part).map_err(|e| e.to_string())?;
         let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
         let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
+        editor.set_avoid_shapes(self.avoid_shapes);
         let reroutes = editor.reroute_connectors(&connects, &jump);
         let bytes = if reroutes.is_empty() { bytes } else { patch_page_cells(&moved, page, &reroutes).map_err(|e| e.to_string())? };
         self.commit(bytes)?;

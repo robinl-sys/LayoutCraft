@@ -89,7 +89,7 @@ setup are not carried over; connectors keep only their current route; the theme 
 | Printing on Windows only opens the drawing as a PDF in the system's viewer; on Linux and macOS File > Print hands the PDF to CUPS (`lp`), with a printer and copies and no other settings | Code | `layoutcraft-app/src/print.rs` |
 | The model's own JSON file could not be opened or saved from the hosts | Fixed 2026-12-13 | The desktop app opens and saves `.layoutcraft.json` (File > Open model JSON / Save model JSON). The file is the model, not the package: picture bytes, master definitions and package-only parts are not in it, and the save says so. The browser shell has no such command yet ([42](42-javascript-removal.md)). |
 | Container commands in the desktop app are a menu, not a tab, with one plain container look; no callouts, lists or swimlane editing | Code | Insert > Container and the container's right-click menu (select contents, fit to contents, settings, disband, lock membership) exist since 2026-12-12; [52](52-desktop-todo.md), [45](45-containers.md) |
-| Connector routing: no obstacle avoidance; walk preference and some route settings are not fully used | Unverified | |
+| Connector routing: no obstacle avoidance by default (`Engine::set_avoid_shapes` keeps a bent route clear of third shapes, measured in Visio, off until the conformance gate has run); walk preference and some route settings are not fully used | Partly | docs/66 |
 
 ## 6. Browser/platform gaps
 

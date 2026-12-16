@@ -13,6 +13,7 @@ use layoutcraft_vsdx::{
 };
 
 mod appearance;
+mod autorecover;
 mod connectors;
 mod connpoints;
 mod filepage;
@@ -6236,6 +6237,60 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn autorecover_keeps_a_copy_of_unsaved_changes_and_removes_it_when_clean() {
+        let (mut driver, ids) = Driver::new();
+        let dir = std::env::temp_dir().join(format!("lc-autorecover-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        driver.app.recovery = Some(crate::autorecover::Recovery::new(dir.clone()));
+        driver.app.autorecover = crate::autorecover::Setting { on: true, minutes: 1 };
+        let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        driver.app.recovery_written = long_ago;
+        // nothing changed: no copy
+        driver.app.dirty = false;
+        driver.app.autorecover_tick();
+        assert!(!driver.app.recovery.as_ref().unwrap().has_copy(), "a clean drawing has no copy");
+        // an edit: a copy of the drawing as it is now, and the file the drawing was opened from is not touched
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.dirty = true;
+        driver.app.recovery_written = long_ago;
+        driver.app.autorecover_tick();
+        let recovery = driver.app.recovery.as_ref().unwrap();
+        assert!(recovery.has_copy(), "{}", driver.app.status);
+        let copy = std::fs::read(dir.join(format!("{}.vsdx", recovery.id()))).unwrap();
+        assert_eq!(copy, driver.app.engine.export().unwrap(), "the copy is the drawing as it is");
+        // the interval is respected: right after a write nothing is written again
+        let stamp = std::fs::metadata(dir.join(format!("{}.vsdx", driver.app.recovery.as_ref().unwrap().id()))).unwrap().modified().unwrap();
+        driver.app.autorecover_tick();
+        assert_eq!(std::fs::metadata(dir.join(format!("{}.vsdx", driver.app.recovery.as_ref().unwrap().id()))).unwrap().modified().unwrap(), stamp);
+        // switched off, or saved: no copy
+        driver.app.autorecover.on = false;
+        driver.app.autorecover_tick();
+        assert!(!driver.app.recovery.as_ref().unwrap().has_copy(), "switching it off removes the copy");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_recovered_copy_opens_as_an_unsaved_drawing_and_never_replaces_the_original() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let dir = std::env::temp_dir().join(format!("lc-autorecover-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = dir.join("plan.vsdx");
+        std::fs::write(&original, b"the file on disk").unwrap();
+        let copy = dir.join("1-1.vsdx");
+        std::fs::write(&copy, driver.app.engine.export().unwrap()).unwrap();
+        let found = crate::autorecover::Found { id: "1-1".to_string(), copy, original: Some(original.clone()), saved: std::time::SystemTime::now() };
+        driver.app.loaded_path = None;
+        driver.app.open_recovered(&ctx, &found);
+        assert!(driver.app.loaded_path.is_none(), "Save asks for a name: the copy is not the file");
+        assert!(driver.app.dirty, "the drawing counts as unsaved");
+        assert!(driver.app.status.contains("plan.vsdx"), "{}", driver.app.status);
+        assert_eq!(std::fs::read(&original).unwrap(), b"the file on disk");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_placed_shape_is_kept_under_recently_used() {
         let (mut driver, _ids) = Driver::new();
         driver.app.stencils.clear();
@@ -8498,6 +8553,14 @@ struct LayoutCraftApp {
     recent_masters: Vec<(usize, String, String)>,
     /// How often each master was placed, kept between sessions (the Quick Shapes area).
     quick_counts: quick_shapes::Counts,
+    /// AutoRecover: the switch and interval, this run's copy, when it was last written and last beat, and the copies earlier runs left.
+    autorecover: autorecover::Setting,
+    recovery: Option<autorecover::Recovery>,
+    recovery_written: std::time::Instant,
+    recovery_beat: std::time::Instant,
+    recovery_offer: Vec<autorecover::Found>,
+    /// Copies that were opened from the offer: deleted when the run ends cleanly.
+    recovered_copies: Vec<String>,
     /// Which half of a metric / US stencil pair to open.
     stencil_variant: quick_shapes::Variant,
     /// The path of the lasso being drawn, in scene pixels.
@@ -8777,6 +8840,12 @@ impl LayoutCraftApp {
             also_shown: Vec::new(),
             recent_masters: Vec::new(),
             quick_counts: quick_shapes::Counts::load(),
+            autorecover: autorecover::Setting::load(),
+            recovery: autorecover::folder().map(autorecover::Recovery::new),
+            recovery_written: std::time::Instant::now(),
+            recovery_beat: std::time::Instant::now(),
+            recovery_offer: Vec::new(),
+            recovered_copies: Vec::new(),
             stencil_variant: quick_shapes::Variant::load(),
             lasso: Vec::new(),
             pencil: Vec::new(),
@@ -8914,7 +8983,47 @@ impl LayoutCraftApp {
         if let Some(folder) = &settings::place().folder {
             staging::sweep_in_background(folder);
         }
+        if let (Some(recovery), Some(folder)) = (&app.recovery, autorecover::folder()) {
+            app.recovery_offer = autorecover::find_left(&folder, recovery.id(), std::time::SystemTime::now());
+        }
         app
+    }
+
+    /// AutoRecover, once per frame: a copy of a drawing with unsaved changes every interval, a beat so that a second app can tell this one is
+    /// running, and no copy of a drawing without unsaved changes.
+    fn autorecover_tick(&mut self) {
+        let Some(recovery) = &self.recovery else { return };
+        if !self.autorecover.on || !self.dirty {
+            if recovery.has_copy() {
+                recovery.discard();
+            }
+            return;
+        }
+        if self.recovery_written.elapsed() >= self.autorecover.interval() || !recovery.has_copy() && self.recovery_written.elapsed() >= std::time::Duration::from_secs(5) {
+            self.recovery_written = std::time::Instant::now();
+            self.recovery_beat = self.recovery_written;
+            if let Some(bytes) = self.engine.export() {
+                if let Err(error) = recovery.write(bytes, self.loaded_path.as_deref()) {
+                    self.status = format!("AutoRecover could not write its copy: {error}");
+                }
+            }
+        } else if self.recovery_beat.elapsed() >= autorecover::BEAT {
+            self.recovery_beat = std::time::Instant::now();
+            let _ = recovery.beat();
+        }
+    }
+
+    /// Open the copy `found` as an unsaved drawing, so that it is never saved over the original without a choice: Save asks for a name.
+    fn open_recovered(&mut self, ctx: &egui::Context, found: &autorecover::Found) {
+        self.load(ctx, &found.copy);
+        if self.loaded_path.as_deref() == Some(found.copy.as_path()) {
+            self.loaded_path = None;
+            self.dirty = true;
+            self.status = match &found.original {
+                Some(original) => format!("Recovered a copy of {}. Use Save as to keep it; the file itself was not changed.", original.display()),
+                None => "Recovered a drawing that was never saved. Use Save as to keep it.".to_string(),
+            };
+        }
     }
 
     fn load(&mut self, ctx: &egui::Context, path: &Path) {
@@ -14829,7 +14938,20 @@ impl eframe::App for LayoutCraftApp {
         }
     }
 
+    fn on_exit(&mut self) {
+        // a normal exit (after the question about unsaved changes) leaves no copy behind
+        if let Some(recovery) = &self.recovery {
+            recovery.discard();
+        }
+        if let Some(folder) = autorecover::folder() {
+            for id in std::mem::take(&mut self.recovered_copies) {
+                autorecover::discard_copy(&folder, &id);
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, window_frame: &mut eframe::Frame) {
+        self.autorecover_tick();
         let _frame_timer = Timer::new("frame", 16.0);
         let ctx = ui.ctx().clone();
         if titlebar::own_title_bar() {
@@ -17214,6 +17336,40 @@ impl eframe::App for LayoutCraftApp {
             }
             if !open {
                 self.template_window = None;
+            }
+        }
+        if !self.recovery_offer.is_empty() {
+            let mut open = true;
+            let (mut opened, mut dropped) = (None, None);
+            egui::Window::new("Recovered drawings").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| {
+                ui.label("LayoutCraft did not close normally last time. These copies of drawings with unsaved changes were kept. The files themselves were not changed.");
+                for (at, found) in self.recovery_offer.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let age = found.saved.elapsed().map_or_else(|_| "just now".to_string(), |age| format!("{} min ago", age.as_secs() / 60));
+                        ui.label(format!("{} (kept {age})", found.name()));
+                        if ui.button("Open").on_hover_text("Open the copy as a new unsaved drawing").clicked() {
+                            opened = Some(at);
+                        }
+                        if ui.button("Discard").clicked() {
+                            dropped = Some(at);
+                        }
+                    });
+                }
+            });
+            if let Some(at) = opened {
+                let found = self.recovery_offer.remove(at);
+                self.open_recovered(&ctx, &found);
+                // the copy stays until this run ends cleanly, so a crash before the recovered drawing is saved loses nothing
+                self.recovered_copies.push(found.id);
+            }
+            if let Some(at) = dropped {
+                let found = self.recovery_offer.remove(at);
+                if let Some(folder) = autorecover::folder() {
+                    autorecover::discard_copy(&folder, &found.id);
+                }
+            }
+            if !open {
+                self.recovery_offer.clear();
             }
         }
         if self.table_window.is_some() {

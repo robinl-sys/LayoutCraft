@@ -5620,6 +5620,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(by_key, all, "Ctrl+A picks what Select all picks");
     }
 
+    /// A handle in the middle of a segment of the selected connector's route moves the segment sideways with the mouse; the route is then kept,
+    /// the status bar and the badge on the connector say so, and one undo takes the move back.
+    #[test]
+    fn dragging_the_handle_of_a_segment_moves_it_and_keeps_the_route() {
+        let (mut driver, _ids) = Driver::new();
+        let a = driver.app.engine.draw(0, 0, 1.0, 6.0, 2.0, 7.0).unwrap();
+        let b = driver.app.engine.draw(0, 0, 5.0, 2.0, 6.0, 3.0).unwrap();
+        let connector = driver.app.engine.add_connector(0, &a, None, &b, None).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        driver.app.selected = Some(connector.clone());
+        driver.frames(2);
+        let handles = driver.app.segment_handles(&connector);
+        assert!(!handles.is_empty(), "a route with a corner has handles");
+        let (segment, middle) = handles[0];
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let from = driver.app.scene_to_screen(middle, image);
+        let before = driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).unwrap().1;
+        // diagonal: whichever way the segment runs, its sideways part is 40 px
+        driver.drag(from, from + egui::vec2(40.0, 40.0));
+        driver.frames(3);
+        assert_eq!(driver.app.engine.connector_route_pinned(0, &connector), Some(true), "{}", driver.app.status);
+        let after = driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).unwrap().1;
+        assert_ne!(before, after, "segment {segment} moved");
+        assert!(driver.app.engine.undo().unwrap());
+        assert_eq!(driver.app.engine.connector_route_pinned(0, &connector), Some(false), "undo takes the move and the pin back");
+    }
+
     /// The right-click menu of a connector offers to keep its route, and once kept, to give it back to the router.
     #[test]
     fn the_context_menu_of_a_connector_keeps_its_route_and_gives_it_back() {
@@ -7687,6 +7715,8 @@ enum DragMode {
     Vertex(usize),
     /// Edit Points: bends segment `n` (from vertex n to the next) into an arc through the pointer.
     Bow(usize),
+    /// Drag the handle in the middle of segment `n` of the selected connector's route sideways: the route is kept (pinned) there.
+    Segment(usize),
 }
 
 /// A connector end being dragged: which end, and where the other end stays (scene px).
@@ -9072,6 +9102,38 @@ impl LayoutCraftApp {
         self.connector_routes().iter().any(|(other, _)| other == id)
     }
 
+    /// The handles on the segments of the selected connector's route that can be dragged sideways: the number of the segment and the middle of it
+    /// (scene px). Only a horizontal or vertical segment of a route with a corner has one (`routeedit::move_segment`).
+    fn segment_handles(&self, id: &str) -> Vec<(usize, egui::Pos2)> {
+        let Some((_, route)) = self.connector_routes().into_iter().find(|(other, _)| other == id) else { return Vec::new() };
+        if route.len() < 3 {
+            return Vec::new();
+        }
+        route
+            .windows(2)
+            .enumerate()
+            .filter(|(_, pair)| {
+                let (dx, dy) = ((pair[1].x - pair[0].x).abs(), (pair[1].y - pair[0].y).abs());
+                (dx < 0.5 && dy >= 12.0) || (dy < 0.5 && dx >= 12.0)
+            })
+            .map(|(segment, pair)| (segment, pair[0] + (pair[1] - pair[0]) * 0.5))
+            .collect()
+    }
+
+    /// While a segment is dragged: the route it would have (scene px) and how far the segment moved sideways (inches, in scene direction: right, down).
+    fn segment_drag_route(&self, drag: &DragState) -> Option<(Vec<egui::Pos2>, f64)> {
+        let DragMode::Segment(segment) = drag.mode else { return None };
+        let (_, route) = self.connector_routes().into_iter().find(|(other, _)| *other == drag.visio_id)?;
+        let ppi = self.ppi();
+        let (a, b) = (*route.get(segment)?, *route.get(segment + 1)?);
+        let horizontal = (b.y - a.y).abs() < 0.5;
+        let moved = drag.end_pointer - drag.start_pointer;
+        let offset = f64::from(if horizontal { moved.y } else { moved.x }) / ppi;
+        let in_inches: Vec<(f64, f64)> = route.iter().map(|p| (f64::from(p.x) / ppi, f64::from(p.y) / ppi)).collect();
+        let shown = layoutcraft_vsdx::routeedit::move_segment(&in_inches, segment, offset).ok()?;
+        Some((shown.into_iter().map(|p| egui::pos2((p.0 * ppi) as f32, (p.1 * ppi) as f32)).collect(), offset))
+    }
+
     /// The connector whose route passes within a few screen pixels of the point (scene px).
     fn pick_connector(&self, scene_pointer: egui::Pos2) -> Option<String> {
         let tolerance = 6.0 / self.view_scale().max(0.01);
@@ -9996,6 +10058,12 @@ impl LayoutCraftApp {
                     }
                 }
             }
+            if let Some(segment) = self.segment_handles(&selected_id).into_iter().find(|(_, middle)| (self.scene_to_screen(*middle, image_rect) - pointer).length() <= 9.0).map(|(segment, _)| segment) {
+                let start = egui::Rect::from_min_size(scene_pointer, egui::Vec2::ZERO);
+                self.drag = Some(DragState { visio_id: selected_id.clone(), mode: DragMode::Segment(segment), start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: start });
+                self.status = "Drag the segment sideways; release to keep the route.".to_string();
+                return;
+            }
             if self.press_label_handle(pointer, image_rect) || self.press_end_handle(pointer, image_rect) {
                 return;
             }
@@ -10118,7 +10186,7 @@ impl LayoutCraftApp {
                 start_rect
             }
             DragMode::TextBlock => egui::Rect::from_min_size(drag.start_rect.min + (pointer - drag.start_pointer), drag.start_rect.size()),
-            DragMode::Vertex(_) | DragMode::Bow(_) => egui::Rect::from_min_size(pointer, egui::Vec2::ZERO),
+            DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) => egui::Rect::from_min_size(pointer, egui::Vec2::ZERO),
             DragMode::Move => {
                 let raw = pointer - drag.start_pointer;
                 let (mut delta, mut found) = self.snapped_move(drag.start_rect, raw);
@@ -10141,7 +10209,7 @@ impl LayoutCraftApp {
                 }
             }
         };
-        self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::ShapeEnd | DragMode::Label) { None } else { Some(rect) };
+        self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) | DragMode::ShapeEnd | DragMode::Label) { None } else { Some(rect) };
         self.snap_guide = guides;
         // the connectors glued to the shapes being moved follow live (Engine::preview_move keeps its editor between calls)
         let move_start = match &self.drag {
@@ -10200,6 +10268,17 @@ impl LayoutCraftApp {
             let bow = layoutcraft_engine::arc_bow_through(a, b, self.scene_to_page(drag.end_pointer));
             let result = self.engine.page_op(34, self.page_index, 0, &format!("{}|{segment}|{bow}", drag.visio_id)).map(|_| ());
             self.finish_edit(ctx, result, "Bent the segment", Some(drag.visio_id));
+            return;
+        }
+        if let DragMode::Segment(segment) = drag.mode {
+            self.preview = None;
+            let Some((_, offset)) = self.segment_drag_route(&drag) else { return };
+            if offset.abs() < 0.005 {
+                return;
+            }
+            // the scene runs down and the page up: a segment dragged down by `offset` inches (scene) is `-offset` up
+            let result = self.engine.connector_move_segment(self.page_index, &drag.visio_id, segment, -offset);
+            self.finish_edit(ctx, result, "Moved the segment; the route is kept", Some(drag.visio_id));
             return;
         }
         if let DragMode::Vertex(index) = drag.mode {
@@ -10301,7 +10380,7 @@ impl LayoutCraftApp {
         let verb = match drag.mode {
             DragMode::Move => "Moved",
             DragMode::Resize(_) => "Resized",
-            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) => "Drew",
+            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) => "Drew",
         };
         let resized = matches!(drag.mode, DragMode::Resize(_));
         self.commit_rect(ctx, &drag.visio_id, rect, verb, resized);
@@ -15514,7 +15593,30 @@ impl eframe::App for LayoutCraftApp {
                             painter.circle_filled(end, 5.5, appearance::mark::HANDLE);
                             painter.circle_stroke(end, 5.5, egui::Stroke::new(1.5, appearance::mark::HANDLE_RIM));
                         }
+                        // a route kept by hand says so in words (not by colour), and shows a handle in the middle of each segment that can be moved
+                        if self.engine.connector_route_pinned(self.page_index, &selected) == Some(true) {
+                            if let Some(first) = screen.first().copied() {
+                                let anchor = first + egui::vec2(8.0, -8.0);
+                                let galley = painter.layout_no_wrap("Route kept".to_string(), egui::FontId::proportional(11.0), egui::Color32::BLACK);
+                                let frame = egui::Rect::from_min_size(anchor - egui::vec2(0.0, galley.size().y), galley.size()).expand(3.0);
+                                painter.rect_filled(frame, 3.0, egui::Color32::WHITE);
+                                painter.rect_stroke(frame, 3.0, egui::Stroke::new(1.0, appearance::mark::HANDLE_RIM), egui::StrokeKind::Inside);
+                                painter.galley(frame.min + egui::vec2(3.0, 3.0), galley, egui::Color32::BLACK);
+                            }
+                        }
+                        for (_, middle) in self.segment_handles(&selected) {
+                            let at = self.scene_to_screen(middle, image_rect);
+                            let handle = egui::Rect::from_center_size(at, egui::vec2(9.0, 9.0));
+                            painter.rect_filled(handle, 1.0, appearance::mark::HANDLE);
+                            painter.rect_stroke(handle, 1.0, egui::Stroke::new(1.5, appearance::mark::HANDLE_RIM), egui::StrokeKind::Inside);
+                        }
                         painter.add(egui::Shape::line(screen, egui::Stroke::new(3.0, appearance::mark::SELECTED)));
+                    }
+                }
+                if let Some(drag) = self.drag.as_ref().filter(|drag| matches!(drag.mode, DragMode::Segment(_))) {
+                    if let Some((route, _)) = self.segment_drag_route(drag) {
+                        let screen: Vec<egui::Pos2> = route.iter().map(|p| self.scene_to_screen(*p, image_rect)).collect();
+                        painter.add(egui::Shape::line(screen, egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED)));
                     }
                 }
                 // a connector end being dragged: a line from the other end to the pointer; connectors of moved shapes follow live

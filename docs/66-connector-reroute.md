@@ -82,6 +82,9 @@ connector splitting, jump lines, and curved or straight connectors (`ConLineRout
 - Reading: the follow rule keeps the stored route for `ConFixedCode` 1, 2 and 3 (1 was automatic before; measured above to slide like 2 and 3 while the
   glue sides still fit).
 - Desktop: a right click on a connector's line selects it, and its menu offers "Keep this route" or "Route automatically".
-- Not built: dragging a segment with the mouse (the engine call exists), the marker on a pinned connector, "Reset route" for a selection, the
-  setting for new connectors, constraint routing between pinned segments, repair of one end leg. Nothing here was checked in Visio after writing:
-  a pinned route is written with `ConFixedCode` 2 and plain geometry rows, as `follow_one_glued_end` already writes them.
+- Desktop, second step: the selected connector shows a handle in the middle of each horizontal or vertical segment of a route with a corner; dragging
+  it moves the segment sideways (preview while dragging, one undo step on release, the connector is pinned). A pinned connector shows the words
+  "Route kept" next to its start (a word, not a colour). Not reachable by keyboard yet: the menu entries are, the segment move is not.
+- Not built: "Reset route" for a selection or the page, the setting for new connectors, constraint routing between pinned segments, repair of one end
+  leg, a keyboard way to move a segment. Nothing here was checked in Visio after writing: a pinned route is written with `ConFixedCode` 2 and plain
+  geometry rows, as `follow_one_glued_end` already writes them.

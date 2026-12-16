@@ -23,10 +23,10 @@ pub struct ShapeGeometry {
 }
 
 /// The shapes this module draws, in the order of the web's `KNOWN_SHAPES` set.
-pub const KNOWN_SHAPES: [&str; 38] = [
+pub const KNOWN_SHAPES: [&str; 41] = [
     "parallelogram", "trapezoid", "trapezoidDown", "hexagon", "step", "process", "cylinder3", "cloud", "document", "note", "card", "folder", "tape", "actor", "umlActor", "delay", "display", "cube", "cross",
     "star", "pentagon", "octagon", "singleArrow", "doubleArrow", "callout", "terminator", "manualInput", "internalStorage", "offPageConnector", "loopLimit", "dataStorage", "sumEllipse", "orEllipse", "swimlane",
-    "component", "umlLifeline", "bpmnGateway", "bpmnEvent",
+    "component", "umlLifeline", "bpmnGateway", "bpmnEvent", "module", "curlyBracket", "umlFrame",
 ];
 
 /// The flowchart / basic stencil names of draw.io mapped to the base shapes.
@@ -343,6 +343,30 @@ pub fn shape_geometry(raw_name: &str, style: &HashMap<String, String>, w: f64, h
             let th = 10.0f64.min(h / 5.0);
             let tab = |cy: f64| Detail { pts: vec![[0.0, cy - th / 2.0], [tw, cy - th / 2.0], [tw, cy + th / 2.0], [0.0, cy + th / 2.0]], closed: true };
             geom(rect, vec![tab(h * 0.3), tab(h * 0.7)])
+        }
+        "module" => {
+            // a box with two small tabs across its left edge (jettyWidth, jettyHeight)
+            let jw = px("jettyWidth", 20.0, w * 0.5);
+            let jh = px("jettyHeight", 10.0, h / 4.0);
+            let tab = |y: f64| Detail { pts: vec![[0.0, y], [jw, y], [jw, y + jh], [0.0, y + jh]], closed: true };
+            geom(vec![[jw / 2.0, 0.0], [w, 0.0], [w, h], [jw / 2.0, h]], vec![tab(jh), tab(jh * 3.0)])
+        }
+        "umlFrame" => {
+            // a frame with a tab at the top left (width, height of the tab), its lower right corner cut
+            let tw = px("width", 60.0, w);
+            let th = px("height", 30.0, h);
+            let cut = 8.0f64.min(th / 2.0).min(tw / 2.0);
+            geom(rect, vec![Detail { pts: vec![[0.0, 0.0], [tw, 0.0], [tw, th - cut], [tw - cut, th], [0.0, th]], closed: true }])
+        }
+        "curlyBracket" => {
+            // an open "{" drawn through the box: two rounded corners at each end, the point in the middle of the left edge
+            let r = (h / 4.0) * frac("size", 0.5, 1.0);
+            let (rx, mid) = (w / 2.0, h / 2.0);
+            let mut path = arc(w, r, rx, r, -PI / 2.0, -PI, 12);
+            path.extend(arc(0.0, mid - r, rx, r, 0.0, PI / 2.0, 12));
+            path.extend(arc(0.0, mid + r, rx, r, -PI / 2.0, 0.0, 12));
+            path.extend(arc(w, h - r, rx, r, PI, PI / 2.0, 12));
+            ShapeGeometry { outline: rect, invisible_main: true, hr: None, details: vec![line(&path)] }
         }
         "umlLifeline" => {
             let hs = clamp(num(style, "size", 40.0), 8.0, h);

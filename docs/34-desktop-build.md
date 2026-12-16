@@ -125,3 +125,20 @@ Tab strip is unchanged (y=68; File 34, Home 85, Insert 143, Draw 199, Design 258
 * **Checkpoint s401 (2026-11-20):** N5 done: native MCP server (rust/layoutcraft-mcp, 49 tools, test-mcp.mjs 107/107 against the exe and node), Help > AI assistant uses the bundled exe, ribbon parity (2-row groups, compact mode, collapse), Shapes pane. Gate PASS (14 oracles + mcp-native), UI 1164/0, public build clean (89 result lines, wasm 705/705), Visio 831/0. exes dropped in dist\. Next: N6 packaging.
 
 * **N6 done (2026-11-20, steps 402-406):** third-party notices, portable zip, icon/version info/manifest (windres), WiX installer definition (not built), CI/release workflow drafts (never run). Only Windows verified; macOS/Linux need portable file dialogs. Decisions open for the user: name/register check, signing certificate / Apple notarisation. Provenance items are tracked in [PROVENANCE.md](../PROVENANCE.md), [docs/14](14-v1-scope-provenance.md) and [docs/39](39-fixture-replacement.md). See docs/36-packaging.md.
+
+## Module, curly bracket and UML frame (todo T2-07), 2026-12-16
+
+`drawio_shapes.rs` draws three more built-in shapes from plain geometry, so the import no longer lists them as "approximated" by a box:
+
+| draw.io style | Drawn as | Style values read |
+|---|---|---|
+| `shape=module` | a box with two small tabs across its left edge | `jettyWidth` (20), `jettyHeight` (10) |
+| `shape=curlyBracket` | an open `{` line through the box (two rounded corners at each end, the point mid-left) | `size` (0.5) |
+| `shape=umlFrame` | a box with a tab at the top left, its lower right corner cut | `width` (60), `height` (30) |
+
+The shapes are written from public descriptions of the draw.io styles, not from draw.io's source. How they look in draw.io itself was not compared in a picture.
+
+Export: a frame or a module with the default style sizes is recognised and written as `shape=module` or `shape=umlFrame`; with other sizes they go out as a box and separate small shapes (the same picture, not one shape). A curly bracket is never named on export: its own box has no line, so the name would give draw.io an invisible shape; it goes out as the line it is. Not done: annotation stencils (`mxgraph.basic.annotation`-style callouts) and a loss report on the export side (the import already lists what it approximated).
+
+Connector labels: a label on a vertical connector is read upright (test `a_label_on_a_vertical_connector_is_read_upright`). Tests: `layoutcraft-engine/tests/drawio_extra_shapes.rs` (a file of our own).
+

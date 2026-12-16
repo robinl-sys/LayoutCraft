@@ -202,7 +202,8 @@ fn recognize(main: &Value, kind: &Kind, paths: &[Outline], others: &[&Value]) ->
     }
     let (mx, my, mw, mh) = (f(main, "x"), f(main, "y"), f(main, "w"), f(main, "h"));
     for name in KNOWN_SHAPES {
-        if matches!(name, "swimlane" | "bpmnGateway" | "bpmnEvent") {
+        // a curly bracket is only its line: the shape's own box has no line, so naming it would draw nothing in draw.io
+        if matches!(name, "swimlane" | "bpmnGateway" | "bpmnEvent" | "curlyBracket") {
             continue;
         }
         let Some(g) = shape_geometry(name, &HashMap::new(), mw, mh) else { continue };

@@ -18,6 +18,7 @@ mod connectors;
 mod connpoints;
 mod filepage;
 mod filewatch;
+mod i18n;
 mod fonts;
 mod gallery;
 mod styles;
@@ -9160,7 +9161,10 @@ impl LayoutCraftApp {
             comments_open: false,
             disk_seen: None,
             disk_checked: std::time::Instant::now(),
-            key_tips: false,
+            key_tips: {
+                i18n::init();
+                false
+            },
             alt_armed: false,
             alt_was_down: false,
             disk_changed: None,
@@ -17682,22 +17686,22 @@ impl eframe::App for LayoutCraftApp {
             }
         }
         if let Some(finding) = self.disk_changed {
-            let name = self.loaded_path.as_ref().and_then(|path| path.file_name()).map_or_else(|| "the file".to_string(), |name| name.to_string_lossy().into_owned());
+            let name = self.loaded_path.as_ref().and_then(|path| path.file_name()).map_or_else(|| i18n::tr("disk.the_file"), |name| name.to_string_lossy().into_owned());
             let (mut reload, mut keep, mut copy) = (false, false, false);
-            egui::Window::new("The file changed on disk").collapsible(false).resizable(false).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("disk.title")).collapsible(false).resizable(false).show(&ctx, |ui| {
                 ui.label(match finding {
-                    filewatch::Finding::Gone => format!("{name} is not there any more: it was moved, renamed or deleted."),
-                    _ => format!("{name} was changed by something else (a cloud drive, a colleague, another program)."),
+                    filewatch::Finding::Gone => i18n::trf("disk.gone", &[("name", &name)]),
+                    _ => i18n::trf("disk.changed", &[("name", &name)]),
                 });
                 if self.dirty {
-                    ui.label("You have changes that are not saved. Reloading throws them away.");
+                    ui.label(i18n::tr("disk.unsaved"));
                 }
                 ui.horizontal(|ui| {
                     if finding != filewatch::Finding::Gone {
-                        reload = ui.button(if self.dirty { "Reload and drop my changes" } else { "Reload from disk" }).clicked();
+                        reload = ui.button(i18n::tr(if self.dirty { "disk.reload_drop" } else { "disk.reload" })).clicked();
                     }
-                    copy = ui.button("Save mine as a copy...").clicked();
-                    keep = ui.button(if finding == filewatch::Finding::Gone { "Keep working" } else { "Keep mine (a Save writes over it)" }).clicked();
+                    copy = ui.button(i18n::tr("disk.copy")).clicked();
+                    keep = ui.button(i18n::tr(if finding == filewatch::Finding::Gone { "disk.keep_working" } else { "disk.keep" })).clicked();
                 });
             });
             if reload {

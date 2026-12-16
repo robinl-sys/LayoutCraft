@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Groundwork for other languages: texts live in a message table with an English fallback and a test that every language has every text (one window moved over so far; no second language yet).
 - Key tips: tap Alt to see a letter under each ribbon tab (the same letters as Visio) and press it to pick the tab.
 - Tables: the MCP tool `create_table` draws a table as a group of rectangles with its texts and a header row. Visio has no table object, so it opens there as ordinary shapes.
 - Lists: the MCP tool `create_list` puts shapes into a list that lines them up in one direction with Visio's gap (the engine can do it; no desktop menu entry yet).

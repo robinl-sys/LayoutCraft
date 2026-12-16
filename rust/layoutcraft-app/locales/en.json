@@ -1,0 +1,12 @@
+{
+  "disk.title": "The file changed on disk",
+  "disk.gone": "{name} is not there any more: it was moved, renamed or deleted.",
+  "disk.changed": "{name} was changed by something else (a cloud drive, a colleague, another program).",
+  "disk.unsaved": "You have changes that are not saved. Reloading throws them away.",
+  "disk.reload": "Reload from disk",
+  "disk.reload_drop": "Reload and drop my changes",
+  "disk.copy": "Save mine as a copy...",
+  "disk.keep": "Keep mine (a Save writes over it)",
+  "disk.keep_working": "Keep working",
+  "disk.the_file": "the file"
+}

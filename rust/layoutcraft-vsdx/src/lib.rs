@@ -42,6 +42,7 @@ pub mod theme_data_private;
 pub mod themegen;
 pub mod themes;
 pub mod replace;
+pub mod screentip;
 pub mod alttext;
 pub mod shapename;
 pub mod hyperlinks;

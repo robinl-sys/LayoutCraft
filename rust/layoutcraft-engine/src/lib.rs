@@ -1458,6 +1458,11 @@ impl Engine {
                 let (id, alt) = name.split_once('|').ok_or("expected shape id|alt text")?;
                 (layoutcraft_vsdx::alttext::set_alt_text(package, a, id.trim(), alt).map_err(|e| e.to_string())?, a)
             }
+            // 46: set the hover tip (the shape's `Comment` cell) of the shape named before the first `|` in the text to the text after it (empty = remove)
+            46 => {
+                let (id, tip) = name.split_once('|').ok_or("expected shape id|tip")?;
+                (layoutcraft_vsdx::screentip::set_tip(package, a, id.trim(), tip).map_err(|e| e.to_string())?, a)
+            }
             // 20: add a comment to page `a` from the text "shape id (empty = the page itself)|author|initials|YYYY-MM-DDTHH:MM:SS|comment text"
             20 => {
                 let parts: Vec<&str> = name.splitn(5, '|').collect();
@@ -2906,6 +2911,12 @@ impl Engine {
     }
 
     /// The hyperlinks of shape `id` as JSON. Read-only.
+    /// The hover tip of a shape (its `Comment` cell), empty when it has none.
+    pub fn shape_tip(&self, page: usize, id: &str) -> Result<String, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        Ok(layoutcraft_vsdx::screentip::read_tip(package, page, id).map_err(|e| e.to_string())?.unwrap_or_default())
+    }
+
     pub fn hyperlinks_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;
         let links = layoutcraft_vsdx::hyperlinks::read_hyperlinks(package, page, id).map_err(|e| e.to_string())?;

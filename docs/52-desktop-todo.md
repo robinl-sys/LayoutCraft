@@ -185,3 +185,13 @@ Added 2026-12-16 (todo T2-02). File > New from template... opens a window with a
 - Tests: `layoutcraft-vsdx/tests/template.rs` and `layoutcraft-engine/tests/new_from_template.rs` (templates made by our own writer), the list and search in `layoutcraft-app/src/templates.rs`, and the window end to end in `layoutcraft-app` (`a_template_from_the_list_starts_a_new_drawing_and_the_template_file_is_not_changed`).
 - Not done: a gallery with previews (the list is names only), a folder picker button (the folder is typed; on Windows the app has no folder dialog yet), Visio's own template folders by install path, and shipping our own templates (T3-04).
 
+## Hover tips on shapes
+
+Added 2026-12-16 (todo T2-08). A shape can carry a tip that shows when the pointer rests on it.
+
+- **Where Visio keeps it:** in the shape's own `Comment` cell. Measured on a hidden Visio instance of our own (2026-12-16): setting `Shape.CellsU("Comment").FormulaU` to a quoted text on a new rectangle and saving wrote `<Cell N='Comment' V='My screen tip'/>` among the shape's cells; there is no `Shape.Comment` property. That a Visio window shows this text on hover was not watched (a hidden instance has no pointer); it rests on Visio's documented use of that cell as the ScreenTip. A Shape Data field is not used. A shape named `DefaultLabel...` also uses the cell as its label (`import.rs`).
+- **Editing:** the Shape Fields window has a "Screen tip" field above the rows; leaving it writes the tip (one undo step). An empty field removes the cell. Engine: `Engine::page_op(46, page, 0, "id|tip")` writes, `Engine::shape_tip(page, id)` reads (`layoutcraft_vsdx::screentip`). The tip is read from the file's page, not from the model, so the model and its golden files are unchanged.
+- **Showing:** the canvas shows the tip as the pointer's tooltip over the picked shape (not while dragging). The lookup is cached per shape and drawing state, so the page is not parsed on every frame.
+- **Limits:** at most 1,024 characters; the tip of a group's member is not the group's (only the shape's own cells are read); no MCP tool yet, no hover tip in the web shell, no tips on connectors.
+- **Tests:** `layoutcraft-vsdx/src/screentip.rs` (cell placement, group members, a `Comment` cell in a section is no tip), `layoutcraft-engine/tests/shape_tip.rs` (save, reopen, remove, refuse an unknown shape), and the window and the hover lookup in `layoutcraft-app`.
+

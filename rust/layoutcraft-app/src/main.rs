@@ -1458,6 +1458,9 @@ struct DataPane {
     new_hidden: bool,
     /// The name shown for that field (its label); the row's own name, which formulas use, stays.
     new_title: String,
+    /// The hover tip of the shape, as typed, and as the file has it.
+    tip: String,
+    tip_saved: String,
 }
 
 /// The types a new field can be given, with the numbers the file stores (`Prop.Type`).
@@ -3846,6 +3849,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let before = counts(&driver);
         drag_to(&mut driver, &|frame| pos2(frame.center().x, frame.bottom() + 120.0));
         assert_eq!(counts(&driver), (before.0 + 1, before.1), "{}", driver.app.status);
+    }
+
+    #[test]
+    fn a_screen_tip_typed_in_the_shape_fields_is_kept_and_shown_for_that_shape_only() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.data_pane = Some(DataPane::default());
+        driver.frames(4);
+        // type into the field named "Screen tip", then leave it (Tab) so it hands its text over
+        let label = driver.texts("Screen tip");
+        assert_eq!(label.len(), 1, "the label of the field is shown");
+        driver.click(pos2(label[0].right() + 80.0, label[0].center().y), Modifiers::NONE);
+        driver.write("Opens the form");
+        driver.key(Key::Tab, Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.shape_tip(0, &ids[0]).unwrap(), "Opens the form", "{}", driver.app.status);
+        assert_eq!(driver.app.engine.shape_tip(0, &ids[1]).unwrap(), "", "no other shape got it");
+        // the hover lookup follows the shape and the drawing, and one undo takes the tip away
+        assert_eq!(driver.app.hover_tip_of(&ids[0]), "Opens the form");
+        assert_eq!(driver.app.hover_tip_of(&ids[1]), "");
+        let ctx = driver.ctx.clone();
+        driver.app.undo(&ctx);
+        assert_eq!(driver.app.hover_tip_of(&ids[0]), "", "the cached tip is dropped when the drawing changes");
     }
 
     #[test]
@@ -8290,6 +8316,8 @@ struct LayoutCraftApp {
     package_report: Option<(String, serde_json::Value)>,
     /// File > New from template: the folder shown, the search text and the templates found.
     template_window: Option<TemplateWindow>,
+    /// The hover tip last read: (page, undo depth, shape, tip), so the page is not parsed on every frame.
+    hover_tip: std::cell::RefCell<Option<(usize, usize, String, String)>>,
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
     repair_report: Option<(String, serde_json::Value)>,
     help_shortcuts_open: bool,
@@ -8583,6 +8611,7 @@ impl LayoutCraftApp {
             doc_props_draft: None,
             package_report: None,
             template_window: None,
+            hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
             help_shortcuts_open: false,
             focus_at_frame_start: false,
@@ -13308,12 +13337,15 @@ impl LayoutCraftApp {
                 rows.sort_by_key(|row| order.iter().position(|name| *name == row.name).unwrap_or(usize::MAX));
             }
             pane.rows = rows;
+            pane.tip = shape.as_deref().and_then(|id| self.engine.shape_tip(page, id).ok()).unwrap_or_default();
+            pane.tip_saved = pane.tip.clone();
             pane.key = key;
         }
         let mut open = true;
         // the row to write, or the name of the row to remove
         let mut write: Option<DataRow> = None;
         let mut reread = false;
+        let mut tip_write: Option<String> = None;
         let mut remove: Option<String> = None;
         let mut refused: Option<String> = None;
         // the row whose type and prompt are to be changed
@@ -13326,6 +13358,13 @@ impl LayoutCraftApp {
                 ui.label("Select one shape to see its fields.");
                 return;
             }
+            ui.horizontal(|ui| {
+                let label = ui.label("Screen tip");
+                let field = ui.add(egui::TextEdit::singleline(&mut pane.tip).desired_width(240.0).hint_text("Shown when the pointer rests on the shape")).labelled_by(label.id);
+                if field.lost_focus() && pane.tip != pane.tip_saved {
+                    tip_write = Some(pane.tip.clone());
+                }
+            });
             if pane.rows.is_empty() {
                 ui.label("This shape has no fields.");
             }
@@ -13490,6 +13529,8 @@ impl LayoutCraftApp {
                 Some(self.engine.edit(page, 18, &format!("{shape}\n{name}"), 0.0, 0.0, 0.0, 0.0, 0))
             } else if let Some((name, delta)) = shift {
                 Some(self.engine.move_data_row(page, &shape, &name, delta))
+            } else if let Some(tip) = tip_write {
+                Some(self.engine.page_op(46, page, 0, &format!("{shape}|{tip}")).map(|_| ()))
             } else {
                 write.map(|row| write_data_row(&mut self.engine, page, &shape, &row))
             };
@@ -13505,6 +13546,20 @@ impl LayoutCraftApp {
         if open {
             self.data_pane = Some(pane);
         }
+    }
+
+    /// The hover tip of a shape, read again only when the shape, the page or the drawing changed.
+    fn hover_tip_of(&self, shape: &str) -> String {
+        let key = (self.page_index, self.engine.undo_depth());
+        let mut cache = self.hover_tip.borrow_mut();
+        if let Some((page, depth, id, tip)) = cache.as_ref() {
+            if (*page, *depth) == key && id == shape {
+                return tip.clone();
+            }
+        }
+        let tip = self.engine.shape_tip(key.0, shape).unwrap_or_default();
+        *cache = Some((key.0, key.1, shape.to_string(), tip.clone()));
+        tip
     }
 
     /// Enter or leave the full-screen view.
@@ -16189,8 +16244,12 @@ impl eframe::App for LayoutCraftApp {
                 } else if response.hovered() {
                     if let Some(pointer) = response.hover_pos() {
                         let scene_pointer = self.screen_to_scene(pointer, image_rect);
-                        if self.pick_shape(scene_pointer).is_some() {
+                        if let Some(under) = self.pick_shape(scene_pointer) {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                            let tip = self.hover_tip_of(&under);
+                            if !tip.is_empty() && self.drag.is_none() {
+                                response.clone().on_hover_text_at_pointer(tip);
+                            }
                         }
                     }
                 }

@@ -59,3 +59,13 @@ A few commands are not in the desktop app yet. They appear greyed out in its rib
 
 The [MCP server](32-mcp.md) exposes drawing tools to any MCP client. The desktop app's
 Help > AI assistant (MCP) window shows the client configuration.
+
+## Header and footer on printed pages (todo T2-13)
+
+2026-12-16. Print has a header and a footer, each with a left, a centre and a right part (File > Print). A part may use `{title}` (the first page's name), `{date}` (today, UTC, read by the app), `{page}` and `{pages}`. The text is added to every page of the PDF that Print and File > Export make from the engine: `Engine::export_pdf_marked(scale, paper, fonts, pictures, &PageMarks)` (`layoutcraft_engine::pdf::PageMarks`). Without marks the file is byte for byte the one written before (test).
+
+- **Where:** Helvetica 9 pt, dark grey, 24 pt from the paper's edge: the header's baseline 24 pt below the top, the footer 15 pt above the bottom. Left parts start at the left margin, right parts end at it, centre parts are centred (widths from the font's metrics). A drawing that fills the whole sheet is printed over by the marks; there is no setting to shrink the drawing.
+- **Limits:** only pages that stay vector pages get marks; a page the PDF carries as a picture gets none (`PdfExport::marks_skipped`, named in the status line after printing). Characters outside Latin-1 print as `?`. The Print Preview does not draw the marks. The fields are kept for the session, not in the file or the settings.
+- **Not done: direct printing on Windows.** The Windows build still opens the PDF in the viewer to print from there; `send` to a printer exists for the other systems only (`lp`). A real Windows path means the print spooler or the viewer's print verb, which depends on the viewer; it needs a decision on which (and a test on a machine with a printer).
+- **Tests:** `layoutcraft-engine/tests/pdf_marks.rs` (page numbers per page, inside the sheet, left < centre < right, no marks = same bytes); the print dialog's fields are in the control-name test of the app.
+

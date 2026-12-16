@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Print and PDF pages can carry a header and a footer (left, centre, right; `{title}`, `{date}`, `{page}`, `{pages}`), set in the Print dialog.
 - Right-click a page tab: Move the selection here / Copy the selection here (one undo step; connectors between the shapes go along).
 - Accessibility review: the shape search, layer name and icon-only ribbon buttons now have names for screen readers, a test checks the control names of the main screens, and the findings are in `docs/69`.
 - Hover tips on shapes: a "Screen tip" field in the Shape Fields window, stored in the shape's `Comment` cell as Visio does, and shown when the pointer rests on the shape.

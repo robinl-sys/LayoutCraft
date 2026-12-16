@@ -122,12 +122,19 @@ fn job_title(app: &super::LayoutCraftApp) -> String {
     app.loaded_path.as_ref().and_then(|path| path.file_name()).map_or_else(|| "drawing".to_string(), |name| name.to_string_lossy().into_owned())
 }
 
+/// Today's date as YYYY-MM-DD (UTC), for the `{date}` of a header or footer.
+fn today() -> String {
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+    layoutcraft_engine::comment_date(seconds).chars().take(10).collect()
+}
+
 /// The note on pages the PDF had to carry as pictures (the export's own words), or nothing.
 fn picture_pages(export: &layoutcraft_engine::pdf::PdfExport) -> String {
     if export.fallbacks.is_empty() {
         String::new()
     } else {
-        format!(" ({} page(s) as pictures: {})", export.fallbacks.len(), export.fallbacks.join("; "))
+        let no_marks = if export.marks_skipped.is_empty() { String::new() } else { format!("; those pages have no header or footer: {}", export.marks_skipped.iter().map(|page| (page + 1).to_string()).collect::<Vec<_>>().join(", ")) };
+        format!(" ({} page(s) as pictures: {}{no_marks})", export.fallbacks.len(), export.fallbacks.join("; "))
     }
 }
 
@@ -257,6 +264,24 @@ impl super::LayoutCraftApp {
                     ui.label(format!("No list of printers: {problem}. Print tries the default printer."));
                 }
             }
+            ui.separator();
+            ui.label("Header and footer (in the printed PDF, not in the preview). {title}, {date}, {page} and {pages} are filled in.");
+            egui::Grid::new("print-marks").num_columns(4).show(ui, |ui| {
+                ui.label("");
+                for heading in ["Left", "Centre", "Right"] {
+                    ui.label(heading);
+                }
+                ui.end_row();
+                for (row, parts) in [("Header", &mut self.print_marks.header), ("Footer", &mut self.print_marks.footer)] {
+                    ui.label(row);
+                    for (place, part) in parts.iter_mut().enumerate() {
+                        let name = format!("{row}, {}", ["left", "centre", "right"][place]);
+                        let field = ui.add(egui::TextEdit::singleline(part).desired_width(110.0));
+                        ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(name));
+                    }
+                    ui.end_row();
+                }
+            });
             #[cfg(windows)]
             ui.label("LayoutCraft cannot send a drawing to a printer on Windows yet. It can open every page as a PDF in your PDF viewer, to print it from there.");
             ui.horizontal(|ui| {
@@ -276,7 +301,9 @@ impl super::LayoutCraftApp {
     }
 
     fn print_now(&mut self) {
-        let export = match self.engine.export_pdf(2.0) {
+        let mut marks = self.print_marks.clone();
+        marks.date = today();
+        let export = match self.engine.export_pdf_marked(2.0, "#ffffff", None, &std::collections::HashMap::new(), &marks) {
             Ok(export) => export,
             Err(error) => {
                 self.status = format!("Could not print: {error}");

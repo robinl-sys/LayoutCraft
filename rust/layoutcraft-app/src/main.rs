@@ -3926,6 +3926,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         look(&mut driver, "shape fields");
         driver.app.template_window = Some(crate::TemplateWindow { folder: String::new(), query: String::new(), found: Vec::new() });
         look(&mut driver, "templates");
+        driver.app.template_window = None;
+        driver.app.print_open = true;
+        look(&mut driver, "print");
+        assert!(!driver.texts("Header").is_empty(), "the print dialog with its header and footer fields was drawn");
         assert!(findings.is_empty(), "controls without a name:\n{}", findings.join("\n"));
     }
 
@@ -8561,6 +8565,8 @@ struct LayoutCraftApp {
     print_choice: Option<String>,
     #[cfg(not(windows))]
     print_copies: u32,
+    /// The header and footer text of Print (kept for the session).
+    print_marks: layoutcraft_engine::pdf::PageMarks,
     export_format: usize,
     borders_open: bool,
     border_style: usize,
@@ -8786,6 +8792,7 @@ impl LayoutCraftApp {
             print_choice: None,
             #[cfg(not(windows))]
             print_copies: 1,
+            print_marks: layoutcraft_engine::pdf::PageMarks::default(),
             export_format: 0,
             borders_open: false,
             border_style: 0,

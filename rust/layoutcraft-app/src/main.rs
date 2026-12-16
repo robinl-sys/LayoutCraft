@@ -3930,7 +3930,28 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.print_open = true;
         look(&mut driver, "print");
         assert!(!driver.texts("Header").is_empty(), "the print dialog with its header and footer fields was drawn");
+        driver.app.print_open = false;
+        driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "id,name,boss\n1,Ada,\n2,Bo,1".to_string(), id_column: 1, label_column: 2, parent_column: 3, has_header: true, note: String::new() });
+        look(&mut driver, "table");
+        assert!(!driver.texts("Draw the diagram").is_empty(), "the table window with a preview and its button was drawn");
         assert!(findings.is_empty(), "controls without a name:\n{}", findings.join("\n"));
+    }
+
+    #[test]
+    fn a_table_is_drawn_from_the_window_as_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "id,name,boss\n1,Ada,\n2,Bo,1\n3,Cy,1".to_string(), id_column: 1, label_column: 2, parent_column: 3, has_header: true, note: String::new() });
+        driver.frames(3);
+        let draw = driver.texts("Draw the diagram");
+        assert!(!draw.is_empty(), "the preview offers the button");
+        driver.click(draw[0].center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.table_window.is_none(), "the window closes after drawing");
+        let after = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        assert_eq!(after, before + 3, "three boxes");
+        assert!(driver.app.engine.undo().unwrap());
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "one undo takes the diagram back");
     }
 
     #[test]
@@ -8080,6 +8101,30 @@ struct ShapeMetrics {
 }
 
 /// The window of File > New from template.
+/// The "Diagram from a table" window (todo T2-04): the CSV text, which columns mean what, and the preview.
+struct TableWindow {
+    path: String,
+    text: String,
+    /// Columns counted from 1; the parent column 0 means none.
+    id_column: usize,
+    label_column: usize,
+    parent_column: usize,
+    has_header: bool,
+    note: String,
+}
+
+impl TableWindow {
+    fn spec(&self) -> layoutcraft_engine::table_import::TableSpec {
+        layoutcraft_engine::table_import::TableSpec {
+            id_column: self.id_column.saturating_sub(1),
+            label_column: self.label_column.saturating_sub(1),
+            parent_column: self.parent_column.checked_sub(1),
+            has_header: self.has_header,
+            delimiter: None,
+        }
+    }
+}
+
 struct TemplateWindow {
     folder: String,
     query: String,
@@ -8375,6 +8420,7 @@ struct LayoutCraftApp {
     package_report: Option<(String, serde_json::Value)>,
     /// File > New from template: the folder shown, the search text and the templates found.
     template_window: Option<TemplateWindow>,
+    table_window: Option<TableWindow>,
     /// The hover tip last read: (page, undo depth, shape, tip), so the page is not parsed on every frame.
     hover_tip: std::cell::RefCell<Option<(usize, usize, String, String)>>,
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
@@ -8669,6 +8715,7 @@ impl LayoutCraftApp {
             doc_props_draft: None,
             package_report: None,
             template_window: None,
+            table_window: None,
             hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
             help_shortcuts_open: false,
@@ -17104,6 +17151,83 @@ impl eframe::App for LayoutCraftApp {
                 self.template_window = None;
             }
         }
+        if self.table_window.is_some() {
+            let mut open = true;
+            let mut draw = false;
+            if let Some(window) = self.table_window.as_mut() {
+                egui::Window::new("Diagram from a table").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    ui.label("Paste CSV text, or load a file. One box per row; a parent column joins each row to its parent. Up to 200 rows.");
+                    ui.horizontal(|ui| {
+                        let label = ui.label("File");
+                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv file")).labelled_by(label.id);
+                        if ui.button("Load").clicked() {
+                            window.note = match std::fs::read_to_string(window.path.trim()) {
+                                Ok(text) => {
+                                    window.text = text;
+                                    String::new()
+                                }
+                                Err(error) => format!("Could not read the file: {error}"),
+                            };
+                        }
+                    });
+                    let label = ui.label("Table text");
+                    egui::ScrollArea::vertical().max_height(120.0).id_salt("table-text").show(ui, |ui| {
+                        ui.add(egui::TextEdit::multiline(&mut window.text).desired_width(f32::INFINITY).desired_rows(5).font(egui::TextStyle::Monospace)).labelled_by(label.id);
+                    });
+                    ui.horizontal(|ui| {
+                        for (name, value, least) in [("Id column", &mut window.id_column, 1), ("Label column", &mut window.label_column, 1), ("Parent column (0 = none)", &mut window.parent_column, 0)] {
+                            let label = ui.label(name);
+                            ui.add(egui::DragValue::new(value).range(least..=64)).labelled_by(label.id);
+                        }
+                        ui.checkbox(&mut window.has_header, "First row is a header");
+                    });
+                    ui.separator();
+                    if window.text.trim().is_empty() {
+                        ui.label(if window.note.is_empty() { "Nothing to preview yet." } else { window.note.as_str() });
+                    } else {
+                        match layoutcraft_engine::table_import::preview(&window.text, &window.spec()) {
+                            Ok(preview) => {
+                                ui.label(format!("{} row(s): {} box(es), {} connector(s). Columns: {}", preview.rows, preview.boxes, preview.connectors, preview.columns.join(" | ")));
+                                for row in &preview.sample {
+                                    ui.label(row.join(" | "));
+                                }
+                                for warning in preview.warnings.iter().take(6) {
+                                    ui.label(format!("Note: {warning}"));
+                                }
+                                if preview.warnings.len() > 6 {
+                                    ui.label(format!("... and {} more notes", preview.warnings.len() - 6));
+                                }
+                                draw = ui.button("Draw the diagram").clicked();
+                            }
+                            Err(error) => {
+                                ui.label(format!("Cannot draw this table: {error}"));
+                            }
+                        }
+                    }
+                });
+            }
+            if draw {
+                if let Some(window) = self.table_window.take() {
+                    let result = self.engine.import_table(self.page_index, &window.text, &window.spec());
+                    match result {
+                        Ok(made) => {
+                            let note = if made.warnings.is_empty() { String::new() } else { format!(" ({} note(s) in the preview)", made.warnings.len()) };
+                            let verb = format!("Drew {} box(es) and {} connector(s) from the table{note}", made.boxes, made.connectors);
+                            self.finish_edit(&ctx, Ok(()), &verb, None);
+                            self.status = verb;
+                        }
+                        Err(error) => {
+                            self.status = format!("Could not draw the table: {error}");
+                            self.table_window = Some(window);
+                        }
+                    }
+                }
+            }
+            if !open {
+                self.table_window = None;
+            }
+        }
         if self.package_report.is_some() {
             let mut open = true;
             let mut copy = None;
@@ -17279,6 +17403,13 @@ impl LayoutCraftApp {
                     let mut window = TemplateWindow { folder, query: String::new(), found: Vec::new() };
                     window.refresh();
                     self.template_window = Some(window);
+                }
+            }
+            Some(Action::DiagramFromTable) => {
+                if self.engine.export().is_none() {
+                    self.status = "Open or start a drawing first.".to_string();
+                } else if !self.master_view_blocks() {
+                    self.table_window = Some(TableWindow { path: String::new(), text: String::new(), id_column: 1, label_column: 1, parent_column: 0, has_header: true, note: String::new() });
                 }
             }
             Some(Action::UseTemplate(ref path)) => {
@@ -17580,6 +17711,7 @@ enum Action {
     NewDrawing,
     /// File > New from template...: the window that lists templates.
     NewFromTemplate,
+    DiagramFromTable,
     /// A new drawing from this template file.
     UseTemplate(String),
     /// A new empty drawing of this page width and height (inches), in millimetres or not.

@@ -901,7 +901,23 @@ impl Server {
                 let extension = full.extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase);
                 let report: Value = serde_json::from_str(&self.engine.open_repaired(bytes, extension.as_deref())?).map_err(|e| e.to_string())?;
                 Ok(pretty(&report))
-            }            "validate_package" => {
+            }
+            "import_table" => {
+                let text = match (a.get("csv").and_then(Value::as_str), a.get("path")) {
+                    (Some(text), None) => text.to_string(),
+                    (None, Some(path)) => std::fs::read_to_string(self.inside(Some(path))?).map_err(|e| format!("could not read the table: {e}"))?,
+                    _ => return Err("give the table as either `path` or `csv`".into()),
+                };
+                let spec = layoutcraft_engine::table_import::TableSpec::from_json(&json!({
+                    "idColumn": a.get("idColumn"), "labelColumn": a.get("labelColumn"), "parentColumn": a.get("parentColumn"), "hasHeader": a.get("hasHeader"), "delimiter": a.get("delimiter"),
+                }).to_string())?;
+                if a.get("preview").is_some_and(truthy) {
+                    return Ok(pretty(&layoutcraft_engine::table_import::preview(&text, &spec)?.to_json()));
+                }
+                let p = self.page(a)?;
+                Ok(pretty(&self.engine.import_table(p, &text, &spec)?.to_json()))
+            }
+            "validate_package" => {
                 let bytes = std::fs::read(self.inside(a.get("path"))?).map_err(|e| e.to_string())?;
                 let report: Value = serde_json::from_str(&Engine::validate_package(&bytes)).map_err(|e| e.to_string())?;
                 Ok(pretty(&report))
@@ -1253,7 +1269,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 78);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 79);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1645,6 +1661,29 @@ mod tests {
     }
 
     /// The package check reads only below the root, changes nothing, and tells a healthy file from a damaged one.
+    #[test]
+    fn import_table_previews_then_draws_below_the_root_only() {
+        let dir = std::env::temp_dir().join(format!("lc-mcp-table-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("org.csv"), "id,name,boss\n1,\"Ada, CEO\",\n\n2,Bo,1\n3,Cy,1\n").unwrap();
+        let mut s = Server::new(dir.clone());
+        call(&mut s, "new_drawing", json!({}));
+        let args = json!({"path":"org.csv","idColumn":1,"labelColumn":2,"parentColumn":3});
+        let (bad, text) = call(&mut s, "import_table", json!({"path":"org.csv","idColumn":1,"labelColumn":2,"parentColumn":3,"preview":true}));
+        assert!(!bad, "{text}");
+        let seen: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((seen["boxes"].as_u64(), seen["connectors"].as_u64()), (Some(3), Some(2)), "{text}");
+        let (bad, text) = call(&mut s, "import_table", args);
+        assert!(!bad, "{text}");
+        let made: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(made["shapes"].as_array().map(Vec::len), Some(3));
+        assert!(call(&mut s, "import_table", json!({"path":"../org.csv"})).0, "outside the root");
+        assert!(call(&mut s, "import_table", json!({})).0, "a table is required");
+        assert!(call(&mut s, "import_table", json!({"path":"org.csv","csv":"a"})).0, "not both");
+        assert!(call(&mut s, "import_table", json!({"csv":"a,b\n1,2","idColumn":0})).0, "columns count from 1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn validate_package_checks_a_file_below_the_root_and_refuses_one_outside() {
         let root = std::env::temp_dir().join(format!("lcmcp-validate-{}", std::process::id()));

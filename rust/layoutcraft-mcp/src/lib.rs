@@ -1109,6 +1109,27 @@ impl Server {
                 let id = self.engine.list_create(p, &ids_of(a)?, direction)?;
                 Ok(pretty(&json!({ "id": id })))
             }
+            "create_table" => {
+                let p = self.page(a)?;
+                let count = |key: &str| a.get(key).and_then(Value::as_u64).filter(|n| *n >= 1).map(|n| n as usize).ok_or_else(|| format!("{key} must be a whole number of at least 1"));
+                let texts: Vec<Vec<String>> = a
+                    .get("cells")
+                    .and_then(Value::as_array)
+                    .map(|rows| rows.iter().map(|row| row.as_array().map_or_else(Vec::new, |cells| cells.iter().map(id_text).collect())).collect())
+                    .unwrap_or_default();
+                let id = self.engine.table_create(
+                    p,
+                    num(a, "left")?,
+                    num(a, "top")?,
+                    count("rows")?,
+                    count("columns")?,
+                    num(a, "cellWidth").unwrap_or(1.5),
+                    num(a, "cellHeight").unwrap_or(0.4),
+                    a.get("header").and_then(Value::as_bool).unwrap_or(true),
+                    &texts,
+                )?;
+                Ok(pretty(&json!({ "id": id })))
+            }
             "fit_container" => {
                 let p = self.page(a)?;
                 self.engine.fit_container(p, &required_text(a, "id")?)?;
@@ -1363,7 +1384,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 90);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 91);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1408,6 +1429,19 @@ mod tests {
         assert!(second["x"].as_f64().unwrap() > first["x"].as_f64().unwrap() + first["w"].as_f64().unwrap(), "the second item follows on the right");
         assert_eq!(first["y"], second["y"], "the items line up on the first one's top");
         assert!(call(&mut s, "create_list", json!({"ids":[a],"direction":"sideways"})).0);
+    }
+
+    #[test]
+    fn a_table_is_drawn_with_its_texts_as_one_group() {
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, text) = call(&mut s, "create_table", json!({"left":1,"top":6,"rows":2,"columns":2,"cells":[["Item","Qty"],["Bolt",4]]}));
+        assert!(!err, "{text}");
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let texts: Vec<&str> = shapes.as_array().unwrap().iter().filter_map(|r| r["text"].as_str()).collect();
+        for want in ["Item", "Qty", "Bolt", "4"] {
+            assert!(texts.contains(&want), "{want} in {texts:?}");
+        }
+        assert!(call(&mut s, "create_table", json!({"left":1,"top":6,"rows":0,"columns":2})).0);
     }
 
     #[test]

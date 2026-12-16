@@ -1798,6 +1798,47 @@ impl Engine {
         Ok(id)
     }
 
+    /// Draw a table of `rows` by `columns` cells with its top left corner at (`left`, `top`) page inches (y up), each `cell_w` by `cell_h`, as a group
+    /// of rectangles, ONE undo step; returns the group's ID. `texts[r][c]` is the text of a cell (missing entries are empty). With `header` the first
+    /// row has a pale fill and bold text. Visio has no table object of its own (its Chart stencil has only a "Grid" and row and column header
+    /// shapes, `docs/52`), so the file holds ordinary rectangles in a group that Visio opens and edits like any other.
+    pub fn table_create(&mut self, page: usize, left: f64, top: f64, rows: usize, columns: usize, cell_w: f64, cell_h: f64, header: bool, texts: &[Vec<String>]) -> Result<String, String> {
+        if rows == 0 || columns == 0 || rows * columns > 400 {
+            return Err("a table has 1 to 400 cells".to_string());
+        }
+        if !(cell_w > 0.05 && cell_h > 0.05) {
+            return Err("a cell must be at least 0.05 in wide and high".to_string());
+        }
+        let depth = self.undo_depth();
+        let result = (|| {
+            let mut ids = Vec::new();
+            for r in 0..rows {
+                for c in 0..columns {
+                    let (x0, y1) = (left + c as f64 * cell_w, top - r as f64 * cell_h);
+                    let id = self.draw(page, 0, x0, y1 - cell_h, x0 + cell_w, y1)?;
+                    if let Some(text) = texts.get(r).and_then(|row| row.get(c)).filter(|t| !t.is_empty()) {
+                        self.edit(page, 8, &format!("{id}\n{text}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+                    }
+                    if header && r == 0 {
+                        self.edit(page, 10, &format!("{id}\n{}", serde_json::json!({"fill": "#e3e8f0", "bold": true})), 0.0, 0.0, 0.0, 0.0, 0)?;
+                    }
+                    ids.push(id);
+                }
+            }
+            if ids.len() < 2 {
+                return Ok(ids.remove(0));
+            }
+            self.group_op(page, 0, &ids.join("\n"))
+        })();
+        match result {
+            Ok(id) => {
+                self.collapse_history(depth);
+                Ok(id)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Put the page-level shapes `ids` (in this order) into a new list, ONE undo step; returns the list's ID. `direction` is 0 left to right,
     /// 1 right to left, 2 top to bottom, 3 bottom to top. As in Visio (`docs/45-containers.md`): the first item stays where it is, each next
     /// one follows it 1.5 mm further on, lined up with the first one's edge, and the list is the box round the items (no margin).

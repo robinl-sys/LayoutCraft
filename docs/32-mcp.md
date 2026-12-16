@@ -106,3 +106,4 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 
 `create_list` (ids, direction right, left, down or up): put shapes into a new list; the first stays, the rest follow with a 1.5 mm gap, the list is the box round them; one undo step.
 
+`create_table` (left, top, rows, columns, optional cellWidth, cellHeight, header, cells): draw a table as a group of rectangles; one undo step.

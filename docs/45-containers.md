@@ -185,6 +185,17 @@ automation (the application's drag was not measured; as for containers, automati
 Not established: the application's own drag of an item into or within a list (reordering), what the application does on deleting an item, a
 horizontal list's treatment of items of unequal height, and swimlanes.
 
+## Tables (2026-12-16)
+
+Visio has no table object of its own. Its Chart stencil (`CHART_U.VSSX`, listed through automation in a hidden instance of our own) has the masters
+"Grid", "Row header", "Column header" and "Feature comparison" among bar and pie charts, and nothing named table; the Basic stencil has only plain shapes.
+A table in a Visio drawing is therefore ordinary shapes. LayoutCraft draws a table the same way: `Engine::table_create` (MCP `create_table`) draws
+rows x columns rectangles, one per cell, each with its text, a pale bold first row when asked, and groups them, in one undo step. A file with such a
+table opens in Visio as a group of rectangles that can be edited there.
+
+Not built: add or delete a row or column, merge cells, drag a boundary, banded styling, a desktop menu entry, and keeping the cells' sizes in step
+when one is resized (every cell is its own shape).
+
 ## Not established
 
 - Moving through automation: moving a selection that holds only the container (a page selection or the window's selection) did **not** move the

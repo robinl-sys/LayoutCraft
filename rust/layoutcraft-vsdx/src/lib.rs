@@ -20,6 +20,7 @@ const MAX_ENTRIES: u64 = 100_000;
 pub(crate) const REL_NS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 pub mod colorexpr;
+pub mod callouts;
 pub mod containers;
 pub mod comments;
 pub mod docprops;

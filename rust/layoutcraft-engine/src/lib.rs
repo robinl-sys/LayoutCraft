@@ -641,6 +641,8 @@ impl Engine {
         }
         // where everything is before a move or an arrangement: it can take a shape into a container or out of it
         let before = matches!(op, 2 | 5 | 14 | 15).then(|| self.boxes(page));
+        // a callout's tail follows its target after anything that can change a frame
+        let callout_before = matches!(op, 2 | 3 | 5 | 7 | 11 | 12 | 14 | 15 | 45).then(|| self.boxes(page));
         let package = self.package.as_ref().ok_or("no document")?;
         let editor = match &self.import_state {
             Some(state) => state.open_editor(package, package, page),
@@ -959,6 +961,129 @@ impl Engine {
             let moved: Vec<String> = id.split('\n').filter(|one| !one.is_empty()).map(str::to_string).collect();
             self.settle_membership(page, &moved, &before)?;
         }
+        if let Some(before) = callout_before {
+            self.settle_callouts(page, &before)?;
+        }
+        Ok(())
+    }
+}
+
+impl Engine {
+    /// The callouts of `page` as JSON `[{"callout","target"}]` (sheet IDs), read from the shapes' `Relationships` cells.
+    pub fn callouts_json(&self, page: usize) -> Result<String, String> {
+        let links = self.callout_links(page)?;
+        Ok(serde_json::Value::Array(links.into_iter().map(|(callout, target)| serde_json::json!({ "callout": callout, "target": target })).collect()).to_string())
+    }
+
+    fn callout_links(&self, page: usize) -> Result<Vec<(String, String)>, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let part = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.part.clone();
+        Ok(layoutcraft_vsdx::callouts::callout_links(&package.text(&part).map_err(|e| e.to_string())?))
+    }
+
+    /// The patches that write the tail of `callout` for its `target` from where the two are now; `None` when the callout is turned (its
+    /// own coordinates are then not the page's) or a box has no size.
+    fn tail_patch(&self, page: usize, callout: &str, target: &str) -> Option<layoutcraft_vsdx::writer::ShapeCellPatch> {
+        let shape = self.document.as_ref()?.pages.get(page)?.shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(callout))?;
+        if shape.rot.abs() > 1e-9 {
+            return None;
+        }
+        let (c, t) = (self.container_box(page, callout).ok()?, self.container_box(page, target).ok()?);
+        let tail = layoutcraft_vsdx::callouts::tail(c, t)?;
+        let mut patch = layoutcraft_vsdx::writer::ShapeCellPatch::new(callout);
+        for row in layoutcraft_vsdx::callouts::tail_rows(tail, c.2 - c.0, c.3 - c.1) {
+            patch = patch.row_override(row);
+        }
+        Some(patch)
+    }
+
+    /// After an edit: the tail of every callout whose own frame or whose target's frame changed (`before`: the boxes before the edit). A
+    /// callout stays where it is when its target moves, and only its tail follows (measured, `docs/45-containers.md`). Part of the edit's undo step.
+    fn settle_callouts(&mut self, page: usize, before: &BTreeMap<String, Bounds>) -> Result<(), String> {
+        let links = self.callout_links(page)?;
+        if links.is_empty() {
+            return Ok(());
+        }
+        let after = self.boxes(page);
+        let changed = |id: &String| before.get(id) != after.get(id);
+        let patches: Vec<_> = links.iter().filter(|(callout, target)| changed(callout) || changed(target)).filter_map(|(callout, target)| self.tail_patch(page, callout, target)).collect();
+        if patches.is_empty() {
+            return Ok(());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let bytes = patch_page_cells(package, page, &patches).map_err(|e| e.to_string())?;
+        self.adopt(bytes)
+    }
+
+    /// Attach `callout` to `target`: the two `Relationships` terms and the tail from where they stand, ONE undo step. A callout has one target, so
+    /// an earlier one is let go. Refused for the same shape twice, for a missing shape, and for a callout that is itself the target of other
+    /// callouts' chain is not checked (Visio allows a callout on a callout).
+    pub fn callout_attach(&mut self, page: usize, callout: &str, target: &str) -> Result<(), String> {
+        use layoutcraft_vsdx::containers::{page_membership, with_membership};
+        use layoutcraft_vsdx::callouts::{CALLOUTS, CALLOUT_OF};
+        if callout == target {
+            return Err("a shape cannot be the callout of itself".to_string());
+        }
+        let boxes = self.boxes(page);
+        if !boxes.contains_key(callout) || !boxes.contains_key(target) {
+            return Err("the callout and its target must be shapes of the page".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let part = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.part.clone();
+        let (mut formulas, _) = page_membership(&package.text(&part).map_err(|e| e.to_string())?);
+        let mut changed = std::collections::BTreeSet::new();
+        let mut set = |on: &str, kind: u32, other: &str, present: bool, formulas: &mut BTreeMap<String, String>| {
+            let new = with_membership(formulas.get(on).map(String::as_str), kind, other, present);
+            formulas.insert(on.to_string(), new);
+            changed.insert(on.to_string());
+        };
+        for (old_callout, old_target) in self.callout_links(page)? {
+            if old_callout == callout {
+                set(&old_target, CALLOUTS, callout, false, &mut formulas);
+                set(callout, CALLOUT_OF, &old_target, false, &mut formulas);
+            }
+        }
+        set(target, CALLOUTS, callout, true, &mut formulas);
+        set(callout, CALLOUT_OF, target, true, &mut formulas);
+        let mut patches: Vec<layoutcraft_vsdx::writer::ShapeCellPatch> = changed
+            .iter()
+            .filter(|id| id.as_str() != callout)
+            .map(|id| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set_with_formula("Relationships", "0", formulas[id].clone()))
+            .collect();
+        let mut own = self.tail_patch(page, callout, target).unwrap_or_else(|| layoutcraft_vsdx::writer::ShapeCellPatch::new(callout));
+        own = own.set_with_formula("Relationships", "0", formulas[callout].clone());
+        patches.push(own);
+        let bytes = patch_page_cells(package, page, &patches).map_err(|e| e.to_string())?;
+        let previous = self.bytes.clone();
+        self.adopt(bytes)?;
+        self.history.push(previous);
+        Ok(())
+    }
+
+    /// Let `callout` go from its target: it stays on the page as an ordinary shape, ONE undo step. An error when it has none.
+    pub fn callout_detach(&mut self, page: usize, callout: &str) -> Result<(), String> {
+        use layoutcraft_vsdx::containers::{page_membership, with_membership};
+        use layoutcraft_vsdx::callouts::{CALLOUTS, CALLOUT_OF};
+        let links: Vec<(String, String)> = self.callout_links(page)?.into_iter().filter(|(one, _)| one == callout).collect();
+        if links.is_empty() {
+            return Err("that shape is not a callout of anything".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let part = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.part.clone();
+        let (mut formulas, _) = page_membership(&package.text(&part).map_err(|e| e.to_string())?);
+        let mut changed = std::collections::BTreeSet::new();
+        for (_, target) in &links {
+            for (on, kind, other) in [(target.as_str(), CALLOUTS, callout), (callout, CALLOUT_OF, target.as_str())] {
+                let new = with_membership(formulas.get(on).map(String::as_str), kind, other, false);
+                formulas.insert(on.to_string(), new);
+                changed.insert(on.to_string());
+            }
+        }
+        let patches: Vec<_> = changed.iter().map(|id| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set_with_formula("Relationships", "0", formulas[id].clone())).collect();
+        let bytes = patch_page_cells(package, page, &patches).map_err(|e| e.to_string())?;
+        let previous = self.bytes.clone();
+        self.adopt(bytes)?;
+        self.history.push(previous);
         Ok(())
     }
 }

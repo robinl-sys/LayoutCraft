@@ -8,7 +8,6 @@
 
 # build output and local data
 /rust/target/
-/web/layoutcraft.wasm
 /node_modules/
 /dist/
 

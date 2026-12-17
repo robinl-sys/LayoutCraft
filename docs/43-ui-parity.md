@@ -16,7 +16,7 @@ Names shown to users in LayoutCraft follow the proposals in section 6, each mark
 
 ### 1.1 Scope
 
-- In: the desktop app (`rust/layoutcraft-app`, egui) and the browser shell (`web/`, being retired), both driven by the one ribbon
+- In: the desktop app (`rust/layoutcraft-app`, egui) and the browser build (the same app compiled to wasm, `web-host/`; the old JavaScript shell was removed, [71](71-browser-host.md)), both driven by the one ribbon
   definition `rust/layoutcraft-app/src/ribbon-web.json`.
 - Out: file-format behaviour (see `docs/14-v1-scope-provenance.md`), stencil content, templates, and any look-alike artwork.
 - Visio editions: Visio on Windows (desktop) is the reference. Visio for the web is mentioned where a source describes it.

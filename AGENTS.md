@@ -1,7 +1,7 @@
 # Rules for agents working on LayoutCraft
 
 LayoutCraft is a Visio-compatible diagram editor: a Rust core (read and write `.vsdx`, render, edit) that runs as a native desktop app
-(egui) and, compiled to WebAssembly, as a browser shell. These rules apply to every AI agent and every human contributor. The key words
+(egui) and, the same app compiled to WebAssembly, in a browser. These rules apply to every AI agent and every human contributor. The key words
 MUST, MUST NOT, SHOULD and SHOULD NOT are used as in RFC 2119. When you depart from a SHOULD, say so and why in the pull request.
 
 ## Authority
@@ -21,12 +21,14 @@ MUST, MUST NOT, SHOULD and SHOULD NOT are used as in RFC 2119. When you depart f
 6. Fix the code a lint reports; you SHOULD NOT silence it with an `allow` attribute or a lint-config edit.
 7. You SHOULD NOT present unsupported, partial or placeholder behaviour as success: tell the user, in the GUI and in CLI and MCP results.
 8. The engine is one core with two hosts. Behaviour belongs in `layoutcraft-engine` (and the crates below it) so the desktop app, the web
-   shell and the MCP server get the same result. A host (app, web shell) SHOULD only call the engine and draw; it SHOULD NOT carry its own
+   shell and the MCP server get the same result. A host (the app on the desktop, the app in the browser, the MCP server) SHOULD only call the engine and draw; it SHOULD NOT carry its own
    copy of an engine rule.
 9. Code in `layoutcraft-engine`, `layoutcraft-vsdx`, `layoutcraft-render` and `layoutcraft-model` also compiles to WebAssembly: it MUST NOT
    use `std::time::Instant` or other APIs that panic on that target, and it MUST NOT contain debug or timing code.
 10. New import and export behaviour goes into the Rust crates (the JavaScript editor that used to do it was removed, `docs/42-javascript-removal.md`).
-    The web shell in `web/` is a thin shell over the wasm build; change it only for a proven shell bug, and add a test.
+    The browser build is the app itself compiled to wasm (`docs/71-browser-host.md`): `web-host/index.html` only starts the loader that
+    `wasm-bindgen` generates. You MUST NOT add hand-written JavaScript or a second implementation of a behaviour for the browser: a browser
+    difference (files, clock, threads, storage) goes into `layoutcraft-app/src/host.rs` and says so to the user where it cannot work (rule 7).
 11. MCP tools (`layoutcraft-mcp`) MUST refuse file access outside the roots they were started with.
 12. You MUST keep secrets and personal details out of code, logs, fixtures, commit messages and requests to outside services. You MUST report
     a vulnerability privately to the maintainers, never in a public issue.
@@ -81,11 +83,11 @@ Layout (all under `rust/` unless noted):
 
 - `layoutcraft-model`: the document model (JSON, schema version pinned by golden models). `layoutcraft-vsdx`: read and write `.vsdx`/`.vssx`,
   import, the writer, group and connector editing. `layoutcraft-render`: scene, SVG and PNG rendering. `layoutcraft-engine`: the session,
-  edits, undo, stencils, export; the one API both hosts call. `layoutcraft-wasm`: the WebAssembly binding. `layoutcraft-app`: the native
-  egui app. `layoutcraft-mcp`: the MCP server (stdio). `layoutcraft-conformance`: compares the core against recorded Visio results.
+  edits, undo, stencils, export; the one API both hosts call. `layoutcraft-app`: the egui app (desktop, and compiled to
+  wasm for the browser). `layoutcraft-mcp`: the MCP server (stdio). `layoutcraft-conformance`: compares the core against recorded Visio results.
   `xtask`: the repository tools, run as `cargo xtask <command>` from `rust/` (`provenance`, `notices`, `serve`).
-- `web/` (browser shell over the wasm build; the only JavaScript left, with `tools/dump-ribbon.mjs`), `schema/`,
-  `docs/` (numbered notes, see `docs/README.md`), `tools/` (build and packaging scripts). `private/`, `test/` and `examples/` are
+- `web-host/` (the page of the browser build; its loader and wasm are build output), `fonts/` (open-licence fonts for tests and the metrics
+  table), `schema/`, `docs/` (numbered notes, see `docs/README.md`), `tools/` (build and packaging scripts). `private/`, `test/` and `examples/` are
   filled in from a separate private repository and are git-ignored here (`docs/38-private-fixtures.md`).
 
 Checks:
@@ -94,13 +96,13 @@ Checks:
 cargo test -p <crate>                           # the crates you changed
 cargo test --workspace                          # everything (needs the private corpus for the fixture tests)
 LAYOUTCRAFT_PUBLIC_BUILD=1 cargo test --workspace   # what the public repository builds (no private themes)
-tools/build-web-wasm.sh public                 # the wasm build that may be published (web/layoutcraft.wasm is not committed)
+tools/build-web-host.sh public                 # the browser build that may be published (needs the wasm-bindgen tool, see docs/49; output is not committed)
 cargo xtask provenance                         # public wording, private paths and fixture provenance (CI runs this too)
 cargo xtask notices --check                    # THIRD-PARTY-NOTICES.txt is current (CI runs this too; `cargo xtask notices` rewrites it)
-cargo xtask serve                              # the web shell at http://127.0.0.1:8137/web/shell.html (after the wasm build)
+cargo xtask serve                              # the browser build at http://127.0.0.1:8137/web-host/index.html (after the build above)
 ```
 
-The full gate (cargo tests, conformance, wasm spike, MCP checks, oracle scripts) needs the private corpus and Visio; a maintainer runs it for
+The full gate (cargo tests, conformance, MCP checks, oracle scripts) needs the private corpus and Visio; a maintainer runs it for
 engine, vsdx, render and wasm changes. App-only changes need `cargo test -p layoutcraft-app`, a release build and a manual check in the app.
 
 Conventions:

@@ -1,5 +1,5 @@
 //! `cargo xtask serve [port] [--host <address>]`: a static file server for local development, from the repository root, so that
-//! `/web/shell.html` works. It replaces `server.mjs` (Node), with these differences: it listens on 127.0.0.1 unless `--host` says
+//! `/web-host/index.html` works (after `tools/build-web-host.sh`). It replaces `server.mjs` (Node), with these differences: it listens on 127.0.0.1 unless `--host` says
 //! otherwise (the Node server listened on every interface), serves only GET and HEAD, and refuses what could leave the folder or
 //! expose hidden files such as `.git` (see `target.rs`).
 //!
@@ -39,7 +39,7 @@ const LINGER: Duration = Duration::from_millis(250);
 const LINGER_READ: Duration = Duration::from_millis(100);
 const MAX_LINGER_BYTES: usize = 64 * 1024;
 /// The page to open first.
-const START_PAGE: &str = "/web/shell.html";
+const START_PAGE: &str = "/web-host/index.html";
 
 /// The command line.
 #[derive(Debug, PartialEq, Eq)]

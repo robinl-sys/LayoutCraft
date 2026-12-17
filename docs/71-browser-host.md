@@ -235,3 +235,29 @@ Checked in headless Edge: File > Check a file... showed "Choosing a package file
 
 **Not done in this stage:** the File page's desktop "Path" box and Recent list, the discard prompt for a chosen file, and a native
 "not available" message for stencil actions that read My Shapes or templates from folders (these stay silent when the folder is missing).
+
+### Stage 6: the JavaScript shell is deleted
+
+Done in two commits: a plain move (the 101 ribbon icons to `rust/layoutcraft-app/assets/icons`, the 25 open-licence fonts to `fonts/`, with the
+paths in code, `xtask provenance` and `PROVENANCE.md`), then the removal.
+
+**Removed:** `web/` (all 19 JavaScript and HTML files), `tools/dump-ribbon.mjs`, `tools/build-web-wasm.sh`, the crate `layoutcraft-wasm` (the C
+ABI the shell called; nothing else used it), the `.gitignore` line for `web/layoutcraft.wasm`, the CodeQL matrix entry for JavaScript, and two
+tests that only compared the app with the shell's source (`every_tab_and_group_name_is_written_in_the_web_source` in `ribbon.rs` and
+`shared_rows_use_the_web_wording` in `help.rs`; the manual test that checks the shortcut table against `docs/67` stays). `git ls-files web '*.js'` is
+empty. `ribbon-web.json` is hand-maintained now.
+
+**Replaced:** `tools/build-web-host.sh` is the one build (it also checks that the `wasm-bindgen` tool has the version of `Cargo.lock`, via
+`tools/wasm-bindgen-version.sh`); `tools/packaging/web/package.sh` zips `web-host/index.html` with the generated loader and module (7.9 MB for
+25 MB of wasm) and refuses a module that mentions a home folder; the CI job `web` builds the browser app and checks its output instead of loading the
+wasm through the shell's loader (the load check existed because shell and module could disagree about imports; the generated loader cannot);
+`cargo xtask serve` opens `/web-host/index.html`; AGENTS rule 10 now says no hand-written JavaScript and puts browser differences into `host.rs`.
+
+**Found on the way, fixed:** the path remap of my stage 1 build script had lost its separator (a control character), so the flags were one broken
+argument and the module still carried the builder's user name three times. With the separator back the module has none and its paths read
+`/cargo/...`; the package script now fails on `/home/`, `/Users/` or `C:\Users`. Nothing built earlier was published.
+
+**Not done / to know:** the release's web asset keeps its name (`LayoutCraft-<v>-web.zip`) but is a different program now (the egui app, 25 MB uncompressed,
+no `wasm-opt`); the release workflow's `web` job installs `wasm-bindgen-cli` with `cargo install` (minutes; no cache on purpose) and has not run yet
+(the pull request's own dry run is the first time, and no tag has used it); the "wasm spike" named in AGENTS' full gate used the removed crate and no longer exists in the repository (a
+private script of the gate, if any, needs the same change); comments in the engine that say "a port of `web/x.js`" are history and were left.

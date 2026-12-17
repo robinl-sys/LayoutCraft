@@ -59,26 +59,19 @@ step() {
 }
 skip() { echo; echo "=== $1"; echo "skipped: $2"; names+=("$1"); results+=(SKIPPED); times+=(0); }
 
-load_check() {
-  node --input-type=module -e "
-    import { loadEngine } from './web/engine.js'
-    import { readFileSync } from 'node:fs'
-    const engine = await loadEngine(readFileSync('web/layoutcraft.wasm'))
-    if (typeof engine.import !== 'function') throw new Error('the engine has no import()')"
-}
-# build-web-wasm.sh copies the result from rust/target, so this one step builds there and not in the shared target directory
-wasm_build_and_load() { env -u CARGO_TARGET_DIR sh tools/build-web-wasm.sh public && load_check; }
+# build-web-host.sh builds in rust/target and writes into web-host/, so this one step builds there and not in the shared target directory
+wasm_build() { env -u CARGO_TARGET_DIR sh tools/build-web-host.sh public && [ -s web-host/layoutcraft-app_bg.wasm ] && [ -s web-host/layoutcraft-app.js ]; }
 cargo_rust() { (cd rust && cargo "$@"); }
 
 step "provenance guard" cargo_rust xtask provenance
 step "third-party notices are current" cargo_rust xtask notices --check
 
-if ! command -v node > /dev/null 2>&1; then
-  skip "wasm build and load" "node is not installed"
-elif ! rustup target list --installed 2> /dev/null | grep -qx wasm32-unknown-unknown; then
-  skip "wasm build and load" "the Rust target is missing (rustup target add wasm32-unknown-unknown)"
+if ! rustup target list --installed 2> /dev/null | grep -qx wasm32-unknown-unknown; then
+  skip "browser app build" "the Rust target is missing (rustup target add wasm32-unknown-unknown)"
+elif ! command -v wasm-bindgen > /dev/null 2>&1; then
+  skip "browser app build" "wasm-bindgen is not installed (cargo install wasm-bindgen-cli --locked --version \$(sh tools/wasm-bindgen-version.sh))"
 else
-  step "wasm build and load" wasm_build_and_load
+  step "browser app build" wasm_build
 fi
 
 if cargo deny --version > /dev/null 2>&1; then

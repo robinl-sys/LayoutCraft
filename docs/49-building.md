@@ -30,17 +30,18 @@ short one, for example `set CARGO_TARGET_DIR=C:\lct` (cmd) or `$env:CARGO_TARGET
 
 ## Browser build
 
-The browser build is the Rust engine compiled to WebAssembly behind a small page in [`web/`](../web/). The shell in `web/`
-is still JavaScript today; it is to be replaced by the egui app compiled to WebAssembly.
+The browser build is the egui app compiled to WebAssembly (`layoutcraft-app` for `wasm32-unknown-unknown`) behind a small page in
+[`web-host/`](../web-host/); the only JavaScript is the loader that `wasm-bindgen` generates ([71](71-browser-host.md)).
 
 ```bash
 rustup target add wasm32-unknown-unknown
-tools/build-web-wasm.sh public     # writes web/layoutcraft.wasm
-cd rust && cargo xtask serve       # http://127.0.0.1:8137/web/shell.html
+cargo install wasm-bindgen-cli --locked --version "$(sh tools/wasm-bindgen-version.sh)"   # once; the version of rust/Cargo.lock
+tools/build-web-host.sh public     # writes web-host/layoutcraft-app.js and layoutcraft-app_bg.wasm
+cd rust && cargo xtask serve       # http://127.0.0.1:8137/web-host/index.html
 ```
 
-`tools/build-web-wasm.sh` defaults to a Windows GNU toolchain (`cargo +stable-x86_64-pc-windows-gnu`). Elsewhere run it
-as `CARGO_TOOLCHAIN= tools/build-web-wasm.sh public` to use your default toolchain. The `public` argument leaves out
+`tools/build-web-host.sh` defaults to a Windows GNU toolchain (`cargo +stable-x86_64-pc-windows-gnu`). Elsewhere run it
+as `CARGO_TOOLCHAIN= tools/build-web-host.sh public` to use your default toolchain. The `public` argument leaves out
 private modules; use it for anything you publish.
 
 ## Project layout
@@ -53,10 +54,9 @@ private modules; use it for anything you publish.
 | `rust/layoutcraft-engine` | The editing engine shared by all hosts: undo/redo, clipboard, stencils, draw.io / Excalidraw import, PDF / DXF / SVG / HTML export, Check Diagram, Compare |
 | `rust/layoutcraft-app` | Desktop app (`eframe` / egui) |
 | `rust/layoutcraft-mcp` | MCP server (`layoutcraft-mcp`) |
-| `rust/layoutcraft-wasm` | WebAssembly build of the engine for the browser |
 | `rust/layoutcraft-conformance` | Golden-fixture checker ([`rust/README.md`](../rust/README.md)) |
 | `rust/layoutcraft-fixtures` | Generates the self-authored public fixtures in [`fixtures/public/`](../fixtures/public/README.md) |
-| `web/` | Browser shell (JavaScript, to be replaced) |
+| `web-host/` | The page of the browser build (`index.html`; the loader and module are build output) |
 | `tools/` | Build, packaging and provenance scripts |
 | `docs/` | Design notes and handover docs ([index](README.md)) |
 

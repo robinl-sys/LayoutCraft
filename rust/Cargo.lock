@@ -2065,17 +2065,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "layoutcraft-wasm"
-version = "0.1.0"
-dependencies = [
- "layoutcraft-engine",
- "layoutcraft-model",
- "layoutcraft-render",
- "layoutcraft-vsdx",
- "serde_json",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

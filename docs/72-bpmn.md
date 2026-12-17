@@ -77,6 +77,10 @@ whether it is read, written, kept as written, drawn, validated and tested.
 - **Export.** `Engine::export_bpmn` writes a page back: the master of each shape gives its element, pools become participants with a process, lanes
   take the nodes whose centre they hold, an expanded sub-process holds what lies inside it, a boundary event is attached to the activity whose border
   it sits on, glued connectors become sequence flows, message flows (between pools), associations. What a drawing cannot say (the message a flow carries,
-  a condition, a timer value, extension content) is not invented, and is lost on a round trip through a page; the next step is to keep the model
-  of the file with the drawing.
+  a condition, a timer value, extension content) is not invented by the page itself.
+- **Kept from the file.** A drawing made by `import_bpmn` remembers the model of its file (`BpmnSource`, dropped when another document is opened). An
+  export merges back, by element id, what the page cannot say: conditions, default flows, timer values and message references of event definitions,
+  call targets, loop details, documentation and extension content, the ids of processes and the collaboration, and the root elements the page has
+  no notation for (messages, errors, item definitions, ...). Elements the diagram never showed are carried along; an element that was drawn and
+  deleted by hand stays deleted. A drawing that did not come from a file is written with ids made from its shapes.
 

@@ -32,6 +32,14 @@ impl BpmnImport {
     }
 }
 
+/// The model of the file a drawing was made from, and the ids of what was drawn of it. An export merges back what the page cannot say
+/// (conditions, timer values, message references, extension content) and carries what was never drawn; what was drawn and then deleted from the
+/// page stays deleted.
+pub(crate) struct BpmnSource {
+    defs: Definitions,
+    drawn: HashSet<String>,
+}
+
 /// One thing to draw: a shape in pixels, y down, absolute on the page.
 struct Item {
     id: String,
@@ -450,7 +458,10 @@ impl Engine {
         if plan.items.is_empty() {
             return Err(format!("The file has nothing to draw.{}", if losses.is_empty() { String::new() } else { format!(" ({})", losses.join(" ")) }));
         }
-        self.draw_plan(&plan, name, losses)
+        let drawn: HashSet<String> = plan.items.iter().map(|item| item.id.clone()).chain(plan.links.iter().map(|link| link.id.clone())).collect();
+        let made = self.draw_plan(&plan, name, losses)?;
+        self.bpmn_source = Some(BpmnSource { defs, drawn });
+        Ok(made)
     }
 
     fn draw_plan(&mut self, plan: &Plan, name: &str, mut losses: Vec<String>) -> Result<BpmnImport, String> {
@@ -629,6 +640,328 @@ impl Drawn {
     }
 }
 
+// ---- what the page cannot say: merged back from the model of the file ------------------------------------------------------------------------
+
+/// What a model holds, found by id.
+#[derive(Default)]
+struct SourceIndex<'a> {
+    nodes: HashMap<&'a str, &'a FlowNode>,
+    flows: HashMap<&'a str, &'a SequenceFlow>,
+    items: HashMap<&'a str, &'a FlowItem>,
+    lane_sets: Vec<&'a LaneSet>,
+}
+
+fn index_source<'a>(content: &'a FlowContent, index: &mut SourceIndex<'a>) {
+    index.lane_sets.extend(content.lane_sets.iter());
+    for item in &content.items {
+        match item {
+            FlowItem::Node(node) => {
+                index.nodes.insert(&node.id, node);
+                if let NodeKind::SubProcess(sub) = &node.kind {
+                    index_source(&sub.content, index);
+                }
+            }
+            FlowItem::Flow(flow) => {
+                index.flows.insert(&flow.id, flow);
+            }
+            FlowItem::DataObjectReference(r) | FlowItem::DataStoreReference(r) => {
+                index.items.insert(&r.id, item);
+            }
+            FlowItem::Artifact(a) => {
+                index.items.insert(a.id(), item);
+            }
+            FlowItem::DataObject(_) | FlowItem::Other(_) => {}
+        }
+    }
+}
+
+fn kinds_of(definitions: &[EventDefinition]) -> Vec<std::mem::Discriminant<EventDefinitionKind>> {
+    definitions.iter().map(|d| std::mem::discriminant(&d.kind)).collect()
+}
+
+fn merge_activity(activity: &mut Activity, from: &Activity) {
+    activity.default_flow = from.default_flow.clone();
+    activity.io = from.io.clone();
+    activity.data_inputs = from.data_inputs.clone();
+    activity.data_outputs = from.data_outputs.clone();
+    activity.resources = from.resources.clone();
+    // the page shows the kind of repetition; the file knows its details (cardinality, completion condition)
+    if let (Some(new), Some(old)) = (&activity.loop_characteristics, &from.loop_characteristics) {
+        if new.kind == old.kind {
+            activity.loop_characteristics = Some(old.clone());
+        }
+    }
+}
+
+fn merge_node(node: &mut FlowNode, from: &FlowNode) {
+    node.common = from.common.clone();
+    match (&mut node.kind, &from.kind) {
+        (NodeKind::Task(_, activity), NodeKind::Task(_, old)) => merge_activity(activity, old),
+        (NodeKind::SubProcess(sub), NodeKind::SubProcess(old)) => merge_activity(&mut sub.activity, &old.activity),
+        (NodeKind::CallActivity { called_element, activity }, NodeKind::CallActivity { called_element: old_called, activity: old }) => {
+            *called_element = old_called.clone();
+            merge_activity(activity, old);
+        }
+        (NodeKind::Event(event), NodeKind::Event(old)) => {
+            event.io = old.io.clone();
+            // the page draws the sign of the definition; several definitions are one "multiple" sign
+            if kinds_of(&event.definitions) == kinds_of(&old.definitions) || (event.definitions.is_empty() && old.definitions.len() > 1) {
+                event.definitions = old.definitions.clone();
+            }
+            if event.parallel_multiple.is_none() && event.definitions.len() > 1 {
+                event.parallel_multiple = old.parallel_multiple;
+            }
+        }
+        (NodeKind::Gateway(gateway), NodeKind::Gateway(old)) if gateway.kind == old.kind => {
+            gateway.default_flow = old.default_flow.clone();
+            gateway.instantiate = old.instantiate;
+        }
+        _ => {}
+    }
+}
+
+fn merge_content(content: &mut FlowContent, from: Option<&FlowContent>, index: &SourceIndex, drawn: &HashSet<String>) {
+    if let Some(from) = from {
+        content.head = from.head.clone();
+        content.tail = from.tail.clone();
+    }
+    for item in &mut content.items {
+        match item {
+            FlowItem::Node(node) => {
+                let old = index.nodes.get(node.id.as_str()).copied();
+                if let Some(old) = old {
+                    merge_node(node, old);
+                }
+                if let NodeKind::SubProcess(sub) = &mut node.kind {
+                    let old_content = old.and_then(|o| if let NodeKind::SubProcess(s) = &o.kind { Some(&s.content) } else { None });
+                    merge_content(&mut sub.content, old_content, index, drawn);
+                }
+            }
+            FlowItem::Flow(flow) => {
+                if let Some(old) = index.flows.get(flow.id.as_str()) {
+                    flow.condition = old.condition.clone();
+                    flow.is_immediate = old.is_immediate;
+                    flow.common = old.common.clone();
+                }
+            }
+            FlowItem::DataObjectReference(r) | FlowItem::DataStoreReference(r) => {
+                if let Some(FlowItem::DataObjectReference(old) | FlowItem::DataStoreReference(old)) = index.items.get(r.id.as_str()).copied() {
+                    r.target_ref = old.target_ref.clone();
+                    r.common = old.common.clone();
+                }
+            }
+            FlowItem::Artifact(artifact) => {
+                if let Some(FlowItem::Artifact(old)) = index.items.get(artifact.id()).copied() {
+                    match (artifact, old) {
+                        (Artifact::TextAnnotation { common, text_format, .. }, Artifact::TextAnnotation { common: old_common, text_format: old_format, .. }) => {
+                            *common = old_common.clone();
+                            *text_format = old_format.clone();
+                        }
+                        (Artifact::Group { common, category_value_ref, .. }, Artifact::Group { common: old_common, category_value_ref: old_ref, .. }) => {
+                            *common = old_common.clone();
+                            *category_value_ref = old_ref.clone();
+                        }
+                        (Artifact::Association { common, .. }, Artifact::Association { common: old_common, .. }) => *common = old_common.clone(),
+                        _ => {}
+                    }
+                }
+            }
+            FlowItem::DataObject(_) | FlowItem::Other(_) => {}
+        }
+    }
+    // what the file has and the page never showed comes along (what was drawn and is gone now was deleted by hand)
+    let Some(from) = from else { return };
+    let present: HashSet<String> = content
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            FlowItem::Node(n) => Some(n.id.clone()),
+            FlowItem::Flow(f) => Some(f.id.clone()),
+            FlowItem::DataObjectReference(r) | FlowItem::DataStoreReference(r) => Some(r.id.clone()),
+            FlowItem::Artifact(a) => Some(a.id().to_string()),
+            FlowItem::DataObject(o) => Some(o.id.clone()),
+            FlowItem::Other(_) => None,
+        })
+        .collect();
+    let referenced: HashSet<String> = content
+        .items
+        .iter()
+        .filter_map(|item| if let FlowItem::DataObjectReference(r) | FlowItem::DataStoreReference(r) = item { r.target_ref.clone() } else { None })
+        .collect();
+    // an object made for a reference whose target is the file's own is not needed
+    content.items.retain(|item| !matches!(item, FlowItem::DataObject(o) if o.id.starts_with("DataObject_") && !referenced.contains(&o.id)));
+    for item in &from.items {
+        match item {
+            FlowItem::Node(n) if !drawn.contains(&n.id) && !present.contains(&n.id) => {
+                content.items.push(item.clone());
+            }
+            FlowItem::DataObject(o) if !present.contains(&o.id) && !content.items.iter().any(|i| matches!(i, FlowItem::DataObject(x) if x.id == o.id)) => content.items.push(item.clone()),
+            FlowItem::Artifact(a) if !drawn.contains(a.id()) && !present.contains(a.id()) => content.items.push(item.clone()),
+            FlowItem::Other(_) => content.items.push(item.clone()),
+            _ => {}
+        }
+    }
+    let node_ids: HashSet<String> = content.nodes().map(|n| n.id.clone()).collect();
+    for item in &from.items {
+        if let FlowItem::Flow(f) = item {
+            if !drawn.contains(&f.id) && !present.contains(&f.id) && node_ids.contains(&f.source_ref) && node_ids.contains(&f.target_ref) {
+                content.items.push(item.clone());
+                for entry in &mut content.items {
+                    if let FlowItem::Node(n) = entry {
+                        if n.id == f.source_ref && !n.outgoing.contains(&f.id) {
+                            n.outgoing.push(f.id.clone());
+                        }
+                        if n.id == f.target_ref && !n.incoming.contains(&f.id) {
+                            n.incoming.push(f.id.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // lanes and lane sets keep what the file says of them
+    for set in &mut content.lane_sets {
+        if let Some(old) = from.lane_sets.first() {
+            set.id = old.id.clone().or(set.id.take());
+            set.common = old.common.clone();
+        }
+        for lane in &mut set.lanes {
+            if let Some(old) = from.lane_sets.iter().flat_map(|s| &s.lanes).find(|l| l.id == lane.id) {
+                lane.common = old.common.clone();
+            }
+        }
+    }
+}
+
+fn clear_dangling_defaults(content: &mut FlowContent, flows: &HashSet<String>) {
+    for item in &mut content.items {
+        if let FlowItem::Node(node) = item {
+            match &mut node.kind {
+                NodeKind::Task(_, a) | NodeKind::CallActivity { activity: a, .. } => a.default_flow = a.default_flow.take().filter(|f| flows.contains(f)),
+                NodeKind::SubProcess(sub) => {
+                    sub.activity.default_flow = sub.activity.default_flow.take().filter(|f| flows.contains(f));
+                    clear_dangling_defaults(&mut sub.content, flows);
+                }
+                NodeKind::Gateway(g) => g.default_flow = g.default_flow.take().filter(|f| flows.contains(f)),
+                NodeKind::Event(_) => {}
+            }
+        }
+    }
+}
+
+fn all_flow_ids(content: &FlowContent, ids: &mut HashSet<String>) {
+    for item in &content.items {
+        match item {
+            FlowItem::Flow(f) => {
+                ids.insert(f.id.clone());
+            }
+            FlowItem::Node(n) => {
+                if let NodeKind::SubProcess(sub) = &n.kind {
+                    all_flow_ids(&sub.content, ids);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Put what the opened file said and the page does not back into `defs`.
+fn merge_source(defs: &mut Definitions, src: &Definitions, drawn: &HashSet<String>, notes: &mut Vec<String>) {
+    defs.id = src.id.clone().or(defs.id.take());
+    defs.name = src.name.clone();
+    if !src.target_namespace.is_empty() {
+        defs.target_namespace = src.target_namespace.clone();
+    }
+    defs.expression_language = src.expression_language.clone();
+    defs.type_language = src.type_language.clone();
+    defs.imports = src.imports.clone();
+    defs.extensions = src.extensions.clone();
+    defs.relationships = src.relationships.clone();
+    defs.common = src.common.clone();
+    for (prefix, address) in &src.namespaces {
+        if !defs.namespaces.iter().any(|(known, _)| known == prefix) {
+            defs.namespaces.push((prefix.clone(), address.clone()));
+        }
+    }
+    let mut index = SourceIndex::default();
+    for process in src.processes() {
+        index_source(&process.content, &mut index);
+    }
+    let old_processes: HashMap<&str, &Process> = src.processes().map(|p| (p.id.as_str(), p)).collect();
+    for root in &mut defs.roots {
+        match root {
+            Root::Process(process) => {
+                let old = old_processes.get(process.id.as_str()).copied();
+                if let Some(old) = old {
+                    process.common = old.common.clone();
+                    process.is_executable = old.is_executable;
+                    if process.name.is_none() {
+                        process.name = old.name.clone();
+                    }
+                }
+                merge_content(&mut process.content, old.map(|o| &o.content), &index, drawn);
+            }
+            Root::Collaboration(collaboration) => {
+                if let Some(old) = src.collaborations().next() {
+                    collaboration.id = old.id.clone();
+                    collaboration.name = old.name.clone();
+                    collaboration.common = old.common.clone();
+                    collaboration.rest = old.rest.clone();
+                    for participant in &mut collaboration.participants {
+                        if let Some(known) = old.participants.iter().find(|p| p.id == participant.id) {
+                            participant.common = known.common.clone();
+                        }
+                    }
+                    for flow in &mut collaboration.message_flows {
+                        if let Some(known) = old.message_flows.iter().find(|f| f.id == flow.id) {
+                            flow.message_ref = known.message_ref.clone();
+                            flow.common = known.common.clone();
+                        }
+                    }
+                    for participant in &old.participants {
+                        if !drawn.contains(&participant.id) && !collaboration.participants.iter().any(|p| p.id == participant.id) {
+                            collaboration.participants.push(participant.clone());
+                        }
+                    }
+                }
+            }
+            Root::Simple(..) | Root::Other(_) => {}
+        }
+    }
+    // processes of undrawn participants, and the roots the page has no notation for (messages, errors, signals, item definitions, ...)
+    let have: HashSet<String> = defs.processes().map(|p| p.id.clone()).collect();
+    let wanted: Vec<String> = defs.collaborations().flat_map(|c| c.participants.iter().filter_map(|p| p.process_ref.clone())).collect();
+    for process in src.processes() {
+        if !have.contains(&process.id) && wanted.contains(&process.id) {
+            defs.roots.push(Root::Process(process.clone()));
+        }
+    }
+    let have_simple: HashSet<(String, String)> = defs.roots.iter().filter_map(|r| if let Root::Simple(k, s) = r { Some((k.xml_name().to_string(), s.id.clone())) } else { None }).collect();
+    let used_stores: HashSet<String> = defs
+        .processes()
+        .flat_map(|p| p.content.items.iter())
+        .filter_map(|i| if let FlowItem::DataStoreReference(r) = i { r.target_ref.clone() } else { None })
+        .collect();
+    defs.roots.retain(|r| !matches!(r, Root::Simple(SimpleKind::DataStore, s) if s.id.starts_with("DataStore_") && !used_stores.contains(&s.id)));
+    for root in &src.roots {
+        match root {
+            Root::Simple(kind, simple) if !have_simple.contains(&(kind.xml_name().to_string(), simple.id.clone())) => defs.roots.insert(0, root.clone()),
+            Root::Other(_) => defs.roots.insert(0, root.clone()),
+            _ => {}
+        }
+    }
+    let mut flows = HashSet::new();
+    for process in defs.processes() {
+        all_flow_ids(&process.content, &mut flows);
+    }
+    for root in &mut defs.roots {
+        if let Root::Process(process) = root {
+            clear_dangling_defaults(&mut process.content, &flows);
+        }
+    }
+    notes.push("The file's own details (conditions, timer values, message references, extension content, elements the page does not show) were kept from the file the drawing was opened from.".to_string());
+}
+
 fn data_value<'a>(shape: &'a layoutcraft_model::Shape, name: &str) -> Option<&'a str> {
     shape.data.iter().find(|row| row.name == name).map(|row| row.value.as_str())
 }
@@ -773,10 +1106,19 @@ impl Engine {
         let pools: Vec<usize> = drawn.iter().enumerate().filter(|(_, d)| matches!(d.spec, Spec::Pool { .. })).map(|(k, _)| k).collect();
         let lanes: Vec<usize> = drawn.iter().enumerate().filter(|(_, d)| matches!(d.spec, Spec::Lane { .. })).map(|(k, _)| k).collect();
         let pool_of = |k: usize| -> Option<usize> { pools.iter().copied().filter(|&p| p != k && drawn[p].contains(drawn[k].centre())).min_by(|&a, &b| drawn[a].area().partial_cmp(&drawn[b].area()).unwrap_or(std::cmp::Ordering::Equal)) };
+        let source = self.bpmn_source.as_ref();
         let process_id = |pool: Option<usize>| -> String {
             match pool {
-                Some(p) => format!("Process_{}", drawn[p].id),
-                None => "Process_1".to_string(),
+                Some(p) => source
+                    .and_then(|s| s.defs.collaborations().flat_map(|c| &c.participants).find(|part| part.id == drawn[p].id))
+                    .and_then(|part| part.process_ref.clone())
+                    .unwrap_or_else(|| format!("Process_{}", drawn[p].id)),
+                None => source
+                    .and_then(|s| {
+                        let used: HashSet<&str> = s.defs.collaborations().flat_map(|c| &c.participants).filter_map(|part| part.process_ref.as_deref()).collect();
+                        s.defs.processes().find(|process| !used.contains(process.id.as_str())).map(|process| process.id.clone())
+                    })
+                    .unwrap_or_else(|| "Process_1".to_string()),
             }
         };
         // an expanded sub-process holds what lies inside it (the innermost one)
@@ -1007,6 +1349,9 @@ impl Engine {
         }
         if !collaboration.participants.is_empty() {
             defs.roots.insert(0, Root::Collaboration(collaboration));
+        }
+        if let Some(source) = &self.bpmn_source {
+            merge_source(&mut defs, &source.defs, &source.drawn, &mut notes);
         }
         // the diagram: shapes in the order of the page, then the edges
         let mut items: Vec<DiItem> = Vec::new();

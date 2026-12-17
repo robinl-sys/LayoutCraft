@@ -77,7 +77,7 @@ fn the_page_is_written_back_as_the_same_process() {
     assert_eq!(collaboration.participants.len(), 2);
     assert_eq!(collaboration.participants[0].name.as_deref(), Some("Customer"));
     assert!(collaboration.message_flows.iter().any(|f| f.id == "MessageFlow_Order" && f.source_ref == "Task_Place" && f.target_ref == "Start_Order"), "{:?}", collaboration.message_flows);
-    let shop = written.processes().find(|p| p.id == "Process_Participant_Shop").expect("the shop's process");
+    let shop = written.processes().find(|p| p.id == "Process_Shop").expect("the shop's process, with the id of the file");
     let lanes: Vec<(&str, Vec<&str>)> = shop.content.lane_sets[0].lanes.iter().map(|l| (l.name.as_deref().unwrap_or(""), l.flow_node_refs.iter().map(String::as_str).collect())).collect();
     assert_eq!(lanes[0].0, "Sales");
     assert!(lanes[0].1.contains(&"Task_Check") && lanes[0].1.contains(&"Gateway_Stock"), "{lanes:?}");
@@ -125,4 +125,62 @@ fn a_page_of_the_stencil_without_any_import_can_be_written() {
     assert_eq!(process.content.flows().count(), 2);
     let flow = process.content.flows().next().unwrap();
     assert_eq!(process.content.nodes().next().unwrap().outgoing, std::slice::from_ref(&flow.id), "the node lists its outgoing flow");
+}
+
+fn visio_id_of(engine: &Engine, bpmn_id: &str) -> String {
+    shape_by_bpmn_id(engine, bpmn_id).visio_id.clone().unwrap()
+}
+
+#[test]
+fn what_a_page_cannot_say_is_kept_from_the_file_it_was_opened_from() {
+    let mut engine = Engine::new();
+    engine.import_bpmn(&fixture("order-process.bpmn"), "Orders").expect("imports");
+    let exported = engine.export_bpmn(0).expect("exports");
+    let (written, report) = layoutcraft_bpmn::read(exported.text.as_bytes()).expect("reads");
+    assert_eq!(report.count(layoutcraft_bpmn::FindingKind::Dangling), 0, "{:?}", report.findings);
+    // the process keeps its id, its documentation and its extension content
+    let shop = written.processes().find(|p| p.id == "Process_Shop").expect("the shop process keeps the id of the file");
+    assert!(!shop.common.documentation.is_empty() && !shop.common.extension.is_empty(), "documentation and extension survive");
+    // conditions, timer values, message references, default flow
+    let flow = shop.content.flows().find(|f| f.condition.is_some()).expect("a flow keeps its condition");
+    assert!(flow.condition.as_ref().unwrap().text.contains("stock"));
+    let timer = shop.content.nodes().find(|n| n.id == "Timer_Wait").unwrap();
+    let NodeKind::Event(event) = &timer.kind else { panic!() };
+    assert!(matches!(&event.definitions[0].kind, EventDefinitionKind::Timer { value: Some(v), .. } if v.text == "P2D"), "{:?}", event.definitions);
+    let start = shop.content.nodes().find(|n| n.id == "Start_Order").unwrap();
+    let NodeKind::Event(event) = &start.kind else { panic!() };
+    assert!(matches!(&event.definitions[0].kind, EventDefinitionKind::Message { message_ref: Some(m) } if m == "Message_Order"));
+    let gateway = shop.content.nodes().find(|n| n.id == "Gateway_Stock").unwrap();
+    assert!(matches!(&gateway.kind, NodeKind::Gateway(g) if g.default_flow.as_deref() == Some("Flow_S4")));
+    assert!(written.roots.iter().any(|r| matches!(r, Root::Simple(_, s) if s.id == "Message_Order")), "the message stays");
+    // an element the diagram never showed comes along; the participant's own process is the one of the file
+    let customer = written.processes().find(|p| p.id == "Process_Customer").expect("customer process");
+    assert!(customer.content.nodes().any(|n| n.id == "End_Customer"), "the end event the page never showed is still in the file");
+    assert!(customer.content.flows().any(|f| f.id == "Flow_C3"));
+    let collaboration = written.collaborations().next().unwrap();
+    assert!(collaboration.message_flows.iter().any(|f| f.message_ref.as_deref() == Some("Message_Order")));
+}
+
+#[test]
+fn a_shape_deleted_from_the_page_stays_deleted_in_the_file() {
+    let mut engine = Engine::new();
+    engine.import_bpmn(&fixture("order-process.bpmn"), "Orders").expect("imports");
+    let id = visio_id_of(&engine, "Task_Check");
+    engine.edit(0, 4, &id, 0.0, 0.0, 0.0, 0.0, 0).expect("deletes");
+    let exported = engine.export_bpmn(0).expect("exports");
+    let (written, _) = layoutcraft_bpmn::read(exported.text.as_bytes()).expect("reads");
+    let all: Vec<&str> = written.processes().flat_map(|p| p.content.nodes()).map(|n| n.id.as_str()).collect();
+    assert!(!all.contains(&"Task_Check"), "{all:?}");
+    assert!(all.contains(&"Task_Pack"));
+    // the flows that ended at the deleted task do not come back either
+    assert!(written.processes().flat_map(|p| p.content.flows()).all(|f| f.source_ref != "Task_Check" && f.target_ref != "Task_Check"));
+}
+
+#[test]
+fn the_written_file_can_be_dumped_for_the_schema_check() {
+    // `tools/bpmn-schema-check.sh` validates files named by this variable against the XSDs of the standard
+    let Ok(dir) = std::env::var("LAYOUTCRAFT_BPMN_DUMP") else { return };
+    let mut engine = Engine::new();
+    engine.import_bpmn(&fixture("order-process.bpmn"), "Orders").unwrap();
+    std::fs::write(format!("{dir}/page-order-process.bpmn"), engine.export_bpmn(0).unwrap().text).unwrap();
 }

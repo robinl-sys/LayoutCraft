@@ -1,13 +1,19 @@
 # Changelog
 
-What changed for people who use LayoutCraft, newest first. Each line names the pull request it came from. The last release is
-**0.2.0** (12 December 2026); everything below it that is not part of an earlier release is **not released yet**. How a release is
+What changed for people who use LayoutCraft, newest first. Each line names the pull request it came from. The newest
+section is **0.2.5** (17 December 2026, prepared for tagging); anything under "Not released yet" came after it. How a release is
 put together: [docs/68-release-checklist.md](docs/68-release-checklist.md).
 
 Entries up to 322 were written from the titles and descriptions of the merged pull requests; the notes of the earlier releases are on
 the GitHub releases page.
 
-## Not released yet (after 0.2.0)
+## Not released yet
+
+Nothing yet.
+
+## 0.2.5 (17 December 2026)
+
+The changes since 0.2.0.
 
 ### Highlights
 
@@ -21,6 +27,13 @@ the GitHub releases page.
 - **A bigger MCP toolbox for AI assistants:** open, save and compare the model file, containers, comments, guides, quick styles,
   Change Shape, Tidy Spacing, a picture of a page, editable document properties (#314, #288, #287, #289, #322).
 - **Built-in stencils in the Shapes panel**, with connection points taken from their SVG sources (#317, #316).
+- **One program.** The AI assistant (MCP) server is inside the app (`layoutcraft-app --mcp`); every package holds one program, and on
+  Windows the app opens no console window (#332).
+- **Safer work:** AutoRecover keeps a copy of unsaved changes, the app asks before closing a drawing with unsaved changes, and
+  File > Version history keeps what each Save replaced.
+- **Print properly:** headers and footers, and on Windows printing straight to a printer.
+- **More ways in:** a diagram from a CSV table, Mermaid flowcharts and Graphviz DOT graphs (MCP), and automatic page layout.
+- **A colour picker** with a hue ring and a triangle, in every colour window.
 
 ### New in the desktop app
 
@@ -65,12 +78,11 @@ the GitHub releases page.
 - Delete of a member picked inside a group leaves no residue (#293). Issue triage fixes (#305, #307).
 - README: a search-friendly first screen, alt text and a FAQ (#303, #260).
 
-### On a branch, not merged yet
+### Also in this release (pull requests 326, 330, 333, 334)
 
 - The Styles window is named "Named styles" and says what it is for (the drawing's saved styles, against the one-click looks of Shape Styles).
 - Closing the window with unsaved changes asks first: Save and quit, Quit without saving, or Cancel.
 - The connect arrows of a turned shape turn with it, and a new neighbour is placed out of the side the arrow is on.
-- Fix: the plain connector arrowhead ignored the end size (small, large ...); it follows it now, and the medium size is unchanged.
 - Fix: the plain connector arrowhead ignored the end size (small, large ...); it follows it now, and the medium size is unchanged. A drawing with such arrowheads at another size exports slightly differently, so the recorded DXF, PDF and web page comparisons of four private drawings were re-recorded.
 - Fix: Fill, Line and Line ends showed two arrows (a drop-down and a sub-menu arrow) inside a menu.
 - Fix: the Edit text window wraps its rows of buttons instead of growing as wide as the longest row.

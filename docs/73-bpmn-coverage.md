@@ -34,3 +34,12 @@ and the reader and writer handle its attributes. "Kept" means it is read and wri
 
 None yet. The wording stays "based on BPMN 2.0" (`docs/72-bpmn.md`). A sub-class is claimed only when every element it requires is drawn,
 read and written, and the check of the diagram exists for the analytic class.
+
+## Reference files drawn and written back (2026-12-18)
+
+`rust/layoutcraft-engine/tests/bpmn_miwg.rs` draws each of the 22 interchange reference files (kept locally, never committed) as a page, writes the page back
+and compares. Result of the run: every file is drawn; the written file reads without repairs or dangling references; no element of any file is missing
+from the written file (what the diagram does not show, or the page has no notation for, is carried from the file, not drawn). The import says what it
+did not draw in `losses` (between 1 and 31 notes per file). Weakest drawings: C.10.0 (6 shapes of 20 elements are drawn), C.4.0 and C.5.0 (a quarter to
+a fifth of the elements are not drawn). The test takes about two and a half minutes (each drawn shape is one edit of the package).
+

@@ -1197,8 +1197,24 @@ fn merge_source(defs: &mut Definitions, src: &Definitions, drawn: &HashSet<Strin
     // processes of undrawn participants, and the roots the page has no notation for (messages, errors, signals, item definitions, ...)
     let have: HashSet<String> = defs.processes().map(|p| p.id.clone()).collect();
     let wanted: Vec<String> = defs.collaborations().flat_map(|c| c.participants.iter().filter_map(|p| p.process_ref.clone())).collect();
+    fn node_ids(content: &FlowContent, out: &mut Vec<String>) {
+        for node in content.nodes() {
+            out.push(node.id.clone());
+            if let NodeKind::SubProcess(sub) = &node.kind {
+                node_ids(&sub.content, out);
+            }
+        }
+    }
+    let drawn_pools: HashSet<&str> = src.collaborations().flat_map(|c| &c.participants).filter(|p| drawn.contains(&p.id)).filter_map(|p| p.process_ref.as_deref()).collect();
     for process in src.processes() {
-        if !have.contains(&process.id) && wanted.contains(&process.id) {
+        if have.contains(&process.id) {
+            continue;
+        }
+        let mut ids = Vec::new();
+        node_ids(&process.content, &mut ids);
+        // a process the page never showed comes along (its pool, when it has one, is carried with it); one whose pool or elements were drawn and deleted stays gone
+        let was_drawn = ids.iter().any(|id| drawn.contains(id)) || drawn_pools.contains(process.id.as_str());
+        if wanted.contains(&process.id) || !was_drawn {
             defs.roots.push(Root::Process(process.clone()));
         }
     }
@@ -1329,11 +1345,12 @@ impl Engine {
         let document = self.document().ok_or("no document")?;
         let page_data = document.pages.get(page).ok_or("no such page")?;
         let connector_ids: Vec<String> = page_data.connectors.iter().filter_map(|c| c.visio_id.clone()).collect();
+        let connector_by_bpmn: HashMap<String, String> = connector_ids.iter().filter_map(|id| Some((self.shape_data(page, id).remove("BPMN_Id")?, id.clone()))).collect();
         let shape_of = |element: &str| -> Option<String> {
             if let Some(shape) = page_data.shapes.iter().find(|s| data_value(s, "BPMN_Id") == Some(element) && data_value(s, "BPMN_LabelOf").is_none()) {
                 return shape.visio_id.clone();
             }
-            if let Some(id) = connector_ids.iter().find(|id| self.shape_data(page, id).get("BPMN_Id").map(String::as_str) == Some(element)) {
+            if let Some(id) = connector_by_bpmn.get(element) {
                 return Some(id.clone());
             }
             let visio = element.strip_prefix("Shape_").or_else(|| element.strip_prefix("Flow_"))?;
@@ -1527,17 +1544,15 @@ impl Engine {
         }
         // lanes
         for &lane in &lanes {
-            let Some(pool) = drawn.iter().enumerate().filter(|(p, d)| pools.contains(p) && d.contains(drawn[lane].centre())).min_by(|a, b| a.1.area().partial_cmp(&b.1.area()).unwrap_or(std::cmp::Ordering::Equal)).map(|(p, _)| p) else {
-                notes.push(format!("The lane {} is not inside a pool and is not written.", drawn[lane].id));
-                continue;
-            };
-            let at = ensure(&mut processes, Some(pool));
+            // a lane lies in the smallest pool that holds it; lanes of a process without a pool belong to the process of no pool
+            let pool = drawn.iter().enumerate().filter(|(p, d)| pools.contains(p) && d.contains(drawn[lane].centre())).min_by(|a, b| a.1.area().partial_cmp(&b.1.area()).unwrap_or(std::cmp::Ordering::Equal)).map(|(p, _)| p);
+            let at = ensure(&mut processes, pool);
             let members: Vec<String> = flow_nodes.keys().copied().filter(|k| node_process.get(k) == Some(&at) && drawn[lane].contains(drawn[*k].centre())).map(|k| drawn[k].id.clone()).collect();
             let mut members = members;
             members.sort_by_key(|id| by_id.get(id.as_str()).copied().unwrap_or(0));
             let entry = Lane { id: drawn[lane].id.clone(), name: (!drawn[lane].name.is_empty()).then(|| drawn[lane].name.clone()), flow_node_refs: members, child_lane_set: None, common: Common::default() };
             if processes[at].3.is_empty() {
-                processes[at].3.push(LaneSet { id: Some(format!("LaneSet_{}", drawn[pool].id)), name: None, lanes: Vec::new(), common: Common::default() });
+                processes[at].3.push(LaneSet { id: Some(format!("LaneSet_{}", pool.map_or("1", |p| drawn[p].id.as_str()))), name: None, lanes: Vec::new(), common: Common::default() });
             }
             processes[at].3[0].lanes.push(entry);
         }

@@ -83,4 +83,5 @@ whether it is read, written, kept as written, drawn, validated and tested.
   call targets, loop details, documentation and extension content, the ids of processes and the collaboration, and the root elements the page has
   no notation for (messages, errors, item definitions, ...). Elements the diagram never showed are carried along; an element that was drawn and
   deleted by hand stays deleted. A drawing that did not come from a file is written with ids made from its shapes.
-
+- **MCP.** `import_bpmn` (a `.bpmn` file below the root, drawn on a new page, returns the losses) and `export_bpmn` (writes a `.bpmn` file below the
+  root, returns the notes); both refuse paths outside the roots the server started with (97 tools).

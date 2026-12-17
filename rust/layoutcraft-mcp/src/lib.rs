@@ -922,6 +922,29 @@ impl Server {
                 let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Graph");
                 Ok(pretty(&self.engine.import_dot(&text, name)?.to_json()))
             }
+            "import_bpmn" => {
+                let full = self.inside(a.get("path"))?;
+                if !full.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("bpmn")) {
+                    return Err("give a .bpmn file".into());
+                }
+                let bytes = std::fs::read(&full).map_err(|e| format!("could not read the file: {e}"))?;
+                let stem = full.file_stem().and_then(|x| x.to_str()).unwrap_or("BPMN");
+                let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or(stem);
+                Ok(pretty(&self.engine.import_bpmn(&bytes, name)?.to_json()))
+            }
+            "export_bpmn" => {
+                let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("an export needs a path")?;
+                if !shown.to_ascii_lowercase().ends_with(".bpmn") {
+                    return Err("the file must end in .bpmn".into());
+                }
+                let full = self.inside(Some(&json!(shown)))?;
+                let made = self.engine.export_bpmn(self.page(a)?)?;
+                if let Some(dir) = full.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                }
+                craft_atomic::atomic_write(&full, made.text.as_bytes()).map_err(|e| e.to_string())?;
+                Ok(pretty(&json!({"path": shown, "bytes": made.text.len(), "notes": made.notes})))
+            }
             "import_mermaid" => {
                 let text = match (a.get("text").and_then(Value::as_str), a.get("path")) {
                     (Some(text), None) => text.to_string(),
@@ -1484,7 +1507,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 95);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 97);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1585,6 +1608,27 @@ mod tests {
         assert_eq!(out["keptHandTyped"], 1);
         assert!(call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Nope"})).0);
         assert!(call(&mut s, "link_data", json!({"path":"../outside.csv","keyColumn":"Name"})).0, "outside the root is refused");
+    }
+
+    #[test]
+    fn bpmn_files_are_drawn_and_written_below_the_root_only() {
+        let dir = std::env::temp_dir().join(format!("lc-bpmn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/public/bpmn/order-process.bpmn"), dir.join("in.bpmn")).unwrap();
+        let mut s = Server::new(dir.clone());
+        let (err, out) = call(&mut s, "import_bpmn", json!({"path":"in.bpmn"}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert!(out["shapes"].as_u64().unwrap() > 10 && out["connectors"].as_u64() == Some(5), "{out}");
+        let (err, out) = call(&mut s, "export_bpmn", json!({"path":"out/back.bpmn"}));
+        assert!(!err, "{out}");
+        let text = std::fs::read_to_string(dir.join("out/back.bpmn")).unwrap();
+        assert!(text.contains("Process_Shop") && text.contains("P2D"), "the details of the opened file are kept");
+        assert!(call(&mut s, "export_bpmn", json!({"path":"back.txt"})).0, "wrong extension");
+        assert!(call(&mut s, "export_bpmn", json!({"path":"../x.bpmn"})).0, "outside the root");
+        assert!(call(&mut s, "import_bpmn", json!({"path":"../in.bpmn"})).0, "outside the root");
+        assert!(call(&mut s, "import_bpmn", json!({"path":"out/back.txt"})).0, "wrong extension");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

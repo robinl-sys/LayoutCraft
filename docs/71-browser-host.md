@@ -208,3 +208,30 @@ still drops a picture that belongs to an old page.
 **Limits:** a heavy page freezes input for as long as its picture takes (no measurement on a real 200-shape drawing yet, only the two
 public fixtures); a Web Worker with its own copy of the wasm is the next step if that is too slow, and would need the scene to be
 sent as bytes. The "detail" window raster (zoomed in beyond the page picture's size cap) goes the same way.
+
+### Stage 5: the ribbon and the remaining commands
+
+**The ribbon data already belongs to the app.** `rust/layoutcraft-app/src/ribbon-web.json` is checked in and the app builds its ribbon from it on
+both targets (the browser build shows the same ribbon as the desktop, so no separate browser ribbon exists). `node tools/dump-ribbon.mjs --check`
+reports it current against `web/ribbon.js` today. The command ids stay as they are, so `ribbon.rs`'s `native()` map and its tests keep working. A
+command the app lacks is left out of the ribbon (`is_built`), which is the "not built" checklist; it is the same on desktop and browser.
+
+**Commands that need a desktop file dialog now say so.** The browser's stand-ins for the file dialogs no longer answer a silent "nothing
+chosen": Compare File, Open model JSON, Check a file, Open and Repair, the template file chooser, adding SVG files to a stencil and Insert
+Picture put "<command> is not available in the browser yet." into the status line (`host::unavailable`, `LayoutCraftApp::show_unavailable`; AGENTS
+rule 7). Print lists no printers in the browser and gives the reason ("printing is not available in the browser yet (save a PDF instead)").
+Checked in headless Edge: File > Check a file... showed "Choosing a package file (check, repair, template) is not available in the browser yet."
+
+**What stage 6 has to carry over before `web/` can go** (found while checking what the app still reads from the shell):
+- 101 icon files: `ribbon_icons.rs` embeds `web/assets/icons/*.svg` with `include_str!`. They move into the app crate (a plain move, in its own commit).
+- Two tests read shell source: `ribbon.rs` `every_tab_and_group_name_is_written_in_the_web_source` (`web/ribbon.js`) and the shortcut-wording test
+  in `help.rs` (`web/backstage.js`). They exist to keep the app in step with the shell; with the shell gone they have nothing to compare
+  and are removed in that stage, saying so in the commit (not a weakened check: the thing they guard is deleted).
+- `tools/dump-ribbon.mjs` and the `--check` step go with the shell; `ribbon-web.json` becomes hand-maintained and its header comment in
+  `ribbon.rs` (which still names the shell and a harness path that does not exist) is rewritten then.
+- The 25 open-licence fonts in `web/fonts` are not only the shell's: `layoutcraft-engine` tests (`ttf.rs`, `tests/pdf_fonts.rs`) read them and two
+  `layoutcraft-render` examples build the public font-metrics table from them. They move to a folder that is not `web/` (with the SIL OFL licence
+  texts) and those paths are updated; they must not be deleted with the shell.
+
+**Not done in this stage:** the File page's desktop "Path" box and Recent list, the discard prompt for a chosen file, and a native
+"not available" message for stencil actions that read My Shapes or templates from folders (these stay silent when the folder is missing).

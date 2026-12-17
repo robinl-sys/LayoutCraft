@@ -5,7 +5,8 @@
 //! code here yet:
 //! - Settings and recent files (`settings.rs`): `settings::file` answers `None` when there is no folder (no `APPDATA`, no `HOME`, no program
 //!   path, as in the browser); the app then remembers nothing between runs and says so. Stage 3 stores them in the browser instead.
-//! - File dialogs (`main.rs`, `file_dialog`): placeholders that choose nothing until stage 3.
+//! - File dialogs (`main.rs`, `file_dialog`): drawings and stencils come through `request_pick`; the other opens cannot be served in the
+//!   browser yet and say so through `unavailable` (docs/71, stage 5).
 //! - Clipboard and theme: `egui` and `eframe` provide both in the browser.
 //! - The title bar: the browser draws the page, so there is no window to draw a title bar or window buttons for (`titlebar::own_title_bar`).
 use std::path::PathBuf;
@@ -176,4 +177,20 @@ mod tests {
         let seconds = first.duration_since(std::time::UNIX_EPOCH).expect("after 1970").as_secs();
         assert!(seconds > 1_577_836_800, "the clock reads {seconds} s");
     }
+}
+
+std::thread_local! {
+    static UNAVAILABLE: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A command asked for something the browser build cannot do yet (a file dialog other than the drawing and stencil choosers). The words
+/// name the command; the app shows them in the status line through `take_unavailable` (AGENTS rule 7: no silent "nothing chosen").
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn unavailable(what: &'static str) {
+    UNAVAILABLE.with(|slot| *slot.borrow_mut() = Some(what));
+}
+
+/// The command that could not be served since the last call, if any.
+pub(crate) fn take_unavailable() -> Option<&'static str> {
+    UNAVAILABLE.with(|slot| slot.borrow_mut().take())
 }

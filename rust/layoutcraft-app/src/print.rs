@@ -56,6 +56,9 @@ mod cups {
 
     /// Ask `lpstat` for the printers.
     pub(crate) fn printers() -> Printers {
+        if cfg!(target_arch = "wasm32") {
+            return Printers { problem: Some("printing is not available in the browser yet (save a PDF instead)".to_string()), ..Default::default() };
+        }
         let names = match command("lpstat").arg("-e").output() {
             Ok(out) if out.status.success() => parse_names(&String::from_utf8_lossy(&out.stdout)),
             Ok(out) => {

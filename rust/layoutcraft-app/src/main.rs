@@ -8478,16 +8478,16 @@ mod file_dialog {
 #[cfg(target_arch = "wasm32")]
 mod file_dialog {
     use std::path::PathBuf;
-    pub fn open() -> Option<PathBuf> { None }
+    pub fn open() -> Option<PathBuf> { crate::host::unavailable("Opening a second file here"); None }
     pub fn save_as(default_name: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
     pub fn save_model_json(default_name: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
-    pub fn open_model_json() -> Option<PathBuf> { None }
+    pub fn open_model_json() -> Option<PathBuf> { crate::host::unavailable("Opening a model JSON file"); None }
     pub fn save_csv(default_name: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
     pub fn save_ext(default_name: &str, _label: &str, _ext: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
-    pub fn open_stencil() -> Option<PathBuf> { None }
-    pub fn open_package() -> Option<PathBuf> { None }
-    pub fn open_svg_files() -> Vec<PathBuf> { Vec::new() }
-    pub fn open_picture() -> Option<PathBuf> { None }
+    pub fn open_stencil() -> Option<PathBuf> { crate::host::unavailable("Opening a stencil here"); None }
+    pub fn open_package() -> Option<PathBuf> { crate::host::unavailable("Choosing a package file (check, repair, template)"); None }
+    pub fn open_svg_files() -> Vec<PathBuf> { crate::host::unavailable("Adding SVG files"); Vec::new() }
+    pub fn open_picture() -> Option<PathBuf> { crate::host::unavailable("Inserting a picture"); None }
 }
 
 #[cfg(not(any(windows, target_arch = "wasm32")))]
@@ -15846,6 +15846,7 @@ impl eframe::App for LayoutCraftApp {
             }
         }
 
+        self.show_unavailable(&ctx);
         // in the browser the dropped drawings arrive here once their bytes are read
         for read in host::finished_reads() {
             let name = read.name;
@@ -19080,6 +19081,15 @@ impl LayoutCraftApp {
                     | Action::Reload
             )
         ) {
+            ctx.request_repaint();
+        }
+        self.show_unavailable(ctx);
+    }
+
+    /// Says in the status line that the browser build cannot do what a command asked for (set by the browser's file dialog stand-ins).
+    fn show_unavailable(&mut self, ctx: &egui::Context) {
+        if let Some(what) = host::take_unavailable() {
+            self.status = format!("{what} is not available in the browser yet.");
             ctx.request_repaint();
         }
     }

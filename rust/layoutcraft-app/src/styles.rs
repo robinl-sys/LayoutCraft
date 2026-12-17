@@ -223,12 +223,23 @@ impl LayoutCraftApp {
         }
         match described {
             Some((name, Ok(spec))) => {
+                // a style of this name that already exists is changed (its shapes follow); a new one is given to the selection
+                let existed = self.style_list().iter().any(|style| style.1 == name);
                 let result = self.engine.page_op(37, self.page_index, 0, &spec.to_string()).map(|_| ());
                 let saved = result.is_ok();
                 let primary = self.selected.clone();
                 self.finish_edit(ctx, result, "Saved the style", primary);
-                // the new style is the chosen one, ready to apply
+                // the new style is the chosen one
                 let made = self.style_list().into_iter().find(|style| style.1 == name).map(|style| style.0);
+                if let (true, false, Some(id)) = (saved, existed, made.as_ref()) {
+                    let selection = self.all_selected();
+                    if !selection.is_empty() {
+                        let request = format!("{id}|all|{}", selection.join(","));
+                        let result = self.engine.page_op(36, self.page_index, 0, &request).map(|_| ());
+                        let primary = self.selected.clone();
+                        self.finish_edit(ctx, result, "Saved the style and applied it to the selection", primary);
+                    }
+                }
                 if let Some(pick) = self.style_pick.as_mut().filter(|_| saved) {
                     pick.style = made;
                 }

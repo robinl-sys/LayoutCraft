@@ -4785,6 +4785,30 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.app.style_pick.is_none());
     }
 
+    /// A style made in the Styles window goes to the selected shapes; saving a style that exists changes it without touching the selection.
+    #[test]
+    fn a_new_style_from_the_styles_window_is_applied_to_the_selection() {
+        let (mut driver, ids) = Driver::new();
+        driver.click(driver.middle_of(&ids[0]), Modifiers::NONE);
+        driver.app.style_pick = Some(Default::default());
+        {
+            let form = &mut driver.app.style_pick.as_mut().unwrap().new;
+            form.name = "Mine".to_string();
+            form.fill = "#12ab34".to_string();
+        }
+        driver.frames(3);
+        let press = |driver: &mut Driver, label: &str| {
+            let at = driver.texts(label).into_iter().min_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("nothing says {label:?}"));
+            driver.click(at.center(), Modifiers::NONE);
+            driver.frames(12);
+        };
+        press(&mut driver, "New style");
+        press(&mut driver, "Save style");
+        let fill = |driver: &Driver, id: &str| driver.app.doc_shape(id).and_then(|shape| shape.fill.clone()).map(|fill| fill.to_lowercase());
+        assert_eq!(fill(&driver, &ids[0]).as_deref(), Some("#12ab34"), "{}", driver.app.status);
+        assert_ne!(fill(&driver, &ids[1]).as_deref(), Some("#12ab34"), "only the selection");
+    }
+
     #[test]
     fn page_setup_chooses_the_background_page() {
         let (mut driver, _) = Driver::new();
@@ -7495,10 +7519,13 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.style_pick.as_mut().unwrap().new.fill = "#e8c000".to_string();
         driver.frames(2);
         press(&mut driver, "Save style");
-        assert_eq!((styles(&driver), driver.app.engine.undo_depth()), (count + 1, depth + 1), "{}", driver.app.status);
+        // saving a new style is two undo steps: the style, and giving it to the selected shape
+        assert_eq!((styles(&driver), driver.app.engine.undo_depth()), (count + 1, depth + 2), "{}", driver.app.status);
+        let fill = |driver: &Driver| driver.app.doc_shape(&ids[0]).and_then(|shape| shape.fill.clone()).map(|fill| fill.to_lowercase());
+        assert_eq!(fill(&driver).as_deref(), Some("#e8c000"), "the selected shape has the new style: {}", driver.app.status);
+        // and the new style is the chosen one, so Apply still works
         press(&mut driver, "Apply style to selection");
-        let fill = driver.app.doc_shape(&ids[0]).and_then(|shape| shape.fill.clone()).map(|fill| fill.to_lowercase());
-        assert_eq!(fill.as_deref(), Some("#e8c000"), "the new style was chosen: {}", driver.app.status);
+        assert_eq!(fill(&driver).as_deref(), Some("#e8c000"), "the new style was chosen: {}", driver.app.status);
     }
 
     #[test]

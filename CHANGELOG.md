@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Fix: Save style in the Styles window gives a new style to the selected shapes (two undo steps: the style, then its use); saving a style that exists still only changes that style.
 - A colour picker with a hue ring and a saturation/brightness triangle, a before and after swatch, sliders for red, green, blue, hue, saturation and brightness, and the code field. It is used in the Fill, Line, Text and Paper colour windows, the layer colour and every colour swatch; the New style form has a swatch next to each colour code.
 - Fix: a bump on a line stayed (or did not appear) when the connector it crosses was changed by dragging a segment or an end; the hops of the connectors around it follow now.
 - Fix: the shape context menu read "Add to stencil&"; it is "Add to stencil...".

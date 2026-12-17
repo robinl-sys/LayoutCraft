@@ -286,7 +286,7 @@ struct Index<'a> {
     nodes: HashMap<&'a str, &'a FlowNode>,
     participants: HashMap<&'a str, &'a Participant>,
     lanes: HashMap<&'a str, &'a Lane>,
-    data: HashMap<&'a str, (&'a str, Option<&'a str>, DataKind)>,
+    data: HashMap<&'a str, (&'a str, Option<&'a str>, DataKind, bool)>,
     stores: HashMap<&'a str, Option<&'a str>>,
     artifacts: HashMap<&'a str, &'a Artifact>,
     flows: Vec<(&'a str, &'a SequenceFlow)>,
@@ -304,7 +304,11 @@ fn collect_content<'a>(content: &'a FlowContent, index: &mut Index<'a>, process_
             }
             FlowItem::Flow(flow) => index.flows.push((owner, flow)),
             FlowItem::DataObjectReference(reference) => {
-                index.data.insert(&reference.id, (&reference.id, reference.name.as_deref(), DataKind::Object));
+                index.data.insert(&reference.id, (&reference.id, reference.name.as_deref(), DataKind::Object, false));
+            }
+            FlowItem::DataObject(object) => {
+                let collection = object.common.attr("isCollection") == Some("true");
+                index.data.insert(&object.id, (&object.id, object.name.as_deref(), DataKind::Object, collection));
             }
             FlowItem::DataStoreReference(reference) => {
                 index.stores.insert(&reference.id, reference.name.as_deref());
@@ -315,7 +319,7 @@ fn collect_content<'a>(content: &'a FlowContent, index: &mut Index<'a>, process_
                 };
                 index.artifacts.insert(id, artifact);
             }
-            FlowItem::DataObject(_) | FlowItem::Other(_) => {}
+            FlowItem::Other(_) => {}
         }
     }
     fn lanes<'a>(set: &'a LaneSet, index: &mut Index<'a>) {
@@ -361,8 +365,8 @@ fn plan_from_diagram(defs: &Definitions, index: &Index) -> Plan {
         } else if let Some(lane) = index.lanes.get(target) {
             let horizontal = shape.is_horizontal != Some(false);
             Some((Spec::Lane { horizontal }, lane.name.clone().unwrap_or_default(), "lane".to_string()))
-        } else if let Some((_, name, kind)) = index.data.get(target) {
-            Some((Spec::Data { kind: *kind, collection: false }, name.unwrap_or_default().to_string(), "dataObjectReference".to_string()))
+        } else if let Some((_, name, kind, collection)) = index.data.get(target) {
+            Some((Spec::Data { kind: *kind, collection: *collection }, name.unwrap_or_default().to_string(), "dataObject".to_string()))
         } else if let Some(name) = index.stores.get(target) {
             Some((Spec::DataStore, name.unwrap_or_default().to_string(), "dataStoreReference".to_string()))
         } else if let Some(artifact) = index.artifacts.get(target) {
@@ -681,8 +685,14 @@ fn layers(count: usize, edges: &[(usize, usize)]) -> Vec<usize> {
 
 impl Engine {
     /// Draw the BPMN 2.0 file `bytes` as a NEW drawing (a page called `name`) and say what was repaired, not understood or not drawn.
+    /// A Bizagi `.bpm` file is recognised by its content (a ZIP with ModelInfo.xml and a `.diag` archive) and read with the read-only
+    /// `.bpm` reader into the same model, so it is drawn and exported as `.bpmn` like any BPMN file; no `.bpm` is ever written.
     pub fn import_bpmn(&mut self, bytes: &[u8], name: &str) -> Result<BpmnImport, String> {
-        let (defs, report) = layoutcraft_bpmn::read(bytes).map_err(|e| e.to_string())?;
+        let (defs, report) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
+            layoutcraft_bpmn::bizagi::read_bpm(bytes).map_err(|e| e.to_string())?
+        } else {
+            layoutcraft_bpmn::read(bytes).map_err(|e| e.to_string())?
+        };
         let mut index = Index::default();
         let mut process_of: HashMap<&str, &str> = HashMap::new();
         for process in defs.processes() {
@@ -936,7 +946,10 @@ fn index_source<'a>(content: &'a FlowContent, index: &mut SourceIndex<'a>) {
             FlowItem::Artifact(a) => {
                 index.items.insert(a.id(), item);
             }
-            FlowItem::DataObject(_) | FlowItem::Other(_) => {}
+            FlowItem::DataObject(o) => {
+                index.items.insert(&o.id, item);
+            }
+            FlowItem::Other(_) => {}
         }
     }
 }
@@ -1035,6 +1048,22 @@ fn merge_content(content: &mut FlowContent, from: Option<&FlowContent>, index: &
             FlowItem::DataObject(_) | FlowItem::Other(_) => {}
         }
     }
+    // a data object of the file is drawn like a reference to it on the page: keep it as the data object it was
+    let mut as_object: Vec<(String, Simple)> = Vec::new();
+    for item in &content.items {
+        if let FlowItem::DataObjectReference(r) = item {
+            if let Some(FlowItem::DataObject(old)) = index.items.get(r.id.as_str()).copied() {
+                as_object.push((r.id.clone(), old.clone()));
+            }
+        }
+    }
+    for item in &mut content.items {
+        if let FlowItem::DataObjectReference(r) = item {
+            if let Some((_, old)) = as_object.iter().find(|(id, _)| id == &r.id) {
+                *item = FlowItem::DataObject(old.clone());
+            }
+        }
+    }
     // what the file has and the page never showed comes along (what was drawn and is gone now was deleted by hand)
     let Some(from) = from else { return };
     let present: HashSet<String> = content
@@ -1070,7 +1099,9 @@ fn merge_content(content: &mut FlowContent, from: Option<&FlowContent>, index: &
     let node_ids: HashSet<String> = content.nodes().map(|n| n.id.clone()).collect();
     for item in &from.items {
         if let FlowItem::Flow(f) = item {
-            if !drawn.contains(&f.id) && !present.contains(&f.id) && node_ids.contains(&f.source_ref) && node_ids.contains(&f.target_ref) {
+            let source_ok = f.source_ref.is_empty() || node_ids.contains(&f.source_ref);
+            let target_ok = f.target_ref.is_empty() || node_ids.contains(&f.target_ref);
+            if !drawn.contains(&f.id) && !present.contains(&f.id) && source_ok && target_ok {
                 content.items.push(item.clone());
                 for entry in &mut content.items {
                     if let FlowItem::Node(n) = entry {
@@ -1720,7 +1751,7 @@ fn report_lines(report: &Report) -> Vec<String> {
         .findings
         .iter()
         .map(|finding| match finding.kind {
-            FindingKind::Repaired | FindingKind::Dangling | FindingKind::NotUnderstood | FindingKind::Extension => finding.message.clone(),
+            FindingKind::Repaired | FindingKind::Dangling | FindingKind::NotUnderstood | FindingKind::Extension | FindingKind::Note => finding.message.clone(),
         })
         .collect()
 }

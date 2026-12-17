@@ -302,7 +302,7 @@ impl LayoutCraftApp {
 
     /// The name of a new master, and the question before unsaved stencils are lost.
     pub(crate) fn draw_stencil_dialogs(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| input.viewport().close_requested()) && !self.stencil_ui.closing && !self.stencil_ui.dirty.is_empty() {
+        if ctx.input(|input| input.viewport().close_requested()) && !self.stencil_ui.closing && !self.stencil_ui.dirty.is_empty() && !self.quit_ask {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.stencil_ui.asking = Some(Asking::Quit);
         }

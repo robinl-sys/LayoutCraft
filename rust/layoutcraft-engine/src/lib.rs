@@ -2365,7 +2365,16 @@ impl Engine {
         };
         let (dx, dy) = direction.step();
         let middle = ((left + right) / 2.0, (bottom + top) / 2.0);
-        let offset = (dx * ((right - left) / 2.0 + avenue(0) + width / 2.0), dy * ((top - bottom) / 2.0 + avenue(1) + height / 2.0));
+        let mut offset = (dx * ((right - left) / 2.0 + avenue(0) + width / 2.0), dy * ((top - bottom) / 2.0 + avenue(1) + height / 2.0));
+        // A turned shape has its own sides: the neighbour goes out of the side the arrow is on, in the shape's turned direction.
+        let turned = self.document().and_then(|doc| doc.pages.get(page).and_then(|p| p.shapes.iter().find(|s| s.visio_id.as_deref() == Some(from)).map(|s| (s.w, s.h, s.rot))));
+        if let Some((own_w, own_h, rot)) = turned.filter(|(_, _, rot)| rot.abs() > 1e-9) {
+            let (own_half, neighbour_half, gap) = if dx != 0.0 { (own_w / 2.0, width / 2.0, avenue(0)) } else { (own_h / 2.0, height / 2.0, avenue(1)) };
+            let reach = own_half + gap + neighbour_half;
+            // the model turns clockwise; the page has y up
+            let (sin, cos) = (-rot).to_radians().sin_cos();
+            offset = (reach * (dx * cos - dy * sin), reach * (dx * sin + dy * cos));
+        }
         let depth = self.undo_depth();
         let made = match pick {
             Some((stencil, master)) => self.stencil_drop(page, stencil, master, middle.0 + offset.0, middle.1 + offset.1),

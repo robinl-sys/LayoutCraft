@@ -1,4 +1,4 @@
-//! The Styles window: give the selection one of the drawing's styles, and make or delete styles of the drawing's own. The
+//! The Named styles window: give the selection one of the drawing's styles, and make or delete styles of the drawing's own. The
 //! styles and the changes are the engine's; this file asks and draws.
 use super::{hex, typed_colour, LayoutCraftApp};
 use eframe::egui;
@@ -123,7 +123,8 @@ impl LayoutCraftApp {
             pick.style = None;
         }
         let (mut open, mut apply, mut delete, mut save, mut load) = (true, false, false, false, false);
-        egui::Window::new("Styles").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+        egui::Window::new("Named styles").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(egui::RichText::new("Styles saved in the drawing: shapes that use one follow it when you change it. For a one-click look, use Shape Styles on the Home tab.").small().weak());
             if styles.is_empty() {
                 ui.label("This drawing has no styles.");
             }

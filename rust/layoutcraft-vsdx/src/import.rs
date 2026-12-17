@@ -3678,10 +3678,14 @@ fn arrow_value(
 /// triangle (4), which `arrow_kind` and the renderer's connector arrow already draw.
 fn gallery_line_end(kind: f64, size_cell: Option<&Cell>) -> Option<layoutcraft_model::LineEnd> {
     let kind = kind as i64;
-    if !(1..=45).contains(&kind) || kind == 4 {
+    if !(1..=45).contains(&kind) {
         return None;
     }
     let size = size_cell.and_then(|cell| numeric_cell(Some(cell))).map_or(2, |value| value.max(0.0) as u32);
+    // the plain connector arrowhead (4) is drawn by its own code; only a size other than the medium one needs the line end
+    if kind == 4 && size == 2 {
+        return None;
+    }
     Some(layoutcraft_model::LineEnd { kind: kind as u32, size })
 }
 

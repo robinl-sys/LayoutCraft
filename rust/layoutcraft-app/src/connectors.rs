@@ -53,18 +53,24 @@ fn screen_step(direction: Direction) -> egui::Vec2 {
 }
 
 /// Where the connect arrows of a shape shown at `rect` sit; `over_rotate` moves the top one clear of the rotate handle.
-fn arrow_places(rect: egui::Rect, over_rotate: bool) -> [(Direction, egui::Pos2); 4] {
+fn arrow_places(rect: egui::Rect, over_rotate: bool, turn: f32) -> [(Direction, egui::Pos2); 4] {
     DIRECTIONS.map(|direction| {
         let step = screen_step(direction);
         let half = egui::vec2(rect.width() / 2.0, rect.height() / 2.0);
         let gap = if over_rotate && direction == Direction::Up { ARROW_GAP_OVER_ROTATE } else { ARROW_GAP };
-        (direction, rect.center() + egui::vec2(step.x * (half.x + gap), step.y * (half.y + gap)))
+        (direction, rect.center() + turned(egui::vec2(step.x * (half.x + gap), step.y * (half.y + gap)), turn))
     })
 }
 
+/// `vector` (screen, y down) turned clockwise by `turn` radians: the arrows of a turned shape turn with it.
+fn turned(vector: egui::Vec2, turn: f32) -> egui::Vec2 {
+    let (sin, cos) = turn.sin_cos();
+    egui::vec2(vector.x * cos - vector.y * sin, vector.x * sin + vector.y * cos)
+}
+
 /// The area in which the pointer keeps a shape's arrows shown: the shape and the room its arrows take.
-fn arrow_area(rect: egui::Rect, over_rotate: bool) -> egui::Rect {
-    arrow_places(rect, over_rotate).iter().fold(rect, |area, (_, at)| area.union(egui::Rect::from_center_size(*at, egui::Vec2::splat(2.0 * ARROW_HIT))))
+fn arrow_area(rect: egui::Rect, over_rotate: bool, turn: f32) -> egui::Rect {
+    arrow_places(rect, over_rotate, turn).iter().fold(rect, |area, (_, at)| area.union(egui::Rect::from_center_size(*at, egui::Vec2::splat(2.0 * ARROW_HIT))))
 }
 
 fn direction_words(direction: Direction) -> &'static str {
@@ -135,26 +141,25 @@ impl LayoutCraftApp {
         self.connect_arrows && self.tool == Tool::Select && !self.change_shape && !self.space_down && self.drag.is_none()
     }
 
-    /// The box the connect arrows of shape `id` are placed around, in scene px: the frame of a shape turned by a quarter turn or any
-    /// other angle is the box that holds the turned outline (the scene frame is the one before the turn), as Visio puts them.
+    /// The box the connect arrows of shape `id` are placed around, in scene px: the shape's own frame, before the turn. The arrows are
+    /// turned with the shape (`arrow_turn`), so each stays on its own side.
     pub(super) fn arrow_scene_rect(&self, id: &str) -> Option<egui::Rect> {
         // a group has no drawing of its own: its arrows go round the box that holds its parts (as Visio puts them round a group)
         if self.scene_shape(id).is_none() {
             return self.group_members(id).iter().filter_map(|member| self.scene_shape(member)).map(Self::selection_scene_rect).reduce(|all, one| all.union(one));
         }
-        let shape = self.scene_shape(id)?;
-        let frame = Self::selection_scene_rect(shape);
-        if shape.rot.abs() < 1e-9 {
-            return Some(frame);
-        }
-        let (sin, cos) = (shape.rot.to_radians().sin().abs() as f32, shape.rot.to_radians().cos().abs() as f32);
-        Some(egui::Rect::from_center_size(frame.center(), egui::vec2(frame.width() * cos + frame.height() * sin, frame.width() * sin + frame.height() * cos)))
+        Some(Self::selection_scene_rect(self.scene_shape(id)?))
+    }
+
+    /// How far the shape is turned, clockwise, in radians (a group is not turned).
+    pub(super) fn arrow_turn(&self, id: &str) -> f32 {
+        self.scene_shape(id).map_or(0.0, |shape| shape.rot.to_radians() as f32)
     }
 
     /// The shape's rectangle on screen and whether its rotate handle is shown above it.
-    fn arrow_frame(&self, id: &str, image_rect: egui::Rect) -> Option<(egui::Rect, bool)> {
+    fn arrow_frame(&self, id: &str, image_rect: egui::Rect) -> Option<(egui::Rect, bool, f32)> {
         let rect = self.scene_rect_to_screen(self.arrow_scene_rect(id)?, image_rect);
-        Some((rect, self.selected.as_deref().is_some_and(|selected| selected == id || self.arrow_root(selected) == id)))
+        Some((rect, self.selected.as_deref().is_some_and(|selected| selected == id || self.arrow_root(selected) == id), self.arrow_turn(id)))
     }
 
     /// The connect arrow under the screen point `pointer`, of the shape whose arrows are shown.
@@ -163,8 +168,8 @@ impl LayoutCraftApp {
             return None;
         }
         let id = self.arrow_shape.as_ref()?;
-        let (rect, over_rotate) = self.arrow_frame(id, image_rect)?;
-        arrow_places(rect, over_rotate).into_iter().find(|(_, at)| at.distance(pointer) <= ARROW_HIT).map(|(direction, _)| (id.clone(), direction))
+        let (rect, over_rotate, turn) = self.arrow_frame(id, image_rect)?;
+        arrow_places(rect, over_rotate, turn).into_iter().find(|(_, at)| at.distance(pointer) <= ARROW_HIT).map(|(direction, _)| (id.clone(), direction))
     }
 
     /// A press on a connect arrow starts a connector from that side of its shape. `false`: no arrow there.
@@ -173,7 +178,7 @@ impl LayoutCraftApp {
         let Some(rect) = self.arrow_scene_rect(&id) else { return false };
         // the connection point on that side when there is one near its middle, else the whole shape
         let step = screen_step(direction);
-        let middle = rect.center() + egui::vec2(step.x * rect.width() / 2.0, step.y * rect.height() / 2.0);
+        let middle = rect.center() + turned(egui::vec2(step.x * rect.width() / 2.0, step.y * rect.height() / 2.0), self.arrow_turn(&id));
         let reach = rect.width().max(rect.height()) * 0.15;
         let site = self.sites_of(&id).into_iter().filter(|(_, at)| at.distance(middle) <= reach).min_by(|a, b| a.1.distance(middle).total_cmp(&b.1.distance(middle)));
         self.connect_from_site = site.map(|(n, _)| n);
@@ -243,24 +248,24 @@ impl LayoutCraftApp {
             self.arrow_shape = under.or_else(|| {
                 self.pane_drag.as_ref()?;
                 let id = self.arrow_shape.take()?;
-                let (rect, over_rotate) = self.arrow_frame(&id, image_rect)?;
-                (self.takes_connect_arrows(&id) && arrow_area(rect, over_rotate).contains(pointer)).then_some(id)
+                let (rect, over_rotate, turn) = self.arrow_frame(&id, image_rect)?;
+                (self.takes_connect_arrows(&id) && arrow_area(rect, over_rotate, turn).contains(pointer)).then_some(id)
             });
         }
         let Some(id) = self.arrow_shape.clone() else { return };
-        let Some((rect, over_rotate)) = self.arrow_frame(&id, image_rect) else { return };
+        let Some((rect, over_rotate, turn)) = self.arrow_frame(&id, image_rect) else { return };
         // a shape already being dragged needs no list of shapes
         let shapes = if self.pane_drag.is_some() { Vec::new() } else { self.quick_shapes() };
         let listed = on_picker.and(self.arrow_picker.as_ref().map(|picker| picker.direction));
         let mut offer = None;
-        for (direction, at) in arrow_places(rect, over_rotate) {
+        for (direction, at) in arrow_places(rect, over_rotate, turn) {
             // under the pointer an arrow grows as well as changing colour
             let hot = listed.map_or_else(|| at.distance(pointer) <= ARROW_HIT, |chosen| chosen == direction);
             if hot && !shapes.is_empty() {
                 offer = Some((direction, at));
             }
             let size = if hot { ARROW_SIZE * 1.5 } else { ARROW_SIZE };
-            let step = screen_step(direction);
+            let step = turned(screen_step(direction), turn);
             let side = egui::vec2(-step.y, step.x);
             let points = vec![at + step * size, at - step * size + side * size, at - step * size - side * size];
             let colour = if hot { super::appearance::mark::HOT_ARROW } else { super::appearance::mark::POINT };
@@ -286,7 +291,7 @@ impl LayoutCraftApp {
         };
         let mut chosen = None;
         // not kept inside the window: that would push it over the arrow near an edge, and the arrow's click would pick a shape
-        let list = egui::Area::new(egui::Id::unique("quick-shapes")).order(egui::Order::Foreground).pivot(pivot).fixed_pos(at + screen_step(direction) * PICKER_GAP).constrain(false).show(&response.ctx, |ui| {
+        let list = egui::Area::new(egui::Id::unique("quick-shapes")).order(egui::Order::Foreground).pivot(pivot).fixed_pos(at + turned(screen_step(direction), turn) * PICKER_GAP).constrain(false).show(&response.ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 for (stencil, master, name) in &shapes {
                     let hint = format!("Place {name} {} and connect it", direction_words(direction));
@@ -352,7 +357,9 @@ impl LayoutCraftApp {
         let defaults = self.line_ends_are_defaults();
         let enabled = self.texture.is_some() && (defaults || self.can_set_line_ends());
         ui.add_enabled_ui(enabled, |ui| {
-            ui.menu_button("Line ends \u{25be}", |ui| {
+            // a menu inside a menu draws its own arrow; the drop-down arrow is only for the one on the ribbon
+            let title = if egui::containers::menu::is_in_menu(ui) { "Line ends" } else { "Line ends \u{25be}" };
+            ui.menu_button(title, |ui| {
                 if defaults {
                     ui.label("Arrowheads that new connectors get");
                     ui.separator();
@@ -438,15 +445,25 @@ mod tests {
         for size in [vec2(8.0, 6.0), vec2(120.0, 60.0)] {
             let rect = Rect::from_min_size(pos2(200.0, 200.0), size);
             for over_rotate in [false, true] {
-                for (direction, at) in arrow_places(rect, over_rotate) {
+                for (direction, at) in arrow_places(rect, over_rotate, 0.0) {
                     assert!(!rect.expand(ARROW_SIZE).contains(at), "{direction:?}");
                     assert!((at - rect.center()).dot(screen_step(direction)) > 0.0, "{direction:?}");
-                    assert!(arrow_area(rect, over_rotate).contains(at));
+                    assert!(arrow_area(rect, over_rotate, 0.0).contains(at));
                 }
             }
             let rotate_handle = pos2(rect.center().x, rect.top() - super::super::ROTATE_STEM);
-            let top = arrow_places(rect, true).into_iter().find(|(d, _)| *d == Direction::Up).unwrap().1;
+            let top = arrow_places(rect, true, 0.0).into_iter().find(|(d, _)| *d == Direction::Up).unwrap().1;
             assert!(top.distance(rotate_handle) > ARROW_HIT + 9.0);
         }
+    }
+
+    /// The arrows of a turned shape turn with it: after a quarter turn clockwise the arrow of the right side is below the shape.
+    #[test]
+    fn connect_arrows_turn_with_the_shape() {
+        let rect = Rect::from_min_size(pos2(200.0, 200.0), vec2(120.0, 60.0));
+        let at = |direction, turn| arrow_places(rect, false, turn).into_iter().find(|(d, _)| *d == direction).unwrap().1;
+        let (right, quarter) = (at(Direction::Right, 0.0), at(Direction::Right, std::f32::consts::FRAC_PI_2));
+        assert!(right.x > rect.right() && (right.y - rect.center().y).abs() < 1e-3);
+        assert!(quarter.y > rect.bottom() && (quarter.x - rect.center().x).abs() < 1e-3, "{quarter:?}");
     }
 }

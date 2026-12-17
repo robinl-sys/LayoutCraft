@@ -4182,7 +4182,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
 
         let arrow = |driver: &Driver| serde_json::from_str::<serde_json::Value>(&driver.app.engine.style_info_json(0, &connector).unwrap()).unwrap()["endArrow"].as_f64();
         assert_ne!(arrow(&driver), Some(14.0));
-        choose(&mut driver, &["Styles \u{25be}", "Line ends \u{25be}", "End arrowhead", "Hollow triangle"]);
+        choose(&mut driver, &["Styles \u{25be}", "Line ends", "End arrowhead", "Hollow triangle"]);
         assert_eq!(arrow(&driver), Some(14.0), "{}", driver.app.status);
     }
 
@@ -4199,9 +4199,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
                 driver.frames(3);
             }
         };
-        choose(&mut driver, &["Styles \u{25be}", "Line ends \u{25be}", "End arrowhead", "Crow's foot"]);
+        choose(&mut driver, &["Styles \u{25be}", "Line ends", "End arrowhead", "Crow's foot"]);
         assert_eq!(driver.app.engine.connector_ends().end, 27, "{}", driver.app.status);
-        choose(&mut driver, &["Styles \u{25be}", "Line ends \u{25be}", "Start arrowhead", "Hollow triangle"]);
+        choose(&mut driver, &["Styles \u{25be}", "Line ends", "Start arrowhead", "Hollow triangle"]);
         assert_eq!(driver.app.engine.connector_ends().begin, 14, "{}", driver.app.status);
         // a connector made now comes with them, and making it (ends included) is one undo step
         let depth = driver.app.engine.undo_depth();
@@ -4211,7 +4211,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!((look["beginArrow"].as_f64(), look["endArrow"].as_f64()), (Some(14.0), Some(27.0)), "{}", driver.app.status);
         // and the menu has a way back to the default
         assert_eq!(driver.app.engine.connector_ends(), layoutcraft_engine::ConnectorEnds { begin: 14, end: 27, begin_size: 2, end_size: 2 });
-        choose(&mut driver, &["Styles \u{25be}", "Line ends \u{25be}", "Back to the default ends"]);
+        choose(&mut driver, &["Styles \u{25be}", "Line ends", "Back to the default ends"]);
         assert_eq!(driver.app.engine.connector_ends(), layoutcraft_engine::ConnectorEnds::default(), "{}", driver.app.status);
     }
 
@@ -4220,7 +4220,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let (mut driver, ids) = Driver::new();
         driver.app.selected = Some(ids[0].clone());
         driver.frames(3);
-        for label in ["Styles \u{25be}", "Fill \u{25be}", "More colours..."] {
+        for label in ["Styles \u{25be}", "Fill", "More colours..."] {
             let at = driver.texts(label).into_iter().min_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("nothing says {label:?}"));
             driver.click(at.center(), Modifiers::NONE);
             driver.frames(3);
@@ -4361,6 +4361,43 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         };
         assert!(state(6, 11) && !state(0, 5), "only \"world\" is bold");
         assert!(driver.app.text_editor.is_some(), "the editor stays open");
+    }
+
+    /// The rows of buttons in the text editor wrap: the window stays about as wide as its text field, not as wide as the longest row.
+    #[test]
+    fn the_text_editor_wraps_its_rows_of_buttons() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.open_text_editor();
+        driver.frames(5);
+        let label = *driver.texts("Selected characters (select some text):").first().expect("the row for the selected characters");
+        let colour = driver.texts("Colour").into_iter().filter(|r| r.left() >= label.left()).max_by(|a, b| a.right().total_cmp(&b.right())).expect("the Colour button");
+        assert!(colour.right() - label.left() < 520.0, "the row ends {} px from its start", colour.right() - label.left());
+    }
+
+    /// Closing the window with unsaved changes asks first; Cancel stays, Quit without saving closes.
+    #[test]
+    fn closing_with_unsaved_changes_asks_first() {
+        let (mut driver, _) = Driver::new();
+        driver.app.dirty = false;
+        let ctx = driver.ctx.clone();
+        driver.app.guard_quit(&ctx);
+        assert!(!driver.app.quit_ask, "nothing to ask when nothing changed");
+        driver.app.dirty = true;
+        driver.app.quit_ask = true;
+        driver.frames(3);
+        assert!(!driver.texts("Do you really want to quit?").is_empty());
+        driver.commands.clear();
+        let cancel = *driver.texts("Cancel").first().expect("Cancel");
+        driver.click(cancel.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(!driver.app.quit_ask && !driver.commands.contains(&egui::ViewportCommand::Close), "{:?}", driver.commands);
+        driver.app.quit_ask = true;
+        driver.frames(3);
+        let quit = *driver.texts("Quit without saving").first().expect("Quit without saving");
+        driver.click(quit.center(), Modifiers::NONE);
+        assert!(driver.commands.contains(&egui::ViewportCommand::Close), "{:?}", driver.commands);
+        assert!(driver.app.quit_confirmed);
     }
 
     #[test]
@@ -7582,9 +7619,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(made != ids[0] && size(&made) == size(&ids[0]), "a copy, as the arrow gives: {:?} {:?} {}", size(&made), size(&ids[0]), driver.app.status);
     }
 
-    /// The connect arrows of a shape turned sit around the turned outline, not around the frame it had before the turn.
+    /// The connect arrows of a turned shape turn with it: they sit round the shape's own frame, turned by the shape's angle (a user report;
+    /// before, they stayed on the box that held the turned outline).
     #[test]
-    fn the_connect_arrows_of_a_turned_shape_surround_its_turned_outline() {
+    fn the_connect_arrows_of_a_turned_shape_turn_with_it() {
         let (mut driver, ids) = Driver::new();
         driver.app.shapes_open = false;
         driver.frames(3);
@@ -7594,10 +7632,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.build_page(&ctx, false);
         driver.frames(2);
         let after = driver.app.arrow_scene_rect(&ids[0]).unwrap();
-        // the box that holds a square turned by 45 degrees is wider by the diagonal, around the same middle
-        let diagonal = before.width() * std::f32::consts::SQRT_2;
-        assert!((after.width() - diagonal).abs() < 1.0 && (after.height() - diagonal).abs() < 1.0, "{before:?} {after:?}");
-        assert!((after.center() - before.center()).length() < 1.0);
+        assert!((after.size() - before.size()).length() < 1.0 && (after.center() - before.center()).length() < 1.0, "the frame is the shape's own: {before:?} {after:?}");
+        let turn = driver.app.arrow_turn(&ids[0]).abs().to_degrees();
+        assert!((turn - 45.0).abs() < 1.0 || (turn - 315.0).abs() < 1.0, "{turn}");
     }
 
     /// A shape that paints far outside its own frame can be clicked where it is seen (the Composite master of Basic UML component).
@@ -8919,6 +8956,10 @@ struct LayoutCraftApp {
     drag: Option<DragState>,
     preview: Option<egui::Rect>,
     dirty: bool,
+    /// The question "quit with unsaved changes?" is open.
+    quit_ask: bool,
+    /// The question was answered with "quit without saving": the next close request goes through.
+    quit_confirmed: bool,
     pending_open: Option<PendingOpen>,
     text_editor: Option<TextEditor>,
     style_draft: Option<StyleDraft>,
@@ -9266,6 +9307,8 @@ impl LayoutCraftApp {
             drag: None,
             preview: None,
             dirty: false,
+            quit_ask: false,
+            quit_confirmed: false,
             pending_open: None,
             text_editor: None,
             style_draft: None,
@@ -11966,6 +12009,45 @@ impl LayoutCraftApp {
 }
 
 impl LayoutCraftApp {
+    /// A request to close the window (the close button, Alt+F4, the window menu) with unsaved changes opens the question first.
+    fn guard_quit(&mut self, ctx: &egui::Context) {
+        if ctx.input(|input| input.viewport().close_requested()) && self.dirty && !self.quit_confirmed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quit_ask = true;
+        }
+    }
+
+    /// "Do you really want to quit?": Save (and quit when it saved), Quit without saving, or Cancel (Esc).
+    fn draw_quit_question(&mut self, ctx: &egui::Context) {
+        if !self.quit_ask {
+            return;
+        }
+        let name = self.loaded_path.as_ref().and_then(|path| path.file_name()).and_then(|name| name.to_str()).unwrap_or("this drawing").to_string();
+        let (mut save, mut quit, mut cancel) = (false, false, false);
+        let modal = egui::Modal::new(egui::Id::new("quit-question")).show(ctx, |ui| {
+            ui.set_width(340.0);
+            ui.heading("Do you really want to quit?");
+            ui.label(format!("{name} has changes that are not saved."));
+            ui.horizontal(|ui| {
+                save = ui.button("Save and quit").clicked();
+                quit = ui.button("Quit without saving").clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if save {
+            self.save();
+            // a cancelled file dialog or a refused save keeps the question open
+            quit = !self.dirty;
+        }
+        if quit {
+            self.quit_ask = false;
+            self.quit_confirmed = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if cancel || modal.should_close() {
+            self.quit_ask = false;
+        }
+    }
+
     fn open_dialog(&mut self, ctx: &egui::Context) {
         let Some(path) = file_dialog::open() else {
             return;
@@ -12983,11 +13065,13 @@ impl LayoutCraftApp {
                 step(ui, "A+", 1.0, action);
             }
             _ => {
-                let (label, key) = if id == "p:fillColor" { ("Fill ▾", "fill") } else { ("Line ▾", "line") };
+                let (label, key) = if id == "p:fillColor" { ("Fill", "fill") } else { ("Line", "line") };
+                // a menu inside a menu draws its own arrow; the drop-down arrow is only for the one on the ribbon
+                let label = if egui::containers::menu::is_in_menu(ui) { label.to_string() } else { format!("{label} \u{25be}") };
                 // a connector has a line (and line ends) but no fill
                 let enabled = enabled || (key == "line" && self.can_set_line_ends());
                 ui.add_enabled_ui(enabled, |ui| {
-                    ui.menu_button(label, |ui| {
+                    ui.menu_button(label.as_str(), |ui| {
                         const SWATCHES: [[u8; 3]; 12] = [
                             [0, 0, 0], [255, 255, 255], [128, 128, 128], [192, 0, 0], [255, 128, 0], [255, 192, 0],
                             [0, 160, 0], [0, 128, 128], [0, 120, 215], [0, 32, 96], [112, 48, 160], [240, 240, 240],
@@ -17183,6 +17267,8 @@ impl eframe::App for LayoutCraftApp {
             egui::Window::new("Edit text")
                 .collapsible(false)
                 .resizable(true)
+                // the rows of buttons wrap at this width instead of making the window as wide as they are long
+                .default_width(400.0)
                 .show(&ctx, |ui| {
                     let output = egui::TextEdit::multiline(&mut editor.text)
                         .desired_width(360.0)
@@ -17197,7 +17283,7 @@ impl eframe::App for LayoutCraftApp {
                     if std::mem::take(&mut editor.focus) {
                         field.request_focus();
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let chosen = editor.selection;
                         let label = ui.label(match chosen {
                             Some((start, end)) => format!("Selected characters ({}):", end - start),
@@ -17222,7 +17308,10 @@ impl eframe::App for LayoutCraftApp {
                             if ui.button("Size").on_hover_text("Give the selected characters this size").clicked() {
                                 pick(CharFormat::Size(editor.range_pt));
                             }
-                            ui.color_edit_button_srgba(&mut editor.range_colour).on_hover_text("The colour the Colour button gives");
+                            let mut rgb = [editor.range_colour.r(), editor.range_colour.g(), editor.range_colour.b()];
+                            if colourpicker::button(ui, &mut rgb, "Colour for the selected characters").changed() {
+                                editor.range_colour = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                            }
                             if ui.button("Colour").on_hover_text("Give the selected characters this colour").clicked() {
                                 let [r, g, b, _] = editor.range_colour.to_array();
                                 pick(CharFormat::Colour(format!("#{r:02x}{g:02x}{b:02x}")));
@@ -17841,6 +17930,8 @@ impl eframe::App for LayoutCraftApp {
         }
         self.draw_find(&ctx);
         self.draw_links(&ctx);
+        self.guard_quit(&ctx);
+        self.draw_quit_question(&ctx);
         self.draw_stencil_dialogs(&ctx);
         self.draw_snap_window(&ctx);
         self.draw_ruler_grid_window(&ctx);

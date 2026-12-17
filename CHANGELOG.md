@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- File > Version history...: each Save keeps what the file held (the last 20, in the settings folder); open one as a new unsaved drawing.
 - Graphviz DOT graphs can be drawn on a new page (MCP tool `import_dot`): nodes, edges, labels, shapes and direction; what is not drawn is reported.
 - Page setup has Line jumps and Line jump style: choose which crossing lines hop and the shape of the hop; the connectors' hops follow, one undo step.
 - File > Undo history...: a list of the undo steps with their names; pick one to undo back through it.

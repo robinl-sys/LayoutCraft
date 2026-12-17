@@ -121,6 +121,7 @@ impl LayoutCraftApp {
                 (true, "Link data to shapes...", Action::LinkData),
                 (true, "Review changes...", Action::ReviewChanges),
                 (true, "Undo history...", Action::UndoHistory),
+                (true, "Version history...", Action::VersionHistory),
                 (true, "Open...", Action::OpenDialog),
                 (true, "Open model JSON...", Action::OpenModelJson),
                 (true, "Check a file...", Action::CheckFile),

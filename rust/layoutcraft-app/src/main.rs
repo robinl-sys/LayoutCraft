@@ -14,6 +14,7 @@ use layoutcraft_vsdx::{
 
 mod appearance;
 mod autorecover;
+mod versions;
 mod connectors;
 mod connpoints;
 mod filepage;
@@ -7140,6 +7141,36 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_save_keeps_the_earlier_file_and_the_version_window_opens_it_as_an_unsaved_drawing() {
+        let folder = std::env::temp_dir().join(format!("lc-version-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        let file = folder.join("keep.vsdx");
+        std::fs::write(&file, driver.app.engine.export().unwrap().to_vec()).unwrap();
+        driver.app.loaded_path = Some(file.clone());
+        driver.app.versions_dir = Some(folder.join("versions"));
+        // change the drawing, then save: the file's earlier contents become a version
+        let ids = driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.finish_edit(&ctx, Ok(()), "Drew", Some(ids));
+        driver.app.save();
+        assert!(!driver.app.dirty, "{}", driver.app.status);
+        assert_eq!(crate::versions::list(driver.app.versions_dir.as_ref().unwrap(), &file).len(), 1);
+        let saved = std::fs::read(&file).unwrap();
+        driver.app.run_action(&ctx, None, Some(crate::Action::VersionHistory));
+        driver.frames(3);
+        let open: Vec<_> = driver.named.iter().filter(|(name, ..)| name.starts_with("Open just now")).map(|(_, rect, ..)| *rect).collect();
+        assert_eq!(open.len(), 1, "{:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(open[0].center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.loaded_path.is_none() && driver.app.dirty && !driver.app.versions_open, "{}", driver.app.status);
+        assert_eq!(std::fs::read(&file).unwrap(), saved, "the file is not changed");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
         let (mut driver, ids) = Driver::new();
         let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
@@ -8822,6 +8853,9 @@ struct LayoutCraftApp {
     link_window: Option<LinkWindow>,
     /// The Undo history window (todo T4-02) is open.
     undo_history_open: bool,
+    /// Where the earlier contents of saved files are kept (None: nowhere), and whether the Version history window is open.
+    versions_dir: Option<PathBuf>,
+    versions_open: bool,
     /// What each undo step was, by the undo depth after it (steps made without a name show as "Change").
     undo_labels: std::collections::BTreeMap<usize, String>,
     /// The hover tip last read: (page, undo depth, shape, tip), so the page is not parsed on every frame.
@@ -9149,6 +9183,8 @@ impl LayoutCraftApp {
             table_window: None,
             link_window: None,
             undo_history_open: false,
+            versions_dir: versions::folder(),
+            versions_open: false,
             undo_labels: std::collections::BTreeMap::new(),
             hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
@@ -11692,6 +11728,10 @@ impl LayoutCraftApp {
         let Some(bytes) = self.engine.export().map(|bytes| bytes.to_vec()) else {
             return;
         };
+        // what the file holds now is kept as a version before it is written over (best effort: a failure here never stops the save)
+        if let Some(root) = &self.versions_dir {
+            let _ = versions::keep(root, &path);
+        }
         match craft_atomic::atomic_write(&path, &bytes) {
             Ok(()) => {
                 self.disk_seen = Some(filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(&path) });
@@ -18115,6 +18155,54 @@ impl eframe::App for LayoutCraftApp {
                 self.table_window = None;
             }
         }
+        if self.versions_open {
+            let mut open = true;
+            let mut chosen: Option<PathBuf> = None;
+            let list = match (&self.versions_dir, &self.loaded_path) {
+                (Some(root), Some(path)) => Some(versions::list(root, path)),
+                _ => None,
+            };
+            egui::Window::new("Version history").open(&mut open).collapsible(false).default_width(420.0).show(&ctx, |ui| match &list {
+                None => {
+                    ui.label("Versions are kept for a drawing that was saved to a file: each Save keeps what the file held before.");
+                }
+                Some(list) if list.is_empty() => {
+                    ui.label("No earlier version of this file is kept yet. The next Save keeps what the file holds now.");
+                }
+                Some(list) => {
+                    ui.label(format!("Earlier contents of this file, newest first (the last {} are kept). Opening one makes a new, unsaved drawing; the file is not changed.", versions::KEEP));
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        for version in list {
+                            let text = format!("{}, {} KB", versions::age(version.saved, std::time::SystemTime::now()), version.size.div_ceil(1024));
+                            if ui.button(format!("Open {text}")).clicked() {
+                                chosen = Some(version.path.clone());
+                            }
+                        }
+                    });
+                }
+            });
+            if let Some(version) = chosen {
+                if self.dirty {
+                    self.status = "Save or discard the changes first: opening a version replaces the drawing on screen.".to_string();
+                } else {
+                    let original = self.loaded_path.clone();
+                    self.load(&ctx, &version);
+                    if self.loaded_path.as_deref() == Some(version.as_path()) {
+                        self.loaded_path = None;
+                        self.dirty = true;
+                        self.status = match original {
+                            Some(original) => format!("Opened an earlier version of {}. Use Save as to keep it; the file itself was not changed.", original.display()),
+                            None => "Opened an earlier version. Use Save as to keep it.".to_string(),
+                        };
+                    }
+                    self.versions_open = false;
+                    open = false;
+                }
+            }
+            if !open {
+                self.versions_open = false;
+            }
+        }
         if self.undo_history_open {
             let mut open = true;
             let mut back = 0usize;
@@ -18410,6 +18498,7 @@ impl LayoutCraftApp {
                     self.review_open = self.engine.review_active();
                 }
             }
+            Some(Action::VersionHistory) => self.versions_open = !self.versions_open,
             Some(Action::UndoHistory) => self.undo_history_open = !self.undo_history_open,
             Some(Action::LinkData) => {
                 if self.engine.export().is_none() {
@@ -18729,6 +18818,8 @@ enum Action {
     LinkData,
     /// Open the Undo history window.
     UndoHistory,
+    /// Open the Version history window.
+    VersionHistory,
     ReviewChanges,
     /// A new drawing from this template file.
     UseTemplate(String),

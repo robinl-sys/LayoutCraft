@@ -356,3 +356,13 @@ in the app (the engine keeps only the saved states), so the names are lost when 
 `the_undo_history_names_the_steps_and_undoes_back_through_the_one_picked`. Not built: a drop-down arrow on the Undo button of the quick access bar,
 the same list for Redo, names for steps made by dragging.
 
+## Version history (todo T4-05)
+
+2026-12-17. Before a Save writes over a file, the app keeps what the file held (`layoutcraft-app/src/versions.rs`) in the `versions/` folder of the
+settings folder, one folder per file (named from a hash of its path), the newest 20 per file, none when the contents equal the newest kept, none for a
+file over 64 MB. Nothing is kept beside the drawing and nothing leaves the machine. File > "Version history..." lists them (age and size, newest first);
+choosing one opens it as a NEW, unsaved drawing, so a restore writes over nothing: Save as decides where it goes. It refuses while there are unsaved
+changes. Tests: `versions.rs` unit tests and the frame test `a_save_keeps_the_earlier_file_and_the_version_window_opens_it_as_an_unsaved_drawing`.
+Not built: a side-by-side compare with the current drawing (Review changes can compare two files already), naming or pinning a version, a limit in
+the settings, versions for Save a copy and for drawings saved by other programs.
+

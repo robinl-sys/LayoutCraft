@@ -1,4 +1,4 @@
-# 66. The Rust browser host (replacing the JavaScript shell)
+# 71. The Rust browser host (replacing the JavaScript shell)
 
 Decision (operator, 2026-12-13): the browser shell is to be replaced by the egui app compiled to WebAssembly. When this packet lands,
 no hand-written JavaScript of the shell remains: `web/shell.html`, `web/*.js` and `web/engine.js` go, and one UI (the egui app) runs

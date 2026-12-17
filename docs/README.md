@@ -64,13 +64,9 @@ is intended to be read before changing the importer or writer.
 - [63 Nested masters](63-nested-masters.md) — where a shape takes its cells from, `master_id` against `master_explicit`, groups with a body, frames that are not ink
 - [64 DWG reader, stage 1](64-dwg-reader.md) — the R13/R14 DWG container: file header, section checks, object map (nothing is drawn yet)
 - [65 Document parity](65-document-parity.md) — drawings that look as in Visio: what is measured, how, and what is not (features are in 43 and 52)
-<<<<<<< HEAD
-- [66 The Rust browser host](66-browser-host.md) — replacing the JavaScript shell with the egui app on wasm: stages, constraints, risks
-=======
 - [66 Connector rerouting](66-connector-reroute.md) — what Visio's reroute settings do (measured), and a way to keep a user's route: automatic or pinned
 - [67 Keyboard shortcuts](67-keyboard-shortcuts.md) — the desktop keys by group, how plain letters are treated, and the plan for changing keys
 - [68 Release checklist](68-release-checklist.md) — collecting highlights, release notes, updating the front page, version and checks
->>>>>>> origin/main
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start
@@ -164,3 +160,4 @@ Further notes (research, working logs, legal and release preparation) are kept i
    [Known gaps](07-known-gaps.md) before changing code.
 - [69 Accessibility review](69-accessibility-review.md) — what was checked in the desktop app, the control-name test, the gaps filed
 - [70 Draft notes for the next release](70-release-draft-next.md) � notes written from the changelog, known limits, what was and was not checked, checklist status (not published)
+- [71 The Rust browser host](71-browser-host.md) — replacing the JavaScript shell with the egui app on wasm: stages, constraints, risks

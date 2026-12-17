@@ -283,3 +283,17 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   Japanese; each needs a native-speaker review noted here before it is offered. Moving the rest is a long, mechanical job that should go a window at a
   time, with the check running.
 
+## Built-in templates (todo T3-04 step 1)
+
+2026-12-17. File > New from template has a "Built in" row above the folder list: **Flowchart**, **Org chart** and **Timeline**, and a check box "A4 paper
+(otherwise US Letter)". Code: `layoutcraft-engine/src/builtin_templates.rs` (`BUILTIN_TEMPLATES`, `Engine::new_from_builtin(id, metric)`).
+
+- **Provenance:** every template is built at run time from our own plain shapes (rectangles, rounded boxes, a diamond, ellipses, text boxes, a line) and
+  glued connectors by the drawing functions of the engine. There is no stored template file, no stencil geometry and no artwork of anyone else, so no
+  provenance entry is needed beyond this one (`AGENTS.md` 16, 21).
+- The new drawing has no undo history and belongs to no file, like a drawing from a `.vstx` template.
+- Tests: engine `builtin_templates.rs` (shapes, texts, connectors, saved and read again, A4 and Letter, shapes inside the page) and the app frame test
+  `a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen`.
+- **Not built:** the other templates of the todo (cross-functional flowchart, network, floor plan, basic electrical), more built-in stencils for the
+  Shapes panel (and their connection points), a preview picture in the list, and a template menu in the MCP server.
+

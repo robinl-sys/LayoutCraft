@@ -1318,6 +1318,9 @@ fn shape_tile(ui: &egui::Ui, rect: egui::Rect, response: &egui::Response, pictur
 }
 
 /// A ribbon tab: its name, with a line under the chosen one (not a filled box).
+/// The path text that stands for a built-in template in `Action::UseTemplate` (a real path never starts with it).
+const BUILTIN_PREFIX: &str = "builtin:";
+
 fn ribbon_tab(ui: &mut egui::Ui, name: &str, chosen: bool) -> egui::Response {
     let text = if chosen { fonts::bold(name) } else { egui::RichText::new(name) };
     // as wide as the name in bold, chosen or not, so that the tabs stay where they are when another one is picked
@@ -7036,6 +7039,30 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::NewFromTemplate));
+        driver.frames(3);
+        let entry = driver.named("Org chart");
+        assert_eq!(entry.len(), 1, "the built-in template is listed: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        let a4 = driver.named("A4 paper (otherwise US Letter)");
+        assert_eq!(a4.len(), 1, "the paper choice is there");
+        driver.click(a4[0].0.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.template_a4);
+        let entry = driver.named("Org chart");
+        driver.click(entry[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        let document = driver.app.engine.document().unwrap();
+        assert_eq!(document.pages[0].name, "Org chart", "{}", driver.app.status);
+        assert!(document.pages[0].shapes.len() >= 6 && !document.pages[0].connectors.is_empty());
+        assert!(driver.app.loaded_path.is_none() && !driver.app.dirty && driver.app.template_window.is_none());
+        assert!((driver.app.page_width_in - 11.693).abs() < 0.01, "A4 wide: {}", driver.app.page_width_in);
+    }
+
+    #[test]
     fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
         let (mut driver, ids) = Driver::new();
         let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
@@ -8921,6 +8948,8 @@ struct LayoutCraftApp {
     /// Key tips (Alt tapped on its own): the letters over the ribbon tabs are shown, and a letter picks its tab. `alt_armed` is an Alt that went down and
     /// has not been used with another key yet.
     key_tips: bool,
+    /// The built-in templates of File > New from template are made on A4 instead of US Letter.
+    template_a4: bool,
     alt_armed: bool,
     alt_was_down: bool,
     disk_changed: Option<filewatch::Finding>,
@@ -9161,6 +9190,7 @@ impl LayoutCraftApp {
             comments_open: false,
             disk_seen: None,
             disk_checked: std::time::Instant::now(),
+            template_a4: false,
             key_tips: {
                 i18n::init();
                 false
@@ -9401,6 +9431,16 @@ impl LayoutCraftApp {
     /// A new drawing from the template file at `path`. The file is only read: the drawing has no file name, so Save asks for one.
     fn new_from_template(&mut self, ctx: &egui::Context, path: &Path) {
         if self.master_view_blocks() {
+            return;
+        }
+        if let Some(id) = path.to_str().and_then(|text| text.strip_prefix(BUILTIN_PREFIX)) {
+            let name = layoutcraft_engine::BUILTIN_TEMPLATES.iter().find(|(known, ..)| *known == id).map_or(id, |(_, name, _)| *name);
+            if let Err(error) = self.engine.new_from_builtin(id, self.template_a4) {
+                self.status = format!("Could not start from the template {name}: {error}");
+                return;
+            }
+            self.template_window = None;
+            self.show_new_drawing(ctx, format!("New drawing from the built-in template {name}; Save as keeps it."));
             return;
         }
         let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
@@ -17651,6 +17691,16 @@ impl eframe::App for LayoutCraftApp {
                         templates::remember_folder(&window.folder);
                         window.refresh();
                     }
+                    ui.separator();
+                    ui.label(egui::RichText::new("Built in").strong());
+                    ui.horizontal_wrapped(|ui| {
+                        for (id, name, what) in layoutcraft_engine::BUILTIN_TEMPLATES {
+                            if ui.button(*name).on_hover_text(*what).clicked() {
+                                chosen = Some(format!("{BUILTIN_PREFIX}{id}"));
+                            }
+                        }
+                    });
+                    ui.checkbox(&mut self.template_a4, "A4 paper (otherwise US Letter)");
                     ui.separator();
                     if window.found.is_empty() {
                         ui.label("No templates found. Choose a folder with .vstx files; the usual Office template folders are looked at too.");

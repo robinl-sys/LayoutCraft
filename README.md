@@ -15,10 +15,9 @@ saves Visio-compatible `.vsdx`, and works with draw.io, Excalidraw and SVG.
 
 </div>
 
-<img width="2486" height="1680" alt="Screenshot of LayoutCraft editing a diagram built from Visio stencil shapes" src="https://github.com/user-attachments/assets/dc388ed4-1241-4ef2-b548-d46f48f8a2ee" />
+<img width="2357" height="1580" alt="image" src="https://github.com/user-attachments/assets/1ed2cc51-5e62-40ae-9193-cf01a4198b57" />
 
-
-*Example of stencil fidelity in LayoutCraft 0.1.5*
+*Example of stencil fidelity in LayoutCraft 0.2.5*
 
 > **Early preview.** LayoutCraft is young. Some drawings will not look or behave exactly as they did in the program that made
 > them, so keep a copy of important files. See [known gaps](docs/07-known-gaps.md).

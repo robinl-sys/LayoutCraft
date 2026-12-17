@@ -1,5 +1,5 @@
-//! Help > AI assistant (MCP): the text a user puts into an MCP client so that it starts the LayoutCraft MCP server (`layoutcraft-mcp`, see
-//! docs/32-mcp.md). The server is a separate program that the client starts and talks to over stdio; its only argument is `--root <folder>`.
+//! Help > AI assistant (MCP): the text a user puts into an MCP client so that it starts the LayoutCraft MCP server (see
+//! docs/32-mcp.md). The server is this program started with `--mcp --root <folder>` (the `layoutcraft-mcp` program does the same); the client starts it and talks to it over stdio.
 //! The same rules are in `web/mcpinfo.js` for the browser shell (the test cases below are shared with it).
 
 /// The configuration for a client: `json` is the `mcpServers` block for a client that reads a JSON configuration (Claude Desktop and others),
@@ -38,7 +38,12 @@ fn json_string(text: &str) -> String {
 
 /// The configuration that starts the server program `command` with `--root <root>`; `name` is the name of the server in the client.
 pub fn mcp_config(command: &str, root: &str, name: &str) -> McpConfig {
-    let args = vec!["--root".to_string(), root.to_string()];
+    mcp_config_with(command, &[], root, name)
+}
+
+/// As `mcp_config`, with `leading` arguments before `--root` (`--mcp` for this app, which is the server when started so).
+pub fn mcp_config_with(command: &str, leading: &[&str], root: &str, name: &str) -> McpConfig {
+    let args: Vec<String> = leading.iter().map(|arg| arg.to_string()).chain(["--root".to_string(), root.to_string()]).collect();
     let json_args = args.iter().map(|arg| format!("        {}", json_string(arg))).collect::<Vec<_>>().join(",\n");
     let json = format!(
         "{{\n  \"mcpServers\": {{\n    {}: {{\n      \"command\": {},\n      \"args\": [\n{}\n      ]\n    }}\n  }}\n}}",
@@ -60,11 +65,9 @@ pub fn server_placeholder() -> &'static str {
     if cfg!(windows) { r"C:\path\to\LayoutCraft\layoutcraft-mcp.exe" } else { "/path/to/LayoutCraft/layoutcraft-mcp" }
 }
 
-/// The server program when it sits next to the running app: the app and the server ship in one folder.
+/// The server program: this app itself, started with `--mcp` (there is no separate server program any more).
 pub fn bundled_server() -> Option<std::path::PathBuf> {
-    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    let path = dir.join(server_file_name());
-    path.is_file().then_some(path)
+    std::env::current_exe().ok().filter(|path| path.is_file())
 }
 
 #[cfg(test)]
@@ -87,6 +90,13 @@ mod tests {
         assert_eq!(args(&entry), ["--root", r"D:\Drawings"]);
         assert!(config.claude_code.starts_with("claude mcp add layoutcraft -- "));
         assert!(!config.claude_code.contains("node"));
+    }
+
+    #[test]
+    fn the_app_is_the_server_when_started_with_mcp() {
+        let config = mcp_config_with(r"C:\Apps\LayoutCraft\layoutcraft-app.exe", &["--mcp"], r"D:\Drawings", "layoutcraft");
+        assert_eq!(args(&parsed(&config, "layoutcraft")), ["--mcp", "--root", r"D:\Drawings"]);
+        assert_eq!(config.claude_code, r#"claude mcp add layoutcraft -- "C:\Apps\LayoutCraft\layoutcraft-app.exe" --mcp --root "D:\Drawings""#);
     }
 
     #[test]

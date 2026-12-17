@@ -36,7 +36,6 @@ mkdir -p "$LC_DIST"
 root="$work/root"
 doc="$root/usr/share/doc/layoutcraft"
 install -Dm755 "$bin/layoutcraft-app" "$root/usr/bin/layoutcraft-app"
-install -Dm755 "$bin/layoutcraft-mcp" "$root/usr/bin/layoutcraft-mcp"
 install -Dm644 "$here/layoutcraft.desktop" "$root/usr/share/applications/layoutcraft.desktop"
 install -Dm644 "$here/layoutcraft-mime.xml" "$root/usr/share/mime/packages/layoutcraft.xml"
 install -Dm644 "$LC_ROOT/rust/resources/layoutcraft-256.png" "$root/usr/share/icons/hicolor/256x256/apps/layoutcraft.png"
@@ -53,7 +52,7 @@ fi
 make_tar() {
   local dir="$work/tar/$base"
   mkdir -p "$dir/share"
-  cp "$root/usr/bin/layoutcraft-app" "$root/usr/bin/layoutcraft-mcp" "$dir/"
+  cp "$root/usr/bin/layoutcraft-app" "$dir/"
   cp "$doc"/* "$dir/"
   cp -r "$root/usr/share/applications" "$root/usr/share/icons" "$root/usr/share/mime" "$dir/share/"
   cat > "$dir/README-linux.txt" << EOF
@@ -63,8 +62,8 @@ Start:  ./layoutcraft-app  (or: ./layoutcraft-app drawing.vsdx)
 The app needs a desktop session (Wayland or X11) with OpenGL, and libxkbcommon; every desktop distribution has them.
 Built on Ubuntu 22.04: it needs glibc 2.35 or newer (Debian 12, Ubuntu 22.04, Fedora 36, RHEL 9 and later).
 
-AI assistants (MCP): layoutcraft-mcp is the server an AI client (for example Claude) starts itself; it needs no node and opens no network port.
-Open Help > AI assistant in the app for the configuration (keep layoutcraft-app and layoutcraft-mcp in the same folder).
+AI assistants (MCP): layoutcraft-app is also the server an AI client (for example Claude) starts itself, with `layoutcraft-app --mcp --root <folder>`;
+it needs no node and opens no network port. Open Help > AI assistant in the app for the configuration.
 
 share/ has the desktop entry, icons and MIME types of the drawing files for the menu and the file manager. To install them for your user:
   cp share/applications/layoutcraft.desktop ~/.local/share/applications/   (and edit Exec= to the full path of layoutcraft-app)
@@ -106,8 +105,8 @@ Priority: optional
 Homepage: https://github.com/taron-sys/LayoutCraft
 Description: $summary
  LayoutCraft is a diagram editor that opens and saves .vsdx files.
- This package has the desktop app (layoutcraft-app) and the MCP server
- (layoutcraft-mcp) that an AI assistant can start to read and edit drawings.
+ This package has the desktop app (layoutcraft-app), which an AI assistant
+ can also start as an MCP server (--mcp) to read and edit drawings.
 EOF
   # reproducible: the files carry the commit time
   find "$pkg" -exec touch -h -d "@$(lc_epoch)" {} +

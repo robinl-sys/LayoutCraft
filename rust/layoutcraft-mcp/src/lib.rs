@@ -1449,6 +1449,31 @@ fn shape_row(s: &Value, page_h: f64, names: &Value) -> Value {
     })
 }
 
+
+/// Run the server on this process's stdin and stdout until stdin closes: one JSON-RPC 2.0 message per line in, the answers one per line out.
+/// `layoutcraft-mcp --root <folder>` and `layoutcraft-app --mcp --root <folder>` both call this.
+pub fn serve_stdio(root: std::path::PathBuf) {
+    use std::io::{BufRead, Write};
+    let mut server = Server::new(root);
+    let stdout = std::io::stdout();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut out = stdout.lock();
+        for answer in server.handle_line(&line) {
+            let _ = writeln!(out, "{answer}");
+        }
+        let _ = out.flush();
+    }
+}
+
+/// The folder after `--root` in `args` (the current folder without it).
+pub fn root_from_args(args: &[String]) -> std::path::PathBuf {
+    std::path::PathBuf::from(args.iter().position(|a| a == "--root").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| ".".to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

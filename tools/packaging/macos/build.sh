@@ -16,11 +16,11 @@ target_dir="${CARGO_TARGET_DIR:-$LC_ROOT/rust/target}"
 out="$target_dir/universal-apple-darwin/release"
 for target in "${targets[@]}"; do
   lc_log "cargo build --release --locked --target $target"
-  (cd "$LC_ROOT/rust" && cargo build --release --locked --target "$target" -p layoutcraft-app -p layoutcraft-mcp)
+  (cd "$LC_ROOT/rust" && cargo build --release --locked --target "$target" -p layoutcraft-app)
 done
 
 mkdir -p "$out"
-for exe in layoutcraft-app layoutcraft-mcp; do
+for exe in layoutcraft-app; do
   lipo -create -output "$out/$exe" "$target_dir/${targets[0]}/release/$exe" "$target_dir/${targets[1]}/release/$exe"
   archs="$(lipo -archs "$out/$exe")"
   case "$archs" in

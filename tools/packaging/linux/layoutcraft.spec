@@ -18,8 +18,8 @@ Requires:       libxkbcommon.so.0()(64bit)
 Requires:       (libEGL.so.1()(64bit) or libGL.so.1()(64bit))
 
 %description
-LayoutCraft is a diagram editor that opens and saves .vsdx files. This package has the desktop app (layoutcraft-app) and
-the MCP server (layoutcraft-mcp) that an AI assistant can start to read and edit drawings.
+LayoutCraft is a diagram editor that opens and saves .vsdx files. This package has the desktop app (layoutcraft-app), which an
+AI assistant can also start as an MCP server (--mcp) to read and edit drawings.
 
 %install
 mkdir -p %{buildroot}
@@ -28,7 +28,6 @@ cp -a %{lc_root}/. %{buildroot}/
 %files
 %defattr(-,root,root,-)
 /usr/bin/layoutcraft-app
-/usr/bin/layoutcraft-mcp
 /usr/share/applications/layoutcraft.desktop
 /usr/share/icons/hicolor/256x256/apps/layoutcraft.png
 /usr/share/icons/hicolor/scalable/apps/layoutcraft.svg

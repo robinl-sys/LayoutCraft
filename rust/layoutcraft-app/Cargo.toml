@@ -11,6 +11,7 @@ craft-atomic = { path = "../vendor/craft-atomic" } # MIT OR Apache-2.0: crash-sa
 eframe = "0.38"
 image = { version = "0.25", default-features = false, features = ["png"] }
 layoutcraft-engine = { path = "../layoutcraft-engine" }
+layoutcraft-mcp = { path = "../layoutcraft-mcp" }
 layoutcraft-model = { path = "../layoutcraft-model" }
 layoutcraft-render = { path = "../layoutcraft-render" }
 layoutcraft-vsdx = { path = "../layoutcraft-vsdx" }

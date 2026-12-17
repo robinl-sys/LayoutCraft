@@ -1,4 +1,4 @@
-# Release build of the two Windows programs (docs/36-packaging.md): layoutcraft-app.exe and layoutcraft-mcp.exe for one architecture.
+# Release build of the two Windows programs (docs/36-packaging.md): layoutcraft-app.exe (which is also the MCP server, started with --mcp) for one architecture.
 #   pwsh tools/packaging/windows/build.ps1 [-Arch x64|arm64] [-Target <rust triple>] [-Toolchain +<name>]
 # The exes end up in rust\target\<triple>\release. arm64 is cross-compiled (it needs the Rust target aarch64-pc-windows-msvc and the
 # MSVC ARM64 build tools, both on the GitHub runners).
@@ -23,7 +23,7 @@ $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$cargoHome=/cargo" + [char]0
 
 $cargoArgs = @()
 if ($Toolchain) { $cargoArgs += $Toolchain }
-$cargoArgs += @('build', '--release', '--locked', '--target', $Target, '-p', 'layoutcraft-app', '-p', 'layoutcraft-mcp')
+$cargoArgs += @('build', '--release', '--locked', '--target', $Target, '-p', 'layoutcraft-app')
 Push-Location (Join-Path $script:LcRoot 'rust')
 try {
   cargo @cargoArgs
@@ -31,13 +31,13 @@ try {
 } finally { Pop-Location }
 
 $bin = Get-LcBinDir $Target
-foreach ($exe in 'layoutcraft-app.exe', 'layoutcraft-mcp.exe') {
+foreach ($exe in 'layoutcraft-app.exe') {
   if (-not (Test-Path (Join-Path $bin $exe))) { throw "missing $(Join-Path $bin $exe) after the build" }
 }
-# Both programs must carry the same product name and version (rust/resources/win_resource.rs): code signing asks for it, and without
+# The program must carry the same product name and version (rust/resources/win_resource.rs): code signing asks for it, and without
 # the version resource Explorer shows no icon either. An msvc build without them fails here; the maintainers' gnu build only warns.
 $version = Get-LcVersion
-foreach ($exe in 'layoutcraft-app.exe', 'layoutcraft-mcp.exe') {
+foreach ($exe in 'layoutcraft-app.exe') {
   $info = (Get-Item (Join-Path $bin $exe)).VersionInfo
   if ($info.ProductName -ne 'LayoutCraft' -or $info.ProductVersion -ne $version -or $info.OriginalFilename -ne $exe) {
     $found = "product '$($info.ProductName)', version '$($info.ProductVersion)', file name '$($info.OriginalFilename)'"

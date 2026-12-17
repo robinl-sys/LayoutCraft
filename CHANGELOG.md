@@ -50,6 +50,7 @@ the GitHub releases page.
 
 ### MCP server (for AI assistants)
 
+- The MCP server is inside the program: `layoutcraft-app --mcp --root <folder>` starts it without a window, and Help > AI assistant writes that configuration. Every package (Windows zip and MSI, Linux, macOS) holds one program; on Windows it opens no console window any more when started from the desktop.
 - Tools for containers, comments and ruler guides (#288); quick styles, line ends and reversing a connector (#287); Change Shape, Tidy
   Spacing and moving a text block (#289); open, save and compare the model file (#314).
 - `page_picture` returns a bounded PNG of a page; `document_properties` reads and edits the properties (#322).

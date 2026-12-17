@@ -193,6 +193,13 @@ the raster itself is CPU work in wasm): the page picture of the connectors fixtu
 real drawing costs about one slow frame per edit in the browser. That is acceptable for a first host, needs no `SharedArrayBuffer` and no
 COOP/COEP headers (the risk above), and keeps one wasm module. The measurement used a temporary timing line that is not in the tree.
 
+Second measurement (same browser and GL, one cold page picture each, `RasterSender::flush` timed with `web_time::Instant`, wasm release build
+without `wasm-opt`): the public fixtures took 8 ms (connectors), 13 ms (groups) and 108 ms (picture); five drawings from the private
+corpus (read from a local server, not committed) took 27 ms (fill patterns, 794 x 1123 px), 100 ms (swim lanes, 1056 x 816), 158 ms
+(route sweep, 4800 x 3840), 205 ms (images, 794 x 1123) and 224 ms (route sweep, 4839 x 3840). So a first picture costs between one
+and fourteen frames at 60 Hz; the two big route-sweep pages are the worst and run at the 3840 px size cap. One sample per file: no
+warm runs, no zoom or detail pictures, and no comparison with the desktop's thread yet.
+
 How it works: `RasterSender::send` in the browser stores the job in a slot (a newer job replaces an older one, as the desktop thread
 skips queued jobs) and asks for a repaint; `RasterSender::flush`, called at the start of `apply_raster`, draws the waiting job and
 hands the picture over the same channel. So many edits within a frame, or a drag, cost one picture. The ticket check in `apply_raster`

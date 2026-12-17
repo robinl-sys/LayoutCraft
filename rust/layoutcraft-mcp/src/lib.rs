@@ -924,8 +924,8 @@ impl Server {
             }
             "import_bpmn" => {
                 let full = self.inside(a.get("path"))?;
-                if !full.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("bpmn")) {
-                    return Err("give a .bpmn file".into());
+                if !full.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("bpmn") || x.eq_ignore_ascii_case("bpm")) {
+                    return Err("give a .bpmn or .bpm file".into());
                 }
                 let bytes = std::fs::read(&full).map_err(|e| format!("could not read the file: {e}"))?;
                 let stem = full.file_stem().and_then(|x| x.to_str()).unwrap_or("BPMN");

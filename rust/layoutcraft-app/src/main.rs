@@ -6811,7 +6811,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
         assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
-        for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.bpmn", "plan.dxf", "plan"] {
+        for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.bpmn", "plan.bpm", "plan.dxf", "plan"] {
             assert!(!super::saves_in_place(std::path::Path::new(other)), "{other}");
         }
         let (mut driver, ids) = Driver::new();
@@ -8316,7 +8316,7 @@ mod file_dialog {
 
     fn run(save: bool, title: &str, default_name: Option<&str>) -> Option<PathBuf> {
         let filter: Vec<u16> =
-            "Visio, Excalidraw, draw.io, BPMN and DXF files (*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.dxf) *.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.dxf All files (*.*) *.*  "
+            "Visio, Excalidraw, draw.io, BPMN and DXF files (*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf) *.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf All files (*.*) *.*  "
                 .encode_utf16()
                 .collect();
         let title = wide(title);
@@ -8509,7 +8509,7 @@ mod file_dialog {
     use rfd::FileDialog;
     use std::path::PathBuf;
 
-    const DRAWINGS: &[&str] = &["vsdx", "vstx", "vsdm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx", "excalidraw", "drawio", "bpmn", "dxf", "json"];
+    const DRAWINGS: &[&str] = &["vsdx", "vstx", "vsdm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx", "excalidraw", "drawio", "bpmn", "bpm", "dxf", "json"];
 
     pub fn open() -> Option<PathBuf> {
         FileDialog::new()
@@ -9804,7 +9804,7 @@ impl LayoutCraftApp {
         let is_drawio = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("drawio"));
         let is_excalidraw = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("excalidraw"));
         let is_dxf = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dxf"));
-        let is_bpmn = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("bpmn"));
+        let is_bpmn = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("bpmn") || extension.eq_ignore_ascii_case("bpm"));
         let is_model = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
         let is_scene = is_drawio || is_excalidraw || is_dxf || is_model || is_bpmn;
         // what an import made or left out, for the status line

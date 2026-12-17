@@ -1,0 +1,66 @@
+# 72. BPMN 2.0: scope, decisions and evidence
+
+Status: phase 0 (the file layer). Branch `bpmn/phase-0`. Nothing here is drawn yet; this note says what is built, what it rests on and how
+the standard is named.
+
+## What this adds
+
+LayoutCraft reads and writes **BPMN 2.0 XML** (`.bpmn`) next to `.vsdx`. A BPMN file has two parts that the code keeps apart:
+
+- the **semantic model** (what the process is: processes, collaborations, flow nodes, flows, data, events and their definitions), and
+- the **diagram interchange** (where and how it is drawn: a flat, ordered list of shapes and edges with bounds, waypoints and labels).
+
+The crate is `rust/layoutcraft-bpmn`. It has no I/O, no drawing and no execution engine. It turns bytes into a model and a report, and a model
+into text. Per rule 8 of `AGENTS.md` it is engine-level code, so the desktop app, the browser host and the MCP server get the same result; it
+uses no clock and no `Instant`, so it also builds for WebAssembly.
+
+## How the standard is named
+
+- Until a conformance class of the specification is met in full, the product says **"based on BPMN 2.0"**. It never says "BPMN 2.0
+  compliant" or "certified" for a partial match.
+- The first target is the *process modeling conformance* sub-classes in the order **descriptive, then analytic**, then the full class.
+  `docs/73-bpmn-coverage.md` is the element-by-element table that decides when a sub-class can be claimed.
+- Execution semantics, BPEL export and choreography animation are out of scope.
+- The specification text is not copied here or anywhere in the repository. Documents cite it by element name and section only.
+
+## Decisions
+
+1. **Separate crate for the semantics.** `layoutcraft-bpmn` owns the BPMN model. The drawing side (masters, Shape Data, the mapping between a
+   drawn page and the model) is a later phase and lives in the engine, so `.vsdx` stays the primary format and `.bpmn` is an equal open and
+   save format.
+2. **Lenient reader, loud report.** The standard asks importers to cope with incomplete models, and files written by other tools often are.
+   A missing id is made up, a missing target namespace is written empty, a number that is not a number is read as 0, a reference to nothing
+   is kept. Each of these is a finding in the `Report` (`Repaired`, `Dangling`), so the person is told. Elements and attributes the model
+   does not read are kept as written (`NotUnderstood`), and so is content of other vocabularies (`Extension`).
+3. **Nothing is lost silently.** Extension elements, foreign attributes and unknown children travel with the element they were on and are
+   written back. This is a stronger promise than the schema asks for, and the main reason a file can go through LayoutCraft and back to a
+   tool that needs its own extensions.
+4. **Deterministic writer.** The same model gives the same bytes: UTF-8, two-space indentation, the namespace prefixes of the source file
+   (so prefixed names inside text, such as the value of `xsi:type`, keep their meaning), and the children of each element in the order the
+   schema lists them (documentation, extension elements, incoming and outgoing, input and output, resources, loop characteristics).
+5. **Hostile input.** Size (64 MB), nesting depth (256) and node count (4 million) are limited; a DOCTYPE is refused so no entity can expand;
+   the encodings read are UTF-8, UTF-16 with a byte order mark, ISO-8859-1 and Windows-1252, and any other declared encoding is refused with a
+   plain message. `tests/hostile.rs` holds the tests.
+6. **Diagram interchange is read as written.** Shapes and edges are one ordered list (the order is the drawing order), coordinates are kept as
+   numbers, and a missing bounds is repaired and reported. The diagram carries no colour, as the standard says; colour belongs to a
+   vendor extension and travels as one.
+
+## Evidence
+
+- The **XML schemas and the specification** of the Object Management Group are the normative reference. They are fetched and checked by a
+  maintainer by hand (the site refuses scripted downloads); their licence and checksums go into the private provenance ledger once fetched.
+  Until then the vocabulary used is the one in the published specification text, read by name only.
+- The **BPMN Model Interchange Working Group** publishes a public set of reference files (tests A.1.0 to A.4.1, B.1.0, B.2.0 and C.1.0 to
+  C.10.0) under CC BY 3.0. They are third-party data, so by rule 17 they are **not committed**. The test
+  `the_reference_files_of_the_interchange_working_group_read_and_write_stably` reads `.cache/miwg-bpmn/*.bpmn` when the folder exists (it is
+  git-ignored) and passes silently when it does not. To use it, put the reference files in that folder; the attribution is: BPMN MIWG test
+  suite, CC BY 3.0, https://github.com/bpmn-miwg/bpmn-miwg-test-suite. On the 22 reference files so far, each one reads, writes, reads again
+  to an equal model, and writes the same bytes a second time.
+- Our own fixtures are in `fixtures/public/bpmn/` (README there records the provenance: hand-written from the element names of the
+  vocabulary, an invented extension namespace, no file or sample of any other project).
+
+## What is not done yet
+
+Everything past the file layer: the notation stencils and masters, the mapping from a page to the model and back, a "check the diagram"
+validator, layout of BPMN pages, the MCP tools, import and export from the app. The coverage table lists, per element of the vocabulary,
+whether it is read, written, kept as written, drawn, validated and tested.

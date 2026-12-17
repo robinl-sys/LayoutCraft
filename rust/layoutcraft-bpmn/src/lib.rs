@@ -4,6 +4,7 @@
 //! back into text. It does not draw and does not run processes. What it can and cannot do is tracked in docs/73-bpmn-coverage.md; the name
 //! "BPMN 2.0" is used as the standard asks (docs/72): the project says what it is based on until a conformance class is met in full.
 pub mod model;
+pub mod notation;
 mod read;
 mod write;
 pub mod xml;

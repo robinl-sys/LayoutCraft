@@ -1990,6 +1990,7 @@ dependencies = [
  "craft-dxf",
  "flate2",
  "kurbo",
+ "layoutcraft-bpmn",
  "layoutcraft-model",
  "layoutcraft-render",
  "layoutcraft-vsdx",

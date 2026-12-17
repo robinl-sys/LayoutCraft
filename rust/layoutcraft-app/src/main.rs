@@ -6367,7 +6367,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let menu = *driver.texts("Built-in stencils").first().expect("the Built-in stencils menu");
         driver.click(menu.center(), Modifiers::NONE);
         driver.frames(2);
-        for name in ["Basic shapes", "Flowchart", "General", "Network", "UML"] {
+        for name in ["Basic shapes", "BPMN", "Flowchart", "General", "Network", "UML"] {
             assert!(!driver.visible_texts(name).is_empty(), "{name} is listed");
         }
         let network = *driver.visible_texts("Network").first().expect("Network");

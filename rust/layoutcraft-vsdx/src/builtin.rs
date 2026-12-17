@@ -22,13 +22,14 @@ pub fn builtin_names() -> Vec<String> {
 /// The stencils that ship with the product, by the name the Shapes panel shows: "Basic shapes" and the sets of `stencils/src` (each a file of
 /// `stencils/built`, embedded).
 pub fn bundled_names() -> &'static [&'static str] {
-    &["Basic shapes", "Flowchart", "General", "Network", "UML"]
+    &["Basic shapes", "BPMN", "Flowchart", "General", "Network", "UML"]
 }
 
 /// The package bytes of the shipped stencil `name` (one of `bundled_names`).
 pub fn bundled_stencil(name: &str) -> Option<&'static [u8]> {
     Some(match name {
         "Basic shapes" => include_bytes!("../../../stencils/built/Basic.vssx"),
+        "BPMN" => include_bytes!("../../../stencils/built/BPMN.vssx"),
         "Flowchart" => include_bytes!("../../../stencils/built/Flowchart.vssx"),
         "General" => include_bytes!("../../../stencils/built/General.vssx"),
         "Network" => include_bytes!("../../../stencils/built/Network.vssx"),

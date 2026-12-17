@@ -42,4 +42,4 @@ and compares. Result of the run: every file is drawn; the written file reads wit
 from the written file (what the diagram does not show, or the page has no notation for, is carried from the file, not drawn). The import says what it
 did not draw in `losses` (between 1 and 31 notes per file). Weakest drawings: C.10.0 (6 shapes of 20 elements are drawn), C.4.0 and C.5.0 (a quarter to
 a fifth of the elements are not drawn). The test takes about two and a half minutes (each drawn shape is one edit of the package).
-
+The 22 written files validate against the schemas of the standard (`tools/bpmn-schema-check.sh` writes them too and checks them, with the fixtures).

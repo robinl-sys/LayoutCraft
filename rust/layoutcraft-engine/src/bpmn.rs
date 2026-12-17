@@ -190,7 +190,7 @@ fn apply_details(defs: &mut Definitions, rows: &HashMap<String, HashMap<String, 
                                     }
                                     EventDefinitionKind::Conditional { condition } => {
                                         if let Some(text) = value("BPMN_Condition") {
-                                            *condition = expression(&text);
+                                            *condition = expression(&text).or_else(|| Some(Expression { text: String::new(), language: None, formal: true }));
                                         }
                                     }
                                     _ => {}
@@ -1257,7 +1257,8 @@ fn event_definition(sign: notation::Sign) -> Option<EventDefinitionKind> {
         Sign::Error => EventDefinitionKind::Error { error_ref: None },
         Sign::Escalation => EventDefinitionKind::Escalation { escalation_ref: None },
         Sign::Signal => EventDefinitionKind::Signal { signal_ref: None },
-        Sign::Conditional => EventDefinitionKind::Conditional { condition: None },
+        // the schema asks for a condition element; an empty one says "not stated yet"
+        Sign::Conditional => EventDefinitionKind::Conditional { condition: Some(Expression { text: String::new(), language: None, formal: true }) },
         Sign::Link => EventDefinitionKind::Link { name: None },
         Sign::Terminate => EventDefinitionKind::Terminate,
         Sign::Cancel => EventDefinitionKind::Cancel,

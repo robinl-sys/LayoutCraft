@@ -9,7 +9,9 @@ the GitHub releases page.
 
 ## Not released yet
 
-Nothing yet.
+- **BPMN 2.0 files (based on BPMN 2.0, in progress).** Open a `.bpmn` file as a drawing with a BPMN stencil of our own (139 shapes: events, gateways,
+  tasks, sub-processes, data, pools and lanes), export the page back as a `.bpmn` file that keeps what the file said, check a process for common
+  mistakes (Check diagram in the MCP server: `check_bpmn`), and use `import_bpmn` and `export_bpmn` from AI assistants (#339).
 
 ## 0.2.5 (17 December 2026)
 

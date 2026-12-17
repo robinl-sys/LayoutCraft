@@ -47,6 +47,9 @@ fn the_reference_files_are_drawn_and_written_back_without_losing_an_element() {
                 continue;
             }
         };
+        if let Ok(dir) = std::env::var("LAYOUTCRAFT_BPMN_DUMP") {
+            std::fs::write(format!("{dir}/page-{name}"), &exported.text).unwrap();
+        }
         let (written, report) = layoutcraft_bpmn::read(exported.text.as_bytes()).unwrap();
         let (before, after) = (node_ids(&original), node_ids(&written));
         let missing: Vec<&String> = after.iter().filter(|id| !before.contains(id)).collect();

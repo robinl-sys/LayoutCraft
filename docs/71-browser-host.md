@@ -110,8 +110,29 @@ image all build for wasm. What it took:
 - the installed-font search, the window icon and the graphics backend choice are native-only (the browser draws with the toolkit's fonts;
   stage 2 decides on fonts for the browser).
 
-**Not done yet, and why:** nothing has been run in a browser. The page that loads the wasm needs the generated loader from the
-`wasm-bindgen` command line tool, which is not installed here and not in the offline registry cache (only the library crates are). The
-acceptance of stage 1 (a page that `cargo xtask serve` shows, one corpus page drawn, a click selecting a shape, bundle size and time to first
-frame) is therefore open. Still unknown: whether the app starts without panics in a browser (it uses `std::fs`, threads and `Instant` in
-places, which compile but fail at run time on wasm32-unknown-unknown).
+**Stage 1, second part (2026-12-17): the app runs in a browser.** With `wasm-bindgen` 0.2.129 installed
+(`cargo install wasm-bindgen-cli --version 0.2.129 --locked`), `tools/build-web-host.sh public` builds `layoutcraft-app` for wasm into
+`web-host/` (generated files are git-ignored; `web-host/index.html` is ours). `cargo xtask serve` then shows
+`/web-host/index.html?open=../fixtures/public/sources/public-connectors.vsdx`. Checked in headless Edge 159 (software GL):
+
+- the whole window draws (title bar, ribbon, Shapes pane, rulers, status bar);
+- the public fixture opens from bytes (`load` was split into reading the file and `load_bytes`; `?open=` fetches the address) and its page
+  draws: two rectangles, an ellipse and two connectors;
+- a pointer press on a rectangle selects it (handles, connect arrows, "Width 1.5 in Height 1 in" in the status bar).
+
+The run found three things that compile for wasm and fail there, all fixed:
+
+1. `std::thread::spawn` panics: the raster thread. In the browser the page is now drawn inside the call (`RasterSender`); stage 4 still has to
+   choose between this, a worker and wasm threads. Drawing blocks the frame meanwhile.
+2. `std::time::Instant::now()` panics: the app uses `web-time` (the standard types everywhere except in the browser). Other crates
+   that compile for wasm (engine, vsdx, render, model) were not checked for clock use at run time; the page opened and drew without a panic.
+3. The native-only start-up work (staging sweep thread, installed-font search) is left out of the browser build.
+
+**Measured (a rough first look, not a benchmark):** `layoutcraft-app_bg.wasm` is 25 MB as the build writes it (7.7 MB gzipped), with no
+`wasm-opt` pass yet; a first build of the same app measured 13 MB and the difference is not explained yet. In headless Edge with software GL
+the first frame came about 0.7 s after the module started. The page was not tried in a browser with a real GPU or on a phone.
+
+**Open after stage 1:** every dialog is a placeholder that answers "nothing chosen" (stage 3); other uses of `SystemTime::now()` (the
+date in print headers, AutoRecover, version history) and `std::fs` will panic or fail in the browser when their menu items are used, and are
+untested; the file chooser, saving, settings and recent files do not exist in the browser build; the bundle needs `wasm-opt`, compression and a
+size look (stage 4/6); no automated browser test yet (stage 7: the checks above were done by hand with a debugging port).

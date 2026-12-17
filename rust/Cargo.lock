@@ -1950,6 +1950,7 @@ dependencies = [
  "craft-atomic",
  "eframe",
  "image",
+ "js-sys",
  "layoutcraft-engine",
  "layoutcraft-mcp",
  "layoutcraft-model",
@@ -1963,6 +1964,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "windows-sys 0.101.0",
  "zbus",
 ]

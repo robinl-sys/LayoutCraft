@@ -19,3 +19,5 @@
 # agent tool folders (AGENTS.md rule 28): never part of the product or a release
 /.claude/
 /.cursor/
+/web-host/layoutcraft-app.js
+/web-host/layoutcraft-app_bg.wasm

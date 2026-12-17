@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LayoutCraft in the browser (spike)</title>
+<style>html, body, canvas { margin: 0; width: 100%; height: 100%; display: block; background: #202020; }</style>
+</head>
+<body>
+<!-- The app (layoutcraft-app built for wasm32, docs/71-browser-host.md) draws into this canvas.
+     Open a drawing at the start with ?open=<address>, for example ?open=../fixtures/public/sources/public-connectors.vsdx -->
+<canvas id="layoutcraft_canvas" aria-label="LayoutCraft drawing window"></canvas>
+<script type="module">
+  // layoutcraft-app.js is made by tools/build-web-host.sh (wasm-bindgen); it holds no LayoutCraft logic.
+  import init from "./layoutcraft-app.js";
+  init();
+</script>
+</body>
+</html>

@@ -3032,7 +3032,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         /// Frames until the raster thread has delivered the page. An edit can redraw it in the background, and until it
         /// arrives the picture has its old size, so a place read off the screen would move under the pointer.
         fn wait_for_the_page(&mut self) {
-            let started = std::time::Instant::now();
+            let started = web_time::Instant::now();
             while self.app.raster_inflight && started.elapsed() < std::time::Duration::from_secs(30) {
                 std::thread::sleep(std::time::Duration::from_millis(2));
                 self.frames(1);
@@ -4667,7 +4667,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let path = dir.join("plan.vsdx");
         std::fs::write(&path, driver.app.engine.export().unwrap()).unwrap();
         driver.app.load(&ctx, &path);
-        let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(60);
+        let long_ago = web_time::Instant::now() - std::time::Duration::from_secs(60);
         driver.app.disk_checked = long_ago;
         driver.app.disk_tick();
         assert!(driver.app.disk_changed.is_none(), "an untouched file is quiet");
@@ -6386,7 +6386,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let (mut driver, _ids) = Driver::new();
         let folder = std::path::PathBuf::from("My Shapes");
         let scan = crate::myshapes::Scan { root: vec![folder.join("Favorites.vssx")], folders: Vec::new(), left_out: 0 };
-        driver.app.my_shapes = Some((std::time::Instant::now(), Some(folder), scan));
+        driver.app.my_shapes = Some((web_time::Instant::now(), Some(folder), scan));
         driver.frames(2);
         let more = *driver.texts("More shapes \u{25b8}").first().expect("the More shapes menu");
         driver.click(more.center(), Modifiers::NONE);
@@ -6412,7 +6412,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let built_ins = std::path::PathBuf::from("My Shapes").join("Built-ins");
         let files: Vec<std::path::PathBuf> = (0..80).map(|n| built_ins.join(format!("s{n:02}.vssx"))).collect();
         let scan = crate::myshapes::Scan { root: Vec::new(), folders: vec![crate::myshapes::Folder { name: "Built-ins".to_string(), files }], left_out: 0 };
-        driver.app.my_shapes = Some((std::time::Instant::now(), Some(built_ins), scan));
+        driver.app.my_shapes = Some((web_time::Instant::now(), Some(built_ins), scan));
         driver.frames(2);
         let more = *driver.texts("More shapes \u{25b8}").first().expect("the More shapes menu");
         driver.click(more.center(), Modifiers::NONE);
@@ -6583,7 +6583,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         driver.app.recovery = Some(crate::autorecover::Recovery::new(dir.clone()));
         driver.app.autorecover = crate::autorecover::Setting { on: true, minutes: 1 };
-        let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        let long_ago = web_time::Instant::now() - std::time::Duration::from_secs(3600);
         driver.app.recovery_written = long_ago;
         // nothing changed: no copy
         driver.app.dirty = false;
@@ -8060,8 +8060,44 @@ struct RasterDone {
     result: Result<([usize; 2], Vec<u8>), String>,
 }
 
+/// Draws one raster job and wraps the picture (or why it failed) for the UI.
+fn do_raster_job(job: &RasterJob) -> RasterDone {
+    let timer = Timer::new("  raster thread (render)", 0.0);
+    let result = match job.region {
+        Some(region) => render_region_rgba(&job.scene, job.scale, region).map(|(w, h, rgba)| ([w as usize, h as usize], rgba)),
+        None => render_rgba(&job.scene, job.scale).map(|(w, h, rgba)| ([w as usize, h as usize], rgba)),
+    };
+    drop(timer);
+    RasterDone { ticket: job.ticket, scale: job.scale, keep_view: job.keep_view, region: job.region, result }
+}
+
+/// Where the UI hands a page to draw. On the desktop the job goes to the raster thread; in the browser there are no threads yet
+/// (docs/71, stage 4 chooses between a worker and wasm threads), so the page is drawn at once, inside the call.
+struct RasterSender {
+    #[cfg(not(target_arch = "wasm32"))]
+    jobs: std::sync::mpsc::Sender<RasterJob>,
+    #[cfg(target_arch = "wasm32")]
+    done: std::sync::mpsc::Sender<RasterDone>,
+}
+
+impl RasterSender {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn send(&self, job: RasterJob) -> Result<(), ()> {
+        self.jobs.send(job).map_err(|_| ())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn send(&self, job: RasterJob) -> Result<(), ()> {
+        let done = do_raster_job(&job);
+        let sent = self.done.send(done).map_err(|_| ());
+        job.ctx.request_repaint();
+        sent
+    }
+}
+
 /// The raster thread: takes the newest job (older queued ones are skipped), draws it, sends the picture and wakes the UI.
-fn spawn_raster_thread() -> (std::sync::mpsc::Sender<RasterJob>, std::sync::mpsc::Receiver<RasterDone>) {
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_raster_thread() -> (RasterSender, std::sync::mpsc::Receiver<RasterDone>) {
     let (job_tx, job_rx) = std::sync::mpsc::channel::<RasterJob>();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<RasterDone>();
     std::thread::Builder::new()
@@ -8071,18 +8107,20 @@ fn spawn_raster_thread() -> (std::sync::mpsc::Sender<RasterJob>, std::sync::mpsc
                 while let Ok(newer) = job_rx.try_recv() {
                     job = newer;
                 }
-                let timer = Timer::new("  raster thread (render)", 0.0);
-                let result = match job.region {
-                    Some(region) => render_region_rgba(&job.scene, job.scale, region).map(|(w, h, rgba)| ([w as usize, h as usize], rgba)),
-                    None => render_rgba(&job.scene, job.scale).map(|(w, h, rgba)| ([w as usize, h as usize], rgba)),
-                };
-                drop(timer);
-                let _ = done_tx.send(RasterDone { ticket: job.ticket, scale: job.scale, keep_view: job.keep_view, region: job.region, result });
+                let done = do_raster_job(&job);
+                let _ = done_tx.send(done);
                 job.ctx.request_repaint();
             }
         })
         .expect("raster thread");
-    (job_tx, done_rx)
+    (RasterSender { jobs: job_tx }, done_rx)
+}
+
+/// The browser has no raster thread: the sender draws inside `send`.
+#[cfg(target_arch = "wasm32")]
+fn spawn_raster_thread() -> (RasterSender, std::sync::mpsc::Receiver<RasterDone>) {
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<RasterDone>();
+    (RasterSender { done: done_tx }, done_rx)
 }
 
 /// `LAYOUTCRAFT_PROFILE=1`: print how long the slow phases take (page rebuilds, frames above 16 ms) to stderr.
@@ -8093,13 +8131,13 @@ fn profiling() -> bool {
 
 struct Timer {
     label: &'static str,
-    start: std::time::Instant,
+    start: web_time::Instant,
     min_ms: f64,
 }
 
 impl Timer {
     fn new(label: &'static str, min_ms: f64) -> Self {
-        Self { label, start: std::time::Instant::now(), min_ms }
+        Self { label, start: web_time::Instant::now(), min_ms }
     }
 }
 
@@ -8176,18 +8214,50 @@ fn main() -> eframe::Result {
 fn main() {
     use wasm_bindgen::JsCast;
     wasm_bindgen_futures::spawn_local(async {
+        // `?open=<address>` opens that drawing at the start (the spike's stand-in for the browser's file chooser, stage 3 of docs/71)
+        let opened = match web_sys::window().and_then(|window| window.location().search().ok()).and_then(|query| {
+            query.trim_start_matches('?').split('&').find_map(|pair| pair.strip_prefix("open=").map(str::to_string))
+        }) {
+            Some(address) => fetch_bytes(&address).await.map(|bytes| (address, bytes)),
+            None => None,
+        };
         let canvas = web_sys::window()
             .and_then(|window| window.document())
             .and_then(|document| document.get_element_by_id("layoutcraft_canvas"))
             .and_then(|element| element.dyn_into::<web_sys::HtmlCanvasElement>().ok())
             .expect("the page has no canvas with the id layoutcraft_canvas");
         let started = eframe::WebRunner::new()
-            .start(canvas, eframe::WebOptions::default(), Box::new(|cc| Ok(Box::new(LayoutCraftApp::new(cc, None)))))
+            .start(
+                canvas,
+                eframe::WebOptions::default(),
+                Box::new(move |cc| {
+                    let mut app = LayoutCraftApp::new(cc, None);
+                    if let Some((address, bytes)) = opened {
+                        let name = address.rsplit('/').next().unwrap_or("drawing.vsdx").to_string();
+                        app.load_bytes(&cc.egui_ctx, Path::new(&name), bytes);
+                    }
+                    Ok(Box::new(app))
+                }),
+            )
             .await;
         if let Err(error) = started {
             web_sys::console::error_1(&format!("LayoutCraft could not start: {error:?}").into());
         }
     });
+}
+
+/// The bytes at `address` (a web address), or `None` when the page cannot be fetched.
+#[cfg(target_arch = "wasm32")]
+async fn fetch_bytes(address: &str) -> Option<Vec<u8>> {
+    use wasm_bindgen::JsCast;
+    let window = web_sys::window()?;
+    let response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(address)).await.ok()?;
+    let response: web_sys::Response = response.dyn_into().ok()?;
+    if !response.ok() {
+        return None;
+    }
+    let buffer = wasm_bindgen_futures::JsFuture::from(response.array_buffer().ok()?).await.ok()?;
+    Some(js_sys::Uint8Array::new(&buffer).to_vec())
 }
 
 #[cfg(test)]
@@ -8973,19 +9043,19 @@ struct LayoutCraftApp {
     raster_scale: f64,
     /// The raster scale the view asks for (device pixels per scene pixel at the current zoom); the page is drawn again at this scale once the zoom settles.
     wanted_raster: f64,
-    raster_tx: std::sync::mpsc::Sender<RasterJob>,
+    raster_tx: RasterSender,
     raster_rx: std::sync::mpsc::Receiver<RasterDone>,
     raster_ticket: u64,
     raster_inflight: bool,
     /// A sharp picture of the visible window, drawn over the page picture when the page picture cannot reach the zoom (size cap): tiny shapes stay crisp.
     detail: Option<Detail>,
-    detail_tx: std::sync::mpsc::Sender<RasterJob>,
+    detail_tx: RasterSender,
     detail_rx: std::sync::mpsc::Receiver<RasterDone>,
     detail_ticket: u64,
     detail_inflight: bool,
     last_viewport: egui::Rect,
     last_view_px: f32,
-    zoom_changed_at: std::time::Instant,
+    zoom_changed_at: web_time::Instant,
     zoom: f32,
     pan: egui::Vec2,
     fit_pending: bool,
@@ -9095,7 +9165,7 @@ struct LayoutCraftApp {
     /// The one stencil of the Shapes panel that is open (its engine slot).
     open_stencil_shown: Option<usize>,
     /// The My Shapes folder as last scanned (when, which folder, what was found); read again while its menu is open.
-    my_shapes: Option<(std::time::Instant, Option<PathBuf>, myshapes::Scan)>,
+    my_shapes: Option<(web_time::Instant, Option<PathBuf>, myshapes::Scan)>,
     /// What the user typed in More shapes > My Shapes to narrow the list of stencils.
     my_shapes_filter: String,
     /// Stencils whose shapes are listed besides the one in open_stencil_shown (Ctrl+click on a stencil's line).
@@ -9107,8 +9177,8 @@ struct LayoutCraftApp {
     /// AutoRecover: the switch and interval, this run's copy, when it was last written and last beat, and the copies earlier runs left.
     autorecover: autorecover::Setting,
     recovery: Option<autorecover::Recovery>,
-    recovery_written: std::time::Instant,
-    recovery_beat: std::time::Instant,
+    recovery_written: web_time::Instant,
+    recovery_beat: web_time::Instant,
     recovery_offer: Vec<autorecover::Found>,
     /// Copies that were opened from the offer: deleted when the run ends cleanly.
     recovered_copies: Vec<String>,
@@ -9281,7 +9351,7 @@ struct LayoutCraftApp {
     comments_open: bool,
     /// The open file as it was last seen on disk, the time it was last looked at, and a change found by looking (the window asks what to do).
     disk_seen: Option<filewatch::Seen>,
-    disk_checked: std::time::Instant,
+    disk_checked: web_time::Instant,
     /// Key tips (Alt tapped on its own): the letters over the ribbon tabs are shown, and a letter picks its tab. `alt_armed` is an Alt that went down and
     /// has not been used with another key yet.
     key_tips: bool,
@@ -9342,7 +9412,7 @@ impl LayoutCraftApp {
             raster_scale: 1.0,
             wanted_raster: 1.0,
             last_view_px: 0.0,
-            zoom_changed_at: std::time::Instant::now(),
+            zoom_changed_at: web_time::Instant::now(),
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             fit_pending: true,
@@ -9416,8 +9486,8 @@ impl LayoutCraftApp {
             quick_counts: quick_shapes::Counts::load(),
             autorecover: autorecover::Setting::load(),
             recovery: autorecover::folder().map(autorecover::Recovery::new),
-            recovery_written: std::time::Instant::now(),
-            recovery_beat: std::time::Instant::now(),
+            recovery_written: web_time::Instant::now(),
+            recovery_beat: web_time::Instant::now(),
             recovery_offer: Vec::new(),
             recovered_copies: Vec::new(),
             stencil_variant: quick_shapes::Variant::load(),
@@ -9534,7 +9604,7 @@ impl LayoutCraftApp {
             page_setup_read: None,
             comments_open: false,
             disk_seen: None,
-            disk_checked: std::time::Instant::now(),
+            disk_checked: web_time::Instant::now(),
             template_a4: false,
             key_tips: {
                 i18n::init();
@@ -9618,7 +9688,7 @@ impl LayoutCraftApp {
         if self.disk_checked.elapsed() < filewatch::EVERY {
             return;
         }
-        self.disk_checked = std::time::Instant::now();
+        self.disk_checked = web_time::Instant::now();
         let Some(path) = self.loaded_path.clone() else {
             self.disk_seen = None;
             return;
@@ -9655,7 +9725,7 @@ impl LayoutCraftApp {
             return;
         }
         if self.recovery_written.elapsed() >= self.autorecover.interval() || !recovery.has_copy() && self.recovery_written.elapsed() >= std::time::Duration::from_secs(5) {
-            self.recovery_written = std::time::Instant::now();
+            self.recovery_written = web_time::Instant::now();
             self.recovery_beat = self.recovery_written;
             if let Some(bytes) = self.engine.export() {
                 if let Err(error) = recovery.write(bytes, self.loaded_path.as_deref()) {
@@ -9663,7 +9733,7 @@ impl LayoutCraftApp {
                 }
             }
         } else if self.recovery_beat.elapsed() >= autorecover::BEAT {
-            self.recovery_beat = std::time::Instant::now();
+            self.recovery_beat = web_time::Instant::now();
             let _ = recovery.beat();
         }
     }
@@ -9695,9 +9765,15 @@ impl LayoutCraftApp {
         };
         // a save of a drawing here that a crash interrupted may have left its staging file
         // (a bare file name, as from the command line, has an empty parent: the current folder)
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(folder) = path.parent() {
             staging::sweep_in_background(if folder.as_os_str().is_empty() { Path::new(".") } else { folder });
         }
+        self.load_bytes(ctx, path, bytes);
+    }
+
+    /// Opens the drawing whose file contents are `bytes`; `path` names it (its extension picks the reader) and is shown in the status line.
+    fn load_bytes(&mut self, ctx: &egui::Context, path: &Path, bytes: Vec<u8>) {
         let is_drawio = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("drawio"));
         let is_excalidraw = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("excalidraw"));
         let is_dxf = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dxf"));
@@ -10163,7 +10239,7 @@ impl LayoutCraftApp {
         let device_scale = self.view_scale() * ctx.pixels_per_point();
         if (device_scale - self.last_view_px).abs() > 1e-4 {
             self.last_view_px = device_scale;
-            self.zoom_changed_at = std::time::Instant::now();
+            self.zoom_changed_at = web_time::Instant::now();
         }
         let settle = std::time::Duration::from_millis(220);
         let waited = self.zoom_changed_at.elapsed();
@@ -16298,7 +16374,7 @@ impl eframe::App for LayoutCraftApp {
                             if self.my_shapes.as_ref().is_none_or(|(at, _, _)| at.elapsed() > std::time::Duration::from_secs(2)) {
                                 let folder = myshapes::folder();
                                 let found = myshapes::scan(folder.as_deref());
-                                self.my_shapes = Some((std::time::Instant::now(), folder, found));
+                                self.my_shapes = Some((web_time::Instant::now(), folder, found));
                             }
                             let search = ui.add(egui::TextEdit::singleline(&mut self.my_shapes_filter).hint_text("Search stencils").desired_width(220.0));
                             name_control(ui, &search, "Search stencils");

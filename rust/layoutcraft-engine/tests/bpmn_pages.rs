@@ -208,3 +208,52 @@ fn a_drawn_process_is_checked_and_each_finding_points_at_its_shape() {
     assert!(about("no-outgoing", &d), "the task the flow stops at is named: {issues:?}");
     assert!(about("no-incoming", &a), "{issues:?}");
 }
+
+fn data_rows(engine: &Engine, bpmn_id: &str) -> Vec<(String, String)> {
+    shape_by_bpmn_id(engine, bpmn_id).data.iter().map(|r| (r.name.clone(), r.value.clone())).collect()
+}
+
+#[test]
+fn conditions_triggers_and_default_flows_are_shape_data_and_what_is_typed_there_is_written() {
+    let mut engine = Engine::new();
+    engine.import_bpmn(&fixture("order-process.bpmn"), "Orders").expect("imports");
+    let rows = data_rows(&engine, "Timer_Wait");
+    assert!(rows.contains(&("BPMN_Timer".into(), "P2D".into())) && rows.contains(&("BPMN_TimerKind".into(), "timeDuration".into())), "{rows:?}");
+    assert!(data_rows(&engine, "Start_Order").contains(&("BPMN_Ref".into(), "Message_Order".into())));
+    // a person changes the timer on the page, and the file says so
+    let timer = shape_by_bpmn_id(&engine, "Timer_Wait").visio_id.clone().unwrap();
+    engine.edit(0, 17, &format!("{timer}\n{}", serde_json::json!({"name":"BPMN_Timer","label":"BPMN_Timer","value":"P5D","type":0,"invisible":true})), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    let exported = engine.export_bpmn(0).unwrap();
+    let (written, _) = layoutcraft_bpmn::read(exported.text.as_bytes()).unwrap();
+    let timer = written.processes().flat_map(|p| p.content.nodes()).find(|n| n.id == "Timer_Wait").unwrap();
+    let NodeKind::Event(event) = &timer.kind else { panic!() };
+    assert!(matches!(&event.definitions[0].kind, EventDefinitionKind::Timer { value: Some(v), .. } if v.text == "P5D"), "{:?}", event.definitions);
+    // the default flow of the gateway is still the one of the file
+    let gateway = written.processes().flat_map(|p| p.content.nodes()).find(|n| n.id == "Gateway_Stock").unwrap();
+    assert!(matches!(&gateway.kind, NodeKind::Gateway(g) if g.default_flow.as_deref() == Some("Flow_S4")));
+}
+
+#[test]
+fn a_condition_typed_on_a_connector_of_a_page_without_a_file_is_written() {
+    let mut engine = Engine::new();
+    engine.new_blank(8.0, 6.0, false, "Hand").unwrap();
+    let opened: serde_json::Value = serde_json::from_str(&engine.stencil_bundled("BPMN").unwrap()).unwrap();
+    let index = opened["index"].as_u64().unwrap() as usize;
+    let master = |name: &str| opened["masters"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap()["id"].as_str().unwrap().to_string();
+    let g = engine.stencil_drop(0, index, &master("Exclusive gateway"), 2.0, 3.0).unwrap();
+    let a = engine.stencil_drop(0, index, &master("Task"), 4.0, 4.0).unwrap();
+    let b = engine.stencil_drop(0, index, &master("Task"), 4.0, 2.0).unwrap();
+    let to_a = engine.add_connector(0, &g, None, &a, None).unwrap();
+    let to_b = engine.add_connector(0, &g, None, &b, None).unwrap();
+    let row = |name: &str, value: &str| serde_json::json!({"name":name,"label":name,"value":value,"type":0,"invisible":true});
+    engine.edit(0, 17, &format!("{to_a}\n{}", row("BPMN_Condition", "paid")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    engine.edit(0, 17, &format!("{to_b}\n{}", row("BPMN_Default", "true")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    let (written, _) = layoutcraft_bpmn::read(engine.export_bpmn(0).unwrap().text.as_bytes()).unwrap();
+    let process = written.processes().next().unwrap();
+    assert!(process.content.flows().any(|f| f.condition.as_ref().is_some_and(|c| c.text == "paid")), "the condition is written");
+    let gateway = process.content.nodes().find(|n| matches!(n.kind, NodeKind::Gateway(_))).unwrap();
+    let NodeKind::Gateway(gateway_kind) = &gateway.kind else { unreachable!() };
+    assert!(gateway_kind.default_flow.is_some(), "the flow marked as the default is the gateway's default");
+    // and the check no longer asks for a condition on either way out
+    assert!(engine.check_bpmn(0).unwrap().iter().all(|i| i.rule != "gateway-condition"));
+}

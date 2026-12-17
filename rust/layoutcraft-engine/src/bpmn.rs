@@ -73,6 +73,196 @@ struct Plan {
     items: Vec<Item>,
     links: Vec<Link>,
     notes: Vec<String>,
+    /// Shape Data rows (beyond the id and type) of an element or connection, by BPMN id: what a person can read and edit on the page.
+    details: HashMap<String, Vec<(&'static str, String)>>,
+}
+
+/// The details of the elements of `defs` that go into Shape Data rows (docs/72-bpmn.md): conditions, default flows, event triggers.
+fn details_of(defs: &Definitions) -> HashMap<String, Vec<(&'static str, String)>> {
+    fn walk(content: &FlowContent, out: &mut HashMap<String, Vec<(&'static str, String)>>, defaults: &mut Vec<String>) {
+        for item in &content.items {
+            match item {
+                FlowItem::Flow(flow) => {
+                    if let Some(condition) = &flow.condition {
+                        out.entry(flow.id.clone()).or_default().push(("BPMN_Condition", condition.text.trim().to_string()));
+                    }
+                }
+                FlowItem::Node(node) => {
+                    let rows = out.entry(node.id.clone()).or_default();
+                    match &node.kind {
+                        NodeKind::Event(event) => {
+                            if let Some(definition) = event.definitions.first().filter(|_| event.definitions.len() == 1) {
+                                match &definition.kind {
+                                    EventDefinitionKind::Message { message_ref: Some(r) } | EventDefinitionKind::Error { error_ref: Some(r) } | EventDefinitionKind::Escalation { escalation_ref: Some(r) } | EventDefinitionKind::Signal { signal_ref: Some(r) } => rows.push(("BPMN_Ref", r.clone())),
+                                    EventDefinitionKind::Timer { kind, value } => {
+                                        if let Some(kind) = kind {
+                                            rows.push(("BPMN_TimerKind", kind.xml_name().to_string()));
+                                        }
+                                        if let Some(value) = value {
+                                            rows.push(("BPMN_Timer", value.text.trim().to_string()));
+                                        }
+                                    }
+                                    EventDefinitionKind::Conditional { condition: Some(c) } => rows.push(("BPMN_Condition", c.text.trim().to_string())),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        NodeKind::CallActivity { called_element: Some(called), .. } => rows.push(("BPMN_Calls", called.clone())),
+                        _ => {}
+                    }
+                    match &node.kind {
+                        NodeKind::Gateway(Gateway { default_flow: Some(f), .. }) => defaults.push(f.clone()),
+                        other => defaults.extend(other.activity().and_then(|a| a.default_flow.clone())),
+                    }
+                    if let NodeKind::SubProcess(sub) = &node.kind {
+                        walk(&sub.content, out, defaults);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    let mut defaults = Vec::new();
+    for process in defs.processes() {
+        walk(&process.content, &mut out, &mut defaults);
+    }
+    for flow in defaults {
+        out.entry(flow).or_default().push(("BPMN_Default", "true".to_string()));
+    }
+    out.retain(|_, rows| !rows.is_empty());
+    out
+}
+
+fn expression(text: &str) -> Option<Expression> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| Expression { text: text.to_string(), language: None, formal: true })
+}
+
+/// Put what a person typed in the Shape Data rows into the model (`rows`: BPMN id to row name to value, only the `BPMN_` rows of the page).
+fn apply_details(defs: &mut Definitions, rows: &HashMap<String, HashMap<String, String>>) {
+    fn flows_of(content: &FlowContent, out: &mut Vec<(String, String)>) {
+        for item in &content.items {
+            match item {
+                FlowItem::Flow(f) => out.push((f.id.clone(), f.source_ref.clone())),
+                FlowItem::Node(n) => {
+                    if let NodeKind::SubProcess(sub) = &n.kind {
+                        flows_of(&sub.content, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn walk(content: &mut FlowContent, rows: &HashMap<String, HashMap<String, String>>, defaults: &HashMap<String, String>) {
+        for item in &mut content.items {
+            match item {
+                FlowItem::Flow(flow) => {
+                    if let Some(text) = rows.get(&flow.id).and_then(|r| r.get("BPMN_Condition")) {
+                        flow.condition = expression(text).map(|mut e| {
+                            e.language = flow.condition.as_ref().and_then(|old| old.language.clone());
+                            e
+                        });
+                    }
+                }
+                FlowItem::Node(node) => {
+                    let own = rows.get(&node.id);
+                    let default = defaults.get(&node.id).cloned();
+                    match &mut node.kind {
+                        NodeKind::Event(event) => {
+                            if let (Some(own), true) = (own, event.definitions.len() == 1) {
+                                let value = |name: &str| own.get(name).map(|v| v.trim().to_string());
+                                match &mut event.definitions[0].kind {
+                                    EventDefinitionKind::Message { message_ref } => set_ref(message_ref, value("BPMN_Ref")),
+                                    EventDefinitionKind::Error { error_ref } => set_ref(error_ref, value("BPMN_Ref")),
+                                    EventDefinitionKind::Escalation { escalation_ref } => set_ref(escalation_ref, value("BPMN_Ref")),
+                                    EventDefinitionKind::Signal { signal_ref } => set_ref(signal_ref, value("BPMN_Ref")),
+                                    EventDefinitionKind::Timer { kind, value: timer } => {
+                                        if let Some(text) = value("BPMN_Timer") {
+                                            *timer = expression(&text);
+                                        }
+                                        match value("BPMN_TimerKind").as_deref() {
+                                            Some("timeDate") => *kind = Some(TimerKind::Date),
+                                            Some("timeCycle") => *kind = Some(TimerKind::Cycle),
+                                            Some("timeDuration") => *kind = Some(TimerKind::Duration),
+                                            _ => {}
+                                        }
+                                    }
+                                    EventDefinitionKind::Conditional { condition } => {
+                                        if let Some(text) = value("BPMN_Condition") {
+                                            *condition = expression(&text);
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        NodeKind::CallActivity { called_element, .. } => {
+                            if let Some(text) = own.and_then(|o| o.get("BPMN_Calls")) {
+                                set_ref(called_element, Some(text.trim().to_string()));
+                            }
+                        }
+                        NodeKind::Gateway(gateway) if !matches!(gateway.kind, GatewayKind::Parallel | GatewayKind::EventBased) => gateway.default_flow = default,
+                        NodeKind::Task(_, activity) => activity.default_flow = default,
+                        NodeKind::SubProcess(sub) => {
+                            sub.activity.default_flow = default;
+                            walk(&mut sub.content, rows, defaults);
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn set_ref(target: &mut Option<String>, value: Option<String>) {
+        if let Some(value) = value {
+            *target = (!value.is_empty()).then_some(value);
+        }
+    }
+    // a flow marked as the default of its source says so on the source (a flow whose row says "false" no longer does)
+    let mut all = Vec::new();
+    for process in defs.processes() {
+        flows_of(&process.content, &mut all);
+    }
+    let mut defaults: HashMap<String, String> = HashMap::new();
+    let mut explicit_off: HashSet<String> = HashSet::new();
+    for (flow, source) in &all {
+        match rows.get(flow).and_then(|r| r.get("BPMN_Default")).map(|v| v.trim().eq_ignore_ascii_case("true")) {
+            Some(true) => {
+                defaults.insert(source.clone(), flow.clone());
+            }
+            Some(false) => {
+                explicit_off.insert(flow.clone());
+            }
+            None => {}
+        }
+    }
+    // a default the file has and the page does not contradict stays
+    for root in &defs.roots {
+        if let Root::Process(process) = root {
+            fn keep(content: &FlowContent, off: &HashSet<String>, defaults: &mut HashMap<String, String>) {
+                for node in content.nodes() {
+                    let existing = match &node.kind {
+                        NodeKind::Gateway(g) => g.default_flow.clone(),
+                        other => other.activity().and_then(|a| a.default_flow.clone()),
+                    };
+                    if let Some(flow) = existing.filter(|f| !off.contains(f)) {
+                        defaults.entry(node.id.clone()).or_insert(flow);
+                    }
+                    if let NodeKind::SubProcess(sub) = &node.kind {
+                        keep(&sub.content, off, defaults);
+                    }
+                }
+            }
+            keep(&process.content, &explicit_off, &mut defaults);
+        }
+    }
+    for root in &mut defs.roots {
+        if let Root::Process(process) = root {
+            walk(&mut process.content, rows, &defaults);
+        }
+    }
 }
 
 fn node_type(node: &FlowNode) -> String {
@@ -458,6 +648,8 @@ impl Engine {
         if plan.items.is_empty() {
             return Err(format!("The file has nothing to draw.{}", if losses.is_empty() { String::new() } else { format!(" ({})", losses.join(" ")) }));
         }
+        let mut plan = plan;
+        plan.details = details_of(&defs);
         let drawn: HashSet<String> = plan.items.iter().map(|item| item.id.clone()).chain(plan.links.iter().map(|link| link.id.clone())).collect();
         let made = self.draw_plan(&plan, name, losses)?;
         self.bpmn_source = Some(BpmnSource { defs, drawn });
@@ -507,6 +699,9 @@ impl Engine {
             }
             self.data_row(page, &shape, "BPMN_Id", &item.id)?;
             self.data_row(page, &shape, "BPMN_Type", &item.type_name)?;
+            for (name, value) in plan.details.get(&item.id).into_iter().flatten() {
+                self.data_row(page, &shape, name, value)?;
+            }
             let inside = matches!(item.spec, Spec::Task { .. } | Spec::Collapsed { .. } | Spec::CallActivity { .. } | Spec::TextAnnotation | Spec::Expanded { .. });
             if !item.name.is_empty() {
                 if let Spec::Pool { horizontal } | Spec::Lane { horizontal } = item.spec {
@@ -574,6 +769,9 @@ impl Engine {
                 LinkKind::Association => "association",
                 LinkKind::DataAssociation => "dataAssociation",
             })?;
+            for (name, value) in plan.details.get(&link.id).into_iter().flatten() {
+                self.data_row(page, &id, name, value)?;
+            }
             if !link.name.is_empty() {
                 self.edit(page, 8, &format!("{id}\n{}", link.name), 0.0, 0.0, 0.0, 0.0, 0)?;
             }
@@ -1122,6 +1320,7 @@ impl Engine {
             }
         }
         let mut drawn: Vec<Drawn> = Vec::new();
+        let mut detail_rows: HashMap<String, HashMap<String, String>> = HashMap::new();
         let mut used: HashSet<String> = HashSet::new();
         for shape in &page_data.shapes {
             let Some(visio) = shape.visio_id.as_deref() else { continue };
@@ -1130,6 +1329,10 @@ impl Engine {
             if !used.insert(id.clone()) {
                 id = format!("{id}_{visio}");
                 used.insert(id.clone());
+            }
+            let extra: HashMap<String, String> = shape.data.iter().filter(|r| r.name.starts_with("BPMN_") && !matches!(r.name.as_str(), "BPMN_Id" | "BPMN_Type" | "BPMN_LabelOf")).map(|r| (r.name.clone(), r.value.clone())).collect();
+            if !extra.is_empty() {
+                detail_rows.insert(id.clone(), extra);
             }
             let label = label_of.get(&id).or_else(|| label_of.get(data_value(shape, "BPMN_Id").unwrap_or("")));
             let name = label.map(|l| l.label.clone()).filter(|text| !text.is_empty()).unwrap_or_else(|| shape.label.clone());
@@ -1265,6 +1468,10 @@ impl Engine {
             let route: Vec<(f64, f64)> = connector["route"].as_array().map(|points| points.iter().filter_map(|p| Some((p[0].as_f64()? * PX, page_height - p[1].as_f64()? * PX))).collect()).unwrap_or_default();
             let id = rows.get("BPMN_Id").cloned().filter(|id| !id.is_empty()).unwrap_or_else(|| format!("Flow_{visio}"));
             let id = if used.insert(id.clone()) { id } else { format!("{id}_{visio}") };
+            let extra: HashMap<String, String> = rows.iter().filter(|(k, _)| k.starts_with("BPMN_") && !matches!(k.as_str(), "BPMN_Id" | "BPMN_Type")).map(|(k, v)| (k.clone(), v.clone())).collect();
+            if !extra.is_empty() {
+                detail_rows.insert(id.clone(), extra);
+            }
             outs.push(Out { id, kind, from, to, name: label, route });
         }
         // lanes
@@ -1393,6 +1600,7 @@ impl Engine {
         if let Some(source) = &self.bpmn_source {
             merge_source(&mut defs, &source.defs, &source.drawn, &mut notes);
         }
+        apply_details(&mut defs, &detail_rows);
         // the diagram: shapes in the order of the page, then the edges
         let mut items: Vec<DiItem> = Vec::new();
         for d in &drawn {

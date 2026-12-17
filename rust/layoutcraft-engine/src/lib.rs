@@ -5,6 +5,7 @@
 pub mod borders;
 mod builtin_templates;
 pub mod layout;
+pub mod data_link;
 pub use builtin_templates::BUILTIN_TEMPLATES;
 pub mod check;
 pub mod compare;

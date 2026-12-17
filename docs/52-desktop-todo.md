@@ -324,3 +324,19 @@ selected the layout is limited to them. "Lay out" is ONE undo step. The window o
 Test: `the_page_menu_lays_the_page_out_and_one_undo_puts_it_back`. Not built: a drawn preview of the new places on the page, a ribbon button (the
 Arrange group is for the Visio parity layout of the ribbon), keyboard shortcut.
 
+## Linking data (todo T3-03 step 2, engine and MCP)
+
+2026-12-17. The todo's order starts with reading Visio's own data graphics; that needs Visio-made files (private, AGENTS.md 17) and a measurement
+through Visio, so it is NOT started. This step is the second one: link a table to shapes by a key. Code: `layoutcraft-engine/src/data_link.rs`
+(`Engine::link_data`), MCP tool `link_data` (tool 93, a table as CSV text or a file below the root).
+
+- The first row of the table names the columns; one column is the key. A shape matches when its text, or its Shape Data field `matchField`, equals
+  the key of a row (no case, no surrounding space). Every other column becomes a Shape Data row of that name (the file keeps Visio's Shape Data, so
+  Visio shows it in its Shape Data window).
+- **Refresh keeps hand-typed values:** a field that already holds another, non-empty value is left alone and counted (`keptHandTyped`) unless
+  `overwrite` is on. The report also lists shapes that found no row and rows no shape asked for.
+- ONE undo step; nothing is written (no undo step) when everything is current. Tests: `layoutcraft-engine/tests/data_link.rs`, MCP test.
+- **Not built:** the data window of the desktop app, remembering which fields came from the table (so a refresh can tell "typed by hand" from
+  "an older table value" - today a changed value always counts as hand-typed unless `overwrite`), live links to a file or workbook, data graphics
+  (text callout, data bar, icon set, colour) and a legend, native Visio data graphics.
+

@@ -927,6 +927,20 @@ impl Server {
                 let p = self.page(a)?;
                 Ok(pretty(&self.engine.import_table(p, &text, &spec)?.to_json()))
             }
+            "link_data" => {
+                let text = match (a.get("csv").and_then(Value::as_str), a.get("path")) {
+                    (Some(text), None) => text.to_string(),
+                    (None, Some(path)) => std::fs::read_to_string(self.inside(Some(path))?).map_err(|e| format!("could not read the table: {e}"))?,
+                    _ => return Err("give the table as either `path` or `csv`".into()),
+                };
+                let table = layoutcraft_engine::table_import::parse_csv(&text, None)?;
+                let key = a.get("keyColumn").and_then(Value::as_str).ok_or("keyColumn is the name of the table column that holds the key")?;
+                let field = a.get("matchField").and_then(Value::as_str).filter(|f| !f.is_empty());
+                let ids = if a.get("ids").is_some() { ids_of(a)? } else { Vec::new() };
+                let p = self.page(a)?;
+                let report = self.engine.link_data(p, &table, key, field, a.get("overwrite").is_some_and(truthy), &ids)?;
+                Ok(pretty(&json!({ "linked": report.linked, "written": report.written, "keptHandTyped": report.kept, "unmatchedShapes": report.unmatched_shapes, "unmatchedRows": report.unmatched_rows })))
+            }
             "validate_package" => {
                 let bytes = std::fs::read(self.inside(a.get("path"))?).map_err(|e| e.to_string())?;
                 let report: Value = serde_json::from_str(&Engine::validate_package(&bytes)).map_err(|e| e.to_string())?;
@@ -1406,7 +1420,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 92);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 93);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1489,6 +1503,24 @@ mod tests {
         assert!(y(&after, &a) > y(&after, &b), "the source is above its target");
         assert!(call(&mut s, "layout_page", json!({"direction":"sideways"})).0);
         assert!(call(&mut s, "layout_page", json!({"spacing":"huge"})).0);
+    }
+
+    #[test]
+    fn link_data_fills_shape_data_by_key_and_keeps_hand_typed_values() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":1.5})).1);
+        assert!(!call(&mut s, "set_text", json!({"id":a.clone(),"text":"Web"})).0);
+        let (err, out) = call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Ann\nDb,Bo","keyColumn":"Name"}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((out["linked"].as_u64(), out["written"].as_u64()), (Some(1), Some(1)));
+        assert_eq!(out["unmatchedRows"], json!(["Db"]));
+        assert!(!call(&mut s, "set_shape_data", json!({"id":a.clone(),"name":"Owner","value":"Zed"})).0);
+        let out: Value = serde_json::from_str(&call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Name"})).1).unwrap();
+        assert_eq!(out["keptHandTyped"], 1);
+        assert!(call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Nope"})).0);
+        assert!(call(&mut s, "link_data", json!({"path":"../outside.csv","keyColumn":"Name"})).0, "outside the root is refused");
     }
 
     #[test]

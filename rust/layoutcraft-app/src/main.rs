@@ -14,6 +14,7 @@ use layoutcraft_vsdx::{
 
 mod appearance;
 mod autorecover;
+mod colourpicker;
 mod versions;
 mod connectors;
 mod connpoints;
@@ -6017,6 +6018,21 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.document().unwrap().pages[0].connectors.len(), before + 1, "{}", driver.app.status);
     }
 
+    /// The colour window is more than a code field: sliders for red, green, blue, hue, saturation and brightness, named for assistive technology.
+    #[test]
+    fn the_colour_window_offers_sliders_and_the_swatches_for_the_picker() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        driver.click(driver.middle_of(&ids[0]), Modifiers::NONE);
+        driver.app.run_action(&ctx, None, Some(crate::Action::ColourDialog("fill")));
+        driver.frames(3);
+        for wanted in ["Red", "Green", "Blue", "Hue", "Saturation", "Brightness", "Colour code (#rrggbb)"] {
+            assert!(!driver.texts(wanted).is_empty(), "{wanted} is shown in the colour window");
+        }
+        assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Before: ")) && driver.named.iter().any(|(name, ..)| name.starts_with("Now: ")), "the swatches are named");
+    }
+
     /// The right-click menu of the empty page keeps every route or gives every route back to the router.
     #[test]
     fn the_page_menu_keeps_all_routes_and_gives_them_back() {
@@ -10424,9 +10440,9 @@ impl LayoutCraftApp {
         egui::Window::new("Paper colour").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.label("Only the view: the drawing, its export and its print are not changed.");
             let [r, g, b] = self.paper_draft;
-            let mut colour = egui::Color32::from_rgb(r, g, b);
-            if egui::widgets::color_picker::color_picker_color32(ui, &mut colour, egui::widgets::color_picker::Alpha::Opaque) {
-                self.paper_draft = [colour.r(), colour.g(), colour.b()];
+            let mut colour = [r, g, b];
+            if colourpicker::picker(ui, &mut colour) {
+                self.paper_draft = colour;
             }
             ui.horizontal(|ui| {
                 white = ui.button("White").clicked();
@@ -14470,7 +14486,7 @@ impl LayoutCraftApp {
                     let field = ui.add(egui::TextEdit::singleline(code).hint_text("#rrggbb").desired_width(70.0)).labelled_by(label.id);
                     apply = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                     let mut picked = typed_colour(code).unwrap_or_default();
-                    if ui.color_edit_button_srgb(&mut picked).changed() {
+                    if colourpicker::button(ui, &mut picked, "Layer colour").changed() {
                         *code = hex(picked);
                     }
                 });
@@ -15033,9 +15049,9 @@ impl LayoutCraftApp {
             }
             apply = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             let [r, g, b] = typed_colour(&draft.text).unwrap_or(current);
-            let mut picked = egui::Color32::from_rgb(r, g, b);
-            if egui::widgets::color_picker::color_picker_color32(ui, &mut picked, egui::widgets::color_picker::Alpha::Opaque) {
-                draft.text = hex([picked.r(), picked.g(), picked.b()]);
+            let mut picked = [r, g, b];
+            if colourpicker::picker(ui, &mut picked) {
+                draft.text = hex(picked);
             }
             if draft.refused {
                 ui.colored_label(appearance::chrome(ui.visuals().dark_mode).warning, "Type a colour as #rrggbb, or pick one.");
@@ -15933,11 +15949,11 @@ impl eframe::App for LayoutCraftApp {
                                         first.request_focus();
                                         first.scroll_to_me(None);
                                     }
-                                    ui.color_edit_button_srgb(&mut draft.fill);
+                                    colourpicker::button(ui, &mut draft.fill, "Fill colour");
                                 });
                                 ui.horizontal(|ui| {
                                     ui.checkbox(&mut draft.has_line, "Line");
-                                    ui.color_edit_button_srgb(&mut draft.line);
+                                    colourpicker::button(ui, &mut draft.line, "Line colour");
                                     ui.add(egui::DragValue::new(&mut draft.weight_px).range(0.0..=40.0).speed(0.1).suffix(" px"));
                                 });
                                 egui::ComboBox::from_label("Pattern")
@@ -15963,7 +15979,7 @@ impl eframe::App for LayoutCraftApp {
                                     let what = if row.role == "fill" { "fill" } else { "line" };
                                     let name = format!("Part {}, {what}", number + 1);
                                     ui.label(&name);
-                                    let swatch = ui.color_edit_button_srgb(&mut row.color);
+                                    let swatch = colourpicker::button(ui, &mut row.color, "Colour");
                                     ui.ctx().accesskit_node_builder(swatch.id, |node| node.set_label(format!("Colour of {name}")));
                                     let apply = ui.add_enabled(row.color != row.initial, egui::Button::new("Apply"));
                                     ui.ctx().accesskit_node_builder(apply.id, |node| node.set_label(format!("Apply the colour of {name}")));
@@ -16618,7 +16634,7 @@ impl eframe::App for LayoutCraftApp {
                             ui.separator();
                             pick(ui, "Edit text", true, Action::EditText);
                             ui.separator();
-                            if ui.button("Add to stencil&").clicked() {
+                            if ui.button("Add to stencil...").clicked() {
                                 self.begin_master();
                                 ui.close();
                             }

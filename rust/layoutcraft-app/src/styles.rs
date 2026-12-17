@@ -164,16 +164,22 @@ impl LayoutCraftApp {
             header.show(ui, |ui| {
                 let new = &mut pick.new;
                 egui::Grid::new("new-style").num_columns(2).show(ui, |ui| {
-                    for (name, value, hint) in [
-                        ("Name", &mut new.name, ""),
-                        ("Line colour", &mut new.line, "#rrggbb"),
-                        ("Line weight (pt)", &mut new.weight, ""),
-                        ("Fill colour", &mut new.fill, "#rrggbb"),
-                        ("Text colour", &mut new.text, "#rrggbb"),
-                        ("Font size (pt)", &mut new.size, ""),
+                    // the colours are a code with a swatch that opens the picker; the others are plain text
+                    for (name, value, colour) in [
+                        ("Name", &mut new.name, false),
+                        ("Line colour", &mut new.line, true),
+                        ("Line weight (pt)", &mut new.weight, false),
+                        ("Fill colour", &mut new.fill, true),
+                        ("Text colour", &mut new.text, true),
+                        ("Font size (pt)", &mut new.size, false),
                     ] {
-                        let label = ui.label(name);
-                        ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(140.0)).labelled_by(label.id);
+                        if colour {
+                            let label = ui.label(name);
+                            super::colourpicker::field(ui, value, "#rrggbb", name, label.id);
+                        } else {
+                            let label = ui.label(name);
+                            ui.add(egui::TextEdit::singleline(value).desired_width(140.0)).labelled_by(label.id);
+                        }
                         ui.end_row();
                     }
                 });

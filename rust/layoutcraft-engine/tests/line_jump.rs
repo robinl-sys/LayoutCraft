@@ -51,3 +51,19 @@ fn a_setting_out_of_range_is_refused_and_changes_nothing() {
     }
     assert_eq!(engine.undo_depth(), depth);
 }
+
+/// The bump on a line follows the line that crossed it: when the crossing connector is moved away, the bump goes; when it comes back, it returns.
+#[test]
+fn a_bump_goes_when_the_connector_under_it_is_moved_away_and_returns_when_it_comes_back() {
+    let mut engine = crossing();
+    engine.set_line_jump(0, &LineJump { code: 3, style: 0, factor_x: 1.0, factor_y: 1.0 }).unwrap();
+    assert!(hops(&engine) > 0, "the crossing has a bump");
+    let model = serde_json::to_value(engine.document().unwrap()).unwrap();
+    let vertical = model["pages"][0]["connectors"].as_array().unwrap().iter().find(|c| c["from"]["shapeId"] == "shape:visio:3").unwrap()["visioId"].as_str().unwrap().to_string();
+    // the vertical connector's upper end is let go and put far to the left, clear of the horizontal one
+    engine.move_connector_end(0, &vertical, true, None, (2.5, 6.0)).unwrap();
+    assert_eq!(hops(&engine), 0, "nothing crosses any more, so no bump is left");
+    // and put back above the line, the crossing needs its bump again
+    engine.move_connector_end(0, &vertical, true, None, (5.0, 7.0)).unwrap();
+    assert!(hops(&engine) > 0, "the crossing is back with its bump");
+}

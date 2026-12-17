@@ -366,3 +366,13 @@ changes. Tests: `versions.rs` unit tests and the frame test `a_save_keeps_the_ea
 Not built: a side-by-side compare with the current drawing (Review changes can compare two files already), naming or pinning a version, a limit in
 the settings, versions for Save a copy and for drawings saved by other programs.
 
+## The colour picker (2026-12-17)
+
+`layoutcraft-app/src/colourpicker.rs`: a ring of hues with a triangle inside it (its corners the pure colour, white and black, turning with the hue, as
+in Photoshop's older picker), a before and after swatch, sliders for red, green, blue, hue, saturation and brightness, and a code field (in the
+swatch button's pop-up). The window colours (fill, line, text, paper, layer) and every swatch button use it instead of egui's picker; the New style form
+has a swatch next to each colour code. Hue, saturation and brightness are kept between frames so a grey keeps its hue and a drag does not jump.
+The ring and the triangle are pointer-only; the sliders and the code field are the keyboard and assistive-technology route to the same values (AGENTS.md
+13). Tests: the colour maths and the triangle geometry (unit tests) and a frame test that the colour window shows the sliders and named swatches.
+Not built: a gradient behind each slider, a list of recently used colours in the picker, an eyedropper.
+

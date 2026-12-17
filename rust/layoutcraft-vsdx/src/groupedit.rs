@@ -1829,6 +1829,36 @@ impl GroupEditor {
         }
     }
 
+    /// New hops after the route of connector `edited` changed (this editor reads the document AFTER the edit; `old_route` is the route the connector
+    /// had before, page inches): the connector itself, every connector it crosses now, and every connector that has hops and crossed the old route get
+    /// their hops again, so a bump does not stay on a line that nothing crosses any more and a new crossing gets its bump. Only rows that change are written.
+    pub fn rehop_after_edit(&self, jump: &LineJump, edited: &str, old_route: Option<&[(f64, f64)]>) -> Vec<ShapeCellPatch> {
+        let mut entries: Vec<(&ResolvedShape, Vec<(f64, f64)>, (f64, f64), bool)> = Vec::new();
+        for node in &self.roots {
+            if ["BeginX", "BeginY", "EndX", "EndY"].iter().any(|name| num(node, name).is_none()) || num(node, "Angle").unwrap_or(0.0).abs() > EPS {
+                continue;
+            }
+            if let Some((route, origin, stored_hops)) = stored_base_route(node) {
+                entries.push((node, route, origin, stored_hops));
+            }
+        }
+        let Some(me) = entries.iter().position(|e| e.0.id == edited) else { return Vec::new() };
+        let hops = compute_hops(&entries.iter().map(|e| e.1.clone()).collect::<Vec<_>>(), jump);
+        let mut patches = Vec::new();
+        for (index, (node, route, origin, stored_hops)) in entries.iter().enumerate() {
+            let crosses_now = index == me || hops[index].iter().any(|h| h.other == me) || hops[me].iter().any(|h| h.other == index);
+            let crossed_before = *stored_hops && old_route.is_some_and(|old| compute_hops(&[route.clone(), old.to_vec()], jump).iter().any(|hops| !hops.is_empty()));
+            if !(crosses_now || crossed_before) {
+                continue;
+            }
+            let rows = without_inherited_tail(node, hop_rows(route, &hops[index], *origin, jump));
+            if !same_rows(node, &rows) {
+                patches.push(ShapeCellPatch::new(node.id.clone()).geometry_rows("0", rows));
+            }
+        }
+        patches
+    }
+
     /// New hops for every page-level straight connector after the page's line jump settings changed: each keeps its stored (hop-free) path and
     /// gets the hops `jump` asks for where it crosses another one (none when the code says so). Only a connector whose rows change gets a patch.
     pub fn rehop_connectors(&self, jump: &LineJump) -> Vec<ShapeCellPatch> {

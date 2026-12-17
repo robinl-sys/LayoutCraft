@@ -1190,6 +1190,7 @@ impl Engine {
         let moved = layoutcraft_vsdx::routeedit::move_segment(&route, segment, offset)?;
         let patch = editor.pinned_route_patch(id, &moved, self.pin_edited_routes()).ok_or("the route does not start and end at the connector's ends")?;
         let bytes = patch_page_cells(package, page, &[patch]).map_err(|e| e.to_string())?;
+        let bytes = self.with_hops_after_edit(page, bytes, id, Some(route))?;
         let previous = self.bytes.clone();
         self.adopt(bytes)?;
         self.history.push(previous);
@@ -2452,7 +2453,9 @@ impl Engine {
                 layoutcraft_vsdx::groupedit::EndTarget::Free(free.0, free.1)
             }
         };
+        let old_route = GroupEditor::open(package, page).ok().and_then(|editor| editor.connector_route(connector));
         let bytes = layoutcraft_vsdx::groupedit::move_connector_end(package, page, connector, begin, target).map_err(|e| e.to_string())?;
+        let bytes = self.with_hops_after_edit(page, bytes, connector, old_route)?;
         self.commit(bytes)
     }
 }
@@ -2964,6 +2967,19 @@ impl Engine {
         let (bytes, shape) = layoutcraft_vsdx::writer::add_master_instance(&with_master, page, &new_master, x, y).map_err(|e| e.to_string())?;
         self.commit(bytes)?;
         Ok(shape)
+    }
+
+    /// `bytes` (the drawing after the route of connector `id` changed) with the hops of the connectors around it brought up to date: see
+    /// `GroupEditor::rehop_after_edit`. `old_route` is the connector's route before the change (page inches).
+    fn with_hops_after_edit(&self, page: usize, bytes: Vec<u8>, id: &str, old_route: Option<Vec<(f64, f64)>>) -> Result<Vec<u8>, String> {
+        let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let jump = moved.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.line_jump.clone().unwrap_or_default();
+        let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
+        let patches = editor.rehop_after_edit(&jump, id, old_route.as_deref());
+        if patches.is_empty() {
+            return Ok(bytes);
+        }
+        patch_page_cells(&moved, page, &patches).map_err(|e| e.to_string())
     }
 
     /// The line jump settings of `page` (the defaults when the page sheet has none).

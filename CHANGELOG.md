@@ -66,6 +66,9 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- A colour picker with a hue ring and a saturation/brightness triangle, a before and after swatch, sliders for red, green, blue, hue, saturation and brightness, and the code field. It is used in the Fill, Line, Text and Paper colour windows, the layer colour and every colour swatch; the New style form has a swatch next to each colour code.
+- Fix: a bump on a line stayed (or did not appear) when the connector it crosses was changed by dragging a segment or an end; the hops of the connectors around it follow now.
+- Fix: the shape context menu read "Add to stencil&"; it is "Add to stencil...".
 - Fix: dragging a connector segment sideways moved a vertical segment the opposite way (a horizontal drag of a vertical segment went the other direction by the same amount); it now follows the pointer.
 - Fix: a selected group (or a part of one) had no blue connect arrows; they now go round the box that holds the group and add a neighbour connected to the whole group.
 - MCP tool `set_line_jumps`: read or set which lines hop and the look of the hop.

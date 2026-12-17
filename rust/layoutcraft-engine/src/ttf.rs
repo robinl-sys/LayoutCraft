@@ -453,8 +453,8 @@ mod tests {
     use super::*;
 
     fn font() -> Option<Vec<u8>> {
-        // the open-licence fonts of the web shell (web/fonts); a checkout without them skips the test
-        std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fonts/LiberationSans-Regular.ttf")).ok()
+        // the open-licence fonts of the web shell (fonts/); a checkout without them skips the test
+        std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fonts/LiberationSans-Regular.ttf")).ok()
     }
 
     #[test]
@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn the_manifest_picks_by_family_and_style() {
-        let (Some(regular), Ok(bold)) = (font(), std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fonts/LiberationSans-Bold.ttf"))) else { return };
+        let (Some(regular), Ok(bold)) = (font(), std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fonts/LiberationSans-Bold.ttf"))) else { return };
         let manifest: Value = serde_json::json!({"fonts": [{"name": "LiberationSans", "aliases": ["arial", "Helvetica"], "files": {"regular": "r.ttf", "bold": "b.ttf", "italic": "missing.ttf"}}]});
         let files = HashMap::from([("r.ttf".to_string(), regular), ("b.ttf".to_string(), bold)]);
         let fonts = PdfFonts::from_manifest(&manifest, &files).expect("fonts");

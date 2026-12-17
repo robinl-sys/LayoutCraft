@@ -77,16 +77,16 @@ Microsoft Visio 2021/365 only for the compatibility checks. No Node.js is needed
 ```sh
 cd rust
 cargo run --release -p layoutcraft-app        # the desktop app
-cargo xtask serve                             # the browser shell: http://127.0.0.1:8137/web/shell.html
+cargo xtask serve                             # the browser build: http://127.0.0.1:8137/web-host/index.html
 ```
 
-The browser shell needs `web/layoutcraft.wasm`, which is not committed: build it once with `CARGO_TOOLCHAIN= sh tools/build-web-wasm.sh public` (from the repository root;
+The browser build needs `web-host/layoutcraft-app_bg.wasm` and `web-host/layoutcraft-app.js`, which are not committed: build them once with `CARGO_TOOLCHAIN= sh tools/build-web-host.sh public` (from the repository root, with the `wasm-bindgen` tool installed, see [49](49-building.md);
 leave `CARGO_TOOLCHAIN=` out on the maintainers' Windows machine, which pins the GNU toolchain). `cargo xtask serve [port] [--host <address>]` is a small static file
 server for the repository root on 127.0.0.1 (see [42](42-javascript-removal.md)); `cargo xtask provenance` and `cargo xtask notices [--check]` are the other repository tools.
 
 ## What is currently true
 
-- The editor is the Rust core (`rust/`) behind two hosts: the native egui desktop app and a thin browser shell (`web/`) over the core compiled to WebAssembly.
+- The editor is the Rust core (`rust/`) behind two hosts: the native egui desktop app and the same app compiled to WebAssembly for the browser (`web-host/`, [71](71-browser-host.md)).
   The rest of this list was written for the JavaScript editor that has since been removed ([42](42-javascript-removal.md)); the Rust core carries the import and the save, but check the code before relying on a detail.
 - `.vsdx`, `.vstx`, `.vsdm` and `.vstm` files are imported by reading the OPC
   package directly in the Rust core. `.vsd` (versions 6 and 11) and `.vdx` are
@@ -160,5 +160,6 @@ Further notes (research, working logs, legal and release preparation) are kept i
    [Known gaps](07-known-gaps.md) before changing code.
 - [69 Accessibility review](69-accessibility-review.md) — what was checked in the desktop app, the control-name test, the gaps filed
 - [70 Draft notes for the next release](70-release-draft-next.md) � notes written from the changelog, known limits, what was and was not checked, checklist status (not published)
+- [71 The Rust browser host](71-browser-host.md) — replacing the JavaScript shell with the egui app on wasm: stages, constraints, risks
 - [72 BPMN 2.0](72-bpmn.md) - scope, decisions and evidence of the BPMN file layer; the wording "based on BPMN 2.0"
 - [73 BPMN 2.0 coverage](73-bpmn-coverage.md) - which elements are typed, kept as written, drawn or validated

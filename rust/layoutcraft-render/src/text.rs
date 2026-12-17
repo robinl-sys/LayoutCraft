@@ -1,7 +1,7 @@
 //! Font-backed text measurement for line wrapping.
 //!
 //! Glyph advances come first from a table baked into the binary (`font_metrics.bin`, made from the open fonts in
-//! `web/fonts` by `examples/export_open_font_metrics.rs`; Liberation, Carlito and Caladea are metric-compatible with
+//! `fonts` by `examples/export_open_font_metrics.rs`; Liberation, Carlito and Caladea are metric-compatible with
 //! Arial, Times New Roman, Courier New, Calibri and Cambria, and the table is filed under both names; a maintainer
 //! build may swap in a private table, see `build.rs`), so wrapping is the same in the
 //! browser build, on Linux and on Windows; fonts missing from the table are looked up on the

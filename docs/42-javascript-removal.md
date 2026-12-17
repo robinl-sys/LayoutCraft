@@ -69,7 +69,9 @@ Found by searching the Rust crates and the browser shell for what the editor's c
 The list comes from the commands of the editor's command switch and its file helpers; the inspector and the canvas were not compared screen by screen. Features that other documents list as gaps of the Rust side
 ([07](07-known-gaps.md), [34](34-desktop-build.md)) are not repeated here.
 
-## The JavaScript that remains
+## The JavaScript that remained (removed since: [71](71-browser-host.md), stage 6)
+
+The list below is what was left after this change and has since been removed with the browser shell; `web-host/index.html` and the loader that `wasm-bindgen` generates replace it, and the icons and fonts it held moved to `rust/layoutcraft-app/assets/icons` and `fonts/`.
 
 - `web/*.js` and `web/shell.html`: the browser shell and the browser-side modules next to it (ribbon, dialogs, the draw.io, Excalidraw, DXF and PDF helpers that the engine also has in Rust).
 - `tools/dump-ribbon.mjs`: dumps the shell's ribbon into `rust/layoutcraft-app/src/ribbon-web.json`, the data the native ribbon is built from (needs Node, only when the ribbon of the shell changes). `tools/build-web-wasm.sh` builds the wasm the shell loads.

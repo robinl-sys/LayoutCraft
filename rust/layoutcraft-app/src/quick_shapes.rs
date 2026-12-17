@@ -64,16 +64,14 @@ impl Counts {
         if cfg!(test) {
             return Self::default();
         }
-        settings::file("quick-shapes.txt").and_then(|file| std::fs::read_to_string(file).ok()).map(|text| Self::parse(&text)).unwrap_or_default()
+        settings::read_text("quick-shapes.txt").map(|text| Self::parse(&text)).unwrap_or_default()
     }
 
     pub(crate) fn save(&self) {
         if cfg!(test) {
             return;
         }
-        if let Some(file) = settings::file("quick-shapes.txt") {
-            let _ = std::fs::write(file, self.to_text());
-        }
+        let _ = settings::write_text("quick-shapes.txt", &self.to_text());
     }
 }
 
@@ -114,16 +112,14 @@ impl Variant {
         if cfg!(test) {
             return Self::default();
         }
-        settings::file("units-variant.txt").and_then(|file| std::fs::read_to_string(file).ok()).map(|text| Self::from_word(&text)).unwrap_or_default()
+        settings::read_text("units-variant.txt").map(|text| Self::from_word(&text)).unwrap_or_default()
     }
 
     pub(crate) fn save(self) {
         if cfg!(test) {
             return;
         }
-        if let Some(file) = settings::file("units-variant.txt") {
-            let _ = std::fs::write(file, self.word());
-        }
+        let _ = settings::write_text("units-variant.txt", self.word());
     }
 }
 

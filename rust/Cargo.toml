@@ -10,7 +10,6 @@ members = [
     "layoutcraft-model",
     "layoutcraft-render",
     "layoutcraft-vsdx",
-    "layoutcraft-wasm",
     "xtask",
 ]
 resolver = "2"

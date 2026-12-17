@@ -13,7 +13,7 @@ What ships: `layoutcraft-app.exe`, one program. It is the editor and also the MC
 
 Licence mix (crates): about 170 MIT OR Apache-2.0 (either order), 21 MIT, 18 Unicode-3.0, 8 Apache-2.0, 5 with Zlib alternatives, 4 Unlicense OR MIT, 2 BSL-1.0, 3 BSD variants, 1 ISC, one `Apache-2.0 OR GPL-2.0-only` (`self_cell`: we use it under Apache-2.0), and `epaint_default_fonts` (code MIT OR Apache-2.0; fonts OFL-1.1 and Ubuntu-font-1.0, whose texts are in the notices file). No copyleft licence is used.
 
-Not covered by this list: the web shell (`web/`) and its fonts (Liberation, Carlito, Caladea: SIL OFL 1.1); they are not part of the native programs.
+Not covered by this list: the browser build (`web-host/`, the same app compiled to wasm: the Rust libraries inside it are listed in the same notices file) and the open-licence fonts in `fonts/` (Liberation, Carlito, Caladea: SIL OFL 1.1), which the tests and the font-metrics table use and no package carries.
 
 ## Step 403: portable zip (done)
 
@@ -37,7 +37,7 @@ Not covered by this list: the web shell (`web/`) and its fonts (Liberation, Carl
 Status: the `.wxs` is well-formed XML; `wix build` has not been run on it yet (no .NET SDK on the maintainer's machine), so the first dry run of the pipeline is its first real build.
 
 ## Release pipeline
-* `.github/workflows/ci.yml`: on push to main and on pull requests. Job `native` on windows / ubuntu / macos: `cargo test --workspace`, release build of `layoutcraft-app` and `layoutcraft-mcp`, the public fixture conformance run. Job `web` (ubuntu): `cargo xtask provenance`, the public wasm build (`build-web-wasm.sh public`) and `cargo xtask notices --check`. Job `deny`: `cargo deny check`. No Node is needed in CI.
+* `.github/workflows/ci.yml`: on push to main and on pull requests. Job `native` on windows / ubuntu / macos: `cargo test --workspace`, release build of `layoutcraft-app` and `layoutcraft-mcp`, the public fixture conformance run. Job `web` (ubuntu): `cargo xtask provenance`, the public browser build (`build-web-host.sh public`, with the `wasm-bindgen` tool installed at the version of `Cargo.lock`) and `cargo xtask notices --check`. Job `deny`: `cargo deny check`. No Node is needed in CI.
 * `.github/workflows/release.yml`: on a tag `v*`. Windows: `tools/package-portable.ps1` (with `LC_TOOLCHAIN=+stable`, the runner's msvc toolchain instead of the gnu one of this machine); Linux and macOS: a tar.gz with the one program and the notices plus SHA256 sums; a `publish` job (the only one with `contents: write`) creates the release with all artifacts and publishes it after the checksum check (see the `release` job below). Signing, the MSI and notarisation are commented placeholders.
 * Layout caveat: the workflows were written for a working tree in which `LayoutCraft/` sat next to a `visio-test-harness/` folder. In this repository the repository root is the former `LayoutCraft/` folder and the build scripts are in `tools/`, so the paths in both workflows, and the jobs that run the Visio-based test scripts (which need the private corpus), have to be adapted before the first run.
 * Neither file has been run or validated by a YAML parser here (none installed); expect a first-run fix or two. The Linux job lists the system libraries eframe needs (libxkbcommon, wayland, x11, xcursor/xrandr/xi, GL/EGL, GTK for the file dialogs if `rfd` is ever added; the app currently uses the Win32 dialogs only on Windows, so on Linux/macOS the Open / Save dialogs are NOT available yet).
@@ -53,10 +53,10 @@ Status: the `.wxs` is well-formed XML; `wix build` has not been run on it yet (n
 | `windows/` | `build.ps1`, `sign.ps1` (the packaging itself is `tools/package-portable.ps1` and `tools/installer/build-msi.ps1`) |
 | `linux/` | `build.sh`, `package.sh` (tar.gz, deb, rpm, AppImage from one staged tree), `verify.sh`, desktop file, MIME type, rpm spec |
 | `macos/` | `build.sh` (lipo), `make-app.sh`, `sign.sh`, `make-dmg.sh`, `notarize.sh`, `verify.sh`, `Info.plist.in` |
-| `web/package.sh` | public wasm build, load check, zip |
+| `web/package.sh` | public browser build (`web-host/`), zip |
 | `assemble.sh`, `publish-release.sh` | expected-file check and `SHA256SUMS.txt`; draft, upload, verify, publish |
 
-Triggers: a pushed tag `v*` (release), `workflow_dispatch`, and pull requests that change the workflow, `tools/packaging/**`, `tools/installer/**`, `tools/package-portable.ps1`, `tools/build-web-wasm.sh` or `rust/resources/**`. The last two are dry runs: everything is built and checked and kept as workflow artifacts, no release is made. Every build uses `LAYOUTCRAFT_PUBLIC_BUILD=1`, `--locked`, the Rust version in `versions.env` (not "stable"), `--remap-path-prefix` for the cargo home and the checkout, and `strip=symbols` set through the environment (not in `rust/Cargo.toml`, so local release builds keep their symbols). A tag build starts from an empty cache; dry runs use `Swatinem/rust-cache`.
+Triggers: a pushed tag `v*` (release), `workflow_dispatch`, and pull requests that change the workflow, `tools/packaging/**`, `tools/installer/**`, `tools/package-portable.ps1`, `tools/build-web-host.sh`, `tools/wasm-bindgen-version.sh`, `web-host/index.html` or `rust/resources/**`. The last two are dry runs: everything is built and checked and kept as workflow artifacts, no release is made. Every build uses `LAYOUTCRAFT_PUBLIC_BUILD=1`, `--locked`, the Rust version in `versions.env` (not "stable"), `--remap-path-prefix` for the cargo home and the checkout, and `strip=symbols` set through the environment (not in `rust/Cargo.toml`, so local release builds keep their symbols). A tag build starts from an empty cache; dry runs use `Swatinem/rust-cache`.
 
 Jobs (all with `contents: read` except the last):
 

@@ -1,5 +1,5 @@
 //! Help: the product name, the About text and ONE table of the keyboard shortcuts of the native app (shown by Help > Keyboard shortcuts).
-//! The wording follows the web shell's list (`web/backstage.js`, `SHORTCUTS`); the rows the web has and the native app does not have are not listed.
+//! The wording is the one the JavaScript shell used (the shell was removed, docs/71); the manual (`docs/67-keyboard-shortcuts.md`) lists the same rows.
 
 use eframe::egui;
 
@@ -126,23 +126,6 @@ mod tests {
         let keys: Vec<&str> = SHORTCUTS.iter().flat_map(|(_, rows)| rows.iter().map(|(keys, _)| *keys)).collect();
         for handled in ["Ctrl+Z", "Ctrl+Y or Ctrl+Shift+Z", "Ctrl+X / Ctrl+C / Ctrl+V", "Ctrl+D", "Delete or Backspace", "F2 or Ctrl+E", "Ctrl+S", "Ctrl+P", "Ctrl+Shift+U", "Ctrl+L / Ctrl+R", "Ctrl+1", "Ctrl+Shift+W"] {
             assert!(keys.contains(&handled), "{handled} is listed");
-        }
-    }
-
-    /// The wording of the shared rows is the web's (`SHORTCUTS` in web/backstage.js).
-    #[test]
-    fn shared_rows_use_the_web_wording() {
-        let web = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/backstage.js")).expect("web/backstage.js");
-        for (keys, what) in [
-            ("Ctrl+Z", "Undo"),
-            ("Ctrl+Y or Ctrl+Shift+Z", "Redo"),
-            ("Ctrl+X / Ctrl+C / Ctrl+V", "Cut / copy / paste"),
-            ("Ctrl+D", "Duplicate"),
-            ("Delete or Backspace", "Delete the selection"),
-            ("Click, Shift+click", "Select, add to or remove from the selection"),
-        ] {
-            assert!(web.contains(&format!("['{keys}', '{what}']")), "the web has the row {keys} / {what}");
-            assert!(SHORTCUTS.iter().any(|(_, rows)| rows.contains(&(keys, what))), "the native table has {keys} / {what}");
         }
     }
 

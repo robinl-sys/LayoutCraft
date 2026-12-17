@@ -54,7 +54,7 @@ pub(crate) fn keep(root: &Path, original: &Path) -> std::io::Result<bool> {
         }
     }
     fs::create_dir_all(&dir)?;
-    let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let stamp = crate::host::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let extension = original.extension().and_then(|e| e.to_str()).unwrap_or("vsdx");
     let half = dir.join(format!("{stamp}.part"));
     fs::write(&half, &bytes)?;

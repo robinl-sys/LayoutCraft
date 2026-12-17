@@ -70,6 +70,36 @@ pub(crate) fn file(name: &str) -> Option<PathBuf> {
     place().folder.as_ref().map(|folder| folder.join(name))
 }
 
+/// The text of the state file `name`; `None` when there is no settings folder, no such file or it cannot be read. In the browser the
+/// state is kept in the page's local storage (key `layoutcraft:<name>`), so the same names and the same text work in both builds.
+pub(crate) fn read_text(name: &str) -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        file(name).and_then(|file| std::fs::read_to_string(file).ok())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::host::storage()?.get_item(&format!("layoutcraft:{name}")).ok().flatten()
+    }
+}
+
+/// Keeps `text` as the state file `name` (see [`read_text`]). `ErrorKind::NotFound` means there is nowhere to keep it.
+pub(crate) fn write_text(name: &str, text: &str) -> std::io::Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let file = file(name).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no settings folder"))?;
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        craft_atomic::atomic_write(&file, text.as_bytes())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let storage = crate::host::storage().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "the browser keeps no local storage here"))?;
+        storage.set_item(&format!("layoutcraft:{name}"), text).map_err(|_| std::io::Error::other("the browser refused to store it"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -126,7 +126,8 @@ Yes. `.vssx` stencils open in the Shapes pane, and older `.vss` and `.vsx` stenc
 [supported files](#supported-files-visio-drawio-excalidraw-and-svg) table.
 
 ### Does LayoutCraft run on Windows, macOS and Linux?
-Yes. The desktop app runs on all three, and the Rust core also builds for the browser; [building](docs/49-building.md)
+Yes. The desktop app runs on all three, and the app also builds for the browser (the same program compiled to WebAssembly; it is early:
+see [the browser host note](docs/71-browser-host.md) for what works); [building](docs/49-building.md)
 explains how. There is no hosted browser version yet.
 
 ### Can it save a Visio-compatible `.vsdx`?

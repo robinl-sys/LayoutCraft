@@ -98,7 +98,7 @@ pub(crate) struct Recovery {
 
 impl Recovery {
     pub(crate) fn new(dir: PathBuf) -> Self {
-        let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let started = crate::host::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
         Self { dir, id: format!("{}-{started}", std::process::id()) }
     }
 

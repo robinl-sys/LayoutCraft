@@ -56,6 +56,9 @@ mod cups {
 
     /// Ask `lpstat` for the printers.
     pub(crate) fn printers() -> Printers {
+        if cfg!(target_arch = "wasm32") {
+            return Printers { problem: Some("printing is not available in the browser yet (save a PDF instead)".to_string()), ..Default::default() };
+        }
         let names = match command("lpstat").arg("-e").output() {
             Ok(out) if out.status.success() => parse_names(&String::from_utf8_lossy(&out.stdout)),
             Ok(out) => {
@@ -395,7 +398,7 @@ fn job_title(app: &super::LayoutCraftApp) -> String {
 
 /// Today's date as YYYY-MM-DD (UTC), for the `{date}` of a header or footer.
 fn today() -> String {
-    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+    let seconds = crate::host::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
     layoutcraft_engine::comment_date(seconds).chars().take(10).collect()
 }
 

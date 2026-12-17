@@ -50,7 +50,7 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 - The **specification and the XML schemas** of the Object Management Group are the normative reference. The specification is BPMN 2.0.2
   (the PDF produced in December 2013, SHA-256 `d3d9258a...22f2`); a maintainer fetched it by hand (the site refuses scripted downloads) and it
   is kept outside both repositories, in the git-ignored `examples/standards/bpmn/`. It is read by element name and section number only; no text,
-  table or figure is copied. The schema files are still to be added there.
+  table or figure is copied. The five schema files are kept beside it. `tools/bpmn-schema-check.sh` writes every public fixture and every reference file back out and validates the result against them (JDK validator, no third-party code); all 24 files are valid. Running it found four child-order mistakes in the first writer (process-level io specification, auditing and monitoring, event properties, lane partition elements); they are fixed and `the_order_of_children_follows_the_schema_even_when_the_file_has_another` guards them.
 - The **BPMN Model Interchange Working Group** publishes a public set of reference files (tests A.1.0 to A.4.1, B.1.0, B.2.0 and C.1.0 to
   C.10.0) under CC BY 3.0. They are third-party data, so by rule 17 they are **not committed**. The test
   `the_reference_files_of_the_interchange_working_group_read_and_write_stably` reads `.cache/miwg-bpmn/*.bpmn` when the folder exists (it is

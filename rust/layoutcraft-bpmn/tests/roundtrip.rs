@@ -11,6 +11,11 @@ fn fixture(name: &str) -> Vec<u8> {
 fn assert_stable(bytes: &[u8], what: &str) -> Definitions {
     let (first, _) = read(bytes).unwrap_or_else(|error| panic!("{what}: {error}"));
     let text = write(&first);
+    if let Some(dir) = std::env::var_os("LAYOUTCRAFT_BPMN_DUMP") {
+        // for tools/bpmn-schema-check.sh: the written file is checked against the schemas of the standard
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(std::path::Path::new(&dir).join(what.replace(['/', '\\'], "_")), &text).expect("dump folder is writable");
+    }
     let (second, report) = read(text.as_bytes()).unwrap_or_else(|error| panic!("{what}: the written file does not read: {error}"));
     assert_eq!(first, second, "{what}: the model changed through write and read");
     assert_eq!(text, write(&second), "{what}: writing twice gave different text");
@@ -89,13 +94,13 @@ fn the_diagram_keeps_the_order_of_its_shapes_and_the_waypoints_of_its_edges() {
 
 #[test]
 fn the_fixtures_survive_write_and_read_and_the_extension_is_written_back_as_it_was() {
-    let defs = assert_stable(&fixture("order-process.bpmn"), "order-process");
+    let defs = assert_stable(&fixture("order-process.bpmn"), "own-order-process.bpmn");
     let text = write(&defs);
     assert!(text.contains("<lc:note author=\"fixture\">kept as written</lc:note>"), "{text}");
     assert!(text.contains("xmlns:lc=\"https://layoutcraft.invalid/fixture-extension\""));
     assert!(text.contains("xsi:type=\"bpmn:tFormalExpression\""));
     assert!(text.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<bpmn:definitions "));
-    assert_stable(&fixture("minimal-no-diagram.bpmn"), "minimal-no-diagram");
+    assert_stable(&fixture("minimal-no-diagram.bpmn"), "own-minimal-no-diagram.bpmn");
 }
 
 #[test]
@@ -236,4 +241,26 @@ fn the_reference_files_of_the_interchange_working_group_read_and_write_stably() 
             report.count(FindingKind::Extension)
         );
     }
+}
+
+#[test]
+fn the_order_of_children_follows_the_schema_even_when_the_file_has_another() {
+    // each pair is written in the other order than the schema asks for
+    let source = r#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="urn:t">
+  <process id="p">
+    <laneSet id="ls"><lane id="l"><flowNodeRef>t</flowNodeRef><partitionElement id="pe"/></lane></laneSet>
+    <task id="t"><incoming>f</incoming><monitoring id="m"/><auditing id="a"/><ioSpecification id="io"><inputSet id="is"/><outputSet id="os"/></ioSpecification></task>
+    <startEvent id="s"><messageEventDefinition id="d"/><property id="pr" name="x"/></startEvent>
+    <ioSpecification id="pio"><inputSet id="pis"/><outputSet id="pos"/></ioSpecification>
+    <auditing id="pa"/>
+  </process>
+</definitions>"#;
+    let (defs, _) = read(source.as_bytes()).expect("reads");
+    let text = write(&defs);
+    let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle} in {text}"));
+    assert!(at("<ioSpecification id=\"pio\"") < at("<auditing id=\"pa\""), "a process puts its io specification before its own content: {text}");
+    assert!(at("<partitionElement") < at("<flowNodeRef"), "{text}");
+    assert!(at("<monitoring") < at("<incoming>") && at("<auditing id=\"a\"") < at("<incoming>"), "flow element extras come before incoming: {text}");
+    assert!(at("<incoming>") < at("<ioSpecification id=\"io\""), "{text}");
+    assert!(at("<property") < at("<messageEventDefinition"), "an event lists its properties before its definitions: {text}");
 }

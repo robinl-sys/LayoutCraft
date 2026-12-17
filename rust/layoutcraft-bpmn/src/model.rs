@@ -19,6 +19,8 @@ pub struct Common {
     pub documentation: Vec<Documentation>,
     /// The children of `extensionElements`, as written.
     pub extension: Vec<Element>,
+    /// `auditing`, `monitoring` and `categoryValueRef` of a flow element, as written (the schema puts them right after `extensionElements`).
+    pub lead: Vec<Element>,
     /// Attributes the model does not read as a field (other vocabularies, optional attributes), as written.
     pub attrs: Vec<Attr>,
     /// Child elements the model does not read, as written.

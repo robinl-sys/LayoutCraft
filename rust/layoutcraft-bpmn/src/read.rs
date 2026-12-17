@@ -99,6 +99,9 @@ fn base_child(child: &Element, common: &mut Common) -> bool {
     } else if model(child, "extensionElements") {
         common.extension.extend(child.elements().cloned());
         true
+    } else if child.name.ns.as_deref() == Some(MODEL) && matches!(child.name.local.as_str(), "auditing" | "monitoring" | "categoryValueRef") {
+        common.lead.push(child.clone());
+        true
     } else {
         false
     }
@@ -207,7 +210,10 @@ fn read_process(element: &Element, ctx: &mut Ctx) -> Process {
     let mut common = new_common(element, &["id", "name", "isExecutable"]);
     let mut content = FlowContent::default();
     for child in element.elements() {
-        if base_child(child, &mut common) {
+        let process_head = child.name.ns.as_deref() == Some(MODEL) && matches!(child.name.local.as_str(), "auditing" | "monitoring");
+        if process_head {
+            content.head.push(child.clone());
+        } else if base_child(child, &mut common) {
         } else if !read_content_child(&mut content, child, ctx) {
             if child.name.ns.as_deref() == Some(MODEL) {
                 ctx.report.add(FindingKind::NotUnderstood, &id, format!("The element {} is not read; it is kept as written.", child.name.local));
@@ -228,8 +234,8 @@ fn read_content_child(content: &mut FlowContent, child: &Element, ctx: &mut Ctx)
         return false;
     }
     match child.name.local.as_str() {
-        "auditing" | "monitoring" | "property" => content.head.push(child.clone()),
-        "resourceRole" | "performer" | "humanPerformer" | "potentialOwner" | "correlationSubscription" | "supports" | "ioSpecification" | "ioBinding" => content.tail.push(child.clone()),
+        "auditing" | "monitoring" | "property" | "supportedInterfaceRef" | "ioSpecification" | "ioBinding" => content.head.push(child.clone()),
+        "resourceRole" | "performer" | "humanPerformer" | "potentialOwner" | "correlationSubscription" | "supports" => content.tail.push(child.clone()),
         "laneSet" => content.lane_sets.push(read_lane_set(child, ctx)),
         "sequenceFlow" => content.items.push(FlowItem::Flow(read_sequence_flow(child, ctx))),
         "dataObject" => content.items.push(FlowItem::DataObject(read_simple(child, ctx, "dataObject"))),
@@ -313,7 +319,7 @@ fn read_node(element: &Element, ctx: &mut Ctx) -> Option<FlowNode> {
                 LoopKind::MultiInstanceParallel
             };
             activity.loop_characteristics = Some(Loop { kind, element: child.clone() });
-        } else if event.is_some() && is_model && matches!(local, "dataInput" | "dataOutput" | "dataInputAssociation" | "dataOutputAssociation" | "inputSet" | "outputSet") {
+        } else if event.is_some() && is_model && matches!(local, "property" | "dataInput" | "dataOutput" | "dataInputAssociation" | "dataOutputAssociation" | "inputSet" | "outputSet") {
             io.push(child.clone());
         } else if event.is_some() && is_model && local.ends_with("EventDefinition") {
             definitions.push(read_event_definition(child, ctx));

@@ -45,6 +45,18 @@ fn base_children(element: &mut Element, common: &Common) {
         extension.children.extend(common.extension.iter().cloned().map(Node::Element));
         element.children.push(Node::Element(extension));
     }
+    element.children.extend(common.lead.iter().cloned().map(Node::Element));
+}
+
+/// Where an element goes among its siblings in a process head, an activity or an event: the position of its name in the schema's sequence.
+fn rank(element: &Element, order: &[&str]) -> usize {
+    order.iter().position(|name| element.name.local == *name).unwrap_or(order.len())
+}
+
+fn sorted(items: &[Element], order: &[&str]) -> Vec<Element> {
+    let mut items = items.to_vec();
+    items.sort_by_key(|element| rank(element, order));
+    items
 }
 
 fn unknown_children(element: &mut Element, common: &Common) {
@@ -133,8 +145,8 @@ fn simple_element(local: &str, simple: &Simple) -> Element {
 
 /// The children of a process or sub-process, in the order of the schema: head, lane sets, flow elements, artifacts, tail.
 fn content_children(parent: &mut Element, content: &FlowContent) {
-    for head in &content.head {
-        push(parent, head.clone());
+    for head in sorted(&content.head, &["supportedInterfaceRef", "ioSpecification", "ioBinding", "auditing", "monitoring", "property"]) {
+        push(parent, head);
     }
     for set in &content.lane_sets {
         push(parent, lane_set_element("laneSet", set));
@@ -183,13 +195,13 @@ fn lane_set_element(local: &str, set_: &LaneSet) -> Element {
         set(&mut child, "name", lane.name.as_deref());
         finish_attrs(&mut child, &lane.common);
         base_children(&mut child, &lane.common);
+        unknown_children(&mut child, &lane.common);
         for node in &lane.flow_node_refs {
             push(&mut child, ref_element("flowNodeRef", node));
         }
         if let Some(inner) = &lane.child_lane_set {
             push(&mut child, lane_set_element("childLaneSet", inner));
         }
-        unknown_children(&mut child, &lane.common);
         push(&mut element, child);
     }
     unknown_children(&mut element, &set_.common);
@@ -267,8 +279,8 @@ fn data_association_element(local: &str, association: &DataAssociation) -> Eleme
 }
 
 fn activity_children(element: &mut Element, activity: &Activity) {
-    for io in &activity.io {
-        push(element, io.clone());
+    for io in sorted(&activity.io, &["ioSpecification", "property"]) {
+        push(element, io);
     }
     for association in &activity.data_inputs {
         push(element, data_association_element("dataInputAssociation", association));
@@ -337,8 +349,8 @@ fn node_element(node: &FlowNode) -> Element {
     match &node.kind {
         NodeKind::SubProcess(sub) => content_children(&mut element, &sub.content),
         NodeKind::Event(event) => {
-            for io in &event.io {
-                push(&mut element, io.clone());
+            for io in sorted(&event.io, &["property", "dataInput", "dataOutput", "dataInputAssociation", "dataOutputAssociation", "inputSet", "outputSet"]) {
+                push(&mut element, io);
             }
             for definition in &event.definitions {
                 push(&mut element, event_definition_element(definition));

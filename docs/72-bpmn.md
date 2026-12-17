@@ -47,9 +47,10 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 
 ## Evidence
 
-- The **XML schemas and the specification** of the Object Management Group are the normative reference. They are fetched and checked by a
-  maintainer by hand (the site refuses scripted downloads); their licence and checksums go into the private provenance ledger once fetched.
-  Until then the vocabulary used is the one in the published specification text, read by name only.
+- The **specification and the XML schemas** of the Object Management Group are the normative reference. The specification is BPMN 2.0.2
+  (the PDF produced in December 2013, SHA-256 `d3d9258a...22f2`); a maintainer fetched it by hand (the site refuses scripted downloads) and it
+  is kept outside both repositories, in the git-ignored `examples/standards/bpmn/`. It is read by element name and section number only; no text,
+  table or figure is copied. The schema files are still to be added there.
 - The **BPMN Model Interchange Working Group** publishes a public set of reference files (tests A.1.0 to A.4.1, B.1.0, B.2.0 and C.1.0 to
   C.10.0) under CC BY 3.0. They are third-party data, so by rule 17 they are **not committed**. The test
   `the_reference_files_of_the_interchange_working_group_read_and_write_stably` reads `.cache/miwg-bpmn/*.bpmn` when the folder exists (it is

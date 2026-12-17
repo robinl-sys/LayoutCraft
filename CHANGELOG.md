@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Automatic layout (MCP tool `layout_page`; the engine can do it, the desktop command is next): shapes go into layers along their connectors, top to bottom or left to right, with a preview and one undo step.
 - File > New from template has three templates of our own: Flowchart, Org chart and Timeline, on US Letter or A4.
 - Groundwork for other languages: texts live in a message table with an English fallback and a test that every language has every text (one window moved over so far; no second language yet).
 - Key tips: tap Alt to see a letter under each ribbon tab (the same letters as Visio) and press it to pick the tab.

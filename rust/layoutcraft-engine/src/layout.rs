@@ -1,0 +1,235 @@
+//! Automatic layout (todo T3-02): put the shapes of a page (or of a selection) in layers along their connectors, top to bottom or left to right.
+//! A layered layout in four steps, all deterministic (ties are broken by the shapes' present places and then by their ids, so the same drawing
+//! gives the same layout every time):
+//!
+//! 1. an arrow that closes a loop is set aside (a depth first walk from the shapes nothing points to, in place order),
+//! 2. each shape goes into the layer after the last shape that points to it (the longest path),
+//! 3. inside a layer the shapes are ordered by the average place of the shapes they are connected to (two sweeps), which keeps crossings few,
+//! 4. the layers are laid out one after the other with a gap, each centred on the middle of the shapes' old box.
+//!
+//! Locked shapes (position locked) and shapes inside a group stay where they are and are left out of the layers. `layout_plan` only computes the
+//! moves (the preview); `layout_apply` makes them, ONE undo step. Inches, y up.
+use crate::Engine;
+use std::collections::BTreeMap;
+
+/// How far apart the shapes are put: the gap between neighbours in a layer, in inches; the gap between layers is one and a half times it.
+pub const SPACING_PRESETS: [(&str, f64); 3] = [("Tight", 0.3), ("Normal", 0.5), ("Loose", 0.9)];
+
+/// One shape to move by (`dx`, `dy`) inches (y up).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutMove {
+    pub id: String,
+    pub dx: f64,
+    pub dy: f64,
+}
+
+struct Node {
+    id: String,
+    /// Centre and size in inches, y up.
+    cx: f64,
+    cy: f64,
+    w: f64,
+    h: f64,
+}
+
+/// The moves that lay `nodes` out along `edges` (indices into `nodes`), `down` for layers from top to bottom, else from left to right.
+fn plan(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64) -> Vec<LayoutMove> {
+    let n = nodes.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    // the position along the layer axis (x for down, y reversed for right) and along the layers (y reversed for down, x for right), the "before" order
+    let along = |i: usize| if down { -nodes[i].cy } else { nodes[i].cx };
+    let across = |i: usize| if down { nodes[i].cx } else { -nodes[i].cy };
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|a, b| (along(*a), across(*a), &nodes[*a].id).partial_cmp(&(along(*b), across(*b), &nodes[*b].id)).unwrap_or(std::cmp::Ordering::Equal));
+    let mut outs: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut has_in = vec![false; n];
+    for &(a, b) in edges {
+        if a != b && !outs[a].contains(&b) {
+            outs[a].push(b);
+            has_in[b] = true;
+        }
+    }
+    for list in &mut outs {
+        list.sort_by_key(|i| order.iter().position(|o| o == i));
+    }
+    // 1. depth first: the arrows to a shape on the walk's stack close a loop and are dropped
+    let mut kept: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut state = vec![0u8; n]; // 0 new, 1 on the stack, 2 done
+    let roots: Vec<usize> = order.iter().copied().filter(|i| !has_in[*i]).chain(order.iter().copied()).collect();
+    for root in roots {
+        if state[root] != 0 {
+            continue;
+        }
+        let mut stack = vec![(root, 0usize)];
+        state[root] = 1;
+        while let Some(&(node, next)) = stack.last() {
+            if next < outs[node].len() {
+                stack.last_mut().map(|top| top.1 += 1);
+                let target = outs[node][next];
+                match state[target] {
+                    1 => {} // a back arrow: dropped
+                    s => {
+                        kept[node].push(target);
+                        if s == 0 {
+                            state[target] = 1;
+                            stack.push((target, 0));
+                        }
+                    }
+                }
+            } else {
+                state[node] = 2;
+                stack.pop();
+            }
+        }
+    }
+    // 2. layers by the longest path (the kept arrows have no loop)
+    let mut layer = vec![0usize; n];
+    let mut indegree = vec![0usize; n];
+    for list in &kept {
+        for &t in list {
+            indegree[t] += 1;
+        }
+    }
+    let mut ready: Vec<usize> = order.iter().copied().filter(|i| indegree[*i] == 0).collect();
+    while let Some(node) = ready.first().copied() {
+        ready.remove(0);
+        for &t in &kept[node] {
+            layer[t] = layer[t].max(layer[node] + 1);
+            indegree[t] -= 1;
+            if indegree[t] == 0 {
+                ready.push(t);
+            }
+        }
+    }
+    let depth = layer.iter().copied().max().unwrap_or(0) + 1;
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); depth];
+    for &i in &order {
+        rows[layer[i]].push(i);
+    }
+    // 3. two sweeps of the average place of the neighbours in the layer before (down) and after (up)
+    let mut place = vec![0.0f64; n];
+    for row in &rows {
+        for (k, &i) in row.iter().enumerate() {
+            place[i] = k as f64;
+        }
+    }
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (a, list) in kept.iter().enumerate() {
+        for &b in list {
+            preds[b].push(a);
+        }
+    }
+    for sweep in 0..2 {
+        let layers: Vec<usize> = if sweep == 0 { (1..depth).collect() } else { (0..depth.saturating_sub(1)).rev().collect() };
+        for l in layers {
+            let near = |i: usize| if sweep == 0 { &preds[i] } else { &kept[i] };
+            let mut keyed: Vec<(f64, f64, String, usize)> = rows[l]
+                .iter()
+                .map(|&i| {
+                    let list = near(i);
+                    let average = if list.is_empty() { place[i] } else { list.iter().map(|&j| place[j]).sum::<f64>() / list.len() as f64 };
+                    (average, across(i), nodes[i].id.clone(), i)
+                })
+                .collect();
+            keyed.sort_by(|a, b| (a.0, a.1, &a.2).partial_cmp(&(b.0, b.1, &b.2)).unwrap_or(std::cmp::Ordering::Equal));
+            rows[l] = keyed.iter().map(|k| k.3).collect();
+            for (k, &i) in rows[l].iter().enumerate() {
+                place[i] = k as f64;
+            }
+        }
+    }
+    // 4. coordinates: layers one after the other from the old box's start, each layer centred on the old box's middle across
+    let (extent_along, extent_across): (Box<dyn Fn(usize) -> f64>, Box<dyn Fn(usize) -> f64>) =
+        if down { (Box::new(|i| nodes[i].h), Box::new(|i| nodes[i].w)) } else { (Box::new(|i| nodes[i].w), Box::new(|i| nodes[i].h)) };
+    let start = order.iter().map(|&i| along(i) - extent_along(i) / 2.0).fold(f64::MAX, f64::min);
+    let (lo, hi) = (
+        (0..n).map(|i| across(i) - extent_across(i) / 2.0).fold(f64::MAX, f64::min),
+        (0..n).map(|i| across(i) + extent_across(i) / 2.0).fold(f64::MIN, f64::max),
+    );
+    let middle = (lo + hi) / 2.0;
+    let mut new_along = vec![0.0; n];
+    let mut new_across = vec![0.0; n];
+    let mut cursor = start;
+    for row in &rows {
+        if row.is_empty() {
+            continue;
+        }
+        let thick = row.iter().map(|&i| extent_along(i)).fold(0.0, f64::max);
+        let total: f64 = row.iter().map(|&i| extent_across(i)).sum::<f64>() + gap * (row.len() - 1) as f64;
+        let mut at = middle - total / 2.0;
+        for &i in row {
+            new_along[i] = cursor + thick / 2.0;
+            new_across[i] = at + extent_across(i) / 2.0;
+            at += extent_across(i) + gap;
+        }
+        cursor += thick + gap * 1.5;
+    }
+    let mut moves = Vec::new();
+    for i in 0..n {
+        // back to page inches, y up
+        let (nx, ny) = if down { (new_across[i], -new_along[i]) } else { (new_along[i], -new_across[i]) };
+        let (dx, dy) = (nx - nodes[i].cx, ny - nodes[i].cy);
+        if dx.abs() > 1e-6 || dy.abs() > 1e-6 {
+            moves.push(LayoutMove { id: nodes[i].id.clone(), dx, dy });
+        }
+    }
+    moves
+}
+
+impl Engine {
+    /// The moves an automatic layout of `page` would make (the preview; nothing changes). `ids` are the shapes to lay out (none: every page-level
+    /// shape that is not a connector); `down` lays the layers out from top to bottom, else from left to right; `spacing` is 0 Tight, 1 Normal or
+    /// 2 Loose (`SPACING_PRESETS`). Locked shapes and shapes in groups are not moved. Connectors follow their shapes when the moves are made.
+    pub fn layout_plan(&self, page: usize, ids: &[String], down: bool, spacing: usize) -> Result<Vec<LayoutMove>, String> {
+        let gap = SPACING_PRESETS.get(spacing).ok_or("spacing is 0 (tight), 1 (normal) or 2 (loose)")?.1;
+        let document = self.document.as_ref().ok_or("no document")?;
+        let page_data = document.pages.get(page).ok_or_else(|| format!("no page {page}"))?;
+        let package = self.package.as_ref().ok_or("no document")?;
+        let height = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.height.unwrap_or(11.0);
+        let info: serde_json::Value = serde_json::from_str(&self.group_info_json(page)?).map_err(|e| e.to_string())?;
+        let locked: Vec<String> = info.as_array().map_or_else(Vec::new, |list| list.iter().filter(|s| s["locked"] == true || s["editable"] == false).filter_map(|s| s["id"].as_str().map(str::to_string)).collect());
+        let mut nodes: Vec<Node> = Vec::new();
+        for shape in &page_data.shapes {
+            let Some(id) = shape.visio_id.as_deref() else { continue };
+            if shape.group.is_some() || locked.iter().any(|l| l == id) || (!ids.is_empty() && !ids.iter().any(|wanted| wanted == id)) {
+                continue;
+            }
+            if matches!(shape.shape_type.as_str(), "line") {
+                continue;
+            }
+            nodes.push(Node { id: id.to_string(), cx: (shape.x + shape.w / 2.0) / 96.0, cy: height - (shape.y + shape.h / 2.0) / 96.0, w: shape.w / 96.0, h: shape.h / 96.0 });
+        }
+        let index: BTreeMap<&str, usize> = nodes.iter().enumerate().map(|(i, node)| (node.id.as_str(), i)).collect();
+        let mut edges = Vec::new();
+        for connector in &page_data.connectors {
+            let sheet = |id: &Option<String>| id.as_deref().map(|id| id.strip_prefix("shape:visio:").unwrap_or(id).to_string());
+            if let (Some(a), Some(b)) = (sheet(&connector.from.shape_id).and_then(|id| index.get(id.as_str())), sheet(&connector.to.shape_id).and_then(|id| index.get(id.as_str()))) {
+                edges.push((*a, *b));
+            }
+        }
+        Ok(plan(&nodes, &edges, down, gap))
+    }
+
+    /// Lay `page` out (see `layout_plan`), ONE undo step; returns the number of shapes moved. Nothing is changed (and no undo step made) when
+    /// everything is in its place already.
+    pub fn layout_apply(&mut self, page: usize, ids: &[String], down: bool, spacing: usize) -> Result<usize, String> {
+        let moves = self.layout_plan(page, ids, down, spacing)?;
+        if moves.is_empty() {
+            return Ok(0);
+        }
+        let depth = self.undo_depth();
+        for one in &moves {
+            if let Err(error) = self.edit(page, 2, &one.id, one.dx, one.dy, 0.0, 0.0, 0) {
+                // leave the drawing as it was
+                while self.undo_depth() > depth {
+                    let _ = self.undo();
+                }
+                return Err(error);
+            }
+        }
+        self.collapse_history(depth);
+        Ok(moves.len())
+    }
+}

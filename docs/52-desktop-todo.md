@@ -297,3 +297,22 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - **Not built:** the other templates of the todo (cross-functional flowchart, network, floor plan, basic electrical), more built-in stencils for the
   Shapes panel (and their connection points), a preview picture in the list, and a template menu in the MCP server.
 
+## Automatic layout (todo T3-02 step 1: engine and MCP)
+
+2026-12-17. Approved by the maintainer on 2026-12-16 for the desktop app and the MCP server. Code: `layoutcraft-engine/src/layout.rs`
+(`Engine::layout_plan`, `Engine::layout_apply`, `SPACING_PRESETS`), MCP tool `layout_page` (tool 92).
+
+- **The method** (layered, deterministic): an arrow that closes a loop is set aside by a depth first walk that starts at the shapes nothing points to
+  (else at the shape highest on the page); each shape goes into the layer after its last predecessor; inside a layer the shapes are ordered by the
+  average place of their neighbours (two sweeps; ties by present place, then by id); layers follow each other with a gap, each centred on the middle of the
+  shapes' old box. The same drawing always gives the same layout.
+- **Direction and spacing:** top to bottom or left to right; Tight 0.3 in, Normal 0.5 in or Loose 0.9 in between neighbours (layers one and a half
+  times that).
+- **Scope:** the whole page, or the shapes named. Locked shapes (position locked), shapes inside a group and connectors are not moved; an arrow to
+  such a shape does not count. Connectors follow their shapes (the normal move). A preview returns the moves without changing anything; applying is ONE
+  undo step and nothing happens (no undo step) when everything is in its place.
+- **Not Visio's Re-layout Page:** it was not compared with Visio yet (the layout of Visio's own command depends on the page's layout settings; a
+  measurement through the automation interface is the next step). The rules above are ours.
+- **Not built:** the desktop command and its preview, tree layouts with a root choice (an org chart is laid out as layers today), radial or compact
+  layouts, long arrows that skip layers (no dummy points), aligning the layers' shapes on their connectors, containers and lists as units.
+

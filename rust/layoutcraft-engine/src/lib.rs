@@ -4,6 +4,7 @@
 //! text is what the wasm build puts into its output buffer), so both hosts report errors the same way.
 pub mod borders;
 mod builtin_templates;
+pub mod layout;
 pub use builtin_templates::BUILTIN_TEMPLATES;
 pub mod check;
 pub mod compare;

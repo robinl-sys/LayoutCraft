@@ -1130,6 +1130,28 @@ impl Server {
                 )?;
                 Ok(pretty(&json!({ "id": id })))
             }
+            "layout_page" => {
+                let p = self.page(a)?;
+                let ids = if a.get("ids").is_some() { ids_of(a)? } else { Vec::new() };
+                let down = match a.get("direction").and_then(Value::as_str).unwrap_or("down") {
+                    "down" => true,
+                    "right" => false,
+                    _ => return Err("direction must be down or right".into()),
+                };
+                let spacing = match a.get("spacing").and_then(Value::as_str).unwrap_or("normal") {
+                    "tight" => 0,
+                    "normal" => 1,
+                    "loose" => 2,
+                    _ => return Err("spacing must be tight, normal or loose".into()),
+                };
+                if a.get("preview").and_then(Value::as_bool).unwrap_or(false) {
+                    let moves = self.engine.layout_plan(p, &ids, down, spacing)?;
+                    let list: Vec<Value> = moves.iter().map(|m| json!({ "id": m.id, "dx": inch(m.dx), "dy": inch(m.dy) })).collect();
+                    return Ok(pretty(&json!({ "moves": list, "applied": false })));
+                }
+                let moved = self.engine.layout_apply(p, &ids, down, spacing)?;
+                Ok(pretty(&json!({ "moved": moved, "applied": true })))
+            }
             "fit_container" => {
                 let p = self.page(a)?;
                 self.engine.fit_container(p, &required_text(a, "id")?)?;
@@ -1384,7 +1406,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 91);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 92);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1442,6 +1464,31 @@ mod tests {
             assert!(texts.contains(&want), "{want} in {texts:?}");
         }
         assert!(call(&mut s, "create_table", json!({"left":1,"top":6,"rows":0,"columns":2})).0);
+    }
+
+    #[test]
+    fn layout_page_previews_then_moves_shapes_into_layers_in_one_step() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":1.5})).1);
+        let b = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":6,"y0":5,"x1":7,"y1":5.5})).1);
+        assert!(!call(&mut s, "add_connector", json!({"from":{"id":a.clone()},"to":{"id":b.clone()}})).0);
+        let (err, preview) = call(&mut s, "layout_page", json!({"preview":true,"direction":"down"}));
+        assert!(!err, "{preview}");
+        let preview: Value = serde_json::from_str(&preview).unwrap();
+        assert_eq!(preview["applied"], false);
+        assert!(!preview["moves"].as_array().unwrap().is_empty());
+        let shapes = |s: &mut Server| serde_json::from_str::<Value>(&call(s, "list_shapes", json!({})).1).unwrap();
+        let before = shapes(&mut s);
+        let (err, done) = call(&mut s, "layout_page", json!({"direction":"down","spacing":"tight"}));
+        assert!(!err, "{done}");
+        let after = shapes(&mut s);
+        assert_ne!(before, after, "the shapes moved");
+        let y = |list: &Value, wanted: &str| list.as_array().unwrap().iter().find(|r| r["id"] == wanted).unwrap()["y"].as_f64().unwrap();
+        // a is the source, so it is above b (y of list_shapes is up)
+        assert!(y(&after, &a) > y(&after, &b), "the source is above its target");
+        assert!(call(&mut s, "layout_page", json!({"direction":"sideways"})).0);
+        assert!(call(&mut s, "layout_page", json!({"spacing":"huge"})).0);
     }
 
     #[test]

@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- MCP tool `set_line_jumps`: read or set which lines hop and the look of the hop.
 - Export to a presentation (MCP `export` with format `pptx`): one slide per page, each a picture of the page. Not checked in PowerPoint yet.
 - File > Version history...: each Save keeps what the file held (the last 20, in the settings folder); open one as a new unsaved drawing.
 - Graphviz DOT graphs can be drawn on a new page (MCP tool `import_dot`): nodes, edges, labels, shapes and direction; what is not drawn is reported.

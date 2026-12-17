@@ -113,3 +113,5 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 `link_data` (csv or path, keyColumn, matchField, overwrite, ids): put the columns of a table into the Shape Data of the shapes whose text is the key; hand-typed values are kept unless overwrite; one undo step.
 
 `import_dot` (text or path, name): draw a Graphviz DOT graph on a new page, one undo step; what is not drawn is in `losses`.
+
+`set_line_jumps` (code, style, factorX, factorY, all optional): read or set the line jump settings of a page; connectors get their hops again, one undo step.

@@ -1163,6 +1163,26 @@ impl Server {
                 )?;
                 Ok(pretty(&json!({ "id": id })))
             }
+            "set_line_jumps" => {
+                let p = self.page(a)?;
+                let mut jump = self.engine.line_jump(p)?;
+                if let Some(code) = a.get("code") {
+                    jump.code = code.as_i64().ok_or("code is a whole number from 0 to 7")? as i32;
+                }
+                if let Some(style) = a.get("style") {
+                    jump.style = style.as_i64().ok_or("style is a whole number from 0 to 8")? as i32;
+                }
+                if let Some(x) = a.get("factorX") {
+                    jump.factor_x = x.as_f64().ok_or("factorX is a number from 0.1 to 10")?;
+                }
+                if let Some(y) = a.get("factorY") {
+                    jump.factor_y = y.as_f64().ok_or("factorY is a number from 0.1 to 10")?;
+                }
+                if a.get("code").is_some() || a.get("style").is_some() || a.get("factorX").is_some() || a.get("factorY").is_some() {
+                    self.engine.set_line_jump(p, &jump)?;
+                }
+                Ok(pretty(&json!({ "code": jump.code, "style": jump.style, "factorX": jump.factor_x, "factorY": jump.factor_y })))
+            }
             "layout_page" => {
                 let p = self.page(a)?;
                 let ids = if a.get("ids").is_some() { ids_of(a)? } else { Vec::new() };
@@ -1439,7 +1459,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 94);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 95);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1568,6 +1588,20 @@ mod tests {
         assert!(call(&mut s, "export", json!({"format":"pptx"})).0, "needs a path");
         assert!(call(&mut s, "export", json!({"format":"pptx","path":"../x.pptx"})).0, "outside the root");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_line_jumps_reads_and_changes_the_page_settings() {
+        let mut s = Server::new(std::env::temp_dir());
+        let read: Value = serde_json::from_str(&call(&mut s, "set_line_jumps", json!({})).1).unwrap();
+        let (err, out) = call(&mut s, "set_line_jumps", json!({"code":2,"style":3,"factorX":1.5}));
+        assert!(!err, "{out}");
+        let now: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((now["code"].as_i64(), now["style"].as_i64(), now["factorX"].as_f64()), (Some(2), Some(3), Some(1.5)));
+        assert_eq!(now["factorY"], read["factorY"], "what is not named stays");
+        assert!(call(&mut s, "set_line_jumps", json!({"code":9})).0, "out of range is refused");
+        let again: Value = serde_json::from_str(&call(&mut s, "set_line_jumps", json!({})).1).unwrap();
+        assert_eq!(again["code"], 2, "the refused change changed nothing");
     }
 
     #[test]

@@ -15,7 +15,7 @@ layoutcraft-render = { path = "../layoutcraft-render" }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 roxmltree = "0.21"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+zip = { version = "~9.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # MIT: writes the .pptx package (already a dependency of layoutcraft-vsdx)
 
 [dev-dependencies]
 resvg = "0.51" # MIT OR Apache-2.0: tests draw the page to check what is seen
-zip = { version = "~9.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # MIT: writes the one-group pages of tests/group_probe_table.rs (already a dependency of layoutcraft-vsdx)

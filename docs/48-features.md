@@ -129,3 +129,13 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
 - **Not built:** a desktop window or a File menu entry (the table window is the model), GraphML and BPMN XML readers (the rest of T4-07), HTML-like labels,
   `record` field shapes, edge ports.
 
+## Export to a presentation (todo T4-01, engine and MCP)
+
+2026-12-17. `Engine::export_pptx` and `export` with format `pptx` (MCP) write a `.pptx`: one slide per page, each a picture of the page (PNG at 192
+pixels to the inch), the page name as the picture's alternative text. The slide size is the first page's size (at most 56 inches, the format's limit,
+the page scaled down to fit); a page of another size is fitted inside it. **The slides are pictures, not editable shapes.** The package follows the
+public Office Open XML layout (one master, one blank layout, a plain theme of our own); the test reads every part back (well formed XML, PNG pictures,
+slide count and size). It was NOT opened in PowerPoint or another presentation program: that check is still to do on a maintainer's machine.
+`zip` (MIT, already used by `layoutcraft-vsdx`) became a dependency of `layoutcraft-engine`.
+Not built: a File > Export entry in the desktop app, speaker notes, editable shapes on the slides, a choice of pages, hyperlinks.
+

@@ -397,13 +397,23 @@ impl Server {
                 if format == "png" {
                     return self.export_png(a, p);
                 }
+                if format == "pptx" {
+                    let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("a pptx export needs a path")?;
+                    let full = self.inside(Some(&json!(shown)))?;
+                    let bytes = self.engine.export_pptx()?;
+                    if let Some(dir) = full.parent() {
+                        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                    }
+                    craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
+                    return Ok(format!("wrote {shown} ({} bytes): one slide per page, each a picture of the page, not editable shapes", bytes.len()));
+                }
                 let text = match format {
                     "svg" => self.engine.svg_described(p, false).ok_or("no document")??,
                     "dxf" => self.engine.export_dxf(p)?.dxf,
                     "drawio" => self.engine.export_drawio()?,
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
                     "share" => self.engine.export_share_file()?.html,
-                    _ => return Err("format must be svg, png, dxf, drawio, excalidraw or share".into()),
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -1543,6 +1553,21 @@ mod tests {
         assert!(call(&mut s, "import_dot", json!({"text":"flowchart TD\nA-->B"})).0, "other text is refused");
         assert!(call(&mut s, "import_dot", json!({"path":"../g.dot"})).0, "outside the root");
         assert!(call(&mut s, "import_dot", json!({})).0);
+    }
+
+    #[test]
+    fn export_pptx_writes_a_presentation_below_the_root_only() {
+        let dir = std::env::temp_dir().join(format!("lc-mcp-pptx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Server::new(dir.clone());
+        let (err, out) = call(&mut s, "export", json!({"format":"pptx","path":"talk.pptx"}));
+        assert!(!err, "{out}");
+        assert!(out.contains("one slide per page"), "{out}");
+        assert_eq!(&std::fs::read(dir.join("talk.pptx")).unwrap()[..2], b"PK");
+        assert!(call(&mut s, "export", json!({"format":"pptx"})).0, "needs a path");
+        assert!(call(&mut s, "export", json!({"format":"pptx","path":"../x.pptx"})).0, "outside the root");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

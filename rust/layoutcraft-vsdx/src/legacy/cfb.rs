@@ -3,7 +3,7 @@
 //! Evidence: the public specification [MS-CFB] (header, FAT, DIFAT, mini stream and directory entries).
 use crate::{Error, Result};
 
-pub(super) const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+pub(crate) const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 /// Sector numbers from here up are markers (end of chain, free, FAT and DIFAT sectors).
 const MARKERS: u32 = 0xffff_fffa;
 const DIRECTORY_ENTRY: usize = 128;
@@ -21,7 +21,7 @@ fn damaged(what: &str) -> Error {
 }
 
 /// The bytes of the stream called `name` (any storage level; the first one wins).
-pub(super) fn stream(data: &[u8], name: &str) -> Result<Vec<u8>> {
+pub(crate) fn stream(data: &[u8], name: &str) -> Result<Vec<u8>> {
     let sector_shift = u16_at(data, 30).ok_or_else(|| damaged("short header"))?;
     let mini_shift = u16_at(data, 32).ok_or_else(|| damaged("short header"))?;
     if !(sector_shift == 9 || sector_shift == 12) || mini_shift != 6 {

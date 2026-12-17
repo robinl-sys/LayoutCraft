@@ -13,8 +13,8 @@
 //!   then larger sum of |y|, measured from the begin shape's centre), which reproduces Visio's
 //!   pick for about 84 % of the sweep (see `tests/route_sweep.rs`).
 //!
-//! Only two-shape routing between fixed sites is modelled: no obstacles other than the two glued
-//! shapes, no line jumps, no auto-chosen sides (`glue to shape`).
+//! Obstacles: the two glued shapes always; the other shapes of the page when the caller passes them (docs/66: Visio keeps 0.15 in clear
+//! of them when a route has a bend, and lets a straight route pass through them). No line jumps here, no auto-chosen sides (`glue to shape`).
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -219,12 +219,19 @@ fn cheapest<'a>(set: &[&'a Candidate]) -> Option<&'a Candidate> {
     })
 }
 
-pub fn route_between_shapes(
+pub fn route_between_shapes(from: &[Site], from_box: Rect, to: &[Site], to_box: Rect) -> Option<(Site, Site, Vec<(f64, f64)>)> {
+    route_between_shapes_round(from, from_box, to, to_box, &[])
+}
+
+/// `route_between_shapes` that also keeps clear of the boxes `others`.
+pub fn route_between_shapes_round(
     from: &[Site],
     from_box: Rect,
     to: &[Site],
     to_box: Rect,
+    others: &[Rect],
 ) -> Option<(Site, Site, Vec<(f64, f64)>)> {
+    let obstacles: Vec<Rect> = [from_box, to_box].into_iter().chain(others.iter().copied()).collect();
     let centre = |r: &Rect| ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0);
     let (ca, cb) = (centre(&from_box), centre(&to_box));
     let mut candidates: Vec<Candidate> = Vec::new();
@@ -233,7 +240,7 @@ pub fn route_between_shapes(
             if a.out == b.out {
                 continue;
             }
-            if let Some(route) = search(*a, *b, &[from_box, to_box], ca) {
+            if let Some(route) = search(*a, *b, &obstacles, ca) {
                 candidates.push((route_cost(&route), route.len().saturating_sub(2), *a, *b, route));
             }
         }

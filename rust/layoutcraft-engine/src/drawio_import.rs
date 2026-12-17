@@ -25,6 +25,13 @@ pub struct DrawioSummary {
     pub map: Vec<BTreeMap<String, String>>,
 }
 
+impl DrawioSummary {
+    /// What the host has to tell the user after the import; None when everything came in as it was.
+    pub fn losses(&self) -> Option<String> {
+        crate::dxf_import::losses_notice(&self.skipped, &self.approximated)
+    }
+}
+
 // ---- the XML reader of the web code (`parseXmlTree`): lenient, regex based --------------------------------------------------------------------
 
 fn decode(text: &str) -> String {
@@ -314,6 +321,17 @@ fn parse_int_prefix(v: &str) -> f64 {
 }
 
 /// An HTML label as plain text plus formatted runs.
+/// The HTML element names a draw.io label may use. Anything else written in angle brackets is text: a label can literally say
+/// `"<tags>"`, and stripping it made a round trip lose the brackets.
+fn known_html_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "a" | "b" | "big" | "blockquote" | "br" | "code" | "del" | "div" | "em" | "font" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+            | "hr" | "i" | "img" | "ins" | "li" | "mark" | "ol" | "p" | "pre" | "s" | "small" | "span" | "strike" | "strong" | "sub"
+            | "sup" | "table" | "tbody" | "td" | "th" | "thead" | "tr" | "u" | "ul"
+    )
+}
+
 pub fn label_runs(value: &str) -> (String, Vec<Run>) {
     let mut text = String::new();
     let mut len16 = 0usize;
@@ -370,7 +388,14 @@ pub fn label_runs(value: &str) -> (String, Vec<Run>) {
             i += 1;
             continue;
         };
-        i += 1 + usize::from(closing) + consumed;
+        let tag_len = 1 + usize::from(closing) + consumed;
+        // A tag HTML does not have (a label that literally says "<tags>", say) is text, not markup: keep it as written.
+        if !known_html_tag(&tag) {
+            emit(&src[i..i + tag_len], &mut text, &mut len16, &mut runs, &stack);
+            i += tag_len;
+            continue;
+        }
+        i += tag_len;
         if tag == "br" {
             emit("\n", &mut text, &mut len16, &mut runs, &stack);
             continue;
@@ -742,7 +767,19 @@ fn attr<'a>(n: &'a Node, k: &str) -> Option<&'a str> {
 }
 
 /// Build the drawing in `engine` (a new document; one page per diagram).
+/// A file as our export writes it (draw.io puts its own host name on a file it saves). Only there do we know that an edge
+/// joined to two shapes is a connector of ours, and that cell "1" just holds the shapes that are on no layer.
+fn own_export(input: &[u8]) -> bool {
+    input.starts_with(b"<mxfile host=\"LayoutCraft\"")
+}
+
+/// Whether a new connector runs through the bends the file gives (page px of the file), to a pixel.
+fn keeps_bends(route_px: &[[f64; 2]], bends: &[[f64; 2]]) -> bool {
+    route_px.len() == bends.len() + 2 && route_px[1..route_px.len() - 1].iter().zip(bends).all(|(a, b)| (a[0] - b[0]).abs() <= 1.0 && (a[1] - b[1]).abs() <= 1.0)
+}
+
 pub fn import_drawio(engine: &mut Engine, input: &[u8], margin: f64) -> Result<DrawioSummary, String> {
+    let ours = own_export(input);
     let diagrams = read_diagrams(input)?;
     let mut approximated: BTreeMap<String, usize> = BTreeMap::new();
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
@@ -780,7 +817,9 @@ pub fn import_drawio(engine: &mut Engine, input: &[u8], margin: f64) -> Result<D
             by_id.insert(key_of(c), i);
         }
         let get = |id: Option<&str>| -> Option<&Node> { id.and_then(|id| by_id.get(id)).map(|i| &cells[*i]) };
-        let layer_cells: Vec<&Node> = cells.iter().filter(|c| attr(c, "parent") == Some("0") && attr(c, "vertex") != Some("1") && attr(c, "edge") != Some("1") && attr(c, "id") != Some("0")).collect();
+        let layer_cells: Vec<&Node> = cells.iter().filter(|c| attr(c, "parent") == Some("0") && attr(c, "vertex") != Some("1") && attr(c, "edge") != Some("1") && attr(c, "id") != Some("0") && !(ours && attr(c, "id") == Some("1") && attr(c, "value").is_none())).collect();
+        // draw.io's own default layer alone means no layers; in our export every layer cell left is a layer of the drawing
+        let layered = layer_cells.len() >= if ours { 1 } else { 2 };
         let layer_of = |c: &Node| -> Option<String> {
             let mut k = Some(c);
             for _ in 0..50 {
@@ -799,7 +838,7 @@ pub fn import_drawio(engine: &mut Engine, input: &[u8], margin: f64) -> Result<D
                 if n >= 50 {
                     break;
                 }
-                if attr(node, "visible") == Some("0") && (layer_cells.len() < 2 || attr(node, "parent") != Some("0")) {
+                if attr(node, "visible") == Some("0") && (!layered || attr(node, "parent") != Some("0")) {
                     return true;
                 }
                 k = get(attr(node, "parent"));
@@ -1048,12 +1087,21 @@ pub fn import_drawio(engine: &mut Engine, input: &[u8], margin: f64) -> Result<D
             };
             let (id, mut route_px): (String, Option<Vec<[f64; 2]>>);
             if let (Some(s), Some(t)) = (&s_id, &t_id) {
-                if s != t && !waypoints {
+                // our export writes the bends of a connector's own route: the connector is made again and routes itself
+                if s != t && (!waypoints || ours) {
                     let sn = side_n(&mut ctx, s, frac("exitX"), frac("exitY"));
                     let tn = side_n(&mut ctx, t, frac("entryX"), frac("entryY"));
                     id = ctx.engine.add_connector(pi, s, (sn > 0).then_some(sn), t, (tn > 0).then_some(tn))?;
                     connectors += 1;
                     route_px = None;
+                    if waypoints {
+                        let points = edge_points(e);
+                        let bends = &points[1..points.len().max(2) - 1];
+                        let made = connector_route_px(&ctx, &id, (x0, y0, height, margin))?;
+                        if !keeps_bends(&made, bends) {
+                            *approximated.entry("connector route".to_string()).or_insert(0) += 1;
+                        }
+                    }
                     set_entry(&mut map, attr(e, "id").unwrap_or("undefined"), id.clone());
                     shapes += 1;
                     finish_edge(&mut ctx, &write_label, e, &st, &id, &mut route_px, g, (x0, y0, height, margin), &xf, &yf, &mut shapes)?;
@@ -1085,11 +1133,17 @@ pub fn import_drawio(engine: &mut Engine, input: &[u8], margin: f64) -> Result<D
         }
 
         // the layers: one engine layer per layer cell, the shapes and edges on the layer of their cell, hidden / locked layers as such
-        if layer_cells.len() >= 2 {
+        if layered {
             let mut index: Vec<(String, usize)> = Vec::new();
             for (k, lc) in layer_cells.iter().enumerate() {
                 let label = attr(lc, "value").filter(|v| !v.is_empty()).map_or_else(|| format!("Layer {}", k + 1), str::to_string);
-                ctx.engine.page_op(7, pi, 0, &label)?;
+                if let Err(error) = ctx.engine.page_op(7, pi, 0, &label) {
+                    // A page made here starts with a "Background" layer, and a drawing exported from here can carry that layer
+                    // too: its shapes belong to the layer that is already there.
+                    if !error.contains("exists already") {
+                        return Err(error);
+                    }
+                }
                 set_entry(&mut index, attr(lc, "id").unwrap_or("undefined"), k);
             }
             let mut by_layer: Vec<(String, Vec<String>)> = Vec::new();
@@ -1125,6 +1179,14 @@ pub fn import_drawio(engine: &mut Engine, input: &[u8], margin: f64) -> Result<D
         maps.push(map.into_iter().collect());
     }
     Ok(DrawioSummary { pages: diagrams.len(), shapes, connectors, approximated, skipped, map: maps })
+}
+
+/// The route of a connector just made, in the page px of the file.
+fn connector_route_px(ctx: &Ctx, id: &str, (x0, y0, height, margin): (f64, f64, f64, f64)) -> Result<Vec<[f64; 2]>, String> {
+    let connectors: Value = serde_json::from_str(&ctx.engine.connectors_json(ctx.pi)?).map_err(|e| e.to_string())?;
+    let found = connectors.as_array().and_then(|a| a.iter().find(|q| q["id"].as_str() == Some(id)));
+    let route = found.and_then(|c| c["route"].as_array()).map_or(&[][..], Vec::as_slice);
+    Ok(route.iter().map(|p| [(p[0].as_f64().unwrap_or(0.0) - margin) * PX_PER_IN + x0, (height - p[1].as_f64().unwrap_or(0.0) - margin) * PX_PER_IN + y0]).collect())
 }
 
 /// The part of the edge loop after the line / connector exists: style, arrowheads and the label.
@@ -1180,10 +1242,8 @@ fn finish_edge(
     if !text.is_empty() && (gx != 0.0 || gy != 0.0 || off[0] != 0.0 || off[1] != 0.0) {
         let attempt = (|| -> Result<(), String> {
             if route_px.is_none() {
-                let connectors: Value = serde_json::from_str(&ctx.engine.connectors_json(pi)?).map_err(|e| e.to_string())?;
-                let found = connectors.as_array().and_then(|a| a.iter().find(|q| q["id"].as_str() == Some(id)));
-                let route: Vec<[f64; 2]> = found.and_then(|c| c["route"].as_array()).map_or_else(Vec::new, |r| r.iter().map(|p| [p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0)]).collect());
-                *route_px = Some(if route.is_empty() { vec![[x0, y0], [x0 + 1.0, y0]] } else { route.iter().map(|[rx, ry]| [(rx - margin) * PX_PER_IN + x0, (height - ry - margin) * PX_PER_IN + y0]).collect() });
+                let route = connector_route_px(ctx, id, (x0, y0, height, margin))?;
+                *route_px = Some(if route.is_empty() { vec![[x0, y0], [x0 + 1.0, y0]] } else { route });
             }
             let [lx, ly] = label_position(route_px.as_ref().unwrap(), gx, gy, off);
             let fs = number_of(st.get("fontSize").map(String::as_str), 12.0);
@@ -1242,6 +1302,21 @@ mod tests {
         assert_eq!(runs[1].color.as_deref(), Some("#aabbcc"));
         assert_eq!(runs[1].size_px, Some(16.0));
         assert_eq!(label_text("plain <b>", false), "plain <b>");
+        // angle brackets round a word that is not an HTML element are text: a label can literally say "<tags>"
+        assert_eq!(label_runs("Plain label with <tags> kept").0, "Plain label with <tags> kept");
+        assert_eq!(label_runs("x <unknown attr='1'> y").0, "x <unknown attr='1'> y");
+    }
+
+    #[test]
+    fn a_background_layer_of_an_export_is_used_again() {
+        // a page made here starts with a "Background" layer; an exported drawing carries that layer too
+        let xml = "<mxfile><diagram name=\"P\"><mxGraphModel pageWidth=\"800\" pageHeight=\"800\"><root><mxCell id=\"0\"/><mxCell id=\"L0\" value=\"Background\" parent=\"0\"/><mxCell id=\"L1\" value=\"Layer 2\" parent=\"0\"/><mxCell id=\"1\" parent=\"0\"/><mxCell id=\"a\" value=\"A\" style=\"rounded=0;\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"40\" y=\"40\" width=\"100\" height=\"50\" as=\"geometry\"/></mxCell></root></mxGraphModel></diagram></mxfile>";
+        let mut engine = Engine::default();
+        engine.import_drawio(xml.as_bytes()).expect("the Background layer is used again, not added twice");
+        let model: serde_json::Value = serde_json::from_str(&engine.json().unwrap()).unwrap();
+        let layers = model["pages"][0]["layers"].as_array().unwrap();
+        assert!(layers.iter().any(|layer| layer["name"] == "Background"), "{layers:?}");
+        assert!(layers.iter().any(|layer| layer["name"] == "Layer 2"), "{layers:?}");
     }
 
     #[test]

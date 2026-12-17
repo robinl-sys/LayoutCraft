@@ -146,7 +146,8 @@ pub fn is_built(id: &str) -> bool {
 }
 
 /// The built commands whose name or group holds every word of `query`, as (tab, group, command id), each command once;
-/// those whose name starts with the query come first.
+/// those whose name starts with the query come first. When no command holds the words as typed, the commands with a word that is one typo away
+/// from each query word (a letter more, less, different or two letters swapped; words of four letters or more) are listed instead.
 pub fn search(ribbon: &Ribbon, query: &str) -> Vec<(String, String, String)> {
     let query = query.trim().to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
@@ -167,10 +168,75 @@ pub fn search(ribbon: &Ribbon, query: &str) -> Vec<(String, String, String)> {
         }
     }
     found.sort_by_key(|(later, ..)| *later);
+    if found.is_empty() && words.iter().any(|word| word.chars().count() >= 4) {
+        for tab in &ribbon.tabs {
+            for group in &tab.groups {
+                let ids = group.items.iter().flat_map(|item| match item {
+                    Item::Command { id } => std::slice::from_ref(id),
+                    Item::Menu { ids, .. } => ids.as_slice(),
+                });
+                for id in ids {
+                    let text = format!("{} {}", label(id).to_lowercase(), group.name.to_lowercase());
+                    let near = |word: &&str| text.contains(word) || (word.chars().count() >= 4 && text.split(|c: char| !c.is_alphanumeric()).any(|have| one_typo_apart(word, have)));
+                    if is_built(id) && words.iter().all(near) && !found.iter().any(|(.., other)| other == id) {
+                        found.push((true, tab.name.clone(), group.name.clone(), id.clone()));
+                    }
+                }
+            }
+        }
+    }
     found.into_iter().map(|(_, tab, group, id)| (tab, group, id)).collect()
 }
 
+/// Whether `a` and `b` differ by one letter more, less or different, or by two letters swapped (not equal).
+fn one_typo_apart(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a == b || a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let (rest_a, rest_b) = (&a[common..], &b[common..]);
+    match (rest_a.len(), rest_b.len()) {
+        (n, m) if n == m && n >= 2 && rest_a[0] == rest_b[1] && rest_a[1] == rest_b[0] && rest_a[2..] == rest_b[2..] => true,
+        (n, m) if n == m => rest_a[1..] == rest_b[1..],
+        (n, m) if n + 1 == m => rest_a == &rest_b[1..],
+        _ => rest_a[1..] == *rest_b,
+    }
+}
+
 /// The commands that switch something on or off, drawn as check boxes.
+/// The key tip letter of each ribbon tab, in the tabs' order: the letters Visio shows for its own tabs (File F, Home H, Insert N, Draw D, Design G,
+/// Data A, Process P, Review R, View W, Help Y), and for a tab it does not know the first letter of its name that no other tab has taken. Q stays free
+/// for the command search (Alt+Q). Never two tabs with one letter.
+pub fn key_tip_letters(names: &[&str]) -> Vec<char> {
+    let known = |name: &str| match name {
+        "File" => Some('F'),
+        "Home" => Some('H'),
+        "Insert" => Some('N'),
+        "Draw" => Some('D'),
+        "Design" => Some('G'),
+        "Data" => Some('A'),
+        "Process" => Some('P'),
+        "Review" => Some('R'),
+        "View" => Some('W'),
+        "Help" => Some('Y'),
+        _ => None,
+    };
+    let mut taken: Vec<char> = vec!['Q'];
+    let mut out: Vec<Option<char>> = names.iter().map(|name| known(name)).collect();
+    taken.extend(out.iter().flatten());
+    for (letter, name) in out.iter_mut().zip(names) {
+        if letter.is_none() {
+            let pick = name.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).chain('A'..='Z').find(|c| !taken.contains(c));
+            if let Some(c) = pick {
+                taken.push(c);
+            }
+            *letter = pick;
+        }
+    }
+    out.into_iter().map(|l| l.unwrap_or(' ')).collect()
+}
+
 pub fn is_check(id: &str) -> bool {
     matches!(id, "paneInspector" | "showRulers" | "showGrid" | "showGuides" | "snapGrid" | "snapShapes" | "snapGuides" | "autoConnectToggle" | "lockShape" | "textBlockTool" | "showBreaks")
 }
@@ -570,6 +636,20 @@ pub fn label(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_typo_of_one_letter_still_finds_the_command_and_exact_words_are_not_changed() {
+        let ribbon = Ribbon::load();
+        let names = |query: &str| search(&ribbon, query).into_iter().map(|(_, _, id)| label(&id).to_lowercase()).collect::<Vec<_>>();
+        let exact = names("align");
+        assert!(!exact.is_empty());
+        for typo in ["alighn", "aling", "algin", "alignn"] {
+            assert_eq!(names(typo), exact, "{typo} finds what align finds");
+        }
+        assert!(names("alq").is_empty(), "short words are not guessed");
+        assert!(names("zzzzzz").is_empty());
+        assert_eq!(names("align"), exact);
+    }
+
+    #[test]
     fn small_commands_stack_in_pairs_and_a_large_one_has_its_column() {
         assert_eq!(columns(&[false; 5]), [vec![0, 1], vec![2, 3], vec![4]]);
         assert_eq!(columns(&[true, false, false, false]), [vec![0], vec![1, 2], vec![3]]);
@@ -586,6 +666,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn key_tip_letters_are_visios_for_known_tabs_and_never_repeat() {
+        let names: Vec<String> = Ribbon::load().tabs.iter().map(|tab| tab.name.clone()).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let letters = key_tip_letters(&refs);
+        assert_eq!(letters.iter().collect::<String>(), "FHNDGAPRWY");
+        let mut again = letters.clone();
+        again.sort_unstable();
+        again.dedup();
+        assert_eq!(again.len(), letters.len(), "no letter twice");
+        // a tab Visio does not have takes its own first free letter, never Q
+        let more = key_tip_letters(&["Home", "Hide", "Quick", "Hint"]);
+        assert_eq!(more, ['H', 'I', 'U', 'N']);
+    }
 
     #[test]
     fn the_ribbon_has_the_tabs_of_the_web_in_order() {

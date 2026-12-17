@@ -244,6 +244,60 @@ pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts
     Ok(out)
 }
 
+/// Text printed in the margin of every page: a header above and a footer below, each with a left, a centre and a right part. A part may use
+/// `{title}` (the first page's name), `{date}` (given by the host: the core does not read the clock), `{page}` and `{pages}`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PageMarks {
+    pub header: [String; 3],
+    pub footer: [String; 3],
+    pub date: String,
+}
+
+const MARK_SIZE: f64 = 9.0;
+/// How far from the paper's edge the marks sit, in points.
+const MARK_EDGE: f64 = 24.0;
+const MARK_FONT: &str = "FHdr";
+
+impl PageMarks {
+    pub fn is_empty(&self) -> bool {
+        self.header.iter().chain(self.footer.iter()).all(|part| part.trim().is_empty())
+    }
+
+    /// `template` with `{title}`, `{date}`, `{page}` and `{pages}` filled in (for a host that prints the marks itself).
+    pub fn expand(&self, template: &str, title: &str, page: usize, pages: usize) -> String {
+        template.replace("{title}", title).replace("{date}", &self.date).replace("{page}", &page.to_string()).replace("{pages}", &pages.to_string())
+    }
+
+    /// Add the header and the footer to the content of `page` (Helvetica, 9 pt, grey, 24 pt from the edges). Text outside Latin-1 prints as `?`.
+    fn apply(&self, page: &mut PdfPage, title: &str, number: usize, pages: usize) {
+        if self.is_empty() {
+            return;
+        }
+        let mut content = String::from("q\n0.3 g\n");
+        for (parts, baseline) in [(&self.header, page.height_pt - MARK_EDGE), (&self.footer, MARK_EDGE - MARK_SIZE)] {
+            for (place, part) in parts.iter().enumerate() {
+                let text = self.expand(part, title, number, pages);
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let codes: Vec<u32> = text.chars().map(|c| c as u32).collect();
+                let width = crate::svgpdf::text_width(&codes, MARK_SIZE, "Helvetica");
+                let x = match place {
+                    0 => MARK_EDGE,
+                    1 => (page.width_pt - width) / 2.0,
+                    _ => page.width_pt - MARK_EDGE - width,
+                };
+                content.push_str(&format!("BT /{MARK_FONT} {} Tf {} {} Td {} Tj ET\n", num(MARK_SIZE), num(x), num(baseline), literal(&text)));
+            }
+        }
+        content.push_str("Q\n");
+        page.content.push_str(&content);
+        if !page.fonts.iter().any(|(_, resource)| resource == MARK_FONT) {
+            page.fonts.push(("Helvetica".to_string(), MARK_FONT.to_string()));
+        }
+    }
+}
+
 /// The result of exporting the drawing.
 pub struct PdfExport {
     pub bytes: Vec<u8>,
@@ -255,6 +309,8 @@ pub struct PdfExport {
     pub embedded_fonts: usize,
     /// the pages (counted from 0) that the core drew as pictures itself, because the host gave none
     pub drawn_pictures: Vec<usize>,
+    /// the pages (counted from 0) that are pictures and so got no header or footer
+    pub marks_skipped: Vec<usize>,
 }
 
 impl Engine {
@@ -270,7 +326,12 @@ impl Engine {
 
     /// The same, with pictures the host drew itself (by page, counted from 0) for pages the vector converter cannot draw. A host without installed fonts (the
     /// browser build) has to give them: the core's own rasteriser would leave the text out there. `PdfExport::drawn_pictures` says which pages still need one.
-    pub fn export_pdf_pictures(&self, scale: f64, paper: &str, mut fonts: Option<PdfFonts>, pictures: &HashMap<usize, HostPicture>) -> Result<PdfExport, String> {
+    pub fn export_pdf_pictures(&self, scale: f64, paper: &str, fonts: Option<PdfFonts>, pictures: &HashMap<usize, HostPicture>) -> Result<PdfExport, String> {
+        self.export_pdf_marked(scale, paper, fonts, pictures, &PageMarks::default())
+    }
+
+    /// The same with a header and a footer on every vector page (`marks`). A page that became a picture gets none (`PdfExport::marks_skipped`).
+    pub fn export_pdf_marked(&self, scale: f64, paper: &str, mut fonts: Option<PdfFonts>, pictures: &HashMap<usize, HostPicture>, marks: &PageMarks) -> Result<PdfExport, String> {
         if let Some(f) = fonts.as_mut() {
             f.reset_used();
         }
@@ -278,14 +339,19 @@ impl Engine {
         let names: serde_json::Value = serde_json::from_str(&self.page_names_json()?).map_err(|e| e.to_string())?;
         let scale = scale.clamp(1.0, 4.0);
         let mut pages = Vec::new();
-        let (mut vector_pages, mut fallbacks, mut drawn_pictures) = (0, Vec::new(), Vec::new());
+        let (mut vector_pages, mut fallbacks, mut drawn_pictures, mut marks_skipped) = (0, Vec::new(), Vec::new(), Vec::new());
+        let title = names.get(0).and_then(serde_json::Value::as_str).filter(|n| !n.is_empty()).unwrap_or("Drawing").to_string();
         for p in 0..count {
             match self.pdf_page_with(p, paper, fonts.as_mut())? {
-                Ok(v) => {
+                Ok(mut v) => {
                     vector_pages += 1;
+                    marks.apply(&mut v, &title, p + 1, count);
                     pages.push(PdfPageOut::Vector(v));
                 }
                 Err(why) => {
+                    if !marks.is_empty() {
+                        marks_skipped.push(p);
+                    }
                     fallbacks.push(format!("page {}: {}", p + 1, why.0));
                     if let Some(picture) = pictures.get(&p) {
                         if !picture.jpeg.starts_with(&[0xff, 0xd8]) || picture.pixel_width == 0 || picture.pixel_height == 0 {
@@ -304,9 +370,8 @@ impl Engine {
                 }
             }
         }
-        let title = names.get(0).and_then(serde_json::Value::as_str).filter(|n| !n.is_empty()).unwrap_or("Drawing").to_string();
         let bytes = build_pdf_with(&pages, &title, fonts.as_ref())?;
-        Ok(PdfExport { bytes, pages: count, vector_pages, fallbacks, embedded_fonts: fonts.as_ref().map_or(0, PdfFonts::embedded_count), drawn_pictures })
+        Ok(PdfExport { bytes, pages: count, vector_pages, fallbacks, embedded_fonts: fonts.as_ref().map_or(0, PdfFonts::embedded_count), drawn_pictures, marks_skipped })
     }
 }
 

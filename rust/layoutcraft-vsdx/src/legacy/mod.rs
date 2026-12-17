@@ -6,7 +6,7 @@
 //! Evidence and limits: `docs/47-legacy-formats.md`.
 use crate::{Error, Result};
 
-mod cfb;
+pub(crate) mod cfb;
 mod drawing;
 mod emit;
 mod vsd;

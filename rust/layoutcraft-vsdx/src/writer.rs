@@ -1958,6 +1958,24 @@ fn place_instance(package: &Package, page_index: usize, master_id: &str, shape: 
     write_package(package, extras)
 }
 
+/// The member shapes of master shape `parent` as an instance lists them, numbered after `next`: each names its master shape
+/// and takes everything else from it. Visio gives an instance these shapes; connection points and glue are per shape.
+fn instance_members(master: &crate::Master, parent: &str, next: &mut u64, out: &mut String) {
+    let mut children: Vec<&crate::shapes::MasterShape> = master.shapes.values().filter(|shape| shape.parent.as_deref() == Some(parent)).collect();
+    children.sort_by_key(|shape| shape.order);
+    if children.is_empty() {
+        return;
+    }
+    out.push_str("<Shapes>");
+    for child in children {
+        *next += 1;
+        out.push_str(&format!("<Shape ID='{next}' Type='{}' MasterShape='{}'>", escape_attr(child.shape_type.as_deref().unwrap_or("Shape")), escape_attr(&child.id)));
+        instance_members(master, &child.id, next, out);
+        out.push_str("</Shape>");
+    }
+    out.push_str("</Shapes>");
+}
+
 /// The group a master of several shapes is dropped as.
 struct GroupDrop {
     xml: String,
@@ -2008,21 +2026,6 @@ fn group_of_several(master: &crate::Master, id: u64, name: &str, master_id: &str
     };
     let mut next = id;
     let mut members = String::new();
-    fn nested(master: &crate::Master, parent: &str, next: &mut u64, out: &mut String) {
-        let mut children: Vec<&crate::shapes::MasterShape> = master.shapes.values().filter(|shape| shape.parent.as_deref() == Some(parent)).collect();
-        children.sort_by_key(|shape| shape.order);
-        if children.is_empty() {
-            return;
-        }
-        out.push_str("<Shapes>");
-        for child in children {
-            *next += 1;
-            out.push_str(&format!("<Shape ID='{next}' Type='{}' MasterShape='{}'>", escape_attr(child.shape_type.as_deref().unwrap_or("Shape")), escape_attr(&child.id)));
-            nested(master, &child.id, next, out);
-            out.push_str("</Shape>");
-        }
-        out.push_str("</Shapes>");
-    }
     for shape in tops {
         next += 1;
         members.push_str(&format!("<Shape ID='{next}' Type='{}' MasterShape='{}'>", escape_attr(shape.shape_type.as_deref().unwrap_or("Shape")), escape_attr(&shape.id)));
@@ -2043,7 +2046,7 @@ fn group_of_several(master: &crate::Master, id: u64, name: &str, master_id: &str
                 }
             }
         }
-        nested(master, &shape.id, &mut next, &mut members);
+        instance_members(master, &shape.id, &mut next, &mut members);
         members.push_str("</Shape>");
     }
     let n = escape_attr(name);
@@ -2096,7 +2099,13 @@ pub fn add_master_instance(
     // A 1-D master whose height is tied to its ends (`Height = GUARD(EndY-BeginY)`: the UML Dependency, an L-shaped line) is a line that
     // runs from its begin to its end, which need not be level: it keeps the vector between its own ends.
     let tied_height = top.is_some_and(|t| t.cells.get("Height").and_then(|c| c.formula.as_deref()).is_some_and(|f| f.replace(' ', "").to_uppercase().contains("ENDY-BEGINY")));
-    let vector = if one_d && tied_height { top_cell("EndX").zip(top_cell("BeginX")).zip(top_cell("EndY").zip(top_cell("BeginY"))).map(|((ex, bx), (ey, by))| (ex - bx, ey - by)) } else { None };
+    // A converted legacy stencil has no formulas: there the values say it, a box that the two ends span. A turned line is as
+    // wide as it is long, so its width is not the run between its ends.
+    let spanned = top_cell("EndX").zip(top_cell("BeginX")).zip(top_cell("EndY").zip(top_cell("BeginY"))).zip(top_cell("Width").zip(top_cell("Height"))).is_some_and(|(((ex, bx), (ey, by)), (w, h))| {
+        let (dx, dy) = ((ex - bx).abs(), (ey - by).abs());
+        dx > 1e-6 && dy > 1e-6 && (w.abs() - dx).abs() < 1e-6 && (h.abs() - dy).abs() < 1e-6
+    });
+    let vector = if one_d && (tied_height || spanned) { top_cell("EndX").zip(top_cell("BeginX")).zip(top_cell("EndY").zip(top_cell("BeginY"))).map(|((ex, bx), (ey, by))| (ex - bx, ey - by)) } else { None };
     let symbol = one_d && vector.is_none() && top_type == Some("Group") && top_cell("Height").is_some_and(|h| h.abs() > 0.05); // a flat 1-D group (servers) keeps the old line-like drop
     // A master authored on a scaled page (PageScale / DrawingScale of its page sheet, 1:10 for the CyberPower and Dell rack stencils) is
     // shrunk by Visio when it is dropped on an unscaled page: 2.2 x 72 in becomes 0.22 x 7.2 in (probe-pdu-drop.ps1: page 1:1 -> factor
@@ -2179,8 +2188,12 @@ pub fn add_master_instance(
     } else {
         String::new()
     };
+    let mut members = String::new();
+    if let Some(group) = top.filter(|_| top_type == Some("Group")) {
+        instance_members(master, &group.id, &mut id.clone(), &mut members);
+    }
     let shape = format!(
-        "<Shape ID='{id}' NameU='{n}' Name='{n}' Type='{kind}' Master='{m}'><Cell N='PinX' V='{px}'/><Cell N='PinY' V='{py}'/>{ends}</Shape>",
+        "<Shape ID='{id}' NameU='{n}' Name='{n}' Type='{kind}' Master='{m}'><Cell N='PinX' V='{px}'/><Cell N='PinY' V='{py}'/>{ends}{members}</Shape>",
         n = escape_attr(&name),
         m = escape_attr(master_id),
         px = num_text(pin_x),
@@ -3524,7 +3537,7 @@ fn apply_row_override(shape: &str, row: &RowOverride) -> String {
     if find_row_range(&out, s, e, &row.row_index).is_none() {
         let close = s + out[s..e].rfind("</Section>").unwrap_or(e - s);
         let kind = row.row_type.as_ref().map(|t| format!(" T='{}'", escape_attr(t))).unwrap_or_default();
-        let key = if row.section == "Control" || row.section == "Actions" { "N" } else { "IX" };
+        let key = if matches!(row.section.as_str(), "Control" | "Actions" | "User") { "N" } else { "IX" };
         out.insert_str(close, &format!("<Row{kind} {key}='{}'></Row>", escape_attr(&row.row_index)));
     }
     for (name, value, formula) in &row.cells {

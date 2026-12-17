@@ -176,7 +176,10 @@ fn line_findings(relative: &str, text: &str) -> Vec<String> {
 /// self-authored fixtures.
 fn is_forbidden_fixture(relative: &str) -> bool {
     let visio_file = [".vsdx", ".vssx", ".vstx", ".vsd", ".vdx"].contains(&extension(relative).to_lowercase().as_str());
-    relative.starts_with("test/") || relative.starts_with("examples/") || (visio_file && !relative.starts_with("fixtures/public/sources/"))
+    // `stencils/built/` holds the stencils built from our own SVG sources (`stencils/README.md` records the provenance, a test checks that
+    // each file is what its sources build); `tracked_findings` asks for that README
+    let own_stencil = relative.starts_with("stencils/built/");
+    relative.starts_with("test/") || relative.starts_with("examples/") || (visio_file && !relative.starts_with("fixtures/public/sources/") && !own_stencil)
 }
 
 /// Tracked files that must not be: third-party drawings and private paths. Without git there is nothing to check.
@@ -188,6 +191,9 @@ fn tracked_findings(root: &Path) -> Vec<String> {
         }
         if PRIVATE_PREFIXES.iter().any(|prefix| relative.starts_with(prefix)) {
             findings.push(format!("{relative}: private path is tracked"));
+        }
+        if relative.starts_with("stencils/built/") && !std::fs::read_to_string(root.join("stencils/README.md")).is_ok_and(|text| text.contains("**Provenance.**")) {
+            findings.push(format!("{relative}: a built stencil needs the provenance statement in stencils/README.md"));
         }
     }
     findings
@@ -248,6 +254,8 @@ mod tests {
         assert!(is_forbidden_fixture("web/stencil.VSSX"));
         assert!(is_forbidden_fixture("fixtures/public/other/a.vsdx"));
         assert!(!is_forbidden_fixture("fixtures/public/sources/a.vsdx"));
+        assert!(!is_forbidden_fixture("stencils/built/Basic.vssx"));
+        assert!(is_forbidden_fixture("stencils/other/Basic.vssx"));
         assert!(!is_forbidden_fixture("docs/test/readme.md"));
         assert!(!is_forbidden_fixture("fixtures/public/sources/a.vsdx.txt"));
     }

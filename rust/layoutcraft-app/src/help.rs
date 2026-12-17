@@ -54,10 +54,10 @@ fn logo_picture() -> Option<egui::ColorImage> {
 
 /// An emoji as the system's emoji font draws it (the toolkit's own fonts lack it); `None` without such a font.
 fn extra_picture() -> Option<egui::ColorImage> {
-    let mut options = resvg::usvg::Options::default();
-    options.fontdb_mut().load_system_fonts();
+    let fonts = resvg::usvg::FontdbResolver::system();
+    let resolvers = resvg::usvg::Resolvers { font: &fonts, ..Default::default() };
     let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='256' height='256'><text x='128' y='210' font-size='190' text-anchor='middle'>&#x1F411;</text></svg>";
-    let tree = resvg::usvg::Tree::from_str(svg, &options).ok()?;
+    let tree = resvg::usvg::Tree::from_str(svg, &Default::default(), &resolvers).ok()?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(256, 256)?;
     resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
     let drawn = pixmap.data().chunks_exact(4).any(|pixel| pixel[3] > 0);
@@ -143,6 +143,19 @@ mod tests {
         ] {
             assert!(web.contains(&format!("['{keys}', '{what}']")), "the web has the row {keys} / {what}");
             assert!(SHORTCUTS.iter().any(|(_, rows)| rows.contains(&(keys, what))), "the native table has {keys} / {what}");
+        }
+    }
+
+    /// The manual (`docs/67-keyboard-shortcuts.md`) lists every row of the table the app shows, with the same words.
+    #[test]
+    fn the_keyboard_manual_has_every_row_of_the_table() {
+        let manual = include_str!("../../../docs/67-keyboard-shortcuts.md");
+        for (group, rows) in SHORTCUTS {
+            assert!(manual.contains(&format!("## {group}")), "the manual has the group {group}");
+            for (keys, what) in *rows {
+                let row = format!("| {} | {} |", keys.replace('|', "\\|"), what.replace('|', "\\|"));
+                assert!(manual.contains(&row), "the manual has the row {keys} / {what}");
+            }
         }
     }
 

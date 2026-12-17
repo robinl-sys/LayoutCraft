@@ -32,6 +32,11 @@ jobs:
   native:
     name: native (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # A run normally takes 10 to 25 minutes. The limit stops a stuck job from holding a runner for the default six hours.
+    timeout-minutes: 60
+    # macOS does not block the run: GitHub's macOS runners were short of capacity and the job was cancelled after 15 minutes without a runner
+    # (no step ran). A real macOS failure still shows as a failed job in the run; read it, it is just not a required result.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -127,8 +132,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      # The cargo-deny action builds a Docker image on every run, and Docker Hub answered its anonymous pulls with 429 (too many requests)
+      # on shared runners. cargo-deny is installed from crates.io instead, so the job needs no container registry.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, installs the current stable Rust
+      - name: Cache cargo-deny
+        id: deny-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          manifest-path: rust/Cargo.toml
-          command: check
-          arguments: --all-features
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ runner.os }}-v1
+      - name: Install cargo-deny
+        if: steps.deny-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-deny
+      - name: Check licences and advisories
+        working-directory: rust
+        run: cargo deny --all-features check

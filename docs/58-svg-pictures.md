@@ -25,6 +25,7 @@ out. Refused: more than 5 MB, 50,000 elements or 64 levels, a document type with
 out is reported (status line, MCP `notes`). Text becomes outlines with the fonts of the computer; the browser build has none
 and says so.
 
-## Not yet
+## Later stages
 
-Editable shapes from an SVG, the choice between picture and shapes, and stencils from SVG files are later stages.
+Editable shapes from an SVG, the choice between picture and shapes, and stencils from SVG files are built: see
+[59](59-svg-shapes.md).

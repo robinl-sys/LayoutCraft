@@ -132,3 +132,52 @@ fn shapes_that_name_each_other_wrongly_are_found_as_warnings() {
     let no_master = validate_bytes(&with_page_body("<Shape ID='1' Master='42'/>", ""));
     assert!(no_master.rules().contains(&"vsdx-master-missing"), "{}", no_master.to_text());
 }
+/// `blank()` with the pages part and its page body replaced.
+fn with_pages_part(pages_xml: &str) -> Vec<u8> {
+    edited(&blank(), &[("visio/pages/pages.xml", pages_xml)], &[])
+}
+
+/// `blank()` with a masters part (and no relationship to it: only its own content is looked at).
+fn blank_with_masters(masters_xml: &str) -> Vec<u8> {
+    edited(&blank(), &[("visio/masters/masters.xml", masters_xml)], &[])
+}
+
+const MAIN_NS: &str = "xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'";
+
+#[test]
+fn a_page_entry_missing_what_the_format_asks_for_is_found() {
+    let package = Package::from_bytes(&blank()).unwrap();
+    let blank_pages = package.text("visio/pages/pages.xml").unwrap();
+    let rel_id = blank_pages.split("r:id=\"").nth(1).or_else(|| blank_pages.split("r:id='").nth(1)).and_then(|rest| rest.split(['"', '\'']).next()).expect("the blank drawing's page relationship").to_string();
+    let fine = validate_bytes(&with_pages_part(&format!("<Pages {MAIN_NS}><Page ID='0' NameU='P'><Rel r:id='{rel_id}'/></Page></Pages>")));
+    assert!(fine.diagnostics.iter().all(|d| !d.rule.starts_with("vsdx-entry") && d.rule != "vsdx-rel-unresolved" && d.rule != "vsdx-root-element"), "{}", fine.to_text());
+
+    let no_id = validate_bytes(&with_pages_part(&format!("<Pages {MAIN_NS}><Page NameU='P'><Rel r:id='{rel_id}'/></Page></Pages>")));
+    assert!(no_id.rules().contains(&"vsdx-entry-without-id"), "{}", no_id.to_text());
+
+    // a page with no contents has no Rel (the stencils Visio saves carry one): no finding
+    let empty_page = validate_bytes(&with_pages_part(&format!("<Pages {MAIN_NS}><Page ID='0' NameU='P'/></Pages>")));
+    assert!(!empty_page.rules().contains(&"vsdx-entry-without-rel"), "{}", empty_page.to_text());
+    // an entry with no contents has no Rel at all, as in the stencils Visio saves: no finding
+    let empty_master = validate_bytes(&blank_with_masters("<Masters xmlns='http://schemas.microsoft.com/office/visio/2012/main'><Master ID='1' NameU='M'/></Masters>"));
+    assert!(!empty_master.rules().contains(&"vsdx-entry-without-rel"), "{}", empty_master.to_text());
+    // a Rel without its r:id points nowhere
+    let no_rel_id = validate_bytes(&with_pages_part(&format!("<Pages {MAIN_NS}><Page ID='0' NameU='P'><Rel/></Page></Pages>")));
+    assert!(no_rel_id.rules().contains(&"vsdx-entry-without-rel"), "{}", no_rel_id.to_text());
+
+    let unresolved = validate_bytes(&with_pages_part(&format!("<Pages {MAIN_NS}><Page ID='0' NameU='P'><Rel r:id='rId99'/></Page></Pages>")));
+    assert!(unresolved.rules().contains(&"vsdx-rel-unresolved"), "{}", unresolved.to_text());
+    assert!(!unresolved.has_errors() && !no_id.has_errors() && !no_rel_id.has_errors(), "these are warnings");
+}
+
+#[test]
+fn a_part_with_the_wrong_root_and_shapes_without_names_or_ids_are_found() {
+    let wrong_root = validate_bytes(&with_pages_part(&format!("<Masters {MAIN_NS}/>")));
+    assert!(wrong_root.rules().contains(&"vsdx-root-element"), "{}", wrong_root.to_text());
+
+    let body = validate_bytes(&with_page_body("<Shape><Cell V='1'/></Shape>", "<Connect FromSheet='1'/>"));
+    for rule in ["vsdx-shape-without-id", "vsdx-cell-without-name", "vsdx-connect-incomplete"] {
+        assert!(body.rules().contains(&rule), "{rule}: {}", body.to_text());
+    }
+    assert!(!body.has_errors());
+}

@@ -36,7 +36,7 @@ Differences from a Visio-made blank drawing noted then (none caused a dialog; al
 | A master group whose master body holds a picture (`ForeignData`, for example rack units drawn as one EMF each) may come out blank when the drawing has no page shape for the picture | Unverified | `with_master_pictures` in `import.rs` would add a drawing-only child for each such picture, but nothing calls it (unused since the first commit; the compiler warns). A drop in LayoutCraft can write the master's sub-shapes into the page instead (`tests/master_pictures.rs`, which needs the stencils in `examples/`); whether drawings saved by Visio need the function is not measured. Hooking it up changes the import output, so it needs the private corpus and a check against Visio |
 | A metafile or TIFF picture that cannot be decoded is not previewed | Code | `media.rs`. EMF and WMF are converted to SVG, TIFF to PNG (the first page of a multi-page TIFF) |
 | DXF import draws lines, arcs, circles, ellipses, polylines, splines, solids, text, block references and dimensions; hatches, pictures, viewports, external references, line types and paper space are not imported | Code | `dxf_import.rs`. Curves become short straight segments, text placement is approximate, a drawing longer than 44 in is scaled down to fit; the summary says what was left out. Only drawings made by this repository's tests have been tried, none from a CAD program |
-| Embedded OLE objects and ink are not shown or edited | Unverified | Package parts that are not edited are kept when saving |
+| Embedded OLE objects and ink are not edited | Code | An OLE object is shown as its preview picture. An embedded R13/R14 or R2000 DWG is drawn from its lines, arcs, circles, light polylines, points, solids, 3D faces, ellipses, sampled splines, rays and xlines, 2D/3D polylines, TEXT/MTEXT, solid hatches, block inserts, MINSERT arrays and visible ATTRIB values (with layer colours and, for R2000 and later, line weights) instead; an R2004 DWG is drawn the same way (a gradient hatch as the closest model gradient: linear, cylinder, spherical or hemispherical, with the curved, hemisphere and shift forms approximate and a one-colour tint approximated towards white); an R2007 DWG is drawn the same way, with its UTF-16 string stream; an R2010 DWG is drawn the same way, with its R2010 handle-size object header; an R2013 DWG is drawn the same way, with the R2013 DS binary-data flag; an R2018 DWG is drawn the same way, with its BLL graphic-image size; a pattern hatch is a light fill and block inserts and later DWG versions keep the preview ([64](64-dwg-reader.md)). Ink is not shown. Dimensions, leaders, images, wipeouts, MLINE, text styles, line types and paper space are not drawn. Package parts that are not edited are kept when saving |
 | Old binary drawings lose formulas; version 5 and older are refused | Code | [47](47-legacy-formats.md). 414 of the local samples are version 5 (measured) |
 | Connector glue that a binary drawing only inherits from a master is not restored | Measured | About 0.9 % of the connections in the paired samples ([47](47-legacy-formats.md)) |
 | Most zipped stencils cannot be opened as drawings: all 12 `.vssx` and 10 of 12 `.vssm` samples tried | Measured | Stencils are meant to be opened in the Shapes panel |
@@ -85,11 +85,11 @@ setup are not carried over; connectors keep only their current route; the theme 
 | --- | --- | --- |
 | Not every command of the browser ribbon exists in the desktop app | Code | Ten web commands were not built on 2026-12-12 (`is_built` in `ribbon.rs`); the list is in [43](43-ui-parity.md) section 3. The list in [42](42-javascript-removal.md) is a snapshot |
 | No automatic layout in the engine, app, shell or MCP tools | Code | |
-| No autosave or recovery of unsaved work | Code | |
+| ~~No autosave or recovery of unsaved work~~ Built for the desktop app (T2-01, `docs/48`); the browser shell has none | Code | |
 | Printing on Windows only opens the drawing as a PDF in the system's viewer; on Linux and macOS File > Print hands the PDF to CUPS (`lp`), with a printer and copies and no other settings | Code | `layoutcraft-app/src/print.rs` |
-| The model's own JSON file cannot be opened or saved from the hosts | Unverified | [42](42-javascript-removal.md) |
+| The model's own JSON file could not be opened or saved from the hosts | Fixed 2026-12-13 | The desktop app opens and saves `.layoutcraft.json` (File > Open model JSON / Save model JSON). The file is the model, not the package: picture bytes, master definitions and package-only parts are not in it, and the save says so. The browser shell has no such command yet ([42](42-javascript-removal.md)). |
 | Container commands in the desktop app are a menu, not a tab, with one plain container look; no callouts, lists or swimlane editing | Code | Insert > Container and the container's right-click menu (select contents, fit to contents, settings, disband, lock membership) exist since 2026-12-12; [52](52-desktop-todo.md), [45](45-containers.md) |
-| Connector routing: no obstacle avoidance; walk preference and some route settings are not fully used | Unverified | |
+| Connector routing: no obstacle avoidance by default (`Engine::set_avoid_shapes` keeps a bent route clear of third shapes, measured in Visio, off until the conformance gate has run); walk preference and some route settings are not fully used | Partly | docs/66 |
 
 ## 6. Browser/platform gaps
 
@@ -105,12 +105,11 @@ setup are not carried over; connectors keep only their current route; the theme 
 
 | Gap | Status | Notes |
 | --- | --- | --- |
-| No Visio round trip in CI | Code | CI runs the tests on three systems and the public conformance fixtures |
+| No Visio round trip in CI | Partly | CI has no Visio, so a maintainer records what Visio makes of the public fixtures (`tools/record-visio-roundtrip.ps1` writes `fixtures/public/visio-recorded.json`: Visio opens each file, reports pages, top-level shapes, connectors and texts, and saves a copy) and CI compares our reading with it (`layoutcraft-conformance` test `visio_recorded`). Recorded 2026-12-17 with Visio 16: all 7 fixtures agree. Visio hung when asked to open its own saved copy again under automation, so that step is not recorded. The record must be made again when a fixture is added or changed |
 | No XSD validation against [MS-VSDX] | Code | The package layer of [53](53-package-check.md) exists; required elements and attributes are not checked |
 | Tests that need the private corpus do not run without it | Code | `cfg(private_fixtures)`, [38](38-private-fixtures.md) |
-| `dxf_oracle` and `webpage_oracle` fail on one local sample drawing | Measured | On a maintainer machine with the private files, 2026-11-26 |
-| No test for very large documents or memory use | Unverified | |
-| No accessibility review of the canvas and ribbon | Unverified | |
+| Very large documents and memory use | Measured once, 2026-12-16 (section "Large drawings" at the end): one slow step and a slow rebuild | Interactions over 100 ms from 500 shapes up |
+| Accessibility review of the canvas and ribbon | Done by tests and reading on 2026-12-16 ([69](69-accessibility-review.md)); no screen reader tried | Keyboard-only create and connect (#327), shapes for screen readers (#328) |
 | Windows builds are not code-signed | Code | [36](36-packaging.md), [50](50-code-signing-policy.md) |
 
 ## Next steps
@@ -135,3 +134,77 @@ Carried over; the reasons still apply, the details are **unverified** for the Ru
 - **Do not write `LineColor="none"` or `Color="none"`.** Use a valid colour with `LinePattern` 0.
 - **Preserve package entries you do not edit.** Regenerating document, theme or master parts loses fidelity.
 - **A LibreOffice success is not a Visio success**, and neither is a successful re-import.
+
+## Master-import checklist (todo T1-06), checked 2026-12-16
+
+Cases that broke other Visio importers, tried against ours with small drawings made here (no Visio comparison was needed where the
+file format itself decides the answer).
+
+| # | Case | Result |
+|---|---|---|
+| 1 | A geometry row marked `Del='1'` stays deleted on the instance | Matches: deleted in the master and deleted in the instance both drop the row (`layoutcraft-vsdx/tests/geometry_row_deleted.rs`) |
+| 2 | A stretched master instance does not scale cells that must not scale | Matches: the box follows the instance size, the line weight stays the master's (`master_stretch.rs`); text size not separately checked |
+| 3 | `PolylineTo`, even-odd `Ellipse` holes, `Rounding`, one-dimensional fills | Covered by existing tests (`electrical_symbols.rs`, `rounded_lines.rs`, `line_jumps.rs`); one-dimensional fills not separately checked |
+| 4 | A fill that comes from the page theme is not white | Covered (`paired_theme_parts.rs`, `whole_theme_part.rs`, `style_variation.rs`) |
+| 5 | A theme whose numbers are written with spaces around `=` or double quotes still parses | **Was a bug**: `schemeEnum = "34"` was not read, so the page lost its theme part. Fixed (`styles::scheme_numbers`), test `font_style_text_colour.rs` |
+| 6 | Straight connectors with duplicate geometry rows keep their arrowheads | Matches: the arrowhead and the end are the same with a repeated row (`connector_repeated_row.rs`; the stale-path case is `connector_redundant_point.rs`) |
+| 7 | A growing text block (`TxtWidth = TEXTWIDTH(TheText)`) does not wrap per character | Covered (`text_fit_label.rs`) |
+| 8 | Thin lines stay one pixel when zoomed out | Matches: the floor is one device pixel at every raster scale (`layoutcraft-render/tests/hairline_floor.rs`) |
+
+## Two image and text checks (todo T1-05), 2026-12-16
+
+- **A 32-bit BMP whose alpha byte is ignored draws transparent areas black.** Ours reads the fourth byte of a 40-byte-header 32-bit BMP and
+  keeps the transparency (`layoutcraft-vsdx/tests/bmp_alpha.rs`, BMPs built by hand). No difference found; no change.
+- **Text with `Font` 0.** Measured in a hidden Visio on a drawing made here (a shape with `Font` V=`0`, one with `Font` V=`Arial`, one with
+  the cell left out): `Font` is a number that indexes the application's font list (Arial reads back as 21; the cell left out is the
+  theme's, `THEMEVAL()`). A `Font` of `0` written in the file is not the theme's or a default face: Visio adds a font named "0" to the
+  document's list (the last entry, 163) and draws with its stand-in for a missing font. We also take the value as a face name, and draw
+  with our fallback for an unknown face. So the case is the "missing font" one (see `65-document-parity.md`), not a rule of its own; no
+  change.
+
+## Dropping vendor stencil shapes, against Visio (todo T1-10), 2026-12-16
+
+Twenty-one shapes from six vendor stencils (Cisco SAFE icons, CommScope fibre panels, Dell PowerEdge rack servers, HPE Apollo 80, Lenovo
+ThinkAgile VX, a Datwyler rack part): the first, last and two shapes between from each stencil, each dropped once on an empty 8 x 6 inch page in
+LayoutCraft, saved, opened in a hidden Visio and exported as a picture there. Compared: the shape of the ink box (aspect), the share of
+the box that is inked and the mean colour of the ink. Visio's export is cropped to the drawing and small, so this is a coarse check of
+what is drawn, not a pixel comparison; look at a pair by eye where it flags one.
+
+| Result | Shapes |
+|---|---|
+| Same look | 18 of the 21: icons, fibre panels and modules, rack servers front and rear, blade fillers, drive bays, the rack part |
+| Found and fixed | The "read-me" / revision-history sheets of three stencils (Dell, HPE, Lenovo). Their title shape has a red or blue `TextBkgnd`; Visio draws that block behind the title, we drew nothing (the rule for a plain shape ignored every block colour). A coloured block of a plain shape is now drawn; a white one still is not (`text_background_in`, unit test `a_plain_shape_shows_a_block_colour_that_is_not_white`). After the fix two of the three (Dell, Lenovo) still flag on mean colour only; by eye they match, the difference is the small export's anti-aliasing |
+
+Not covered: connection points, shape data and text of these shapes; only what is drawn. Each further failure would be its own issue.
+
+## Large drawings (todo T1-11), measured 2026-12-16
+
+`cargo run --release -p layoutcraft-engine --example large_drawing_bench -- --runs 3 100 500 2000` builds a drawing of N boxes with a label
+each and a glued connector from every box to the next (made by the engine's own commands, no third-party file), then times: save, open,
+draw the page as SVG and as PNG at half size, move ten shapes, undo. Median of three runs; peak memory is the process's peak working set.
+Machine: Intel Core i5-8250U (4 cores, 1.6 GHz), 16 GB, Windows 11, release build. Nothing else was run on purpose, but the 500 row was
+measured while the machine was also compiling, so read it as a rough upper bound. The editor (egui window) and the browser build were not
+timed: these are engine and renderer steps only.
+
+| Shapes | Build (N edits) | Save | Open | SVG | PNG (0.5x) | Move 10 | Undo | Peak memory |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 4.9 s | cached | 25 ms | 3 ms | 19 ms | 70 ms | 22 ms | 49 MB |
+| 500 | 115 s | cached | 119 ms | 15 ms | 100 ms | 345 ms | 101 ms | 199 MB |
+| 2000 | 2324 s | cached | 633 ms | 66 ms | 399 ms | 1984 ms | 632 ms | 813 MB |
+
+What it says:
+
+- **Opening, drawing and saving scale roughly with the size** and stay under a second at 2000 shapes (save returns the bytes kept after the
+  last edit, so its time is not a measure).
+- **Every edit rewrites the page**: moving ten shapes takes 70 ms at 100 shapes, 345 ms at 500 and 2 s at 2000, undo likewise, and
+  building a drawing one command at a time grows with the square of its size (2000 shapes: 39 minutes). An interactive edit above about
+  100 ms is felt: that starts at a few hundred shapes. Memory is about 0.4 MB per shape.
+- Not measured: a drag with the pointer in the app (the engine is called once per drop, not per mouse move), zoom and pan, drawings with
+  many pictures, the browser build, and Visio on the same drawings, so there is no claim against Visio here.
+- To file as issues: edit cost proportional to the page size (patching the changed shape instead of rewriting the page), and the
+  quadratic cost of building a drawing by commands (MCP and scripted use).
+
+## Browser preferences between visits (todo T2-12), checked 2026-12-16
+
+Not built, on purpose. The operator decided on 2026-12-13 that the JavaScript shell in `web/` is to be replaced by the egui app on wasm, and `AGENTS.md` rule 10 allows changes to the shell only for a proven shell bug. A new "clear my settings" button in `web/` would be new behaviour in the code that is going away. What the shell keeps today in the browser's local storage (read from `web/*.js`): `layoutcraft-options` (view options), `layoutcraft-data-sets`, `layoutcraft-ribbon-collapsed`, `layoutcraft-palette`, `layoutcraft-qat` (quick access toolbar), `layoutcraft-favourite-shapes`, `layoutcraft-mcp`, `layoutcraft-author`, `layoutcraft-tip-delay`. Not kept: a language (there is none yet, T3-05), recent files (a browser cannot reopen a file by path; only names could be kept). Carry into the egui-on-wasm host: the same settings through the app's own settings module, a recent-files list of names that reopens through a file picker, and one button that clears all of it. Maintainer decision needed if the old shell should get the clear button meanwhile.
+

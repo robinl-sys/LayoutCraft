@@ -727,7 +727,8 @@ pub fn body_parts(
             // A text made of several fields (a room's use, a blank line, its area) takes the result of each from the instance's Field rows,
             // not only the first one.
             let text_source = page_child.and_then(crate::import::effective_text).filter(|own| own.contains('\n')).unwrap_or(text_source);
-            let mut text = text_source.trim().to_string();
+            // The empty lines at the end of a text take their room (#108: the master's last line break adds no line, the one before it does).
+            let mut text = if text_source.trim().is_empty() { String::new() } else { text_source.trim_matches(|c: char| c.is_whitespace() && c != '\n').to_string() };
             // The master's text is a field whose cached result belongs to the master (HVACD duct
             // size "24in. x 24in."); the instance stores its own result in its Field row.
             if !text.is_empty() && text == field_text(child) {

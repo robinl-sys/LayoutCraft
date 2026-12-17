@@ -161,6 +161,9 @@ pub struct SceneGradient {
     pub smooth: bool,
     /// A legacy pattern gradient with an explicit rectangular type: eased from its far end.
     pub far_end: bool,
+    /// A shift of the gradient towards the upper left, 0..1. A DWG file stores the blend between two built-in definitions;
+    /// the renderer approximates it as a translation of the linear gradient line or the radial focus.
+    pub shift: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -191,7 +194,8 @@ fn scene_gradient(value: &Value) -> Option<SceneGradient> {
         .collect::<Vec<_>>();
     let smooth = value.get("smooth").and_then(Value::as_bool).unwrap_or(false);
     let far_end = value.get("far_end").and_then(Value::as_bool).unwrap_or(false);
-    (stops.len() >= 2).then_some(SceneGradient { angle, dir, stops, smooth, far_end })
+    let shift = value.get("shift").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 1.0);
+    (stops.len() >= 2).then_some(SceneGradient { angle, dir, stops, smooth, far_end, shift })
 }
 
 #[derive(Debug, Clone)]
@@ -917,29 +921,34 @@ fn scene_shape(
             y: shape.y + sub.y,
             w: sub.w,
             h: sub.h,
-            paragraphs: vec![SceneParagraph {
-                align: sub.align.clone(),
-                bullet: false,
-                bullet_str: String::new(),
-                indent: sub.indent,
-                line_spacing: 0.0,
-                space_before: 0.0,
-                space_after: 0.0,
-                indent_first: 0.0,
-                break_size: 0.0,
-                runs: vec![SceneRun {
-                    text: sub.text.clone(),
-                    font_size: Some(sub.font_size),
-                    font_family: Some(sub.font_family.clone()),
-                    color: Some(sub.color.clone()),
-                    bold: Some(sub.bold),
-                    italic: Some(sub.italic),
-                    underline: Some(sub.underline),
-                    strike: None,
-                    spacing: None,
-                    script: None,
-                }],
-            }],
+            // One paragraph per line, as a label's: an empty line (the break before the last one) takes its room (#108).
+            paragraphs: sub
+                .text
+                .split('\n')
+                .map(|line| SceneParagraph {
+                    align: sub.align.clone(),
+                    bullet: false,
+                    bullet_str: String::new(),
+                    indent: sub.indent,
+                    line_spacing: 0.0,
+                    space_before: 0.0,
+                    space_after: 0.0,
+                    indent_first: 0.0,
+                    break_size: 0.0,
+                    runs: vec![SceneRun {
+                        text: line.to_string(),
+                        font_size: Some(sub.font_size),
+                        font_family: Some(sub.font_family.clone()),
+                        color: Some(sub.color.clone()),
+                        bold: Some(sub.bold),
+                        italic: Some(sub.italic),
+                        underline: Some(sub.underline),
+                        strike: None,
+                        spacing: None,
+                        script: None,
+                    }],
+                })
+                .collect(),
             font_size: sub.font_size,
             font_family: sub.font_family.clone(),
             color: sub.color.clone(),
@@ -949,7 +958,7 @@ fn scene_shape(
             v_align: sub.v_align.clone(),
             rot: sub.text_rot,
             pad: sub.pad,
-            outside: sub.h <= sub.font_size * 1.8,
+            outside: sub.h <= sub.font_size * 1.8 && !sub.text.contains('\n'),
             fit_line: sub.fit_line,
             script: None,
             background: None,
@@ -2329,5 +2338,25 @@ fn move_body_texts_to_their_members(items: &mut [SceneItem]) {
         if let SceneItem::Shape(shape) = &mut items[member] {
             shape.texts.extend(moved);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_gradient_shift_is_read_and_clamped() {
+        let value = json!({
+            "angle": 0.0,
+            "dir": 0,
+            "stops": [{"color": "#000000", "position": 0.0}, {"color": "#ffffff", "position": 1.0}],
+            "shift": 1.5
+        });
+        assert_eq!(scene_gradient(&value).expect("a gradient").shift, 1.0);
+        let mut negative = value;
+        negative["shift"] = json!(-2.0);
+        assert_eq!(scene_gradient(&negative).expect("a gradient").shift, 0.0);
     }
 }

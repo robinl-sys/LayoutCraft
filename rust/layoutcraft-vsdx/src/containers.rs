@@ -301,6 +301,58 @@ pub fn create(package: &Package, page_index: usize, members: &[String], left: f6
     Ok((crate::writer::patch_page_cells(&with_shape, page_index, &patches)?, container))
 }
 
+/// The gap Visio leaves between the items of a list: 1.5 mm in inches (`docs/45-containers.md`, "Lists").
+pub const LIST_GAP: f64 = 1.5 / 25.4;
+/// A list holds its items in term 2 of its `Relationships`; an item names its list in term 5 (a container's are 1 and 4).
+const LIST_ITEMS: u32 = 2;
+const IN_LIST: u32 = 5;
+
+/// Put a new list round the shapes `items` (in list order) of page `page_index`: the box (`left`, `bottom`, `width`, `height`, page inches,
+/// y up) with the cells Visio's own lists have: `User.msvStructureType` "List", the direction (0 left to right, 1 right to left, 2 top to bottom,
+/// 3 bottom to top) and the gap. The list and its items name each other as Visio writes it. The items are not moved here (the engine places
+/// them). Returns the new package and the list's ID.
+pub fn create_list(package: &Package, page_index: usize, items: &[String], left: f64, bottom: f64, width: f64, height: f64, direction: u32) -> Result<(Vec<u8>, String)> {
+    if direction > 3 {
+        return Err(Error("a list direction is 0 (left to right), 1 (right to left), 2 (top to bottom) or 3 (bottom to top)".to_string()));
+    }
+    let part = package.pages()?.get(page_index).ok_or_else(|| Error(format!("page {page_index} is out of range")))?.part.clone();
+    let id = crate::writer::next_shape_id(package, page_index)?;
+    let (mut formulas, _) = page_membership(&package.text(&part)?);
+    let mut own = None;
+    for item in items.iter().rev() {
+        own = Some(with_membership(own.as_deref(), LIST_ITEMS, item, true));
+    }
+    let own = own.ok_or_else(|| Error("a new list needs a shape to hold".to_string()))?;
+    let outline = crate::draw::polygon(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], width, height);
+    let shape = crate::draw::closed_shape_xml(id, &format!("List.{id}"), left, bottom, width, height, false, None, &outline, "", None)
+        .replace("V='#ffffff'", "V='#f1f4f8'")
+        .replace("<Cell N='LineColor' V='#000000'/>", "<Cell N='LineColor' V='#4a5a70'/>");
+    let user = |name: &str, value: &str, unit: &str| format!("<Row N='{name}'><Cell N='Value' V='{value}'{unit}/></Row>");
+    let cells = format!(
+        "<Cell N='Relationships' V='0' F='{own}'/><Section N='User'>{}{}{}{}</Section>",
+        user("msvStructureType", "List", " U='STR'"),
+        user("msvSDListDirection", &direction.to_string(), ""),
+        user("msvSDListSpacing", &LIST_GAP.to_string(), " U='MM'"),
+        user("msvSDListMargin", "0", " U='MM'"),
+    );
+    let at = shape.find("<Section ").ok_or_else(|| Error("the list shape has no section".to_string()))?;
+    let mut xml = package.text(&part)?.to_string();
+    let open = xml.find("<Shapes>").map(|n| n + "<Shapes>".len()).ok_or_else(|| Error("page has no root Shapes element".to_string()))?;
+    xml.insert_str(open, &format!("{}{cells}{}", &shape[..at], &shape[at..]));
+    let mut extras = BTreeMap::new();
+    extras.insert(part, xml.into_bytes());
+    let with_shape = Package::from_bytes(&crate::writer::write_package(package, extras)?)?;
+    let list = id.to_string();
+    let patches: Vec<crate::writer::ShapeCellPatch> = items
+        .iter()
+        .map(|item| {
+            let formula = with_membership(formulas.remove(item).as_deref(), IN_LIST, &list, true);
+            crate::writer::ShapeCellPatch::new(item.clone()).set_with_formula("Relationships", "0", formula)
+        })
+        .collect();
+    Ok((crate::writer::patch_page_cells(&with_shape, page_index, &patches)?, list))
+}
+
 #[derive(Default)]
 struct Record {
     list: bool,

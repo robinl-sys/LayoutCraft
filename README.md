@@ -15,10 +15,9 @@ saves Visio-compatible `.vsdx`, and works with draw.io, Excalidraw and SVG.
 
 </div>
 
-<img width="2486" height="1680" alt="Screenshot of LayoutCraft editing a diagram built from Visio stencil shapes" src="https://github.com/user-attachments/assets/dc388ed4-1241-4ef2-b548-d46f48f8a2ee" />
+<img width="2357" height="1580" alt="image" src="https://github.com/user-attachments/assets/1ed2cc51-5e62-40ae-9193-cf01a4198b57" />
 
-
-*Example of stencil fidelity in LayoutCraft 0.1.5*
+*Example of stencil fidelity in LayoutCraft 0.2.5*
 
 > **Early preview.** LayoutCraft is young. Some drawings will not look or behave exactly as they did in the program that made
 > them, so keep a copy of important files. See [known gaps](docs/07-known-gaps.md).
@@ -48,7 +47,7 @@ saves Visio-compatible `.vsdx`, and works with draw.io, Excalidraw and SVG.
 | Older Visio files (`.vsd`, `.vdx`) | `████████████░░░░░░░░` | 60 % |
 | Export (PDF, SVG, DXF, draw.io, Excalidraw, web page) | `█████████████████░░░` | 85 % |
 
-<sub>Progress estimates from 6 December 2026; this is version 0.2.0. The two command rows are counted from the
+<sub>Progress estimates from 6 December 2026; this is version 0.2.5. The two command rows are counted from the
 [comparison table](docs/43-ui-parity.md) (a command that is only partly there counts half); the other rows are the maintainers'
 estimates. What is still missing is listed under [known gaps](docs/07-known-gaps.md).</sub>
 
@@ -61,7 +60,9 @@ estimates. What is still missing is listed under [known gaps](docs/07-known-gaps
   files, and from My Shapes — the wider your stencil library, the more of it you can use.
 - **Work beyond Visio:** open and save draw.io and Excalidraw files, and bring SVG in as a picture or as editable shapes.
 - **Check your work:** find loose connectors and overlapping shapes, compare two files, list the data on your shapes.
-- **Share the result:** save as `.vsdx`, or export to PDF, SVG, DXF, draw.io, Excalidraw or a web page.
+- **Share the result:** save as `.vsdx`, or export to PDF, PNG, SVG, DXF, draw.io, Excalidraw, a web page, or one read-only HTML file with page tabs and comments.
+- **Bring data in:** a diagram from a CSV table, Mermaid flowcharts and Graphviz graphs (through an AI assistant), AutoCAD drawings, and your table's columns as shape data.
+- **Work safely:** AutoRecover after a crash, version history of each save, an undo history list, and a review of what an assistant changed.
 - **Ask an AI assistant:** let an assistant that supports [MCP](https://modelcontextprotocol.io) create and change drawings for you.
 
 Your files are opened and saved on your own computer. The editor does not upload your drawings.
@@ -138,7 +139,7 @@ compatible with. Microsoft and Visio are trademarks of Microsoft Corporation.
 
 ## Use it with an AI assistant (MCP)
 
-LayoutCraft includes a small local server that lets an AI assistant (for example Claude) work with your drawings. In the app,
+LayoutCraft includes a local server (the same program, started with `--mcp`, 95 tools) that lets an AI assistant (for example Claude) work with your drawings. In the app,
 open **Help > AI assistant (MCP)** to get the settings to paste into your assistant. The assistant can only read and write files
 in the folder you choose, so choose it with care. What the assistant reads
 from your drawings is handled by that assistant's provider. [Setup guide](docs/32-mcp.md).

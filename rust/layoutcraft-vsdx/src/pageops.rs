@@ -426,6 +426,47 @@ pub fn set_page_size(package: &Package, index: usize, width: f64, height: f64) -
     write_package_edit(package, extras, &[])
 }
 
+/// Set the line jump cells of page `index` (`LineJumpCode`, `LineJumpStyle`, `LineJumpFactorX`, `LineJumpFactorY` of its page sheet): the
+/// code 0..=7 says which lines hop, the style 0..=8 the shape of the hop (`layoutcraft_model::LineJump`). A cell that exists keeps its unit and loses a
+/// formula; a missing one is added. The connectors are not touched: the engine routes them again.
+pub fn set_line_jump(package: &Package, index: usize, jump: &layoutcraft_model::LineJump) -> Result<Vec<u8>> {
+    if !(0..=7).contains(&jump.code) || !(0..=8).contains(&jump.style) {
+        return Err(Error("the line jump code is 0 to 7 and the style 0 to 8".to_string()));
+    }
+    for (name, value) in [("horizontal", jump.factor_x), ("vertical", jump.factor_y)] {
+        if !value.is_finite() || !(0.1..=10.0).contains(&value) {
+            return Err(Error(format!("the {name} size of a line jump is a factor from 0.1 to 10")));
+        }
+    }
+    let pages = Pages::load(package)?;
+    let page = pages.get(index)?.clone();
+    let mut xml = pages.xml.clone();
+    let mut entry = xml[page.start..page.end].to_string();
+    let sheet_open = entry.find("<PageSheet").ok_or_else(|| Error("the page has no page sheet".to_string()))?;
+    let sheet_end = entry[sheet_open..].find('>').map(|n| sheet_open + n + 1).ok_or_else(|| Error("bad page sheet".to_string()))?;
+    for (name, value) in [("LineJumpCode", f64::from(jump.code)), ("LineJumpStyle", f64::from(jump.style)), ("LineJumpFactorX", jump.factor_x), ("LineJumpFactorY", jump.factor_y)] {
+        let text = format!("{}", (value * 1e9).round() / 1e9);
+        let key = format!("<Cell N='{name}'");
+        match entry.find(&key) {
+            Some(at) => {
+                let end = entry[at..].find('>').map_or(entry.len(), |n| at + n + 1);
+                let mut tag = set_attr(&entry[at..end], "V", &text);
+                if let Some(f) = tag.find(" F='") {
+                    if let Some(close) = tag[f + 4..].find('\'') {
+                        tag.replace_range(f..f + 4 + close + 1, "");
+                    }
+                }
+                entry.replace_range(at..end, &tag);
+            }
+            None => entry.insert_str(sheet_end, &format!("<Cell N='{name}' V='{text}'/>")),
+        }
+    }
+    xml.replace_range(page.start..page.end, &entry);
+    let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    extras.insert(PAGES.to_string(), xml.into_bytes());
+    write_package_edit(package, extras, &[])
+}
+
 /// The `<Section N='Layer'>` of page `index`'s page sheet as a byte range inside the whole `pages.xml` text (created, empty, at
 /// the end of the page sheet when the page has none). Returns the text, the range of the section and the page's entry range.
 fn layer_section(pages: &Pages, index: usize) -> Result<(String, usize, usize)> {
@@ -1141,8 +1182,7 @@ pub fn apply_theme_page(package: &Package, name: &str, page: Option<usize>) -> R
     let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let enum_of = |part: &str| -> Option<u32> {
         let text = package.text(part).ok()?;
-        let at = text.find("schemeEnum=")? + "schemeEnum=".len() + 1;
-        text[at..].split(['"', '\'']).next()?.parse().ok()
+        crate::styles::scheme_numbers(&text).next()
     };
     // one page: reuse the part of this theme when there is one, otherwise add the next theme part beside the others
     let mut new_part: Option<String> = None;

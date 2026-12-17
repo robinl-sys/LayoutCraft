@@ -41,7 +41,7 @@ sign() { codesign --force --sign "$identity" ${keychain_args[@]+"${keychain_args
 
 case "$mode" in
   app)
-    for exe in layoutcraft-mcp layoutcraft-app; do sign "$target/Contents/MacOS/$exe"; done
+    for exe in layoutcraft-app; do sign "$target/Contents/MacOS/$exe"; done
     sign "$target"
     codesign --verify --strict --verbose=2 "$target"
     ;;

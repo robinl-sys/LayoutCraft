@@ -1,0 +1,126 @@
+{
+    "visioVersion":  "16,0",
+    "fixtures":  {
+                     "public-basic-shapes":  {
+                                                 "opened":  {
+                                                                "pages":  [
+                                                                              {
+                                                                                  "name":  "Basic shapes",
+                                                                                  "shapes":  7,
+                                                                                  "oneD":  1,
+                                                                                  "texts":  [
+                                                                                                "Diamond",
+                                                                                                "Ellipse",
+                                                                                                "Rectangle",
+                                                                                                "Rounded",
+                                                                                                "Text box",
+                                                                                                "Triangle"
+                                                                                            ]
+                                                                              }
+                                                                          ]
+                                                            },
+                                                 "savedByVisio":  true
+                                             },
+                     "public-connectors":  {
+                                               "opened":  {
+                                                              "pages":  [
+                                                                            {
+                                                                                "name":  "Connectors",
+                                                                                "shapes":  5,
+                                                                                "oneD":  2,
+                                                                                "texts":  [
+                                                                                              "End",
+                                                                                              "Middle",
+                                                                                              "Start"
+                                                                                          ]
+                                                                            }
+                                                                        ]
+                                                          },
+                                               "savedByVisio":  true
+                                           },
+                     "public-freeform":  {
+                                             "opened":  {
+                                                            "pages":  [
+                                                                          {
+                                                                              "name":  "Freeform",
+                                                                              "shapes":  4,
+                                                                              "oneD":  0,
+                                                                              "texts":  [
+
+                                                                                        ]
+                                                                          }
+                                                                      ]
+                                                        },
+                                             "savedByVisio":  true
+                                         },
+                     "public-groups":  {
+                                           "opened":  {
+                                                          "pages":  [
+                                                                        {
+                                                                            "name":  "Groups",
+                                                                            "shapes":  1,
+                                                                            "oneD":  0,
+                                                                            "texts":  [
+
+                                                                                      ]
+                                                                        }
+                                                                    ]
+                                                      },
+                                           "savedByVisio":  true
+                                       },
+                     "public-pages":  {
+                                          "opened":  {
+                                                         "pages":  [
+                                                                       {
+                                                                           "name":  "Overview",
+                                                                           "shapes":  1,
+                                                                           "oneD":  0,
+                                                                           "texts":  [
+                                                                                         "Overview"
+                                                                                     ]
+                                                                       },
+                                                                       {
+                                                                           "name":  "Details",
+                                                                           "shapes":  2,
+                                                                           "oneD":  0,
+                                                                           "texts":  [
+                                                                                         "A second page written by LayoutCraft",
+                                                                                         "Details"
+                                                                                     ]
+                                                                       }
+                                                                   ]
+                                                     },
+                                          "savedByVisio":  true
+                                      },
+                     "public-picture":  {
+                                            "opened":  {
+                                                           "pages":  [
+                                                                         {
+                                                                             "name":  "Picture",
+                                                                             "shapes":  1,
+                                                                             "oneD":  0,
+                                                                             "texts":  [
+
+                                                                                       ]
+                                                                         }
+                                                                     ]
+                                                       },
+                                            "savedByVisio":  true
+                                        },
+                     "public-text-and-data":  {
+                                                  "opened":  {
+                                                                 "pages":  [
+                                                                               {
+                                                                                   "name":  "Text and data",
+                                                                                   "shapes":  1,
+                                                                                   "oneD":  0,
+                                                                                   "texts":  [
+                                                                                                 "First line\nsecond line"
+                                                                                             ]
+                                                                               }
+                                                                           ]
+                                                             },
+                                                  "savedByVisio":  true
+                                              }
+                 }
+}

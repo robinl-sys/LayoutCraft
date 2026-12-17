@@ -1,5 +1,8 @@
-//! The Rust PDF page converter against the web's `svgToPdfPage` (`visio-test-harness/dump-pdfpage-oracle.mjs` wrote `oracle/pdfpage-oracle.json`): on every page of every example and
-//! corpus drawing the same content stream (length, hash, whole text of small ones), fonts, graphics states and patterns, or the same `Unsupported` message.
+//! The Rust PDF page converter against a record of what the web's JavaScript `svgToPdfPage` gave (`visio-test-harness/dump-pdfpage-oracle.mjs` wrote
+//! `oracle/pdfpage-oracle.json`; that JavaScript is gone now that the web shell uses the Rust engine). The record is a regression record: a deliberate
+//! change of the drawing or of the converter moves it, and it is re-recorded from the Rust converter after the change is checked. On every page of every
+//! example and corpus drawing the same content stream (length, hash, whole text of small ones), fonts, graphics states and patterns, or the same
+//! `Unsupported` message, is compared.
 #![cfg(private_fixtures)] // reads the private test corpus (docs/38-private-fixtures.md)
 use layoutcraft_engine::Engine;
 use serde_json::{json, Value};

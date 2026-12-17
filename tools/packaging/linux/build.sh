@@ -25,10 +25,10 @@ if [ "$arch" = aarch64 ] && [ "$(uname -m)" != aarch64 ]; then
 fi
 
 lc_log "cargo build --release --locked --target $triple"
-(cd "$LC_ROOT/rust" && cargo build --release --locked --target "$triple" -p layoutcraft-app -p layoutcraft-mcp)
+(cd "$LC_ROOT/rust" && cargo build --release --locked --target "$triple" -p layoutcraft-app)
 
 bin="${CARGO_TARGET_DIR:-$LC_ROOT/rust/target}/$triple/release"
-for exe in layoutcraft-app layoutcraft-mcp; do
+for exe in layoutcraft-app; do
   [ -x "$bin/$exe" ] || lc_die "$bin/$exe was not built"
   # the right architecture (a cross-compile that silently used the host compiler would fail here)
   readelf -h "$bin/$exe" | grep -q "Machine:.*$machine" || lc_die "$exe is not a $arch binary"

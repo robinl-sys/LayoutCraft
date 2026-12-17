@@ -1042,10 +1042,12 @@ fn gradient_defs(id: &str, gradient: &SceneGradient, bbox: Option<(f64, f64, f64
             let (cx, cy) = radial_origin(gradient.dir);
             if let Some((x0, y0, x1, y1)) = user_box {
                 let (w, h) = (x1 - x0, y1 - y0);
-                let (px, py) = (x0 + cx * w, y0 + cy * h);
+                // the radius keeps the unshifted origin's scale; the shift moves the focus towards the upper left
+                let (ux, uy) = (x0 + cx * w, y0 + cy * h);
+                let (px, py) = (ux - gradient.shift * w * 0.5, uy - gradient.shift * h * 0.5);
                 let radius = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
                     .iter()
-                    .map(|(x, y)| ((x - px).powi(2) + (y - py).powi(2)).sqrt())
+                    .map(|(x, y)| ((x - ux).powi(2) + (y - uy).powi(2)).sqrt())
                     .fold(0.0_f64, f64::max);
                 out.push_str(&format!(
                     r#"<defs><radialGradient id="{}" gradientUnits="userSpaceOnUse" cx="{}" cy="{}" r="{}" fx="{}" fy="{}">"#,
@@ -1058,14 +1060,15 @@ fn gradient_defs(id: &str, gradient: &SceneGradient, bbox: Option<(f64, f64, f64
                 ));
             } else {
                 let radius = radial_radius(cx, cy);
+                let (px, py) = (cx - gradient.shift * 0.5, cy - gradient.shift * 0.5);
                 out.push_str(&format!(
                     r#"<defs><radialGradient id="{}" gradientUnits="objectBoundingBox" cx="{}" cy="{}" r="{}" fx="{}" fy="{}">"#,
                     id,
-                    num(cx),
-                    num(cy),
+                    num(px),
+                    num(py),
                     num(radius),
-                    num(cx),
-                    num(cy)
+                    num(px),
+                    num(py)
                 ));
             }
             "radialGradient"
@@ -1103,23 +1106,25 @@ fn gradient_defs(id: &str, gradient: &SceneGradient, bbox: Option<(f64, f64, f64
                 let (w, h) = (x1 - x0, y1 - y0);
                 let half = (w * cos.abs() + h * sin.abs()) / 2.0;
                 let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                let shift = -gradient.shift * half * std::f64::consts::FRAC_1_SQRT_2;
                 out.push_str(&format!(
                     r#"<defs><linearGradient id="{}" gradientUnits="userSpaceOnUse" x1="{}" y1="{}" x2="{}" y2="{}">"#,
                     id,
-                    num(mx - cos * half),
-                    num(my - sin * half),
-                    num(mx + cos * half),
-                    num(my + sin * half)
+                    num(mx - cos * half + shift),
+                    num(my - sin * half + shift),
+                    num(mx + cos * half + shift),
+                    num(my + sin * half + shift)
                 ));
             } else {
                 let (dx, dy) = (cos * 0.5, sin * 0.5);
+                let shift = -gradient.shift * 0.5 * std::f64::consts::FRAC_1_SQRT_2;
                 out.push_str(&format!(
                     r#"<defs><linearGradient id="{}" gradientUnits="objectBoundingBox" x1="{}" y1="{}" x2="{}" y2="{}">"#,
                     id,
-                    num(0.5 - dx),
-                    num(0.5 - dy),
-                    num(0.5 + dx),
-                    num(0.5 + dy)
+                    num(0.5 - dx + shift),
+                    num(0.5 - dy + shift),
+                    num(0.5 + dx + shift),
+                    num(0.5 + dy + shift)
                 ));
             }
             "linearGradient"
@@ -2049,19 +2054,22 @@ fn render_connector(out: &mut String, connector: &SceneConnector) {
         let Some((kind, size)) = end else { continue };
         let (dx, dy) = (tip.x - from.x, tip.y - from.y);
         let len = dx.hypot(dy);
-        if len > 1e-9 {
+        // the plain connector arrowhead (4) carries its size only when it is not the medium one
+        if kind == 4 {
+            render_arrow(out, from, tip, connector, true, size as usize);
+        } else if len > 1e-9 {
             draw_gallery_end(out, kind, size as usize, (tip.x, tip.y), (dx / len, dy / len), weight_pt, connector.stroke_width, &paint);
         }
     }
     if connector.begin_line_end.is_none() && arrow_kind(connector.arrow_start.as_deref()) {
         let start_from = connector.curve.map_or(points[1], |(c1, _)| c1);
-        render_arrow(out, start_from, points[0], connector, arrow_filled(connector.arrow_start.as_deref()));
+        render_arrow(out, start_from, points[0], connector, arrow_filled(connector.arrow_start.as_deref()), 2);
     }
     if connector.end_line_end.is_none() && arrow_kind(connector.arrow_end.as_deref()) {
         let end_from = connector
             .curve
             .map_or(points[points.len() - 2], |(_, c2)| c2);
-        render_arrow(out, end_from, points[points.len() - 1], connector, arrow_filled(connector.arrow_end.as_deref()));
+        render_arrow(out, end_from, points[points.len() - 1], connector, arrow_filled(connector.arrow_end.as_deref()), 2);
     }
     if !connector.label.is_empty() {
         let layout = connector_label_box(connector);
@@ -2176,8 +2184,9 @@ fn render_arrow(
     tip: Point,
     connector: &SceneConnector,
     filled: bool,
+    size_index: usize,
 ) {
-    let Some([p1, p2]) = plain_arrow_corners(from, tip, connector.stroke_width) else {
+    let Some([p1, p2]) = plain_arrow_corners(from, tip, connector.stroke_width, size_index) else {
         return;
     };
     out.push_str(&format!(
@@ -2211,7 +2220,7 @@ fn dot_diameter_px(index: usize, weight_pt: f64) -> f64 {
 }
 
 /// The two back corners of the plain connector arrowhead whose tip is `tip`.
-fn plain_arrow_corners(from: Point, tip: Point, stroke_width: f64) -> Option<[(f64, f64); 2]> {
+fn plain_arrow_corners(from: Point, tip: Point, stroke_width: f64, size_index: usize) -> Option<[(f64, f64); 2]> {
     let (dx, dy) = (tip.x - from.x, tip.y - from.y);
     let len = dx.hypot(dy);
     if len < 1e-9 {
@@ -2220,7 +2229,7 @@ fn plain_arrow_corners(from: Point, tip: Point, stroke_width: f64) -> Option<[(f
     let (ux, uy) = (dx / len, dy / len);
     // Measured in Visio's export (Quick Draw connectors, medium size, 0.75 pt line): about 8.8 px long and 9.5 px wide, the size of the
     // gallery's medium line end (`arrow_size_px`) on a line of this weight.
-    let size = arrow_size_px(2, stroke_width * 0.75);
+    let size = arrow_size_px(size_index, stroke_width * 0.75);
     let half = size * 0.54;
     let (base_x, base_y) = (tip.x - ux * size, tip.y - uy * size);
     Some([(base_x - uy * half, base_y + ux * half), (base_x + uy * half, base_y - ux * half)])
@@ -2311,12 +2320,18 @@ pub(crate) fn connector_arrow_extent(connector: &SceneConnector) -> Vec<(f64, f6
     for (line_end, name, tip, from) in ends {
         let (dx, dy) = (tip.x - from.x, tip.y - from.y);
         let len = dx.hypot(dy);
-        if let Some((kind, size)) = line_end {
+        if let Some((4, size)) = line_end {
+            if let Some(corners) = plain_arrow_corners(from, tip, connector.stroke_width, size as usize) {
+                for corner in [(tip.x, tip.y), corners[0], corners[1]] {
+                    push_padded(&mut points, corner, 0.5);
+                }
+            }
+        } else if let Some((kind, size)) = line_end {
             if len > 1e-9 {
                 gallery_end_extent(&mut points, kind, size as usize, (tip.x, tip.y), (dx / len, dy / len), connector.stroke_width * 0.75, connector.stroke_width);
             }
         } else if arrow_kind(name) {
-            if let Some(corners) = plain_arrow_corners(from, tip, connector.stroke_width) {
+            if let Some(corners) = plain_arrow_corners(from, tip, connector.stroke_width, 2) {
                 // the plain arrow has a one px outline
                 for corner in [(tip.x, tip.y), corners[0], corners[1]] {
                     push_padded(&mut points, corner, 0.5);
@@ -2826,4 +2841,53 @@ fn push_rounded(d: &mut String, points: &[Point], radius: f64) {
     }
     let last = points[points.len() - 1];
     d.push_str(&format!("L{} {}", num(last.x), num(last.y)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::SceneGradientStop;
+
+    fn gradient(dir: u32, angle: f64, shift: f64) -> SceneGradient {
+        SceneGradient {
+            angle,
+            dir,
+            shift,
+            smooth: false,
+            far_end: false,
+            stops: vec![
+                SceneGradientStop { color: "#000000".to_string(), opacity: 1.0, position: 0.0 },
+                SceneGradientStop { color: "#ffffff".to_string(), opacity: 1.0, position: 1.0 },
+            ],
+        }
+    }
+
+    fn attribute(defs: &str, name: &str) -> f64 {
+        let pattern = format!("{name}=\"");
+        let start = defs.find(&pattern).unwrap_or_else(|| panic!("no {name} in {defs}")) + pattern.len();
+        let end = start + defs[start..].find('"').expect("a closing quote");
+        defs[start..end].parse().expect("a number")
+    }
+
+    #[test]
+    fn a_linear_gradient_shift_moves_the_line_up_and_left() {
+        let plain = gradient_defs("g", &gradient(0, 0.0, 0.0), Some((0.0, 0.0, 100.0, 100.0)));
+        let shifted = gradient_defs("g", &gradient(0, 0.0, 1.0), Some((0.0, 0.0, 100.0, 100.0)));
+        assert!((attribute(&plain, "x1") - 0.0).abs() < 1e-9);
+        assert!((attribute(&plain, "y1") - 50.0).abs() < 1e-9);
+        assert!((attribute(&shifted, "x1") + 35.355).abs() < 1e-3);
+        assert!((attribute(&shifted, "y1") - 14.645).abs() < 1e-3);
+        let span = attribute(&shifted, "x2") - attribute(&shifted, "x1");
+        assert!((span - 100.0).abs() < 1e-3, "the line keeps its length");
+    }
+
+    #[test]
+    fn a_radial_gradient_shift_moves_the_focus_up_and_left() {
+        let plain = gradient_defs("g", &gradient(3, 0.0, 0.0), Some((0.0, 0.0, 100.0, 100.0)));
+        let shifted = gradient_defs("g", &gradient(3, 0.0, 1.0), Some((0.0, 0.0, 100.0, 100.0)));
+        assert!((attribute(&plain, "cx") - 50.0).abs() < 1e-9);
+        assert!((attribute(&shifted, "cx") - 0.0).abs() < 1e-9);
+        assert!((attribute(&shifted, "cy") - 0.0).abs() < 1e-9);
+        assert!((attribute(&shifted, "r") - attribute(&plain, "r")).abs() < 1e-9, "the radius keeps its scale");
+    }
 }

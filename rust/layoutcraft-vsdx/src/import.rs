@@ -166,9 +166,9 @@ pub fn import_document_with(
     let theme_parts: Vec<&str> = package.names().filter(|n| { let l = n.to_ascii_lowercase(); l.contains("theme/theme") && l.ends_with(".xml") }).collect();
     let uniform_parts = !theme_parts.is_empty() && theme_parts.iter().all(|part| {
         let Ok(text) = package.text(part) else { return false };
-        let mut numbers = text.match_indices("schemeEnum=").filter_map(|(at, key)| text[at + key.len() + 1..].split(['"', '\'']).next().map(str::to_string));
+        let mut numbers = crate::styles::scheme_numbers(&text);
         let first = numbers.next();
-        first.is_some() && numbers.all(|n| Some(&n) == first.as_ref())
+        first.is_some() && numbers.all(|n| Some(n) == first)
     });
     // Parts that mix their numbers (a page with a colour set of its own makes Visio pair them crosswise) can still be followed page
     // by page, as long as each of every page's three numbers is found among them.
@@ -182,7 +182,7 @@ pub fn import_document_with(
     let held = |at: usize, number: u32| number == 0 || numbers.iter().any(|n| n[at] == Some(number));
     // A drawing whose pages all name the same three keeps the older rule below.
     let pages_differ = pages.iter().any(|page| (page.theme_index, page.format_index) != (pages[0].theme_index, pages[0].format_index));
-    let crosswise = pages_differ && pages.iter().all(|page| {
+    let crosswise = pages.iter().any(|page| page.theme_index.is_some_and(|index| index != 0)) && pages.iter().all(|page| {
         page.theme_index.is_none_or(|colours| held(0, colours)) && page.format_index.is_none_or(|(theme, effects)| held(1, theme) && held(2, effects))
     });
     // Pages that all name the three numbers of one part follow that part, also when the drawing's own (last) part is another, mixed one
@@ -1417,8 +1417,9 @@ fn flatten_node(
     });
     // Parts of master children that come after a picture in the master's own order are drawn over
     // that picture (the translucent name plate of an org-chart panel), so they become a second
-    // shape placed after the picture.
+    // shape placed after the picture. When every part comes after it, the whole body goes there.
     let mut late_body: Option<Shape> = None;
+    let mut all_late = false;
     let shape = shape.map(|mut shape| {
         let picture_at = node
             .master_children
@@ -1435,7 +1436,8 @@ fn flatten_node(
                 })
             };
             let is_late = |part: &ShapePart| rank(part).is_some_and(|at| at > picture_at);
-            if shape.parts.iter().any(is_late) && shape.parts.iter().any(|part| !is_late(part)) {
+            all_late = !shape.parts.is_empty() && shape.parts.iter().all(is_late);
+            if !all_late && shape.parts.iter().any(is_late) {
                 let mut late = shape.clone();
                 late.parts.retain(is_late);
                 late.label.clear();
@@ -1449,7 +1451,11 @@ fn flatten_node(
     });
     let body_drawn = shape.is_some();
     if let Some(shape) = shape {
-        shapes.push(shape);
+        if all_late {
+            late_body = Some(shape);
+        } else {
+            shapes.push(shape);
+        }
         *z += 1;
     }
     // Master-backed groups draw their body and normally suppress their page
@@ -1503,7 +1509,19 @@ fn flatten_node(
 /// True when the shape's `ThemeIndex` names a built-in theme (not 0 and not 65534, "none").
 /// The theme's text colour, except for a stencil pinned to a built-in theme of its own, whose text is
 /// plain black here.
-fn themed_text_of(node: &ResolvedShape, theme: &Theme, has_fill: bool) -> Option<String> {
+fn themed_text_of(node: &ResolvedShape, ctx: &StyleContext, theme: &Theme, has_fill: bool) -> Option<String> {
+    // The font style the shape's matrix selects can darken the variation colour (Visio-checked: a label of the Azure architecture
+    // drawings is 113D52, the variation colour 257CA7 at 49 percent luminance, on a shape without a fill; a filled one keeps the light text of its theme).
+    if theme.present && !has_fill && !foreign_theme_index(node) {
+        let extras = [ctx.text_styles.as_slice(), ctx.fill_styles.as_slice(), ctx.line_styles.as_slice()];
+        let own = |name: &str| numeric_cell(find_chain(&node.cells, name).or_else(|| find_extra(name, &extras)));
+        let base = own("QuickStyleFontColor")
+            .and_then(|value| theme.quick_color(Some(value)))
+            .or_else(|| theme.slots.get("variant1").cloned());
+        if let Some(color) = base.and_then(|base| theme.font_style_color(own("QuickStyleFontMatrix"), &base)) {
+            return Some(color);
+        }
+    }
     if foreign_theme_index(node) {
         // A shape whose own ThemeIndex differs from its master's takes its colours from that theme part when the package carries it (a
         // Linear connector of a stencil made for another theme: blue labels); one that keeps its master's theme stays black (the
@@ -1526,6 +1544,13 @@ fn themed_text_of(node: &ResolvedShape, theme: &Theme, has_fill: bool) -> Option
 /// draws it, with the page's overrides, so the scene must not draw its text a second time.
 fn painted_by_body(group: &ResolvedShape, member: &ResolvedShape) -> bool {
     member.master_shape_id.as_ref().is_some_and(|id| group.master_children.iter().any(|master_child| &master_child.id == id))
+}
+
+/// True when the shape names no theme of its own or the one its master names (a sequence message of the UML stencil on a page without a theme: Visio
+/// draws its line black, COM-checked on ucmnme-masters page 3 where `ThemeIndex` is 37 and `LineColor` is `THEMEVAL()`, RGB(0, 0, 0)).
+fn keeps_master_theme(node: &ResolvedShape) -> bool {
+    let own = numeric_cell(find_chain(&node.cells, "ThemeIndex"));
+    own.is_none_or(|index| node.master_top_user.get("ThemeIndex").copied() == Some(index))
 }
 
 pub(crate) fn foreign_theme_index(node: &ResolvedShape) -> bool {
@@ -1895,7 +1920,7 @@ fn resolve_style(node: &ResolvedShape, ctx: &StyleContext, theme: &Theme) -> Pai
         }
     }
     // A plain connector (bare `THEMEVAL()`, no quick style) on a page that states no theme: the line style's own colour (0 = black), as Visio draws it.
-    if stroke.is_none() && connector && theme.page_without_theme && !foreign_theme_index(node) && line_color.is_some_and(is_bare_themed)
+    if stroke.is_none() && connector && theme.page_without_theme && (!foreign_theme_index(node) || keeps_master_theme(node)) && line_color.is_some_and(is_bare_themed)
         && quick_line.is_some_and(|value| (100.0..=106.0).contains(&value)) {
         stroke = style_cell(&ctx.line_styles, "LineColor").and_then(|cell| cached_cell_color(theme, cell));
     }
@@ -2424,10 +2449,10 @@ fn run_style(
         .map(|(cell, _)| cell)
         .or_else(|| node.cells.get("Char.Color"));
     let color = match color_cell {
-        Some(cell) if is_bare_themed(cell) => themed_text_of(node, theme, has_fill),
+        Some(cell) if is_bare_themed(cell) => themed_text_of(node, ctx, theme, has_fill),
         Some(cell) => character_color_expression(cell, node, theme, has_fill)
             .or_else(|| theme.themed_color(Some(cell), "text")),
-        None => themed_text_of(node, theme, has_fill),
+        None => themed_text_of(node, ctx, theme, has_fill),
     };
     if let Some(color) = color {
         out.insert("textColor".to_string(), json!(color));
@@ -2815,10 +2840,10 @@ fn resolve_text(
         .map(|(cell, _)| cell)
         .or_else(|| node.cells.get("Char.Color"));
     let text_color = match color_cell {
-        Some(cell) if is_bare_themed(cell) => themed_text_of(node, theme, has_fill),
+        Some(cell) if is_bare_themed(cell) => themed_text_of(node, ctx, theme, has_fill),
         Some(cell) => character_color_expression(cell, node, theme, has_fill)
             .or_else(|| theme.themed_color(Some(cell), "text")),
-        None => themed_text_of(node, theme, has_fill),
+        None => themed_text_of(node, ctx, theme, has_fill),
     };
 
     let style = pick("Style")
@@ -2855,13 +2880,16 @@ fn text_background(node: &ResolvedShape, theme: &Theme) -> Option<String> {
 fn text_background_in(node: &ResolvedShape, theme: &Theme, text_styles: &[&BTreeMap<String, Cell>]) -> Option<String> {
     // A group's label is drawn over the members and a line's over the line itself. A plain 2-D shape's block lies over its own fill, which
     // the cell's white default (a themed background colour on most styles) leaves unchanged on a white page.
-    if node.children.is_empty() && !node.cells.contains_key("BeginX") {
-        return None;
-    }
+    let plain = node.children.is_empty() && !node.cells.contains_key("BeginX");
     // a connector takes the label background of its text style when it has none of its own (the Connector style of the swimlane
     // flowcharts: the label hides the line behind it, white)
     let cell = |name: &str| node.cells.get(name).or_else(|| find_extra(name, &[text_styles]));
     let colour = text_background_colour(cell("TextBkgnd")?.value.as_deref()?, theme)?;
+    // a plain shape shows a block colour of its own that is not white (the red title bar of a stencil's read-me sheet, measured in Visio
+    // on a Lenovo stencil master: the block is drawn at the text's width and height); white leaves its fill as it is
+    if plain && (colour.eq_ignore_ascii_case("#ffffff") || node.cells.get("TextBkgnd").is_none()) {
+        return None;
+    }
     let transparent = numeric_cell(cell("TextBkgndTrans")).is_some_and(|value| value >= 0.995);
     (!transparent).then_some(colour)
 }
@@ -3650,10 +3678,14 @@ fn arrow_value(
 /// triangle (4), which `arrow_kind` and the renderer's connector arrow already draw.
 fn gallery_line_end(kind: f64, size_cell: Option<&Cell>) -> Option<layoutcraft_model::LineEnd> {
     let kind = kind as i64;
-    if !(1..=45).contains(&kind) || kind == 4 {
+    if !(1..=45).contains(&kind) {
         return None;
     }
     let size = size_cell.and_then(|cell| numeric_cell(Some(cell))).map_or(2, |value| value.max(0.0) as u32);
+    // the plain connector arrowhead (4) is drawn by its own code; only a size other than the medium one needs the line end
+    if kind == 4 && size == 2 {
+        return None;
+    }
     Some(layoutcraft_model::LineEnd { kind: kind as u32, size })
 }
 
@@ -5037,6 +5069,15 @@ mod text_background_tests {
         assert_eq!(line("0"), None, "0 is no background");
         let transparent = shape(&[("BeginX", "0.5"), ("TextBkgnd", "2"), ("TextBkgndTrans", "1")]);
         assert_eq!(text_background(&transparent, &theme), None);
+    }
+
+    /// A coloured block of a plain shape is drawn (the red title bar of a read-me sheet in a vendor stencil); a white one is not.
+    #[test]
+    fn a_plain_shape_shows_a_block_colour_that_is_not_white() {
+        let theme = Theme::default();
+        assert_eq!(text_background(&shape(&[("TextBkgnd", "#ff0000")]), &theme).as_deref(), Some("#ff0000"));
+        assert_eq!(text_background(&shape(&[("TextBkgnd", "#FFFFFF")]), &theme), None);
+        assert_eq!(text_background(&shape(&[("TextBkgnd", "#ff0000"), ("TextBkgndTrans", "1")]), &theme), None, "a transparent block shows nothing");
     }
 
     #[test]

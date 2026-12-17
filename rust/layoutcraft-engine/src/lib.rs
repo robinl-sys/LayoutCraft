@@ -3,6 +3,10 @@
 //! in the C ABI of the web shell; the native app uses it directly. Every method returns `Result<_, String>` (the
 //! text is what the wasm build puts into its output buffer), so both hosts report errors the same way.
 pub mod borders;
+mod builtin_templates;
+pub mod layout;
+pub mod data_link;
+pub use builtin_templates::BUILTIN_TEMPLATES;
 pub mod check;
 pub mod compare;
 pub mod drawio_edges;
@@ -11,6 +15,8 @@ pub mod drawio_import;
 pub mod dxf_import;
 pub mod drawio_shapes;
 pub mod dxf;
+pub mod stencil_build;
+pub mod svg_points;
 pub mod excalidraw_export;
 mod filled;
 pub mod excalidraw_import;
@@ -18,6 +24,12 @@ pub mod inventory;
 mod not_a_drawing;
 mod painter;
 pub mod pdf;
+pub mod review;
+pub mod sharefile;
+pub mod mermaid;
+pub mod dot;
+pub mod pptx;
+pub mod table_import;
 pub mod svgpdf;
 pub mod ttf;
 pub mod svgutil;
@@ -35,7 +47,7 @@ use std::collections::BTreeMap;
 
 pub use layoutcraft_vsdx::groupedit::EndTarget;
 use layoutcraft_model::Document;
-use layoutcraft_render::{scene_from_document_with_options, to_svg, SceneOptions};
+use layoutcraft_render::{render_png, scene_from_document_with_options, to_svg, Scene, SceneOptions};
 use layoutcraft_vsdx::groupedit::GroupEditor;
 use layoutcraft_vsdx::{import_document, media_bytes, Package};
 
@@ -121,6 +133,8 @@ pub struct Engine {
     pub package: Option<Package>,
     /// The package bytes behind `package` (what `export` returns).
     pub bytes: Vec<u8>,
+    /// A review of a batch of changes that is going on (`review.rs`).
+    pub(crate) review: Option<review::ReviewState>,
     /// Earlier package bytes, most recent last (`undo`).
     pub history: Vec<Vec<u8>>,
     /// Undone states for `redo`: (fingerprint of the bytes the undo led to, the bytes that were undone). An entry
@@ -136,6 +150,12 @@ pub struct Engine {
     stencil_history: std::collections::BTreeMap<usize, (Vec<Package>, Vec<Package>)>,
     /// The index of the built-in "Basic shapes" stencil in `stencils`, once it was opened.
     pub builtin_stencil: Option<usize>,
+    /// The other shipped stencils (`layoutcraft_vsdx::builtin::bundled_names`) by name, once opened: read only, like the built-in one.
+    bundled_stencils: std::collections::BTreeMap<String, usize>,
+    /// A setting of the host: a route edited by hand leaves the connector automatic instead of keeping it (off by default; `docs/66-connector-reroute.md`).
+    leave_edited_routes: bool,
+    /// Route connectors round the other shapes of the page (`set_avoid_shapes`, docs/66). Off by default until the conformance gate has been run.
+    avoid_shapes: bool,
     /// `Connect` rows (old ids) of the connectors on the clipboard whose ends stay glued.
     pub clipboard_connects: Vec<String>,
     /// The move preview: the page, the fingerprint of the bytes, the editor of that page and its `Connect` rows.
@@ -229,6 +249,49 @@ impl Engine {
         Ok(())
     }
 
+    /// Open a document model's JSON (LayoutCraft's own model file) as a new drawing. The model does not carry the package:
+    /// picture bytes, master definitions and parts a drawing keeps only in its package are not loaded. The returned notice
+    /// says what was left out.
+    pub fn open_model_json(&mut self, bytes: &[u8]) -> Result<String, String> {
+        self.not_while_editing_a_master()?;
+        let document = Document::from_slice(bytes).map_err(|error| format!("This is not a LayoutCraft model file: {error}"))?;
+        document.validate().map_err(|error| error.to_string())?;
+        let (pages, pictures) = (document.pages.len(), document.media.len());
+        let package = layoutcraft_vsdx::fresh::write_fresh_document(&document).map_err(|error| error.to_string())?;
+        self.open(package)?;
+        let mut notice = format!("The model file kept {pages} page(s)");
+        if pictures > 0 {
+            notice.push_str(&format!("; its {pictures} picture reference(s) have no image bytes"));
+        }
+        notice.push_str("; master definitions and package-only parts are not in the model file.");
+        Ok(notice)
+    }
+
+    /// What a model JSON file cannot carry from the open drawing: `(pictures, masters)`, the references it keeps but the
+    /// bytes and definitions it does not. `None` when no drawing is open.
+    pub fn model_json_losses(&self) -> Option<(usize, usize)> {
+        let document = self.document.as_ref()?;
+        let pictures = document.media.len();
+        let masters = self
+            .masters_json()
+            .ok()
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .and_then(|value| value.as_array().map(Vec::len))
+            .unwrap_or(0);
+        Some((pictures, masters))
+    }
+
+    /// The words a host shows after saving the model JSON, naming what the file left behind; None when nothing was.
+    pub fn model_json_loss_notice(&self) -> Option<String> {
+        let (pictures, masters) = self.model_json_losses()?;
+        let missing: Vec<String> = [(pictures, "picture(s)"), (masters, "master definition(s)")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, what)| format!("{count} {what}"))
+            .collect();
+        (!missing.is_empty()).then(|| format!("The model file does not carry {}; Save as .vsdx keeps those.", missing.join(" and ")))
+    }
+
     /// What the user has to know about the drawing just opened, for the host to show: that it was converted from an old
     /// format, which shapes could not be read, and which pages had to be given a height.
     pub fn open_notice(&self) -> Option<String> {
@@ -257,12 +320,25 @@ impl Engine {
         Ok(())
     }
 
+    /// Start a new drawing from a template's bytes (`.vstx`, or a drawing used as a model; old formats are converted first). The new
+    /// drawing has the template's pages, styles and shapes, is saved as a drawing and not as a template, and belongs to no file: the
+    /// template is only read.
+    pub fn new_from_template(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        self.not_while_editing_a_master()?;
+        let (bytes, conversion) = as_package_bytes(bytes)?;
+        let drawing = layoutcraft_vsdx::template::template_as_drawing(&bytes).map_err(|error| error.0)?;
+        self.open(drawing)?;
+        self.conversion = conversion;
+        Ok(())
+    }
+
     fn install(&mut self, bytes: Vec<u8>, package: Package, document: Document, import_state: layoutcraft_vsdx::ImportState) {
         self.import_state = Some(import_state);
         self.document = Some(document);
         self.package = Some(package);
         self.bytes = bytes;
         self.history.clear();
+        self.review = None;
         self.redo.clear();
         self.clipboard.clear();
         self.clipboard_connects.clear();
@@ -314,6 +390,37 @@ impl Engine {
 
     /// One page as SVG; `print` leaves out shapes on non-printing layers. `None` when nothing is open.
     pub fn svg(&self, page: usize, print: bool) -> Option<Result<String, String>> {
+        self.page_scene(page, print).map(|scene| scene.map(|scene| to_svg(&scene)))
+    }
+
+    /// The SVG file to hand out (an export): `svg` with the document's description (its properties) as the `<desc>` of the picture, so that a viewer can say what the drawing is about.
+    pub fn svg_described(&self, page: usize, print: bool) -> Option<Result<String, String>> {
+        self.svg(page, print).map(|svg| svg.map(|svg| self.with_description(svg)))
+    }
+
+    fn with_description(&self, svg: String) -> String {
+        let description = self.package.as_ref().map(|package| layoutcraft_vsdx::docprops::read_doc_props(package).description).unwrap_or_default();
+        let description = description.trim();
+        if description.is_empty() {
+            return svg;
+        }
+        let escaped = description.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let svg = svg.replacen("aria-labelledby=\"vl-title\"", "aria-labelledby=\"vl-title\" aria-describedby=\"vl-desc\"", 1);
+        match svg.find("</title>") {
+            Some(at) => {
+                let at = at + "</title>".len();
+                format!("{}<desc id=\"vl-desc\">{escaped}</desc>{}", &svg[..at], &svg[at..])
+            }
+            None => svg,
+        }
+    }
+
+    /// The page as a PNG, `scale` pixels for each of the 96 per inch of the page. `None` when no document is open.
+    pub fn png(&self, page: usize, scale: f64) -> Option<Result<Vec<u8>, String>> {
+        self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_png(&scene, scale)))
+    }
+
+    fn page_scene(&self, page: usize, print: bool) -> Option<Result<Scene, String>> {
         self.document.as_ref().map(|document| {
             let mut media = BTreeMap::new();
             if let Some(package) = self.package.as_ref() {
@@ -324,7 +431,6 @@ impl Engine {
                 }
             }
             scene_from_document_with_options(document, page, &media, SceneOptions { print, fit_text: true })
-                .map(|scene| to_svg(&scene))
                 .map_err(|error| error.to_string())
         })
     }
@@ -553,7 +659,8 @@ use layoutcraft_vsdx::writer::{patch_page, patch_page_cells};
 impl Engine {
     /// Apply one edit `op` to the shape(s) `id` on `page` (ops: 1 resize group, 2 move, 3 resize, 4 delete, 5 move several, 6 delete several,
     /// 7 rotate to angle, 8 set text, 10 format, 11 rotate several, 12 flip, 13 format a text range, 14 align, 15 distribute, 16 layer,
-    /// 17 / 18 shape data row; see the wasm crate's `vl_edit` for the meaning of `a`..`d` and `flag`) and re-import. Glued connectors follow.
+    /// 17 / 18 shape data row, 45 reset to the master's size and angle; see the wasm crate's `vl_edit` for the meaning of `a`..`d` and `flag`)
+    /// and re-import. Glued connectors follow.
     #[allow(clippy::too_many_arguments)]
     pub fn edit(&mut self, page: usize, op: i32, id: &str, a: f64, b: f64, c: f64, d: f64, flag: i32) -> Result<(), String> {
         let mut id = id.to_string();
@@ -575,7 +682,18 @@ impl Engine {
             }
         }
         // where everything is before a move: a move can take a shape into a container or out of it
-        let before = matches!(op, 2 | 5).then(|| self.boxes(page));
+        // Visio refuses to turn a container (Selection.Rotate on a selection holding one: "shape protection, container, and/or layer properties
+        // prevent complete execution"; a member or a shape outside turns, docs/45-containers.md)
+        if op == 11 {
+            let named: Vec<String> = id.split('\n').filter(|one| !one.is_empty()).map(str::to_string).collect();
+            if self.holds_container(page, &named) {
+                return Err("a container cannot be turned; turn its members instead".to_string());
+            }
+        }
+        // where everything is before a move or an arrangement: it can take a shape into a container or out of it
+        let before = matches!(op, 2 | 5 | 14 | 15).then(|| self.boxes(page));
+        // a callout's tail follows its target after anything that can change a frame
+        let callout_before = matches!(op, 2 | 3 | 5 | 7 | 11 | 12 | 14 | 15 | 45).then(|| self.boxes(page));
         let package = self.package.as_ref().ok_or("no document")?;
         let editor = match &self.import_state {
             Some(state) => state.open_editor(package, package, page),
@@ -797,6 +915,46 @@ impl Engine {
                 editor.toggle_action(target, row)
             }
             44 => editor.move_label(&id, (a, b)),
+            // Op 45 resets shapes (ids separated by newlines) to the size and angle a fresh drop of their master would have,
+            // about the shape's own pin: ONE undo step. Shapes without a master, or whose master has no size, are left alone.
+            45 => {
+                let catalog = layoutcraft_vsdx::MasterCatalog::load(package).map_err(|e| e.to_string())?;
+                let target_ratio = layoutcraft_vsdx::pageops::page_scale_ratio(package, page).unwrap_or(1.0);
+                let shapes = editor.page_shapes_by_master_and_layer();
+                let mut patches = Vec::new();
+                for one in id.split('\n').filter(|one| !one.is_empty()) {
+                    let Some((_, Some(master_id), _)) = shapes.iter().find(|(shape, ..)| shape == one) else { continue };
+                    let Some(master) = catalog.masters.get(master_id) else { continue };
+                    let top = master.top.as_ref().and_then(|top| master.shapes.get(top));
+                    let cell = |name: &str| top.and_then(|top| top.cells.get(name)).and_then(|cell| cell.value.as_deref()).and_then(|value| value.parse::<f64>().ok());
+                    let (Some(w), Some(h)) = (cell("Width"), cell("Height")) else { continue };
+                    // the turn a fresh drop would have: the master's own Angle
+                    let angle = cell("Angle").unwrap_or(0.0);
+                    // a master authored on a scaled page is shrunk by a drop on this page, as `add_master_instance` does
+                    let factor = if master.page_ratio > 0.0 && target_ratio >= 1.0 - 1e-9 { master.page_ratio / target_ratio } else { 1.0 };
+                    let (w, h) = (w * factor, h * factor);
+                    if w.abs() < 1e-9 || h.abs() < 1e-9 {
+                        continue;
+                    }
+                    // keep the shape's own pin where it is: the fractions of its box that the pin sits at
+                    let Some(sheet) = editor.shape_sheet(one) else { continue };
+                    let value = |name: &str| {
+                        let cells = sheet["cells"].as_array()?;
+                        cells.iter().find(|cell| cell["name"] == name)?.get("value")?.as_str()?.parse::<f64>().ok()
+                    };
+                    let (Some(width), Some(height)) = (value("Width"), value("Height")) else { continue };
+                    if width.abs() < 1e-9 || height.abs() < 1e-9 {
+                        continue;
+                    }
+                    let anchor = (value("LocPinX").unwrap_or(width / 2.0) / width, value("LocPinY").unwrap_or(height / 2.0) / height);
+                    patches.extend(editor.resize_member(one, (w, h), anchor, false).map_err(|e| e.to_string())?);
+                    patches.extend(editor.rotate_member(one, angle).map_err(|e| e.to_string())?);
+                }
+                if patches.is_empty() {
+                    return Err("no selected shape has a master size to go back to".to_string());
+                }
+                Ok(patches)
+            }
             1 => editor.resize_group(&id, (a, b), (c, d)),
             2 => editor.move_member(&id, (a, b), flag != 0),
             3 => editor.resize_member(&id, (a, b), (c, d), flag != 0),
@@ -840,6 +998,7 @@ impl Engine {
                 }
                 .map_err(|e| e.to_string())?;
                 let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
+                editor.set_avoid_shapes(self.avoid_shapes);
                 let reroutes = editor.reroute_connectors_after(&connects, &jump, &changed);
                 if !reroutes.is_empty() {
                     bytes = patch_page_cells(&moved, page, &reroutes).map_err(|e| e.to_string())?;
@@ -854,7 +1013,236 @@ impl Engine {
             let moved: Vec<String> = id.split('\n').filter(|one| !one.is_empty()).map(str::to_string).collect();
             self.settle_membership(page, &moved, &before)?;
         }
+        if let Some(before) = callout_before {
+            self.settle_callouts(page, &before)?;
+        }
         Ok(())
+    }
+}
+
+impl Engine {
+    /// The callouts of `page` as JSON `[{"callout","target"}]` (sheet IDs), read from the shapes' `Relationships` cells.
+    pub fn callouts_json(&self, page: usize) -> Result<String, String> {
+        let links = self.callout_links(page)?;
+        Ok(serde_json::Value::Array(links.into_iter().map(|(callout, target)| serde_json::json!({ "callout": callout, "target": target })).collect()).to_string())
+    }
+
+    fn callout_links(&self, page: usize) -> Result<Vec<(String, String)>, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let part = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.part.clone();
+        Ok(layoutcraft_vsdx::callouts::callout_links(&package.text(&part).map_err(|e| e.to_string())?))
+    }
+
+    /// The patches that write the tail of `callout` for its `target` from where the two are now; `None` when the callout is turned (its
+    /// own coordinates are then not the page's) or a box has no size.
+    fn tail_patch(&self, page: usize, callout: &str, target: &str) -> Option<layoutcraft_vsdx::writer::ShapeCellPatch> {
+        let shape = self.document.as_ref()?.pages.get(page)?.shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(callout))?;
+        if shape.rot.abs() > 1e-9 {
+            return None;
+        }
+        let (c, t) = (self.container_box(page, callout).ok()?, self.container_box(page, target).ok()?);
+        let tail = layoutcraft_vsdx::callouts::tail(c, t)?;
+        let mut patch = layoutcraft_vsdx::writer::ShapeCellPatch::new(callout);
+        for row in layoutcraft_vsdx::callouts::tail_rows(tail, c.2 - c.0, c.3 - c.1) {
+            patch = patch.row_override(row);
+        }
+        Some(patch)
+    }
+
+    /// After an edit: the tail of every callout whose own frame or whose target's frame changed (`before`: the boxes before the edit). A
+    /// callout stays where it is when its target moves, and only its tail follows (measured, `docs/45-containers.md`). Part of the edit's undo step.
+    fn settle_callouts(&mut self, page: usize, before: &BTreeMap<String, Bounds>) -> Result<(), String> {
+        let links = self.callout_links(page)?;
+        if links.is_empty() {
+            return Ok(());
+        }
+        let after = self.boxes(page);
+        let changed = |id: &String| before.get(id) != after.get(id);
+        let patches: Vec<_> = links.iter().filter(|(callout, target)| changed(callout) || changed(target)).filter_map(|(callout, target)| self.tail_patch(page, callout, target)).collect();
+        if patches.is_empty() {
+            return Ok(());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let bytes = patch_page_cells(package, page, &patches).map_err(|e| e.to_string())?;
+        self.adopt(bytes)
+    }
+
+    /// Attach `callout` to `target`: the two `Relationships` terms and the tail from where they stand, ONE undo step. A callout has one target, so
+    /// an earlier one is let go. Refused for the same shape twice, for a missing shape, and for a callout that is itself the target of other
+    /// callouts' chain is not checked (Visio allows a callout on a callout).
+    pub fn callout_attach(&mut self, page: usize, callout: &str, target: &str) -> Result<(), String> {
+        use layoutcraft_vsdx::containers::{page_membership, with_membership};
+        use layoutcraft_vsdx::callouts::{CALLOUTS, CALLOUT_OF};
+        if callout == target {
+            return Err("a shape cannot be the callout of itself".to_string());
+        }
+        let boxes = self.boxes(page);
+        if !boxes.contains_key(callout) || !boxes.contains_key(target) {
+            return Err("the callout and its target must be shapes of the page".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let part = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.part.clone();
+        let (mut formulas, _) = page_membership(&package.text(&part).map_err(|e| e.to_string())?);
+        let mut changed = std::collections::BTreeSet::new();
+        let mut set = |on: &str, kind: u32, other: &str, present: bool, formulas: &mut BTreeMap<String, String>| {
+            let new = with_membership(formulas.get(on).map(String::as_str), kind, other, present);
+            formulas.insert(on.to_string(), new);
+            changed.insert(on.to_string());
+        };
+        for (old_callout, old_target) in self.callout_links(page)? {
+            if old_callout == callout {
+                set(&old_target, CALLOUTS, callout, false, &mut formulas);
+                set(callout, CALLOUT_OF, &old_target, false, &mut formulas);
+            }
+        }
+        set(target, CALLOUTS, callout, true, &mut formulas);
+        set(callout, CALLOUT_OF, target, true, &mut formulas);
+        let mut patches: Vec<layoutcraft_vsdx::writer::ShapeCellPatch> = changed
+            .iter()
+            .filter(|id| id.as_str() != callout)
+            .map(|id| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set_with_formula("Relationships", "0", formulas[id].clone()))
+            .collect();
+        let mut own = self.tail_patch(page, callout, target).unwrap_or_else(|| layoutcraft_vsdx::writer::ShapeCellPatch::new(callout));
+        own = own.set_with_formula("Relationships", "0", formulas[callout].clone());
+        patches.push(own);
+        let bytes = patch_page_cells(package, page, &patches).map_err(|e| e.to_string())?;
+        let previous = self.bytes.clone();
+        self.adopt(bytes)?;
+        self.history.push(previous);
+        Ok(())
+    }
+
+    /// Let `callout` go from its target: it stays on the page as an ordinary shape, ONE undo step. An error when it has none.
+    pub fn callout_detach(&mut self, page: usize, callout: &str) -> Result<(), String> {
+        use layoutcraft_vsdx::containers::{page_membership, with_membership};
+        use layoutcraft_vsdx::callouts::{CALLOUTS, CALLOUT_OF};
+        let links: Vec<(String, String)> = self.callout_links(page)?.into_iter().filter(|(one, _)| one == callout).collect();
+        if links.is_empty() {
+            return Err("that shape is not a callout of anything".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let part = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.part.clone();
+        let (mut formulas, _) = page_membership(&package.text(&part).map_err(|e| e.to_string())?);
+        let mut changed = std::collections::BTreeSet::new();
+        for (_, target) in &links {
+            for (on, kind, other) in [(target.as_str(), CALLOUTS, callout), (callout, CALLOUT_OF, target.as_str())] {
+                let new = with_membership(formulas.get(on).map(String::as_str), kind, other, false);
+                formulas.insert(on.to_string(), new);
+                changed.insert(on.to_string());
+            }
+        }
+        let patches: Vec<_> = changed.iter().map(|id| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set_with_formula("Relationships", "0", formulas[id].clone())).collect();
+        let bytes = patch_page_cells(package, page, &patches).map_err(|e| e.to_string())?;
+        let previous = self.bytes.clone();
+        self.adopt(bytes)?;
+        self.history.push(previous);
+        Ok(())
+    }
+}
+
+/// `ConFixedCode` of a pinned connector (Visio: never reroute) and of an automatic one (what a new dynamic connector has).
+const PINNED_CODE: u32 = 2;
+const AUTOMATIC_CODE: u32 = 6;
+
+impl Engine {
+    /// Whether a route edited by hand (a segment moved, a point edited) keeps the connector as it is. On by default; when off the edit is written but
+    /// the connector stays as it was, so the router may make its route again at the next move (Visio's default).
+    pub fn pin_edited_routes(&self) -> bool {
+        !self.leave_edited_routes
+    }
+
+    /// Whether a connector that has a bend keeps clear of the other shapes of the page, as Visio's does (measured, docs/66), and not only of
+    /// the two shapes it is glued to. Off by default; a straight connector is never moved by it. Applies to the next route computed.
+    pub fn avoid_shapes(&self) -> bool {
+        self.avoid_shapes
+    }
+
+    /// Set `avoid_shapes`.
+    pub fn set_avoid_shapes(&mut self, avoid: bool) {
+        self.avoid_shapes = avoid;
+    }
+
+    /// Set `pin_edited_routes`.
+    pub fn set_pin_edited_routes(&mut self, pin: bool) {
+        self.leave_edited_routes = !pin;
+    }
+
+    fn is_connector(&self, page: usize, id: &str) -> bool {
+        self.document.as_ref().and_then(|document| document.pages.get(page)).is_some_and(|page| page.connectors.iter().any(|connector| connector.visio_id.as_deref() == Some(id)))
+    }
+
+    /// Whether the connector `id` keeps the route it has (`ConFixedCode` 2 never or 3 on crossover, what Visio writes for a route changed by hand) rather
+    /// than being routed again whenever a shape it is glued to moves; `None` for a shape that is not a connector (`docs/66-connector-reroute.md`).
+    pub fn connector_route_pinned(&self, page: usize, id: &str) -> Option<bool> {
+        let connector = self.document.as_ref()?.pages.get(page)?.connectors.iter().find(|connector| connector.visio_id.as_deref() == Some(id))?;
+        Some(matches!(connector.con_fixed_code, Some(2 | 3)))
+    }
+
+    /// Move one segment of the route of the glued connector `id` sideways by `offset` inches (up or right, see `routeedit::move_segment`), ONE undo
+    /// step. The connector is pinned by it, so nothing routes it again until `set_connector_route_pinned(.., false)`. Its ends stay glued where they are.
+    pub fn connector_move_segment(&mut self, page: usize, id: &str, segment: usize, offset: f64) -> Result<(), String> {
+        if !self.is_connector(page, id) {
+            return Err("that shape is not a connector".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        let route = editor.connector_route(id).ok_or("this connector's route is not stored as plain lines")?;
+        let moved = layoutcraft_vsdx::routeedit::move_segment(&route, segment, offset)?;
+        let patch = editor.pinned_route_patch(id, &moved, self.pin_edited_routes()).ok_or("the route does not start and end at the connector's ends")?;
+        let bytes = patch_page_cells(package, page, &[patch]).map_err(|e| e.to_string())?;
+        let bytes = self.with_hops_after_edit(page, bytes, id, Some(route))?;
+        let previous = self.bytes.clone();
+        self.adopt(bytes)?;
+        self.history.push(previous);
+        Ok(())
+    }
+
+    /// Pin the connector `id` (its route is kept: written as `ConFixedCode` 2, so Visio keeps it too) or let the router have it again (6; the route
+    /// is made again at once), ONE undo step. An error for a shape that is not a connector.
+    pub fn set_connector_route_pinned(&mut self, page: usize, id: &str, pinned: bool) -> Result<(), String> {
+        if !self.is_connector(page, id) {
+            return Err("that shape is not a connector".to_string());
+        }
+        self.set_connectors_route_pinned(page, &[id.to_string()], pinned).map(|_| ())
+    }
+
+    /// The same for several shapes (the connectors among `ids` are changed, the others are passed over) or, when `ids` is empty, for every connector
+    /// of the page; ONE undo step. The number of connectors whose state changed; nothing is written, and no undo step made, when it is 0.
+    pub fn set_connectors_route_pinned(&mut self, page: usize, ids: &[String], pinned: bool) -> Result<usize, String> {
+        let wanted: Vec<String> = {
+            let document = self.document.as_ref().ok_or("no document")?;
+            let shown = document.pages.get(page).ok_or("no such page")?;
+            shown
+                .connectors
+                .iter()
+                .filter_map(|connector| connector.visio_id.clone().map(|id| (id, connector.con_fixed_code)))
+                .filter(|(id, code)| (ids.is_empty() || ids.contains(id)) && matches!(code, Some(2 | 3)) != pinned)
+                .map(|(id, _)| id)
+                .collect()
+        };
+        if wanted.is_empty() {
+            return Ok(0);
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let code = if pinned { PINNED_CODE } else { AUTOMATIC_CODE };
+        let patches: Vec<layoutcraft_vsdx::writer::ShapeCellPatch> = wanted.iter().map(|id| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set("ConFixedCode", code.to_string())).collect();
+        let mut bytes = patch_page_cells(package, page, &patches).map_err(|e| e.to_string())?;
+        if !pinned {
+            let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+            let part = moved.pages().map_err(|e| e.to_string())?[page].part.clone();
+            let connects = moved.connects(&part).map_err(|e| e.to_string())?;
+            let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
+            let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
+            editor.set_avoid_shapes(self.avoid_shapes);
+            let reroutes = editor.reroute_connectors_after(&connects, &jump, &wanted);
+            if !reroutes.is_empty() {
+                bytes = patch_page_cells(&moved, page, &reroutes).map_err(|e| e.to_string())?;
+            }
+        }
+        let previous = self.bytes.clone();
+        self.adopt(bytes)?;
+        self.history.push(previous);
+        Ok(wanted.len())
     }
 }
 
@@ -877,6 +1265,19 @@ impl Engine {
         boxes
     }
 
+    /// Whether one of the shapes `ids` of `page` is a container: it has members, or it states itself one.
+    fn holds_container(&self, page: usize, ids: &[String]) -> bool {
+        let Some(shown) = self.document.as_ref().and_then(|document| document.pages.get(page)) else { return false };
+        if shown.containers.iter().any(|record| record["kind"].as_str() == Some("container") && record["visioId"].as_str().is_some_and(|id| ids.iter().any(|one| one == id))) {
+            return true;
+        }
+        let declared = self.package.as_ref().and_then(|package| {
+            let part = package.pages().ok()?.get(page)?.part.clone();
+            Some(layoutcraft_vsdx::containers::page_membership(&package.text(&part).ok()?).1)
+        });
+        declared.is_some_and(|declared| ids.iter().any(|one| declared.contains_key(one)))
+    }
+
     /// The memberships a move of `moved` from `before` to `after` changes, as (container, shape, joins). `declared` are the
     /// shapes that call themselves containers (empty ones have no record yet), each with whether it is locked.
     fn membership_changes(&self, page: usize, moved: &[String], declared: &BTreeMap<String, bool>, before: &BTreeMap<String, Bounds>, after: &BTreeMap<String, Bounds>) -> Vec<(String, String, bool)> {
@@ -887,19 +1288,43 @@ impl Engine {
             (Some(s), Some(c)) => Some(s.0 >= c.0 - 0.5 && s.1 >= c.1 - 0.5 && s.2 <= c.2 + 0.5 && s.3 <= c.3 + 0.5),
             _ => None,
         };
+        // Visio keeps a member while its centre is inside the container: one that overhangs the edge stays (measured, docs/45-containers.md)
+        let centre_inside = |boxes: &BTreeMap<String, Bounds>, shape: &str, container: &str| match (boxes.get(shape), boxes.get(container)) {
+            (Some(s), Some(c)) => {
+                let (x, y) = ((s.0 + s.2) / 2.0, (s.1 + s.3) / 2.0);
+                Some(x >= c.0 && x <= c.2 && y >= c.1 && y <= c.3)
+            }
+            _ => None,
+        };
+        let shift = |boxes: &BTreeMap<String, Bounds>, id: &str| boxes.get(id).map(|b| (b.0, b.1));
         let mut changes = Vec::new();
         for container in containers {
-            // a container that moved took its members along; a locked one keeps what it has
-            if moved.iter().any(|id| id == container) || declared.get(container) == Some(&true) {
+            // a locked container keeps what it has
+            if declared.get(container) == Some(&true) {
                 continue;
             }
             let members: Vec<&str> = records.iter().filter(|record| record["visioId"].as_str() == Some(container)).filter_map(|record| record["members"].as_array()).flatten().filter_map(|id| id.as_str()).collect();
+            if moved.iter().any(|id| id == container) {
+                // a container that moved: its members that moved the same way went along; one left behind (Align and Distribute move the
+                // container alone) leaves when its centre is out of it now
+                for member in members {
+                    let along = match (shift(before, member), shift(after, member), shift(before, container), shift(after, container)) {
+                        (Some(m0), Some(m1), Some(c0), Some(c1)) => ((m1.0 - m0.0) - (c1.0 - c0.0)).abs() < 0.5 && ((m1.1 - m0.1) - (c1.1 - c0.1)).abs() < 0.5,
+                        _ => true,
+                    };
+                    if !along && centre_inside(after, member, container) == Some(false) {
+                        changes.push((container.to_string(), member.to_string(), false));
+                    }
+                }
+                continue;
+            }
             for shape in moved {
-                let (Some(was), Some(is)) = (inside(before, shape, container), inside(after, shape, container)) else { continue };
                 let member = members.contains(&shape.as_str());
-                if member && was && !is {
-                    changes.push((container.to_string(), shape.clone(), false));
-                } else if !member && !was && is {
+                if member {
+                    if centre_inside(before, shape, container) == Some(true) && centre_inside(after, shape, container) == Some(false) {
+                        changes.push((container.to_string(), shape.clone(), false));
+                    }
+                } else if let (Some(false), Some(true)) = (inside(before, shape, container), inside(after, shape, container)) {
                     changes.push((container.to_string(), shape.clone(), true));
                 }
             }
@@ -937,9 +1362,9 @@ impl Engine {
         targets
     }
 
-    /// After a move of `moved`: a shape that went wholly into a container becomes its member, and a member that no longer
-    /// lies wholly inside its container leaves it. Only that change counts, so a shape that already stuck out stays as it
-    /// was. Locked containers keep their members. Part of the move's undo step. (Visio drops a member that sticks out,
+    /// After a move of `moved`: a shape that went wholly into a container becomes its member, and a member whose centre is no
+    /// longer inside its container leaves it. Only that change counts, so a shape that already stuck out stays as it
+    /// was. Locked containers keep their members. Part of the move's undo step. (Visio drops a member whose centre is out,
     /// measured, and its help says dropping a shape into a container adds it: `docs/45-containers.md`.)
     fn settle_membership(&mut self, page: usize, moved: &[String], before: &BTreeMap<String, Bounds>) -> Result<(), String> {
         use layoutcraft_vsdx::containers::{page_membership, with_membership};
@@ -1062,6 +1487,11 @@ impl Engine {
                 let (id, alt) = name.split_once('|').ok_or("expected shape id|alt text")?;
                 (layoutcraft_vsdx::alttext::set_alt_text(package, a, id.trim(), alt).map_err(|e| e.to_string())?, a)
             }
+            // 46: set the hover tip (the shape's `Comment` cell) of the shape named before the first `|` in the text to the text after it (empty = remove)
+            46 => {
+                let (id, tip) = name.split_once('|').ok_or("expected shape id|tip")?;
+                (layoutcraft_vsdx::screentip::set_tip(package, a, id.trim(), tip).map_err(|e| e.to_string())?, a)
+            }
             // 20: add a comment to page `a` from the text "shape id (empty = the page itself)|author|initials|YYYY-MM-DDTHH:MM:SS|comment text"
             20 => {
                 let parts: Vec<&str> = name.splitn(5, '|').collect();
@@ -1080,6 +1510,14 @@ impl Engine {
                 (layoutcraft_vsdx::comments::set_comment_text(package, parts[0].trim(), parts[2], parts[1]).map_err(|e| e.to_string())?, a)
             }
             22 => (layoutcraft_vsdx::comments::delete_comment(package, name.trim()).map_err(|e| e.to_string())?, a),
+            // 47: reply to a comment, from the text "parent comment id|author|initials|YYYY-MM-DDTHH:MM:SS|reply text" (page `a` is only used to name the page's undo step)
+            47 => {
+                let parts: Vec<&str> = name.splitn(5, '|').collect();
+                if parts.len() != 5 {
+                    return Err("expected parent id|author|initials|date|text".to_string());
+                }
+                (layoutcraft_vsdx::comments::add_reply(package, parts[0].trim(), parts[1], parts[2], parts[4], parts[3]).map_err(|e| e.to_string())?.0, a)
+            }
             // 15: the drawing scale of page `a` from the text "paper,paperUnit,drawing,drawingUnit" (units in ft mm cm m)
             15 => {
                 let parts: Vec<&str> = name.split(',').collect();
@@ -1135,6 +1573,7 @@ impl Engine {
                 let connects = moved.connects(&part).map_err(|e| e.to_string())?;
                 let editor = GroupEditor::open(&moved, a).map_err(|e| e.to_string())?;
                 let jump = moved.pages().map_err(|e| e.to_string())?[a].line_jump.clone().unwrap_or_default();
+                editor.set_avoid_shapes(self.avoid_shapes);
                 let reroutes = editor.reroute_connectors(&connects, &jump);
                 (if reroutes.is_empty() { bytes } else { patch_page_cells(&moved, a, &reroutes).map_err(|e| e.to_string())? }, a)
             }
@@ -1160,12 +1599,18 @@ impl Engine {
                     (34, 3) => layoutcraft_vsdx::groupedit::vertices::VertexEdit::Bulge { segment: idx(parts[1])?, bow: num(parts[2])? },
                     _ => return Err("expected shape id|index|x|y (or shape id|index for a delete)".to_string()),
                 };
-                let bytes = layoutcraft_vsdx::groupedit::vertices::edit_vertices(package, a, parts[0].trim(), edit).map_err(|e| e.to_string())?;
+                let mut bytes = layoutcraft_vsdx::groupedit::vertices::edit_vertices(package, a, parts[0].trim(), edit).map_err(|e| e.to_string())?;
+                // a route edited by hand is kept: the connector is pinned in the same step, so the reroute below and every later move leave it be (docs/66)
+                if self.pin_edited_routes() && self.is_connector(a, parts[0].trim()) {
+                    let edited = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+                    bytes = patch_page_cells(&edited, a, &[layoutcraft_vsdx::writer::ShapeCellPatch::new(parts[0].trim()).set("ConFixedCode", PINNED_CODE.to_string())]).map_err(|e| e.to_string())?;
+                }
                 let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
                 let part = moved.pages().map_err(|e| e.to_string())?[a].part.clone();
                 let connects = moved.connects(&part).map_err(|e| e.to_string())?;
                 let editor = GroupEditor::open(&moved, a).map_err(|e| e.to_string())?;
                 let jump = moved.pages().map_err(|e| e.to_string())?[a].line_jump.clone().unwrap_or_default();
+                editor.set_avoid_shapes(self.avoid_shapes);
                 let reroutes = editor.reroute_connectors(&connects, &jump);
                 (if reroutes.is_empty() { bytes } else { patch_page_cells(&moved, a, &reroutes).map_err(|e| e.to_string())? }, a)
             }
@@ -1286,6 +1731,7 @@ impl Engine {
             let connects = moved.connects(&part).map_err(|e| e.to_string())?;
             let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
             let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
+            editor.set_avoid_shapes(self.avoid_shapes);
             let reroutes = editor.reroute_connectors(&connects, &jump);
             if reroutes.is_empty() { bytes } else { patch_page_cells(&moved, page, &reroutes).map_err(|e| e.to_string())? }
         } else {
@@ -1357,6 +1803,119 @@ impl Engine {
         let (bytes, id) = create(package, page, &held, left, bottom, right - left, top - bottom, "Container").map_err(|e| e.to_string())?;
         self.commit(bytes)?;
         Ok(id)
+    }
+
+    /// Draw a table of `rows` by `columns` cells with its top left corner at (`left`, `top`) page inches (y up), each `cell_w` by `cell_h`, as a group
+    /// of rectangles, ONE undo step; returns the group's ID. `texts[r][c]` is the text of a cell (missing entries are empty). With `header` the first
+    /// row has a pale fill and bold text. Visio has no table object of its own (its Chart stencil has only a "Grid" and row and column header
+    /// shapes, `docs/52`), so the file holds ordinary rectangles in a group that Visio opens and edits like any other.
+    pub fn table_create(&mut self, page: usize, left: f64, top: f64, rows: usize, columns: usize, cell_w: f64, cell_h: f64, header: bool, texts: &[Vec<String>]) -> Result<String, String> {
+        if rows == 0 || columns == 0 || rows * columns > 400 {
+            return Err("a table has 1 to 400 cells".to_string());
+        }
+        if !(cell_w > 0.05 && cell_h > 0.05) {
+            return Err("a cell must be at least 0.05 in wide and high".to_string());
+        }
+        let depth = self.undo_depth();
+        let result = (|| {
+            let mut ids = Vec::new();
+            for r in 0..rows {
+                for c in 0..columns {
+                    let (x0, y1) = (left + c as f64 * cell_w, top - r as f64 * cell_h);
+                    let id = self.draw(page, 0, x0, y1 - cell_h, x0 + cell_w, y1)?;
+                    if let Some(text) = texts.get(r).and_then(|row| row.get(c)).filter(|t| !t.is_empty()) {
+                        self.edit(page, 8, &format!("{id}\n{text}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+                    }
+                    if header && r == 0 {
+                        self.edit(page, 10, &format!("{id}\n{}", serde_json::json!({"fill": "#e3e8f0", "bold": true})), 0.0, 0.0, 0.0, 0.0, 0)?;
+                    }
+                    ids.push(id);
+                }
+            }
+            if ids.len() < 2 {
+                return Ok(ids.remove(0));
+            }
+            self.group_op(page, 0, &ids.join("\n"))
+        })();
+        match result {
+            Ok(id) => {
+                self.collapse_history(depth);
+                Ok(id)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Put the page-level shapes `ids` (in this order) into a new list, ONE undo step; returns the list's ID. `direction` is 0 left to right,
+    /// 1 right to left, 2 top to bottom, 3 bottom to top. As in Visio (`docs/45-containers.md`): the first item stays where it is, each next
+    /// one follows it 1.5 mm further on, lined up with the first one's edge, and the list is the box round the items (no margin).
+    pub fn list_create(&mut self, page: usize, ids: &[String], direction: u32) -> Result<String, String> {
+        use layoutcraft_vsdx::containers::{create_list, LIST_GAP};
+        let boxes = self.boxes(page);
+        let page_shapes = self.document.as_ref().and_then(|d| d.pages.get(page)).ok_or("no such page")?;
+        let mut items: Vec<String> = Vec::new();
+        for id in ids {
+            if items.contains(id) || !page_shapes.shapes.iter().any(|shape| shape.visio_id.as_deref() == Some(id.as_str()) && shape.group.is_none()) {
+                continue;
+            }
+            items.push(id.clone());
+        }
+        if items.is_empty() {
+            return Err("select the shapes to put in a list".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let height = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.height.unwrap_or(11.0);
+        // scene pixels (96 to the inch, y down) to page inches (y up): boxes as (left, bottom, right, top)
+        let to_page = |b: &Bounds| (b.0 / 96.0, height - b.3 / 96.0, b.2 / 96.0, height - b.1 / 96.0);
+        let first = boxes.get(&items[0]).map(to_page).ok_or("the first shape is not on the page")?;
+        let (mut placed, mut cursor) = (Vec::new(), (first.0, first.3));
+        for (n, id) in items.iter().enumerate() {
+            let b = boxes.get(id).map(to_page).ok_or("a shape is not on the page")?;
+            let (w, h) = (b.2 - b.0, b.3 - b.1);
+            // the item's own box (left, bottom, right, top) in the list
+            let at = match direction {
+                0 => (cursor.0, first.3 - h),
+                1 => (cursor.0 - w, first.3 - h),
+                2 => (first.0, cursor.1 - h),
+                _ => (first.0, cursor.1),
+            };
+            let rect = (at.0, at.1, at.0 + w, at.1 + h);
+            if n == 0 {
+                // the first item stays; the cursor then runs from its far edge
+            }
+            cursor = match direction {
+                0 => (rect.2 + LIST_GAP, cursor.1),
+                1 => (rect.0 - LIST_GAP, cursor.1),
+                2 => (cursor.0, rect.1 - LIST_GAP),
+                _ => (cursor.0, rect.3 + LIST_GAP),
+            };
+            placed.push((id.clone(), rect));
+        }
+        // item 0 keeps its place exactly (the cursor started at its top left; bottom up directions anchor at its bottom, so redo that one)
+        if direction == 3 {
+            let shift = first.1 - placed[0].1 .1;
+            for (_, r) in placed.iter_mut() {
+                r.1 += shift;
+                r.3 += shift;
+            }
+        }
+        if direction == 1 {
+            let shift = first.2 - placed[0].1 .2;
+            for (_, r) in placed.iter_mut() {
+                r.0 += shift;
+                r.2 += shift;
+            }
+        }
+        let all = placed.iter().map(|(_, r)| *r).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))).ok_or("no items")?;
+        let (bytes, list) = create_list(package, page, &items, all.0, all.1, all.2 - all.0, all.3 - all.1, direction).map_err(|e| e.to_string())?;
+        let package = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let patches: Vec<layoutcraft_vsdx::writer::ShapeCellPatch> = placed
+            .iter()
+            .map(|(id, r)| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set_cached("PinX", format!("{}", (r.0 + r.2) / 2.0)).set_cached("PinY", format!("{}", (r.1 + r.3) / 2.0)))
+            .collect();
+        let bytes = patch_page_cells(&package, page, &patches).map_err(|e| e.to_string())?;
+        self.commit(bytes)?;
+        Ok(list)
     }
 
     /// Whether the container `id` of `page` says so itself (it has the cells of a container, not only members), and if so
@@ -1647,6 +2206,54 @@ impl Engine {
         Ok(ids)
     }
 
+    /// Move (or, with `keep`, copy) the shapes `ids` of page `from` to page `to`, ONE undo step. They keep their place on the page; the clipboard is
+    /// left as it was. Connectors between the shapes go with them; a connector to a shape that stays behind is not carried. Returns the new ids on `to`.
+    pub fn move_shapes_to_page(&mut self, from: usize, ids: &[String], to: usize, keep: bool) -> Result<Vec<String>, String> {
+        if from == to {
+            return Err("the shapes are on that page already".to_string());
+        }
+        if ids.is_empty() {
+            return Err("select a shape first".to_string());
+        }
+        if to >= self.page_count().ok_or("no document")? {
+            return Err(format!("page {to} does not exist"));
+        }
+        // a connector with both ends on the moved shapes goes with them (selecting the shapes does not select it)
+        let mut ids: Vec<String> = ids.to_vec();
+        if let Some(page) = self.document().and_then(|document| document.pages.get(from)) {
+            // an endpoint names its shape as "shape:visio:<id>"
+            let both = |end: &layoutcraft_model::Endpoint| end.shape_id.as_deref().and_then(|id| id.strip_prefix("shape:visio:")).is_some_and(|id| ids.iter().any(|moved| moved == id));
+            let carried: Vec<String> = page.connectors.iter().filter(|c| both(&c.r#from) && both(&c.to)).filter_map(|c| c.visio_id.clone()).filter(|id| !ids.contains(id)).collect();
+            ids.extend(carried);
+        }
+        let ids = &ids[..];
+        let (saved, saved_rows) = (self.clipboard.clone(), self.clipboard_connects.clone());
+        let depth = self.undo_depth();
+        let result = (|| {
+            self.copy(from, ids)?;
+            let pasted = self.paste(to, 0.0, 0.0)?;
+            if !keep {
+                self.edit(from, 6, &ids.join("\n"), 0.0, 0.0, 0.0, 0.0, 0)?;
+            }
+            Ok(pasted)
+        })();
+        self.clipboard = saved;
+        self.clipboard_connects = saved_rows;
+        match result {
+            Ok(pasted) => {
+                self.collapse_history(depth);
+                Ok(pasted)
+            }
+            Err(error) => {
+                // nothing half done: back to where it was
+                while self.undo_depth() > depth {
+                    let _ = self.undo();
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Number of shapes on the clipboard.
     pub fn clipboard_count(&self) -> usize {
         self.clipboard.len()
@@ -1758,7 +2365,16 @@ impl Engine {
         };
         let (dx, dy) = direction.step();
         let middle = ((left + right) / 2.0, (bottom + top) / 2.0);
-        let offset = (dx * ((right - left) / 2.0 + avenue(0) + width / 2.0), dy * ((top - bottom) / 2.0 + avenue(1) + height / 2.0));
+        let mut offset = (dx * ((right - left) / 2.0 + avenue(0) + width / 2.0), dy * ((top - bottom) / 2.0 + avenue(1) + height / 2.0));
+        // A turned shape has its own sides: the neighbour goes out of the side the arrow is on, in the shape's turned direction.
+        let turned = self.document().and_then(|doc| doc.pages.get(page).and_then(|p| p.shapes.iter().find(|s| s.visio_id.as_deref() == Some(from)).map(|s| (s.w, s.h, s.rot))));
+        if let Some((own_w, own_h, rot)) = turned.filter(|(_, _, rot)| rot.abs() > 1e-9) {
+            let (own_half, neighbour_half, gap) = if dx != 0.0 { (own_w / 2.0, width / 2.0, avenue(0)) } else { (own_h / 2.0, height / 2.0, avenue(1)) };
+            let reach = own_half + gap + neighbour_half;
+            // the model turns clockwise; the page has y up
+            let (sin, cos) = (-rot).to_radians().sin_cos();
+            offset = (reach * (dx * cos - dy * sin), reach * (dx * sin + dy * cos));
+        }
         let depth = self.undo_depth();
         let made = match pick {
             Some((stencil, master)) => self.stencil_drop(page, stencil, master, middle.0 + offset.0, middle.1 + offset.1),
@@ -1846,7 +2462,9 @@ impl Engine {
                 layoutcraft_vsdx::groupedit::EndTarget::Free(free.0, free.1)
             }
         };
+        let old_route = GroupEditor::open(package, page).ok().and_then(|editor| editor.connector_route(connector));
         let bytes = layoutcraft_vsdx::groupedit::move_connector_end(package, page, connector, begin, target).map_err(|e| e.to_string())?;
+        let bytes = self.with_hops_after_edit(page, bytes, connector, old_route)?;
         self.commit(bytes)
     }
 }
@@ -2025,7 +2643,7 @@ impl Engine {
 
     /// Stencil `index`, when shapes can be added to it: one that was read from (or made as) a stencil package, not the built-in one.
     fn writable_stencil(&self, index: usize) -> Result<&Package, String> {
-        if index == DOCUMENT_STENCIL || self.builtin_stencil == Some(index) {
+        if index == DOCUMENT_STENCIL || self.builtin_stencil == Some(index) || self.bundled_stencils.values().any(|shipped| *shipped == index) {
             return Err("shapes cannot be added to this stencil; make a new stencil".to_string());
         }
         let package = self.stencils.get(index).and_then(|s| s.as_ref()).ok_or("no such stencil")?;
@@ -2162,6 +2780,9 @@ impl Engine {
         std::mem::swap(&mut self.clipboard_connects, &mut other.clipboard_connects);
         std::mem::swap(&mut self.stencils, &mut other.stencils);
         std::mem::swap(&mut self.builtin_stencil, &mut other.builtin_stencil);
+        std::mem::swap(&mut self.bundled_stencils, &mut other.bundled_stencils);
+        std::mem::swap(&mut self.leave_edited_routes, &mut other.leave_edited_routes);
+        std::mem::swap(&mut self.avoid_shapes, &mut other.avoid_shapes);
         std::mem::swap(&mut self.stencil_history, &mut other.stencil_history);
     }
 
@@ -2201,7 +2822,16 @@ impl Engine {
             return Err("the file is not an SVG picture".to_string());
         }
         self.writable_stencil(index)?;
-        let picture = layoutcraft_render::svgfile::load(data)?;
+        // a group `connection-points` in the SVG names the master's connection points (`svg_points`); it is not drawn
+        let (point_list, source) = match std::str::from_utf8(data) {
+            Ok(text) => {
+                let (points, rest) = svg_points::split_connection_points(text);
+                let source = if points.is_empty() { data.to_vec() } else { rest.into_bytes() };
+                (points, source)
+            }
+            Err(_) => (Vec::new(), data.to_vec()),
+        };
+        let picture = layoutcraft_render::svgfile::load(&source)?;
         // the master is first drawn on a page of its own: the file's size at 96 pixels to the inch, from 0.1 to 8 in
         let (w, h) = (f64::from(picture.width) / 96.0, f64::from(picture.height) / 96.0);
         let scale = (8.0 / w.max(h)).min(1.0);
@@ -2209,9 +2839,18 @@ impl Engine {
         let options = layoutcraft_vsdx::BlankOptions { width_in: 11.0, height_in: 11.0, metric: false, name: "Page-1".to_string() };
         let blank = Package::from_bytes(&layoutcraft_vsdx::write_blank_document(&options).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let mut notes = picture.notes.clone();
+        let mut fractions: Vec<(f64, f64)> = Vec::new();
         let drawn = match layoutcraft_render::svgart::art(&picture.svg) {
             Ok(art) => {
                 notes.extend(art.notes.clone());
+                if let Some(bounds) = layoutcraft_vsdx::artwrite::art_bounds(&art) {
+                    for point in &point_list {
+                        match svg_points::fraction_of(*point, bounds) {
+                            Some(fraction) => fractions.push(fraction),
+                            None => notes.push(format!("A connection point at {}, {} lies outside the shape and was left out.", point.0, point.1)),
+                        }
+                    }
+                }
                 layoutcraft_vsdx::artwrite::insert_art(&blank, 0, &art, 1.0, 1.0, 1.0 + w, 1.0 + h)
             }
             Err(why) => {
@@ -2219,7 +2858,17 @@ impl Engine {
                 layoutcraft_vsdx::draw::insert_svg_picture(&blank, 0, &picture.png, &picture.svg, 1.0, 1.0, 1.0 + w, 1.0 + h)
             }
         };
-        let (bytes, shape) = drawn.map_err(|e| e.to_string())?;
+        let (mut bytes, shape) = drawn.map_err(|e| e.to_string())?;
+        if !fractions.is_empty() {
+            // the stated points replace the four in the middles of the sides
+            let existing = GroupEditor::open(&Package::from_bytes(&bytes).map_err(|e| e.to_string())?, 0).map_err(|e| e.to_string())?.connection_points(&shape).len();
+            for n in (1..=existing).rev() {
+                bytes = layoutcraft_vsdx::connpoints::delete_connection_point(&Package::from_bytes(&bytes).map_err(|e| e.to_string())?, 0, &shape, n).map_err(|e| e.to_string())?;
+            }
+            for (fx, fy) in &fractions {
+                bytes = layoutcraft_vsdx::connpoints::add_connection_point(&Package::from_bytes(&bytes).map_err(|e| e.to_string())?, 0, &shape, *fx, *fy).map_err(|e| e.to_string())?.0;
+            }
+        }
         let drawing = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
         let stencil = self.writable_stencil(index)?;
         let (bytes, id, name) = layoutcraft_vsdx::stencil_write::add_master_from_shapes(stencil, &drawing, 0, &[shape], name).map_err(|e| e.to_string())?;
@@ -2259,6 +2908,32 @@ impl Engine {
         self.stencils.push(Some(package));
         let index = self.stencils.len() - 1;
         self.builtin_stencil = Some(index);
+        Ok(serde_json::json!({ "index": index, "masters": masters }).to_string())
+    }
+
+    /// The names of the stencils that ship with the product, in the order the Shapes panel lists them.
+    pub fn bundled_stencil_names(&self) -> Vec<String> {
+        layoutcraft_vsdx::builtin::bundled_names().iter().map(|name| name.to_string()).collect()
+    }
+
+    /// Open the shipped stencil `name` the first time and answer with it every time (JSON like `stencil_open`). Its shapes cannot be changed in
+    /// place: "make a new stencil" and add copies of them.
+    pub fn stencil_bundled(&mut self, name: &str) -> Result<String, String> {
+        if name == "Basic shapes" {
+            return self.stencil_builtin();
+        }
+        if let Some(index) = self.bundled_stencils.get(name).copied() {
+            if let Some(Some(package)) = self.stencils.get(index) {
+                let masters = layoutcraft_vsdx::stencil::master_list(package).map_err(|e| e.to_string())?;
+                return Ok(serde_json::json!({ "index": index, "masters": masters }).to_string());
+            }
+        }
+        let bytes = layoutcraft_vsdx::builtin::bundled_stencil(name).ok_or_else(|| format!("no shipped stencil called {name}"))?;
+        let package = Package::from_reader(Cursor::new(bytes.to_vec())).map_err(|e| e.to_string())?;
+        let masters = layoutcraft_vsdx::stencil::master_list(&package).map_err(|e| e.to_string())?;
+        self.stencils.push(Some(package));
+        let index = self.stencils.len() - 1;
+        self.bundled_stencils.insert(name.to_string(), index);
         Ok(serde_json::json!({ "index": index, "masters": masters }).to_string())
     }
 
@@ -2303,6 +2978,37 @@ impl Engine {
         Ok(shape)
     }
 
+    /// `bytes` (the drawing after the route of connector `id` changed) with the hops of the connectors around it brought up to date: see
+    /// `GroupEditor::rehop_after_edit`. `old_route` is the connector's route before the change (page inches).
+    fn with_hops_after_edit(&self, page: usize, bytes: Vec<u8>, id: &str, old_route: Option<Vec<(f64, f64)>>) -> Result<Vec<u8>, String> {
+        let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let jump = moved.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.line_jump.clone().unwrap_or_default();
+        let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
+        let patches = editor.rehop_after_edit(&jump, id, old_route.as_deref());
+        if patches.is_empty() {
+            return Ok(bytes);
+        }
+        patch_page_cells(&moved, page, &patches).map_err(|e| e.to_string())
+    }
+
+    /// The line jump settings of `page` (the defaults when the page sheet has none).
+    pub fn line_jump(&self, page: usize) -> Result<layoutcraft_model::LineJump, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        Ok(package.pages().map_err(|e| e.to_string())?.get(page).ok_or_else(|| format!("no page {page}"))?.line_jump.clone().unwrap_or_default())
+    }
+
+    /// Set the line jumps of `page` (which lines hop and how the hop looks; `layoutcraft_vsdx::pageops::set_line_jump`) and give the
+    /// connectors their hops again (their paths stay), ONE undo step.
+    pub fn set_line_jump(&mut self, page: usize, jump: &layoutcraft_model::LineJump) -> Result<(), String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let bytes = layoutcraft_vsdx::pageops::set_line_jump(package, page, jump).map_err(|e| e.to_string())?;
+        let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
+        let patches = editor.rehop_connectors(jump);
+        let bytes = if patches.is_empty() { bytes } else { patch_page_cells(&moved, page, &patches).map_err(|e| e.to_string())? };
+        self.commit(bytes)
+    }
+
     /// Change Shape: replace a shape by an instance of a master; `text` is `shape id|master id`; `index` < 0 means the master is one of the drawing, else it is imported from stencil `index`. Glued connectors are routed again. ONE undo step; returns the new id.
     pub fn replace_shape(&mut self, page: usize, index: i32, text: &str) -> Result<String, String> {
         let package = self.package_ref()?;
@@ -2320,6 +3026,7 @@ impl Engine {
         let connects = moved.connects(&part).map_err(|e| e.to_string())?;
         let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
         let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
+        editor.set_avoid_shapes(self.avoid_shapes);
         let reroutes = editor.reroute_connectors(&connects, &jump);
         let bytes = if reroutes.is_empty() { bytes } else { patch_page_cells(&moved, page, &reroutes).map_err(|e| e.to_string())? };
         self.commit(bytes)?;
@@ -2441,7 +3148,14 @@ impl Engine {
         Ok(
             serde_json::Value::Array(
                 list.into_iter()
-                    .map(|c| serde_json::json!({"id": c.id, "author": c.author, "initials": c.initials, "page": c.page_index.map(|i| i as i64).unwrap_or(-1), "shape": c.shape_id, "date": c.date, "editDate": c.edit_date, "text": c.text}))
+                    .map(|c| {
+                        let mut entry = serde_json::json!({"id": c.id, "author": c.author, "initials": c.initials, "page": c.page_index.map(|i| i as i64).unwrap_or(-1), "shape": c.shape_id, "date": c.date, "editDate": c.edit_date, "text": c.text});
+                        // only a reply names its parent: a comment that starts a thread is listed exactly as before
+                        if let Some(parent) = &c.parent_id {
+                            entry["parent"] = serde_json::json!(parent);
+                        }
+                        entry
+                    })
                     .collect(),
             )
             .to_string(),
@@ -2449,6 +3163,12 @@ impl Engine {
     }
 
     /// The hyperlinks of shape `id` as JSON. Read-only.
+    /// The hover tip of a shape (its `Comment` cell), empty when it has none.
+    pub fn shape_tip(&self, page: usize, id: &str) -> Result<String, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        Ok(layoutcraft_vsdx::screentip::read_tip(package, page, id).map_err(|e| e.to_string())?.unwrap_or_default())
+    }
+
     pub fn hyperlinks_json(&self, page: usize, id: &str) -> Result<String, String> {
         let package = self.package.as_ref().ok_or("no document")?;
         let links = layoutcraft_vsdx::hyperlinks::read_hyperlinks(package, page, id).map_err(|e| e.to_string())?;
@@ -2505,6 +3225,32 @@ impl Engine {
         let package = self.package.as_ref().ok_or("no document")?;
         let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
         Ok(editor.describe().to_string())
+    }
+
+    /// The painted parts of shape `id` as JSON, for recolouring them one by one: `[{"id", "role", "fill", "stroke", "strokeWidth", "editable"}]`.
+    /// `id` of a part is the id of the page-level shape that holds its paint: pass it to the style edit (`edit` op 10) to recolour
+    /// that part alone. A part without such a shape, and a `tint` part (derived from the fill), is not `editable`. Read-only.
+    pub fn shape_parts_json(&self, page: usize, id: &str) -> Result<String, String> {
+        let document = self.document().ok_or("no document")?;
+        let page_data = document.pages.get(page).ok_or_else(|| format!("no page {page}"))?;
+        let shape = page_data.shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(id)).ok_or_else(|| format!("no shape {id}"))?;
+        let parts: Vec<serde_json::Value> = shape
+            .parts
+            .iter()
+            .filter_map(|part| {
+                let source = part.source.as_ref()?;
+                Some(serde_json::json!({
+                    "id": source.page_shape_id,
+                    "masterShape": source.master_shape_id,
+                    "role": source.role,
+                    "fill": part.fill,
+                    "stroke": part.stroke,
+                    "strokeWidth": part.stroke_width,
+                    "editable": source.page_shape_id.is_some() && source.role != "tint",
+                }))
+            })
+            .collect();
+        Ok(serde_json::Value::Array(parts).to_string())
     }
 
     /// The end points and port names of shape `id` as JSON (`GroupEditor::shape_handles`). Read-only.

@@ -116,13 +116,21 @@ impl LayoutCraftApp {
             ui.separator();
             for (enabled, label, chosen) in [
                 (true, "New", Action::NewDrawing),
+                (true, "New from template...", Action::NewFromTemplate),
+                (true, "Diagram from a table...", Action::DiagramFromTable),
+                (true, "Link data to shapes...", Action::LinkData),
+                (true, "Review changes...", Action::ReviewChanges),
+                (true, "Undo history...", Action::UndoHistory),
+                (true, "Version history...", Action::VersionHistory),
                 (true, "Open...", Action::OpenDialog),
+                (true, "Open model JSON...", Action::OpenModelJson),
                 (true, "Check a file...", Action::CheckFile),
                 (true, "Open and Repair...", Action::OpenRepaired),
                 (saved, "Reload", Action::Reload),
                 (open, "Save", Action::Save),
                 (saved, "Save a copy", Action::SaveCopy),
                 (open, "Save as...", Action::SaveAs),
+                (open, "Save model JSON...", Action::SaveModelJson),
                 (open, "Export...", Action::Export),
                 (open, "Print...", Action::Print),
                 (open, "Print Preview...", Action::PrintPreview),
@@ -152,7 +160,7 @@ impl LayoutCraftApp {
                 ui.horizontal(|ui| {
                     let label = ui.label("Path");
                     let width = (ui.available_width() - 90.0).clamp(120.0, 520.0);
-                    let field = ui.add(egui::TextEdit::singleline(&mut self.path_input).hint_text(r"path\to\drawing.vsdx").desired_width(width)).labelled_by(label.id);
+                    let field = ui.add(egui::TextEdit::singleline(&mut self.path_input).hint_text(r"path\to\drawing.vsdx or drawing.layoutcraft.json").desired_width(width)).labelled_by(label.id);
                     let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                     if ui.button("Load").clicked() || entered {
                         action = Some(Action::Load);

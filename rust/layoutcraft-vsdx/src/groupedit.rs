@@ -18,7 +18,7 @@
 //! angle and takes the factors Visio gives it (`own_scale`, measured on Visio).
 use std::collections::BTreeMap;
 
-use crate::router::{route_between_shapes, route_right_angle, Rect, Site};
+use crate::router::{route_between_shapes, route_between_shapes_round, route_right_angle, Rect, Site};
 use layoutcraft_model::LineJump;
 use crate::writer::{GeometryRow, ShapeCellPatch};
 use crate::{Connect, Error, MasterCatalog, Package, ResolvedShape, Result};
@@ -835,6 +835,8 @@ pub struct GroupEditor {
     roots: Vec<ResolvedShape>,
     /// Shapes that are taken to be moved by a page delta while a preview is computed (`preview_connector_routes`); `None` otherwise.
     shift: std::cell::RefCell<Option<(Vec<String>, (f64, f64))>>,
+    /// Route a connector round the other shapes of the page as well, not only round the two it is glued to (`set_avoid_shapes`, docs/66).
+    avoid: std::cell::Cell<bool>,
 }
 
 /// The cells that move shape `id`'s text block by `world_delta` page inches (y up), keeping its size. The block is
@@ -940,12 +942,23 @@ fn facing(own: Rect, other: Rect) -> (i8, i8) {
 /// glued to a connection point, several for one glued to the whole shape) and its page box. Shapes in a turned group have their
 /// sites off the sides of the axis-aligned page box, which the side router cannot use: then the two sites that lie closest
 /// together are taken and routed between.
-fn route_ends(from_sites: &[Site], a: Rect, to_sites: &[Site], b: Rect) -> Option<(Site, Site, Vec<(f64, f64)>, bool)> {
+///
+/// `others` are the boxes of the other shapes of the page (empty unless the editor avoids shapes). Measured in Visio (docs/66): a route
+/// that is a straight line goes through them; a route with a bend keeps 0.15 in clear of them, as of the two glued shapes.
+fn route_ends(from_sites: &[Site], a: Rect, to_sites: &[Site], b: Rect, others: &[Rect]) -> Option<(Site, Site, Vec<(f64, f64)>, bool)> {
     let origin = ((a.x0 + a.x1) / 2.0, (a.y0 + a.y1) / 2.0);
+    let with_others: Vec<Rect> = [a, b].into_iter().chain(others.iter().copied()).collect();
     if from_sites.len() == 1 && to_sites.len() == 1 {
-        return Some((from_sites[0], to_sites[0], route_right_angle(from_sites[0], to_sites[0], &[a, b], origin), false));
+        let plain = route_right_angle(from_sites[0], to_sites[0], &[a, b], origin);
+        let route = if plain.len() <= 2 || others.is_empty() { plain } else { route_right_angle(from_sites[0], to_sites[0], &with_others, origin) };
+        return Some((from_sites[0], to_sites[0], route, false));
     }
     if let Some((f, t, route)) = route_between_shapes(from_sites, a, to_sites, b) {
+        if route.len() > 2 && !others.is_empty() {
+            if let Some((f, t, route)) = route_between_shapes_round(from_sites, a, to_sites, b, others) {
+                return Some((f, t, route, false));
+            }
+        }
         return Some((f, t, route, false));
     }
     let mut best: Option<(f64, Site, Site)> = None;
@@ -962,6 +975,49 @@ fn route_ends(from_sites: &[Site], a: Rect, to_sites: &[Site], b: Rect) -> Optio
 }
 
 impl GroupEditor {
+    /// Route connectors round the other shapes of the page too (default: only round the two they are glued to). Visio does (docs/66).
+    pub fn set_avoid_shapes(&self, avoid: bool) {
+        self.avoid.set(avoid);
+    }
+
+    /// The boxes of the shapes a connector between `from_id` and `to_id` keeps clear of besides the two glued ones: the other shapes at the top
+    /// of the page (a group counts as one box), not connectors, not shapes that let connectors pass (`ShapePermeableX` and `Y`), not containers
+    /// or any shape that holds an end shape, and not shapes without a size. Empty unless `set_avoid_shapes(true)`.
+    fn obstacle_boxes(&self, from_id: &str, to_id: &str, a: Rect, b: Rect) -> Vec<Rect> {
+        if !self.avoid.get() {
+            return Vec::new();
+        }
+        let connectors: Vec<&str> = self.connector_nodes().iter().map(|(node, _)| node.id.as_str()).collect();
+        let ends: Vec<&str> = [from_id, to_id].iter().filter_map(|id| self.chain(id).map(|chain| chain[0].id.as_str())).collect();
+        let holds = |outer: &Rect, inner: &Rect| outer.x0 <= inner.x0 && outer.y0 <= inner.y0 && outer.x1 >= inner.x1 && outer.y1 >= inner.y1;
+        let mut out = Vec::new();
+        for node in &self.roots {
+            if connectors.contains(&node.id.as_str()) || ends.contains(&node.id.as_str()) {
+                continue;
+            }
+            let permeable = |name: &str| num(node, name).is_some_and(|v| v != 0.0);
+            if permeable("ShapePermeableX") && permeable("ShapePermeableY") {
+                continue;
+            }
+            let container = node
+                .sections
+                .iter()
+                .filter(|section| section.name == "User")
+                .flat_map(|section| section.rows.iter())
+                .any(|row| row.name.as_deref() == Some("msvStructureType") && row.cells.get("Value").and_then(|cell| cell.value.as_deref()).is_some_and(|v| v.trim_matches('"') == "Container"));
+            if container {
+                continue;
+            }
+            let Ok(frame) = frame_of(node) else { continue };
+            let Some(rect) = self.page_box(&node.id, &frame) else { continue };
+            if (rect.x1 - rect.x0) < 0.01 || (rect.y1 - rect.y0) < 0.01 || holds(&rect, &a) || holds(&rect, &b) {
+                continue;
+            }
+            out.push(rect);
+        }
+        out
+    }
+
     pub fn open(package: &Package, page_index: usize) -> Result<Self> {
         let catalog = MasterCatalog::load(package)?;
         Self::open_with_catalog(package, page_index, &catalog)
@@ -969,7 +1025,7 @@ impl GroupEditor {
 
     /// An editor over page shapes that were resolved already (the import has them: resolving the page again took 0.6 s on a page of 426 shapes).
     pub(crate) fn from_roots(roots: Vec<ResolvedShape>) -> Self {
-        Self { roots, shift: Default::default() }
+        Self { roots, shift: Default::default(), avoid: Default::default() }
     }
 
     /// The resolved page shapes the editor was made from.
@@ -984,7 +1040,7 @@ impl GroupEditor {
             .get(page_index)
             .ok_or_else(|| Error(format!("page {page_index} does not exist")))?;
         let tree = package.page_shapes(&page.part)?;
-        Ok(Self { roots: catalog.resolve(&tree)?, shift: Default::default() })
+        Ok(Self { roots: catalog.resolve(&tree)?, shift: Default::default(), avoid: Default::default() })
     }
 
     /// What a UI draws on a selected or hovered shape of the page besides its frame: the Begin / End points of a
@@ -1251,7 +1307,8 @@ impl GroupEditor {
             }
             let (Some(from_end), Some(to_end)) = (self.end_sites(from_id, from_n), self.end_sites(to_id, to_n)) else { continue };
             let ((from_sites, a), (to_sites, b)) = settle_ends(from_end, to_end);
-            let Some((_, _, route, _)) = route_ends(&from_sites, a, &to_sites, b) else { continue };
+            let others = self.obstacle_boxes(from_id, to_id, a, b);
+            let Some((_, _, route, _)) = route_ends(&from_sites, a, &to_sites, b, &others) else { continue };
             let _ = off;
             out.push((node.id.clone(), route));
         }
@@ -1369,7 +1426,8 @@ impl GroupEditor {
             })
         };
         let ((from_sites, a), (to_sites, b)) = settle_ends(ends(from.0, from.1)?, ends(to.0, to.1)?);
-        let (begin, end, route, _) = route_ends(&from_sites, a, &to_sites, b).ok_or_else(|| Error("no route between these shapes".to_string()))?;
+        let others = self.obstacle_boxes(from.0, to.0, a, b);
+        let (begin, end, route, _) = route_ends(&from_sites, a, &to_sites, b, &others).ok_or_else(|| Error("no route between these shapes".to_string()))?;
         Ok(ConnectorPlan { begin: begin.point, end: end.point, route })
     }
 
@@ -1521,7 +1579,8 @@ impl GroupEditor {
             }
             let (Some(from_end), Some(to_end)) = (self.end_sites(from_id, from_n), self.end_sites(to_id, to_n)) else { continue };
             let ((from_sites, a), (to_sites, b)) = settle_ends(from_end, to_end);
-            let Some((begin, end, route, nearest)) = route_ends(&from_sites, a, &to_sites, b) else { continue };
+            let others = self.obstacle_boxes(from_id, to_id, a, b);
+            let Some((begin, end, route, nearest)) = route_ends(&from_sites, a, &to_sites, b, &others) else { continue };
             // The side router had no answer (members of a turned group) and the nearest sites were taken: that is a guess, so it is only
             // made when an end has really left its shape (a member moved). A connector whose ends still sit on connection points of
             // its shapes - what Visio's own ungroup of a turned group leaves - is kept as it is.
@@ -1534,12 +1593,12 @@ impl GroupEditor {
                     }
                 }
             }
-            // A connector the file says Visio must not reroute (ConFixedCode 2, never) or reroute only when it would cross a shape (3,
-            // on crossover) keeps the shape of its stored route when its glued ends move: its ends follow and the points next to them slide
+            // A connector the file says Visio must not reroute (ConFixedCode 2, never), reroute only when it would cross a shape (3, on
+            // crossover) or only as needed (1: measured to keep the shape of its route while the glue sides still fit, docs/66) keeps the shape of its stored route when its glued ends move: its ends follow and the points next to them slide
             // (documented values; a 1.5 in move of a converted Z80 schematic left every wrap-around route as it was in Visio). Connectors with
             // the default 0 / 6 are routed by the router as before (the private Visio route sweeps use 6).
             let route = match stored_base_route(node) {
-                Some((stored, _, _)) if matches!(num(node, "ConFixedCode").map(|code| code.round() as i32), Some(2 | 3)) => {
+                Some((stored, _, _)) if matches!(num(node, "ConFixedCode").map(|code| code.round() as i32), Some(1 | 2 | 3)) => {
                     keep_stored_route(&stored.iter().map(|p| (p.0 + off.0, p.1 + off.1)).collect::<Vec<_>>(), begin.point, end.point).unwrap_or(route)
                 }
                 _ => route,
@@ -1635,7 +1694,7 @@ impl GroupEditor {
             return None;
         }
         let route = match stored_base_route(node) {
-            Some((stored, _, _)) if matches!(num(node, "ConFixedCode").map(|code| code.round() as i32), Some(2 | 3)) => {
+            Some((stored, _, _)) if matches!(num(node, "ConFixedCode").map(|code| code.round() as i32), Some(1 | 2 | 3)) => {
                 keep_stored_route(&stored.iter().map(|p| (p.0 + off.0, p.1 + off.1)).collect::<Vec<_>>(), begin, end).unwrap_or_else(|| vec![begin, end])
             }
             _ => vec![begin, end],
@@ -1655,6 +1714,51 @@ impl GroupEditor {
                 .set_cached("EndY", fmt(end.1 - off.1))
                 .set_cached("PinX", fmt(begin.0 + w / 2.0 - off.0))
                 .set_cached("PinY", fmt(begin.1 + h / 2.0 - off.1))
+                .set_cached("Width", fmt(w))
+                .set_cached("Height", fmt(h))
+                .set_cached("LocPinX", fmt(w / 2.0))
+                .set_cached("LocPinY", fmt(h / 2.0))
+                .geometry_rows("0", rows),
+        )
+    }
+
+    /// The stored route of connector `id` in page inches, without hop points (`None` for a shape that is not a page-level or grouped connector
+    /// with plain geometry rows).
+    pub fn connector_route(&self, id: &str) -> Option<Vec<(f64, f64)>> {
+        let (node, off) = self.connector_nodes().into_iter().find(|(node, _)| node.id == id)?;
+        let (route, _, _) = stored_base_route(node)?;
+        Some(route.into_iter().map(|p| (p.0 + off.0, p.1 + off.1)).collect())
+    }
+
+    /// The patch that writes `route` (page inches) as the geometry of connector `id` and, with `pin`, pins it (`ConFixedCode` 2, the route is kept). The first
+    /// and the last point are the ends and must be where the connector's ends are now: a route changes the way between glued ends, not the ends.
+    /// `None` when the shape is no connector or an end differs.
+    pub fn pinned_route_patch(&self, id: &str, route: &[(f64, f64)], pin: bool) -> Option<ShapeCellPatch> {
+        let (node, off) = self.connector_nodes().into_iter().find(|(node, _)| node.id == id)?;
+        let (old, _, _) = stored_base_route(node)?;
+        let (first, last) = (*route.first()?, *route.last()?);
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        let (old_first, old_last) = ((old.first()?.0 + off.0, old.first()?.1 + off.1), (old.last()?.0 + off.0, old.last()?.1 + off.1));
+        if route.len() < 2 || !near(first, old_first) || !near(last, old_last) {
+            return None;
+        }
+        let (w, h) = (last.0 - first.0, last.1 - first.1);
+        let rows: Vec<GeometryRow> = route
+            .iter()
+            .enumerate()
+            .map(|(i, p)| GeometryRow::new(if i == 0 { "MoveTo" } else { "LineTo" }, (i + 1).to_string()).set("X", fmt(p.0 - first.0)).set("Y", fmt(p.1 - first.1)))
+            .collect();
+        let rows = without_inherited_tail(node, rows);
+        let patch = ShapeCellPatch::new(node.id.clone());
+        let patch = if pin { patch.set("ConFixedCode", "2") } else { patch };
+        Some(
+            patch
+                .set_cached("BeginX", fmt(first.0 - off.0))
+                .set_cached("BeginY", fmt(first.1 - off.1))
+                .set_cached("EndX", fmt(last.0 - off.0))
+                .set_cached("EndY", fmt(last.1 - off.1))
+                .set_cached("PinX", fmt(first.0 + w / 2.0 - off.0))
+                .set_cached("PinY", fmt(first.1 + h / 2.0 - off.1))
                 .set_cached("Width", fmt(w))
                 .set_cached("Height", fmt(h))
                 .set_cached("LocPinX", fmt(w / 2.0))
@@ -1723,6 +1827,59 @@ impl GroupEditor {
                 patches.push(ShapeCellPatch::new(entry.id.to_string()).geometry_rows("0", rows));
             }
         }
+    }
+
+    /// New hops after the route of connector `edited` changed (this editor reads the document AFTER the edit; `old_route` is the route the connector
+    /// had before, page inches): the connector itself, every connector it crosses now, and every connector that has hops and crossed the old route get
+    /// their hops again, so a bump does not stay on a line that nothing crosses any more and a new crossing gets its bump. Only rows that change are written.
+    pub fn rehop_after_edit(&self, jump: &LineJump, edited: &str, old_route: Option<&[(f64, f64)]>) -> Vec<ShapeCellPatch> {
+        let mut entries: Vec<(&ResolvedShape, Vec<(f64, f64)>, (f64, f64), bool)> = Vec::new();
+        for node in &self.roots {
+            if ["BeginX", "BeginY", "EndX", "EndY"].iter().any(|name| num(node, name).is_none()) || num(node, "Angle").unwrap_or(0.0).abs() > EPS {
+                continue;
+            }
+            if let Some((route, origin, stored_hops)) = stored_base_route(node) {
+                entries.push((node, route, origin, stored_hops));
+            }
+        }
+        let Some(me) = entries.iter().position(|e| e.0.id == edited) else { return Vec::new() };
+        let hops = compute_hops(&entries.iter().map(|e| e.1.clone()).collect::<Vec<_>>(), jump);
+        let mut patches = Vec::new();
+        for (index, (node, route, origin, stored_hops)) in entries.iter().enumerate() {
+            let crosses_now = index == me || hops[index].iter().any(|h| h.other == me) || hops[me].iter().any(|h| h.other == index);
+            let crossed_before = *stored_hops && old_route.is_some_and(|old| compute_hops(&[route.clone(), old.to_vec()], jump).iter().any(|hops| !hops.is_empty()));
+            if !(crosses_now || crossed_before) {
+                continue;
+            }
+            let rows = without_inherited_tail(node, hop_rows(route, &hops[index], *origin, jump));
+            if !same_rows(node, &rows) {
+                patches.push(ShapeCellPatch::new(node.id.clone()).geometry_rows("0", rows));
+            }
+        }
+        patches
+    }
+
+    /// New hops for every page-level straight connector after the page's line jump settings changed: each keeps its stored (hop-free) path and
+    /// gets the hops `jump` asks for where it crosses another one (none when the code says so). Only a connector whose rows change gets a patch.
+    pub fn rehop_connectors(&self, jump: &LineJump) -> Vec<ShapeCellPatch> {
+        let mut entries: Vec<(&ResolvedShape, Vec<(f64, f64)>, (f64, f64))> = Vec::new();
+        for node in &self.roots {
+            if ["BeginX", "BeginY", "EndX", "EndY"].iter().any(|name| num(node, name).is_none()) || num(node, "Angle").unwrap_or(0.0).abs() > EPS {
+                continue;
+            }
+            if let Some((route, origin, _)) = stored_base_route(node) {
+                entries.push((node, route, origin));
+            }
+        }
+        let hops = compute_hops(&entries.iter().map(|e| e.1.clone()).collect::<Vec<_>>(), jump);
+        let mut patches = Vec::new();
+        for (index, (node, route, origin)) in entries.iter().enumerate() {
+            let rows = without_inherited_tail(node, hop_rows(route, &hops[index], *origin, jump));
+            if !same_rows(node, &rows) {
+                patches.push(ShapeCellPatch::new(node.id.clone()).geometry_rows("0", rows));
+            }
+        }
+        patches
     }
 
     /// Ancestor chain `[root, ..., node]` for a Visio shape ID.

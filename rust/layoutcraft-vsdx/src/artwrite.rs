@@ -44,6 +44,13 @@ fn curve_range(p0: f64, p1: f64, p2: f64, p3: f64) -> (f64, f64) {
 }
 
 /// (left, top, right, bottom) of a path in the art's pixels.
+/// The box of all the paths of `art` (left, top, right, bottom, in the art's own units): the box of the shape the art becomes.
+pub fn art_bounds(art: &Art) -> Option<(f64, f64, f64, f64)> {
+    let boxes: Vec<(f64, f64, f64, f64)> = art.paths.iter().map(bounds).collect();
+    let first = *boxes.first()?;
+    Some(boxes.iter().fold(first, |a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))))
+}
+
 fn bounds(path: &ArtPath) -> (f64, f64, f64, f64) {
     let mut b = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     let mut add = |x: (f64, f64), y: (f64, f64)| b = (b.0.min(x.0), b.1.min(y.0), b.2.max(x.1), b.3.max(y.1));

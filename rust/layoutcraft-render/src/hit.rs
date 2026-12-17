@@ -40,7 +40,7 @@ fn part_paints_at(part: &ScenePart, (x, y): (f64, f64), reach: f64) -> bool {
         x - 0.5,
         y - 0.5
     );
-    let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()) else {
+    let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &Default::default(), &Default::default()) else {
         return false;
     };
     let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(1, 1) else {

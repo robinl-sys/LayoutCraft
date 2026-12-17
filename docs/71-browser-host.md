@@ -184,3 +184,20 @@ Compare, pictures, SVG files, stencils from My Shapes) answer "nothing chosen" w
 "not available in the browser"); IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
 state is per browser profile and per address. The filename a browser gives a download (for example "public-connectors (1).vsdx") is the
 browser's business.
+
+### Stage 4: rasters in the browser (decision)
+
+**Choice: draw on the UI thread, one picture per frame.** Measured in headless Edge 159 with software GL (a slow machine for drawing,
+the raster itself is CPU work in wasm): the page picture of the connectors fixture (1056 x 816 px) took 9 ms, that of the picture fixture
+(a drawing with an embedded picture, same page size) 108 ms. The desktop's raster thread was written for 80-200 ms drawings, so a
+real drawing costs about one slow frame per edit in the browser. That is acceptable for a first host, needs no `SharedArrayBuffer` and no
+COOP/COEP headers (the risk above), and keeps one wasm module. The measurement used a temporary timing line that is not in the tree.
+
+How it works: `RasterSender::send` in the browser stores the job in a slot (a newer job replaces an older one, as the desktop thread
+skips queued jobs) and asks for a repaint; `RasterSender::flush`, called at the start of `apply_raster`, draws the waiting job and
+hands the picture over the same channel. So many edits within a frame, or a drag, cost one picture. The ticket check in `apply_raster`
+still drops a picture that belongs to an old page.
+
+**Limits:** a heavy page freezes input for as long as its picture takes (no measurement on a real 200-shape drawing yet, only the two
+public fixtures); a Web Worker with its own copy of the wasm is the next step if that is too slow, and would need the scene to be
+sent as bytes. The "detail" window raster (zoomed in beyond the page picture's size cap) goes the same way.

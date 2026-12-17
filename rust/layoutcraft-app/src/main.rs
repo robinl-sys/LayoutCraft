@@ -8072,11 +8072,14 @@ fn do_raster_job(job: &RasterJob) -> RasterDone {
     RasterDone { ticket: job.ticket, scale: job.scale, keep_view: job.keep_view, region: job.region, result }
 }
 
-/// Where the UI hands a page to draw. On the desktop the job goes to the raster thread; in the browser there are no threads yet
-/// (docs/71, stage 4 chooses between a worker and wasm threads), so the page is drawn at once, inside the call.
+/// Where the UI hands a page to draw. On the desktop the job goes to the raster thread. The browser has no thread (docs/71,
+/// stage 4): the newest job waits in a slot (an older one is replaced, as the desktop thread skips it) and `flush` draws it on the
+/// UI thread at the start of the next frame, so many edits in a row cost one picture.
 struct RasterSender {
     #[cfg(not(target_arch = "wasm32"))]
     jobs: std::sync::mpsc::Sender<RasterJob>,
+    #[cfg(target_arch = "wasm32")]
+    pending: std::cell::RefCell<Option<RasterJob>>,
     #[cfg(target_arch = "wasm32")]
     done: std::sync::mpsc::Sender<RasterDone>,
 }
@@ -8089,10 +8092,19 @@ impl RasterSender {
 
     #[cfg(target_arch = "wasm32")]
     fn send(&self, job: RasterJob) -> Result<(), ()> {
-        let done = do_raster_job(&job);
-        let sent = self.done.send(done).map_err(|_| ());
         job.ctx.request_repaint();
-        sent
+        *self.pending.borrow_mut() = Some(job);
+        Ok(())
+    }
+
+    /// Draws the waiting job, if any (the browser's stand-in for the raster thread; nothing to do on the desktop).
+    fn flush(&self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(job) = self.pending.borrow_mut().take() {
+            let done = do_raster_job(&job);
+            let _ = self.done.send(done);
+            job.ctx.request_repaint();
+        }
     }
 }
 
@@ -8121,7 +8133,7 @@ fn spawn_raster_thread() -> (RasterSender, std::sync::mpsc::Receiver<RasterDone>
 #[cfg(target_arch = "wasm32")]
 fn spawn_raster_thread() -> (RasterSender, std::sync::mpsc::Receiver<RasterDone>) {
     let (done_tx, done_rx) = std::sync::mpsc::channel::<RasterDone>();
-    (RasterSender { done: done_tx }, done_rx)
+    (RasterSender { pending: std::cell::RefCell::new(None), done: done_tx }, done_rx)
 }
 
 /// `LAYOUTCRAFT_PROFILE=1`: print how long the slow phases take (page rebuilds, frames above 16 ms) to stderr.
@@ -10199,6 +10211,8 @@ impl LayoutCraftApp {
 
     /// Take the finished pictures of the raster thread (only the newest job counts; an older one is dropped).
     fn apply_raster(&mut self, ctx: &egui::Context) {
+        self.raster_tx.flush();
+        self.detail_tx.flush();
         while let Ok(done) = self.detail_rx.try_recv() {
             if done.ticket != self.detail_ticket {
                 continue;

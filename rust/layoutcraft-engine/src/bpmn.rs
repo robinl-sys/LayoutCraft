@@ -617,6 +617,23 @@ pub struct BpmnExport {
     pub notes: Vec<String>,
 }
 
+/// One finding of `check_bpmn`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BpmnIssue {
+    /// "error", "warning" or "note".
+    pub severity: &'static str,
+    pub rule: &'static str,
+    pub message: String,
+    /// The shape or connector on the page the finding is about, when there is one.
+    pub shape: Option<String>,
+}
+
+impl BpmnIssue {
+    pub fn to_json(&self) -> Value {
+        json!({"severity": self.severity, "rule": self.rule, "message": self.message, "shape": self.shape})
+    }
+}
+
 /// A shape of the page that shows a BPMN element.
 struct Drawn {
     visio: String,
@@ -1056,6 +1073,29 @@ fn sub_process(kind: notation::SubKind, activity: Activity) -> SubProcess {
 }
 
 impl Engine {
+    /// Check the process `page` shows (what `export_bpmn` would write) and say what is wrong, in words, with the shape each finding is about.
+    pub fn check_bpmn(&self, page: usize) -> Result<Vec<BpmnIssue>, String> {
+        let exported = self.export_bpmn(page)?;
+        let (defs, _) = layoutcraft_bpmn::read(exported.text.as_bytes()).map_err(|e| e.to_string())?;
+        let document = self.document().ok_or("no document")?;
+        let page_data = document.pages.get(page).ok_or("no such page")?;
+        let connector_ids: Vec<String> = page_data.connectors.iter().filter_map(|c| c.visio_id.clone()).collect();
+        let shape_of = |element: &str| -> Option<String> {
+            if let Some(shape) = page_data.shapes.iter().find(|s| data_value(s, "BPMN_Id") == Some(element) && data_value(s, "BPMN_LabelOf").is_none()) {
+                return shape.visio_id.clone();
+            }
+            if let Some(id) = connector_ids.iter().find(|id| self.shape_data(page, id).get("BPMN_Id").map(String::as_str) == Some(element)) {
+                return Some(id.clone());
+            }
+            let visio = element.strip_prefix("Shape_").or_else(|| element.strip_prefix("Flow_"))?;
+            (page_data.shapes.iter().any(|s| s.visio_id.as_deref() == Some(visio)) || connector_ids.iter().any(|c| c == visio)).then(|| visio.to_string())
+        };
+        Ok(layoutcraft_bpmn::check::check(&defs)
+            .into_iter()
+            .map(|issue| BpmnIssue { severity: issue.severity.word(), rule: issue.rule, shape: shape_of(&issue.element), message: issue.message })
+            .collect())
+    }
+
     /// The drawing on `page` as a BPMN 2.0 file: what the page shows (shapes of the BPMN stencil, glued connectors) written as the elements and
     /// the diagram they stand for. What a drawing cannot say (the message a flow carries, a condition) is not invented.
     pub fn export_bpmn(&self, page: usize) -> Result<BpmnExport, String> {

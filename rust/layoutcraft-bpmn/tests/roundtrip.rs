@@ -264,3 +264,25 @@ fn the_order_of_children_follows_the_schema_even_when_the_file_has_another() {
     assert!(at("<incoming>") < at("<ioSpecification id=\"io\""), "{text}");
     assert!(at("<property") < at("<messageEventDefinition"), "an event lists its properties before its definitions: {text}");
 }
+
+#[test]
+fn the_checks_find_the_faults_of_a_small_process_and_leave_a_clean_one_alone() {
+    use layoutcraft_bpmn::check::{check, Severity};
+    let read = |name: &str| layoutcraft_bpmn::read(&std::fs::read(format!("{}/../../fixtures/public/bpmn/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap().0;
+    let issues = check(&read("check-problems.bpmn"));
+    let has = |rule: &str, element: &str| issues.iter().any(|i| i.rule == rule && i.element == element);
+    assert!(has("end-event-outgoing", "EndA"), "{issues:#?}");
+    assert!(has("boundary-event-trigger", "BoundA"));
+    assert!(has("gateway-condition", "F3") && has("gateway-condition", "F4"));
+    assert!(has("event-gateway-target", "F5"));
+    assert!(has("flow-crosses-container", "F8"));
+    assert!(has("message-flow-same-pool", "MsgSame") && !has("message-flow-same-pool", "MsgOk"));
+    assert!(has("no-outgoing", "Lonely"), "a task the flow stops at is reported");
+    // errors come first
+    let firsts: Vec<Severity> = issues.iter().map(|i| i.severity).collect();
+    assert!(firsts.windows(2).all(|w| w[0] <= w[1]));
+    // nothing is said of the second pool, nor of the process of the order example
+    assert!(issues.iter().all(|i| !["StartB", "TaskB1", "EndB", "G1", "G2", "ProcB"].contains(&i.element.as_str())), "{issues:#?}");
+    let order = check(&read("order-process.bpmn"));
+    assert!(order.iter().all(|i| i.severity != Severity::Error), "{order:#?}");
+}

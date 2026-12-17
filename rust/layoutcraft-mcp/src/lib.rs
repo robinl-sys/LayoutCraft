@@ -932,6 +932,10 @@ impl Server {
                 let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or(stem);
                 Ok(pretty(&self.engine.import_bpmn(&bytes, name)?.to_json()))
             }
+            "check_bpmn" => {
+                let issues = self.engine.check_bpmn(self.page(a)?)?;
+                Ok(pretty(&Value::Array(issues.iter().map(|i| i.to_json()).collect())))
+            }
             "export_bpmn" => {
                 let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("an export needs a path")?;
                 if !shown.to_ascii_lowercase().ends_with(".bpmn") {
@@ -1507,7 +1511,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 97);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 98);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1624,6 +1628,9 @@ mod tests {
         assert!(!err, "{out}");
         let text = std::fs::read_to_string(dir.join("out/back.bpmn")).unwrap();
         assert!(text.contains("Process_Shop") && text.contains("P2D"), "the details of the opened file are kept");
+        let (err, out) = call(&mut s, "check_bpmn", json!({}));
+        assert!(!err, "{out}");
+        assert!(serde_json::from_str::<Value>(&out).unwrap().is_array());
         assert!(call(&mut s, "export_bpmn", json!({"path":"back.txt"})).0, "wrong extension");
         assert!(call(&mut s, "export_bpmn", json!({"path":"../x.bpmn"})).0, "outside the root");
         assert!(call(&mut s, "import_bpmn", json!({"path":"../in.bpmn"})).0, "outside the root");

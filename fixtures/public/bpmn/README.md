@@ -14,3 +14,7 @@ rest of the repository.
 
 The independent reference set of the BPMN Model Interchange Working Group is **not** copied here (it is third-party work under CC BY 3.0);
 `docs/72-bpmn.md` says how it is fetched for local checks.
+
+`check-problems.bpmn` (2026-12-17) is written by hand for the tests of `layoutcraft-bpmn/src/check.rs`: two small processes, one with the faults the checks look for
+(an end event with an outgoing flow, a boundary event without a trigger, a gateway with unconditioned ways out, an event-based gateway leading to a task, a
+sequence flow between processes, a message flow inside one pool). No third-party file or figure is behind it.

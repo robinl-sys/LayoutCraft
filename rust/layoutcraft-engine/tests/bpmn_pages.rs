@@ -184,3 +184,27 @@ fn the_written_file_can_be_dumped_for_the_schema_check() {
     engine.import_bpmn(&fixture("order-process.bpmn"), "Orders").unwrap();
     std::fs::write(format!("{dir}/page-order-process.bpmn"), engine.export_bpmn(0).unwrap().text).unwrap();
 }
+
+#[test]
+fn a_drawn_process_is_checked_and_each_finding_points_at_its_shape() {
+    let mut engine = Engine::new();
+    engine.new_blank(8.0, 6.0, false, "Hand").unwrap();
+    let opened: serde_json::Value = serde_json::from_str(&engine.stencil_bundled("BPMN").unwrap()).unwrap();
+    let index = opened["index"].as_u64().unwrap() as usize;
+    let master = |name: &str| opened["masters"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap()["id"].as_str().unwrap().to_string();
+    let a = engine.stencil_drop(0, index, &master("Task"), 1.0, 3.0).unwrap();
+    let b = engine.stencil_drop(0, index, &master("Exclusive gateway"), 3.0, 3.0).unwrap();
+    let c = engine.stencil_drop(0, index, &master("End event"), 5.0, 3.0).unwrap();
+    let d = engine.stencil_drop(0, index, &master("Task"), 5.0, 1.0).unwrap();
+    engine.add_connector(0, &a, None, &b, None).unwrap();
+    engine.add_connector(0, &b, None, &c, None).unwrap();
+    engine.add_connector(0, &b, None, &d, None).unwrap();
+    let issues = engine.check_bpmn(0).expect("checks");
+    let about = |rule: &str, shape: &str| issues.iter().any(|i| i.rule == rule && i.shape.as_deref() == Some(shape));
+    assert!(issues.iter().any(|i| i.rule == "no-start-event"), "{issues:?}");
+    let unconditioned: Vec<_> = issues.iter().filter(|i| i.rule == "gateway-condition").collect();
+    assert_eq!(unconditioned.len(), 2, "both ways out of the gateway lack a condition: {issues:?}");
+    assert!(unconditioned.iter().all(|i| i.shape.is_some()), "each names its connector");
+    assert!(about("no-outgoing", &d), "the task the flow stops at is named: {issues:?}");
+    assert!(about("no-incoming", &a), "{issues:?}");
+}

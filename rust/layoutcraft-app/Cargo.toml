@@ -33,7 +33,7 @@ rfd = "0.18" # MIT OR Apache-2.0: native open/save dialogs (portal on Linux)
 wasm-bindgen = "0.2" # MIT OR Apache-2.0: the browser entry (already used by eframe)
 wasm-bindgen-futures = "0.4" # MIT OR Apache-2.0
 js-sys = "0.3" # MIT OR Apache-2.0
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Location", "Response", "console"] } # MIT OR Apache-2.0
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlInputElement", "HtmlAnchorElement", "FileList", "File", "Blob", "Url", "Storage", "Location", "Response", "console"] } # MIT OR Apache-2.0
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] } # MIT: asks the desktop portal for dark or light (already used by eframe's accessibility)

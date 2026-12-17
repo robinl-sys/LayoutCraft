@@ -8460,17 +8460,18 @@ mod file_dialog {
     }
 }
 
-/// In the browser there is no file chooser yet: every dialog answers "nothing chosen" (stage 3 of docs/71 replaces these with the
-/// browser's file input and downloads).
+/// In the browser there are no dialogs. A save answers with the suggested name, and the write that follows (`host::write_file`) becomes a
+/// download of that name. The opens answer "nothing chosen": drawings and stencils are asked for through `host::request_pick` instead,
+/// and the other opens (a package check, model JSON, pictures, SVG files) are not available in the browser yet.
 #[cfg(target_arch = "wasm32")]
 mod file_dialog {
     use std::path::PathBuf;
     pub fn open() -> Option<PathBuf> { None }
-    pub fn save_as(_default_name: &str) -> Option<PathBuf> { None }
-    pub fn save_model_json(_default_name: &str) -> Option<PathBuf> { None }
+    pub fn save_as(default_name: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
+    pub fn save_model_json(default_name: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
     pub fn open_model_json() -> Option<PathBuf> { None }
-    pub fn save_csv(_default_name: &str) -> Option<PathBuf> { None }
-    pub fn save_ext(_default_name: &str, _label: &str, _ext: &str) -> Option<PathBuf> { None }
+    pub fn save_csv(default_name: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
+    pub fn save_ext(default_name: &str, _label: &str, _ext: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
     pub fn open_stencil() -> Option<PathBuf> { None }
     pub fn open_package() -> Option<PathBuf> { None }
     pub fn open_svg_files() -> Vec<PathBuf> { Vec::new() }
@@ -12016,7 +12017,7 @@ impl LayoutCraftApp {
         if let Some(root) = &self.versions_dir {
             let _ = versions::keep(root, &path);
         }
-        match craft_atomic::atomic_write(&path, &bytes) {
+        match host::write_file(&path, &bytes) {
             Ok(()) => {
                 self.disk_seen = Some(filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(&path) });
                 self.baseline = self.engine.document.clone();
@@ -12048,7 +12049,7 @@ impl LayoutCraftApp {
             .filter(|_| self.engine.conversion.is_none())
             .unwrap_or("vsdx");
         let output = path.with_file_name(format!("{stem}-edited.{extension}"));
-        match craft_atomic::atomic_write(&output, &bytes) {
+        match host::write_file(&output, &bytes) {
             Ok(()) => {
                 self.baseline = self.engine.document.clone();
                 self.dirty = false;
@@ -12175,6 +12176,11 @@ impl LayoutCraftApp {
     }
 
     fn open_dialog(&mut self, ctx: &egui::Context) {
+        if cfg!(target_arch = "wasm32") {
+            // the browser's chooser answers later, through `host::finished_reads`
+            host::request_pick(ctx, host::Pick::Drawing);
+            return;
+        }
         let Some(path) = file_dialog::open() else {
             return;
         };
@@ -12259,7 +12265,7 @@ impl LayoutCraftApp {
         };
         // What is written is a .vsdx package: never under an old format's name, which could be the file that was opened.
         let path = vsdx_name(&path);
-        match craft_atomic::atomic_write(&path, &bytes) {
+        match host::write_file(&path, &bytes) {
             Ok(()) => {
                 self.loaded_path = Some(path.clone());
                 self.path_input = path.display().to_string();
@@ -12293,7 +12299,7 @@ impl LayoutCraftApp {
         };
         let path = model_json_name(&path);
         let losses = self.engine.model_json_loss_notice();
-        match craft_atomic::atomic_write(&path, json.as_bytes()) {
+        match host::write_file(&path, json.as_bytes()) {
             Ok(()) => {
                 let mut status = format!("Saved the model to {}.", path.display());
                 if let Some(losses) = losses {
@@ -13711,7 +13717,11 @@ impl LayoutCraftApp {
     }
 
     /// File dialog + `Engine::stencil_open` + the pane entry.
-    fn open_stencil_dialog(&mut self) {
+    fn open_stencil_dialog(&mut self, ctx: &egui::Context) {
+        if cfg!(target_arch = "wasm32") {
+            host::request_pick(ctx, host::Pick::Stencil);
+            return;
+        }
         if let Some(path) = file_dialog::open_stencil() {
             self.open_stencil_path(path);
         }
@@ -13738,10 +13748,16 @@ impl LayoutCraftApp {
                 return;
             }
         }
+        let bytes = fs::read(&path).map_err(|e| e.to_string());
+        self.open_stencil_bytes(path, bytes);
+    }
+
+    /// Open the stencil file `path` whose contents are `bytes` (or why they could not be read) into the pane.
+    fn open_stencil_bytes(&mut self, path: PathBuf, bytes: Result<Vec<u8>, String>) {
         let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Stencil".to_string());
         let mut converted = String::new();
         let mut empty = false;
-        let result = fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| self.engine.stencil_open(bytes)).and_then(|json| {
+        let result = bytes.and_then(|bytes| self.engine.stencil_open(bytes)).and_then(|json| {
             let answer: Option<serde_json::Value> = serde_json::from_str(&json).ok();
             empty = answer.as_ref().is_some_and(|answer| answer["empty"] == true);
             converted = answer.and_then(|answer| answer["converted"].as_str().map(str::to_string)).unwrap_or_default();
@@ -15817,13 +15833,15 @@ impl eframe::App for LayoutCraftApp {
         }
 
         // in the browser the dropped drawings arrive here once their bytes are read
-        for (name, bytes) in host::finished_reads() {
-            match bytes {
-                Ok(_) if self.dirty => {
+        for read in host::finished_reads() {
+            let name = read.name;
+            match (read.kind, read.bytes) {
+                (host::Pick::Stencil, bytes) => self.open_stencil_bytes(name, bytes),
+                (host::Pick::Drawing, Ok(_)) if self.dirty => {
                     self.status = format!("Not opened: {} (the open drawing has unsaved changes; the browser build cannot ask yet)", name.display());
                 }
-                Ok(bytes) => self.load_bytes(&ctx, &name, bytes),
-                Err(error) => self.status = format!("Could not read {}: {error}", name.display()),
+                (host::Pick::Drawing, Ok(bytes)) => self.load_bytes(&ctx, &name, bytes),
+                (host::Pick::Drawing, Err(error)) => self.status = format!("Could not read {}: {error}", name.display()),
             }
         }
 
@@ -16597,7 +16615,7 @@ impl eframe::App for LayoutCraftApp {
                 self.add_svg_files_to_stencil(&chosen, true);
             }
             if open_stencil {
-                self.open_stencil_dialog();
+                self.open_stencil_dialog(&ui.ctx().clone());
             }
             if let Some(path) = my_shape {
                 self.my_shapes_filter.clear();
@@ -17583,7 +17601,7 @@ impl eframe::App for LayoutCraftApp {
                 match made {
                     Ok((text, what)) => {
                         if let Some(path) = file_dialog::save_ext(&format!("{stem}.{ext}"), label, ext) {
-                            self.status = match craft_atomic::atomic_write(&path, &text) {
+                            self.status = match host::write_file(&path, &text) {
                                 Ok(()) => format!("Exported {what} to {}", path.display()),
                                 Err(error) => format!("Could not save {}: {error}", path.display()),
                             };
@@ -17698,7 +17716,7 @@ impl eframe::App for LayoutCraftApp {
                     let csv = format!("\u{feff}{}", layoutcraft_engine::inventory::inventory_csv(&model, &self.page_names(), self.page_index, &columns, self.report_all));
                     let base = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
                     if let Some(path) = file_dialog::save_csv(&format!("{base}-inventory.csv")) {
-                        self.status = match craft_atomic::atomic_write(&path, csv.as_bytes()) {
+                        self.status = match host::write_file(&path, csv.as_bytes()) {
                             Ok(()) => format!("Saved the report to {}", path.display()),
                             Err(error) => format!("Could not save {}: {error}", path.display()),
                         };
@@ -17746,7 +17764,7 @@ impl eframe::App for LayoutCraftApp {
                 let csv = format!("\u{feff}{}", layoutcraft_engine::compare::diffs_to_csv(&self.compare_diffs));
                 let base = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
                 if let Some(path) = file_dialog::save_csv(&format!("{base}-compare.csv")) {
-                    self.status = match craft_atomic::atomic_write(&path, csv.as_bytes()) {
+                    self.status = match host::write_file(&path, csv.as_bytes()) {
                         Ok(()) => format!("Saved {} difference(s) to {}", self.compare_diffs.len(), path.display()),
                         Err(error) => format!("Could not save {}: {error}", path.display()),
                     };
@@ -17808,7 +17826,7 @@ impl eframe::App for LayoutCraftApp {
             if save_csv {
                 let csv = layoutcraft_engine::check::issues_to_csv(&self.check_issues, &names);
                 match file_dialog::save_csv("check-diagram.csv") {
-                    Some(path) => match craft_atomic::atomic_write(&path, csv.as_bytes()) {
+                    Some(path) => match host::write_file(&path, csv.as_bytes()) {
                         Ok(()) => self.status = format!("Saved the list to {}", path.display()),
                         Err(error) => self.status = format!("Could not save {}: {error}", path.display()),
                     },

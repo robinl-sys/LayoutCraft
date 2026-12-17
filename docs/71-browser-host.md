@@ -157,3 +157,30 @@ window buttons are gone from the title bar.
 shown anywhere (there is no title bar and the page title is not set); settings and recent files are not kept between visits; the clipboard
 and the theme were not tried in a browser; `std::fs` users that are not behind `settings::file` (My Shapes, templates, AutoRecover's own
 folder, the file watcher) fail with an error or find nothing, and were not each exercised.
+
+**Stage 3 (2026-12-17): files and storage in the browser.**
+
+- **Open:** File > Open... (and Insert > stencil open in the Shapes pane) opens the browser's file chooser through `host::request_pick`; the
+  answer comes back through `host::finished_reads` (the same queue as dropped files) and opens by `load_bytes` or `open_stencil_bytes`.
+- **Save and export:** the dialogs of a browser build answer with the suggested file name, and the write that follows (`host::write_file`)
+  becomes a download of that name instead of a file write. Save, Save as, Save a copy, model JSON, CSV lists and the export formats all go
+  through it, so they download. The browser decides where the file goes and may ask. The status line says "Saved name.vsdx", never a path.
+- **Settings:** `settings::read_text` and `settings::write_text` keep a state file by name: a file in the settings folder on the desktop, an
+  entry `layoutcraft:<name>` in the page's local storage in the browser, with the same text. Converted so far: the palette (`appearance.txt`),
+  the quick access toolbar and hidden ribbon commands, Quick Shapes counts and the metric/US choice, and the language. The recent list,
+  opened stencils, My Shapes folder, template folder, AutoRecover, version history and the SVG import choice still go through
+  `settings::file`, which has no folder in the browser: they remember nothing there.
+
+Checked by hand in headless Edge 159 (the file chooser was answered through the debugging port): File > Open... raised the chooser (one
+file, the accept list set) and the chosen fixture opened and drew; File > Save as... downloaded `public-connectors.vsdx` (a valid package,
+byte for byte the file that was opened, as nothing was changed); changing the palette to Dark wrote `layoutcraft:appearance.txt` = `dark` and
+the page came back dark after a reload.
+
+**Limits of stage 3:** the File page still shows the desktop's "Path" box and a Recent list (both useless in the browser); a drawing opened
+from the chooser is saved by download only, so "Save" downloads again instead of writing over something, and there is no way to put a
+name on the open drawing elsewhere; a chosen file while the open drawing has unsaved changes is refused (no discard prompt yet); the
+File System Access API (writing back to a chosen file in Chromium) is not used; the other opens (Check a file, Open and Repair, model JSON,
+Compare, pictures, SVG files, stencils from My Shapes) answer "nothing chosen" with no message of their own yet (rule 7: they should say
+"not available in the browser"); IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
+state is per browser profile and per address. The filename a browser gives a download (for example "public-connectors (1).vsdx") is the
+browser's business.

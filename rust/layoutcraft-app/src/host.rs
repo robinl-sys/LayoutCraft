@@ -23,6 +23,33 @@ pub(crate) fn now() -> SystemTime {
     }
 }
 
+/// What a file the user brought in is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pick {
+    /// A drawing to open (File > Open, or a file dropped on the window).
+    Drawing,
+    /// A stencil to open in the Shapes pane.
+    Stencil,
+}
+
+impl Pick {
+    /// The file types the browser's chooser offers.
+    #[cfg(target_arch = "wasm32")]
+    fn accept(self) -> &'static str {
+        match self {
+            Pick::Drawing => ".vsdx,.vstx,.vsdm,.vstm,.vsd,.vss,.vst,.vdx,.vsx,.vtx,.excalidraw,.drawio,.dxf,.json",
+            Pick::Stencil => ".vssx,.vss,.vsx",
+        }
+    }
+}
+
+/// A file read in the browser: what it is for, its name and its bytes (or why they could not be read).
+pub(crate) struct Read {
+    pub kind: Pick,
+    pub name: PathBuf,
+    pub bytes: Result<Vec<u8>, String>,
+}
+
 /// The files dropped on the window in this frame. On the desktop they are paths to read. In the browser a path is only a name: the
 /// contents are read in the background (the browser reads files asynchronously) and come back through [`finished_reads`], so this list is
 /// empty there.
@@ -39,7 +66,7 @@ pub(crate) fn dropped_paths(ctx: &eframe::egui::Context) -> Vec<PathBuf> {
             wasm_bindgen_futures::spawn_local(async move {
                 let name = file.path().to_path_buf();
                 let bytes = file.bytes_async().await;
-                READY.with(|ready| ready.borrow_mut().push((name, bytes)));
+                READY.with(|ready| ready.borrow_mut().push(Read { kind: Pick::Drawing, name, bytes }));
                 ctx.request_repaint();
             });
         }
@@ -49,12 +76,11 @@ pub(crate) fn dropped_paths(ctx: &eframe::egui::Context) -> Vec<PathBuf> {
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
-    static READY: std::cell::RefCell<Vec<(PathBuf, Result<Vec<u8>, String>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static READY: std::cell::RefCell<Vec<Read>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Dropped files whose contents have been read since the last call: the name and the bytes, or why they could not be read. Always empty on
-/// the desktop, where the drop gives paths.
-pub(crate) fn finished_reads() -> Vec<(PathBuf, Result<Vec<u8>, String>)> {
+/// Files whose contents have been read since the last call. Always empty on the desktop, where dialogs and drops give paths.
+pub(crate) fn finished_reads() -> Vec<Read> {
     #[cfg(target_arch = "wasm32")]
     {
         READY.with(|ready| std::mem::take(&mut *ready.borrow_mut()))
@@ -63,6 +89,81 @@ pub(crate) fn finished_reads() -> Vec<(PathBuf, Result<Vec<u8>, String>)> {
     {
         Vec::new()
     }
+}
+
+/// Asks the person for a file of `kind`. In the browser this opens the browser's file chooser and the answer comes back through
+/// [`finished_reads`]; the desktop's dialogs answer at once, so this does nothing there.
+pub(crate) fn request_pick(ctx: &eframe::egui::Context, kind: Pick) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+            return;
+        };
+        let Some(input) = document.create_element("input").ok().and_then(|element| element.dyn_into::<web_sys::HtmlInputElement>().ok()) else {
+            return;
+        };
+        input.set_type("file");
+        input.set_accept(kind.accept());
+        let chosen = input.clone();
+        let ctx = ctx.clone();
+        let on_change = wasm_bindgen::closure::Closure::once(move || {
+            let Some(file) = chosen.files().and_then(|files| files.get(0)) else {
+                return;
+            };
+            wasm_bindgen_futures::spawn_local(async move {
+                let name = PathBuf::from(file.name());
+                let bytes = match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
+                    Ok(buffer) => Ok(js_sys::Uint8Array::new(&buffer).to_vec()),
+                    Err(_) => Err("the browser could not read the file".to_string()),
+                };
+                READY.with(|ready| ready.borrow_mut().push(Read { kind, name, bytes }));
+                ctx.request_repaint();
+            });
+        });
+        input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
+        on_change.forget();
+        input.click();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (ctx, kind);
+    }
+}
+
+/// Writes `bytes` as the file `path`. On the desktop that is a crash-safe write; in the browser there is no folder to write to, so the
+/// file name of `path` becomes a download (the browser decides where it goes, and may ask).
+pub(crate) fn write_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        craft_atomic::atomic_write(path, bytes)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let name = path.file_name().map_or_else(|| "drawing".to_string(), |name| name.to_string_lossy().to_string());
+        let failed = |what: &str| std::io::Error::other(format!("the browser could not start the download ({what})"));
+        let parts = js_sys::Array::new();
+        parts.push(&js_sys::Uint8Array::from(bytes));
+        let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).map_err(|_| failed("blob"))?;
+        let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| failed("address"))?;
+        let anchor = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.create_element("a").ok())
+            .and_then(|element| element.dyn_into::<web_sys::HtmlAnchorElement>().ok())
+            .ok_or_else(|| failed("link"))?;
+        anchor.set_href(&url);
+        anchor.set_download(&name);
+        anchor.click();
+        let _ = web_sys::Url::revoke_object_url(&url);
+        Ok(())
+    }
+}
+
+/// The page's local storage (where the browser build keeps the settings), if the browser gives it.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
 }
 
 #[cfg(test)]

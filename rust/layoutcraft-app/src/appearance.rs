@@ -3,7 +3,8 @@
 //! Every colour of the interface is named here: neutral greys and one accent (`Chrome`), and the marks drawn over the page (`mark`).
 use super::LayoutCraftApp;
 use eframe::egui::{self, Color32, ThemePreference};
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
 
 /// The choices, as (stored name, shown name, preference).
 const PALETTES: [(&str, &str, ThemePreference); 3] =
@@ -168,21 +169,22 @@ fn shown_name(preference: ThemePreference) -> &'static str {
 }
 
 /// The preference stored in `file`; the system's when there is none or it says something else.
+#[cfg(test)]
 fn read_preference(file: &Path) -> ThemePreference {
-    let text = std::fs::read_to_string(file).unwrap_or_default();
+    parse_preference(&std::fs::read_to_string(file).unwrap_or_default())
+}
+
+fn parse_preference(text: &str) -> ThemePreference {
     PALETTES.iter().find(|(stored, _, _)| *stored == text.trim()).map_or(ThemePreference::System, |(_, _, p)| *p)
 }
 
+#[cfg(test)]
 fn write_preference(file: &Path, preference: ThemePreference) -> std::io::Result<()> {
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
     let stored = PALETTES.iter().find(|(_, _, p)| *p == preference).map_or("system", |(stored, _, _)| stored);
     craft_atomic::atomic_write(file, stored.as_bytes())
-}
-
-fn preference_file() -> Option<PathBuf> {
-    super::settings::file("appearance.txt")
 }
 
 /// "System" on a system that does not say what it wants is light (the toolkit's own choice would be dark).
@@ -206,8 +208,8 @@ pub(super) fn restore(ctx: &egui::Context) {
             }
         });
     }
-    if let Some(file) = preference_file() {
-        ctx.set_theme(read_preference(&file));
+    if let Some(text) = super::settings::read_text("appearance.txt") {
+        ctx.set_theme(parse_preference(&text));
     }
 }
 
@@ -224,10 +226,13 @@ impl LayoutCraftApp {
         response.response.on_hover_text("Colours of the application (the drawing keeps its own); System follows the operating system, and is light when it does not say");
         if chosen != current {
             ui.ctx().set_theme(chosen);
-            self.status = match preference_file().map(|file| write_preference(&file, chosen)) {
-                Some(Ok(())) => format!("Palette: {}", shown_name(chosen)),
-                Some(Err(error)) => format!("Palette: {} (it could not be saved: {error})", shown_name(chosen)),
-                None => format!("Palette: {} (it will not be remembered: no settings folder)", shown_name(chosen)),
+            let stored = PALETTES.iter().find(|(_, _, p)| *p == chosen).map_or("system", |(stored, _, _)| stored);
+            self.status = match super::settings::write_text("appearance.txt", stored) {
+                Ok(()) => format!("Palette: {}", shown_name(chosen)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    format!("Palette: {} (it will not be remembered: no settings folder)", shown_name(chosen))
+                }
+                Err(error) => format!("Palette: {} (it could not be saved: {error})", shown_name(chosen)),
             };
         }
     }

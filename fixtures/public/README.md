@@ -28,3 +28,5 @@ cargo run -p layoutcraft-conformance -- --root .. --manifest ../fixtures/public/
 
 The Visio-authored corpus and its Visio-exported PNGs remain in the private validation location (`docs/38-private-fixtures.md`)
 and are never distributed.
+
+`visio-recorded.json` is what Visio itself reported for these files (pages, top-level shapes, connectors, texts; written by `tools/record-visio-roundtrip.ps1` on a maintainer's machine, only facts about our own fixtures, no Visio-made file is kept). `cargo test -p layoutcraft-conformance` compares it with our importer's reading. Record it again after the fixtures change.

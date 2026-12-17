@@ -66,6 +66,32 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- The Styles window is named "Named styles" and says what it is for (the drawing's saved styles, against the one-click looks of Shape Styles).
+- Closing the window with unsaved changes asks first: Save and quit, Quit without saving, or Cancel.
+- The connect arrows of a turned shape turn with it, and a new neighbour is placed out of the side the arrow is on.
+- Fix: the plain connector arrowhead ignored the end size (small, large ...); it follows it now, and the medium size is unchanged.
+- Fix: the plain connector arrowhead ignored the end size (small, large ...); it follows it now, and the medium size is unchanged. A drawing with such arrowheads at another size exports slightly differently, so the recorded DXF, PDF and web page comparisons of four private drawings were re-recorded.
+- Fix: Fill, Line and Line ends showed two arrows (a drop-down and a sub-menu arrow) inside a menu.
+- Fix: the Edit text window wraps its rows of buttons instead of growing as wide as the longest row.
+- Fix: Save style in the Styles window gives a new style to the selected shapes (two undo steps: the style, then its use); saving a style that exists still only changes that style.
+- A colour picker with a hue ring and a saturation/brightness triangle, a before and after swatch, sliders for red, green, blue, hue, saturation and brightness, and the code field. It is used in the Fill, Line, Text and Paper colour windows, the layer colour and every colour swatch; the New style form has a swatch next to each colour code.
+- Fix: a bump on a line stayed (or did not appear) when the connector it crosses was changed by dragging a segment or an end; the hops of the connectors around it follow now.
+- Fix: the shape context menu read "Add to stencil&"; it is "Add to stencil...".
+- Fix: dragging a connector segment sideways moved a vertical segment the opposite way (a horizontal drag of a vertical segment went the other direction by the same amount); it now follows the pointer.
+- Fix: a selected group (or a part of one) had no blue connect arrows; they now go round the box that holds the group and add a neighbour connected to the whole group.
+- MCP tool `set_line_jumps`: read or set which lines hop and the look of the hop.
+- Export to a presentation (MCP `export` with format `pptx`): one slide per page, each a picture of the page. Not checked in PowerPoint yet.
+- File > Version history...: each Save keeps what the file held (the last 20, in the settings folder); open one as a new unsaved drawing.
+- Graphviz DOT graphs can be drawn on a new page (MCP tool `import_dot`): nodes, edges, labels, shapes and direction; what is not drawn is reported.
+- Page setup has Line jumps and Line jump style: choose which crossing lines hop and the shape of the hop; the connectors' hops follow, one undo step.
+- File > Undo history...: a list of the undo steps with their names; pick one to undo back through it.
+- File > Link data to shapes...: put the columns of a CSV table into the Shape Data of the shapes whose text is the key; typed values are kept; one undo step.
+- Link a table to shapes by a key (MCP tool `link_data`): the columns become Shape Data, a refresh keeps hand-typed values; one undo step.
+- Right-click on the empty page > Lay out the page...: direction and spacing choices, a count of the shapes that would move, one undo step.
+- Automatic layout (MCP tool `layout_page`; the engine can do it, the desktop command is next): shapes go into layers along their connectors, top to bottom or left to right, with a preview and one undo step.
+- File > New from template has three templates of our own: Flowchart, Org chart and Timeline, on US Letter or A4.
+- Groundwork for other languages: texts live in a message table with an English fallback and a test that every language has every text (one window moved over so far; no second language yet).
+- Key tips: tap Alt to see a letter under each ribbon tab (the same letters as Visio) and press it to pick the tab.
 - Tables: the MCP tool `create_table` draws a table as a group of rectangles with its texts and a header row. Visio has no table object, so it opens there as ordinary shapes.
 - Lists: the MCP tool `create_list` puts shapes into a list that lines them up in one direction with Visio's gap (the engine can do it; no desktop menu entry yet).
 - MCP: tools to list, add, attach and detach callouts (a shape tied to a target, with a tail that follows it).

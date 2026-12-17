@@ -268,3 +268,21 @@ fn a_glued_end_follows_its_shape_when_the_other_end_is_loose() {
     assert_eq!(at(&after, "end"), at(&before, "end"));
     assert!(after["end"]["glue"].is_null());
 }
+
+#[test]
+fn a_turned_shape_gets_its_neighbour_on_the_side_it_turned_to() {
+    use layoutcraft_engine::Direction;
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let a = engine.draw(0, 0, 4.0, 4.0, 7.0, 5.0).unwrap();
+    // a quarter turn clockwise: the shape's right side now faces down the page
+    engine.edit(0, 11, &a, -std::f64::consts::FRAC_PI_2, 0.0, 0.0, 0.0, 0).unwrap();
+    let made = engine.connect_new_neighbour(0, &a, Direction::Right, None).unwrap();
+    let shapes = &engine.document().unwrap().pages[0].shapes;
+    let find = |id: &str| shapes.iter().find(|s| s.visio_id.as_deref() == Some(id)).unwrap();
+    let (from, new) = (find(&a), find(&made));
+    let (from_centre, new_centre) = ((from.x + from.w / 2.0, from.y + from.h / 2.0), (new.x + new.w / 2.0, new.y + new.h / 2.0));
+    // model y grows downward: below, and not sideways
+    assert!(new_centre.1 > from_centre.1 + from.w / 2.0, "{from_centre:?} {new_centre:?}");
+    assert!((new_centre.0 - from_centre.0).abs() < 1e-6, "{from_centre:?} {new_centre:?}");
+}

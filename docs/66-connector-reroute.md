@@ -134,3 +134,13 @@ connector (`ConFixedCode` 2 keeps its route, as above).
 - Not built: a connector added with `add_connector` is drawn with the plain route and goes round shapes only at the next reroute; the setting has
   no switch in the desktop app or the MCP server yet; the cases listed under "Not measured".
 
+## Line jump settings (todo T4-10)
+
+2026-12-17. The page's line jump cells (`LineJumpCode`, `LineJumpStyle`, `LineJumpFactorX`, `LineJumpFactorY`) were read and used by the router, but
+nothing could change them. `Engine::line_jump` reads and `Engine::set_line_jump` writes them (`pageops::set_line_jump`; code 0 to 7, style 0 to 8, factor
+0.1 to 10) and then gives every straight connector its hops again with the same rule the router uses (`GroupEditor::rehop_connectors`): the paths stay,
+only the hop rows change; ONE undo step. The desktop app shows both choices in Page setup (applied at once); the MCP tool `set_line_jumps` (tool 95) reads and sets all four values.
+The hop shapes and the codes were measured earlier (`linejump-styles.vsdx`, `linejump-codes.vsdx` probes, see `groupedit.rs`); this step did not measure
+anything new in Visio. Tests: `layoutcraft-engine/tests/line_jump.rs`, app `page_setup_offers_the_line_jump_choices_named_for_assistive_technology`.
+Not built: the size factors in the window, a per-connector override.
+

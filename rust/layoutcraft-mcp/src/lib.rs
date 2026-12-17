@@ -397,13 +397,23 @@ impl Server {
                 if format == "png" {
                     return self.export_png(a, p);
                 }
+                if format == "pptx" {
+                    let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("a pptx export needs a path")?;
+                    let full = self.inside(Some(&json!(shown)))?;
+                    let bytes = self.engine.export_pptx()?;
+                    if let Some(dir) = full.parent() {
+                        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                    }
+                    craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
+                    return Ok(format!("wrote {shown} ({} bytes): one slide per page, each a picture of the page, not editable shapes", bytes.len()));
+                }
                 let text = match format {
                     "svg" => self.engine.svg_described(p, false).ok_or("no document")??,
                     "dxf" => self.engine.export_dxf(p)?.dxf,
                     "drawio" => self.engine.export_drawio()?,
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
                     "share" => self.engine.export_share_file()?.html,
-                    _ => return Err("format must be svg, png, dxf, drawio, excalidraw or share".into()),
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -903,6 +913,15 @@ impl Server {
                 let report: Value = serde_json::from_str(&self.engine.open_repaired(bytes, extension.as_deref())?).map_err(|e| e.to_string())?;
                 Ok(pretty(&report))
             }
+            "import_dot" => {
+                let text = match (a.get("text").and_then(Value::as_str), a.get("path")) {
+                    (Some(text), None) => text.to_string(),
+                    (None, Some(path)) => std::fs::read_to_string(self.inside(Some(path))?).map_err(|e| format!("could not read the text: {e}"))?,
+                    _ => return Err("give the graph as either `text` or `path`".into()),
+                };
+                let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Graph");
+                Ok(pretty(&self.engine.import_dot(&text, name)?.to_json()))
+            }
             "import_mermaid" => {
                 let text = match (a.get("text").and_then(Value::as_str), a.get("path")) {
                     (Some(text), None) => text.to_string(),
@@ -926,6 +945,20 @@ impl Server {
                 }
                 let p = self.page(a)?;
                 Ok(pretty(&self.engine.import_table(p, &text, &spec)?.to_json()))
+            }
+            "link_data" => {
+                let text = match (a.get("csv").and_then(Value::as_str), a.get("path")) {
+                    (Some(text), None) => text.to_string(),
+                    (None, Some(path)) => std::fs::read_to_string(self.inside(Some(path))?).map_err(|e| format!("could not read the table: {e}"))?,
+                    _ => return Err("give the table as either `path` or `csv`".into()),
+                };
+                let table = layoutcraft_engine::table_import::parse_csv(&text, None)?;
+                let key = a.get("keyColumn").and_then(Value::as_str).ok_or("keyColumn is the name of the table column that holds the key")?;
+                let field = a.get("matchField").and_then(Value::as_str).filter(|f| !f.is_empty());
+                let ids = if a.get("ids").is_some() { ids_of(a)? } else { Vec::new() };
+                let p = self.page(a)?;
+                let report = self.engine.link_data(p, &table, key, field, a.get("overwrite").is_some_and(truthy), &ids)?;
+                Ok(pretty(&json!({ "linked": report.linked, "written": report.written, "keptHandTyped": report.kept, "unmatchedShapes": report.unmatched_shapes, "unmatchedRows": report.unmatched_rows })))
             }
             "validate_package" => {
                 let bytes = std::fs::read(self.inside(a.get("path"))?).map_err(|e| e.to_string())?;
@@ -1129,6 +1162,48 @@ impl Server {
                     &texts,
                 )?;
                 Ok(pretty(&json!({ "id": id })))
+            }
+            "set_line_jumps" => {
+                let p = self.page(a)?;
+                let mut jump = self.engine.line_jump(p)?;
+                if let Some(code) = a.get("code") {
+                    jump.code = code.as_i64().ok_or("code is a whole number from 0 to 7")? as i32;
+                }
+                if let Some(style) = a.get("style") {
+                    jump.style = style.as_i64().ok_or("style is a whole number from 0 to 8")? as i32;
+                }
+                if let Some(x) = a.get("factorX") {
+                    jump.factor_x = x.as_f64().ok_or("factorX is a number from 0.1 to 10")?;
+                }
+                if let Some(y) = a.get("factorY") {
+                    jump.factor_y = y.as_f64().ok_or("factorY is a number from 0.1 to 10")?;
+                }
+                if a.get("code").is_some() || a.get("style").is_some() || a.get("factorX").is_some() || a.get("factorY").is_some() {
+                    self.engine.set_line_jump(p, &jump)?;
+                }
+                Ok(pretty(&json!({ "code": jump.code, "style": jump.style, "factorX": jump.factor_x, "factorY": jump.factor_y })))
+            }
+            "layout_page" => {
+                let p = self.page(a)?;
+                let ids = if a.get("ids").is_some() { ids_of(a)? } else { Vec::new() };
+                let down = match a.get("direction").and_then(Value::as_str).unwrap_or("down") {
+                    "down" => true,
+                    "right" => false,
+                    _ => return Err("direction must be down or right".into()),
+                };
+                let spacing = match a.get("spacing").and_then(Value::as_str).unwrap_or("normal") {
+                    "tight" => 0,
+                    "normal" => 1,
+                    "loose" => 2,
+                    _ => return Err("spacing must be tight, normal or loose".into()),
+                };
+                if a.get("preview").and_then(Value::as_bool).unwrap_or(false) {
+                    let moves = self.engine.layout_plan(p, &ids, down, spacing)?;
+                    let list: Vec<Value> = moves.iter().map(|m| json!({ "id": m.id, "dx": inch(m.dx), "dy": inch(m.dy) })).collect();
+                    return Ok(pretty(&json!({ "moves": list, "applied": false })));
+                }
+                let moved = self.engine.layout_apply(p, &ids, down, spacing)?;
+                Ok(pretty(&json!({ "moved": moved, "applied": true })))
             }
             "fit_container" => {
                 let p = self.page(a)?;
@@ -1384,7 +1459,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 91);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 95);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1442,6 +1517,91 @@ mod tests {
             assert!(texts.contains(&want), "{want} in {texts:?}");
         }
         assert!(call(&mut s, "create_table", json!({"left":1,"top":6,"rows":0,"columns":2})).0);
+    }
+
+    #[test]
+    fn layout_page_previews_then_moves_shapes_into_layers_in_one_step() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":1.5})).1);
+        let b = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":6,"y0":5,"x1":7,"y1":5.5})).1);
+        assert!(!call(&mut s, "add_connector", json!({"from":{"id":a.clone()},"to":{"id":b.clone()}})).0);
+        let (err, preview) = call(&mut s, "layout_page", json!({"preview":true,"direction":"down"}));
+        assert!(!err, "{preview}");
+        let preview: Value = serde_json::from_str(&preview).unwrap();
+        assert_eq!(preview["applied"], false);
+        assert!(!preview["moves"].as_array().unwrap().is_empty());
+        let shapes = |s: &mut Server| serde_json::from_str::<Value>(&call(s, "list_shapes", json!({})).1).unwrap();
+        let before = shapes(&mut s);
+        let (err, done) = call(&mut s, "layout_page", json!({"direction":"down","spacing":"tight"}));
+        assert!(!err, "{done}");
+        let after = shapes(&mut s);
+        assert_ne!(before, after, "the shapes moved");
+        let y = |list: &Value, wanted: &str| list.as_array().unwrap().iter().find(|r| r["id"] == wanted).unwrap()["y"].as_f64().unwrap();
+        // a is the source, so it is above b (y of list_shapes is up)
+        assert!(y(&after, &a) > y(&after, &b), "the source is above its target");
+        assert!(call(&mut s, "layout_page", json!({"direction":"sideways"})).0);
+        assert!(call(&mut s, "layout_page", json!({"spacing":"huge"})).0);
+    }
+
+    #[test]
+    fn link_data_fills_shape_data_by_key_and_keeps_hand_typed_values() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":1.5})).1);
+        assert!(!call(&mut s, "set_text", json!({"id":a.clone(),"text":"Web"})).0);
+        let (err, out) = call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Ann\nDb,Bo","keyColumn":"Name"}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((out["linked"].as_u64(), out["written"].as_u64()), (Some(1), Some(1)));
+        assert_eq!(out["unmatchedRows"], json!(["Db"]));
+        assert!(!call(&mut s, "set_shape_data", json!({"id":a.clone(),"name":"Owner","value":"Zed"})).0);
+        let out: Value = serde_json::from_str(&call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Name"})).1).unwrap();
+        assert_eq!(out["keptHandTyped"], 1);
+        assert!(call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Nope"})).0);
+        assert!(call(&mut s, "link_data", json!({"path":"../outside.csv","keyColumn":"Name"})).0, "outside the root is refused");
+    }
+
+    #[test]
+    fn import_dot_draws_a_new_page_reports_losses_and_stays_below_the_root() {
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, out) = call(&mut s, "import_dot", json!({"text":"digraph { a -> b [color=red]; b -> c }","name":"G"}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((out["nodes"].as_u64(), out["connectors"].as_u64()), (Some(3), Some(2)));
+        assert!(out["losses"].as_array().is_some_and(|l| !l.is_empty()), "the colour is reported");
+        assert!(call(&mut s, "import_dot", json!({"text":"flowchart TD\nA-->B"})).0, "other text is refused");
+        assert!(call(&mut s, "import_dot", json!({"path":"../g.dot"})).0, "outside the root");
+        assert!(call(&mut s, "import_dot", json!({})).0);
+    }
+
+    #[test]
+    fn export_pptx_writes_a_presentation_below_the_root_only() {
+        let dir = std::env::temp_dir().join(format!("lc-mcp-pptx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Server::new(dir.clone());
+        let (err, out) = call(&mut s, "export", json!({"format":"pptx","path":"talk.pptx"}));
+        assert!(!err, "{out}");
+        assert!(out.contains("one slide per page"), "{out}");
+        assert_eq!(&std::fs::read(dir.join("talk.pptx")).unwrap()[..2], b"PK");
+        assert!(call(&mut s, "export", json!({"format":"pptx"})).0, "needs a path");
+        assert!(call(&mut s, "export", json!({"format":"pptx","path":"../x.pptx"})).0, "outside the root");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_line_jumps_reads_and_changes_the_page_settings() {
+        let mut s = Server::new(std::env::temp_dir());
+        let read: Value = serde_json::from_str(&call(&mut s, "set_line_jumps", json!({})).1).unwrap();
+        let (err, out) = call(&mut s, "set_line_jumps", json!({"code":2,"style":3,"factorX":1.5}));
+        assert!(!err, "{out}");
+        let now: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((now["code"].as_i64(), now["style"].as_i64(), now["factorX"].as_f64()), (Some(2), Some(3), Some(1.5)));
+        assert_eq!(now["factorY"], read["factorY"], "what is not named stays");
+        assert!(call(&mut s, "set_line_jumps", json!({"code":9})).0, "out of range is refused");
+        let again: Value = serde_json::from_str(&call(&mut s, "set_line_jumps", json!({})).1).unwrap();
+        assert_eq!(again["code"], 2, "the refused change changed nothing");
     }
 
     #[test]

@@ -249,3 +249,130 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
 - **Tests:** the stamp comparison (changed, quiet after it was seen, gone, never there) and an app test of the whole round: someone else writes the file, a Save writes nothing, Keep mine and Save writes, the own save is quiet, a second change and Reload opens their version.
 - **Not built:** a merge of the two versions, watching without polling (it looks every 2 s, also while the window is in the background), a notice for a changed file that is not the open one (stencils, templates), and a hand test with a real cloud drive (a sync tool that rewrites the file in two steps may ask twice).
 
+## Key tips (todo T3-06 step 1)
+
+2026-12-17. Tapping Alt on its own shows a letter under each ribbon tab (File F, Home H, Insert N, Draw D, Design G, Data A, Process P, Review R,
+View W, Help Y, the letters Visio uses; a tab Visio does not have takes the first free letter of its name; Q stays for the command search). A
+letter picks the tab and puts the letters away; Esc or a click puts them away without choosing. An Alt used with another key (Alt+Q, Alt+letter)
+is not a tap, and a tap while a text box has the keyboard does nothing. Code: `ribbon::key_tip_letters` and `App::key_tip_input`; tests in `ribbon.rs`
+and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab`.
+
+- **Not built:** the second level (the letters over the commands of the picked tab and over the quick access toolbar), a screen reader announcement of the
+  letters, and the letters of the File page entries.
+- **Spell check (F7) is not started and needs a decision:** it needs a word list per language. A list under a licence compatible with MIT OR Apache-2.0
+  (AGENTS.md 20) has to be found and recorded in `THIRD-PARTY-NOTICES.txt`, or the app asks the operating system's spell checker (different on each
+  platform). Which of the two is the maintainer's call.
+- **Options consolidation is not started:** the settings are spread over File > Options and several right-click menus; which ones move is a design choice.
+
+## Languages: the message table (todo T3-05 step 1)
+
+2026-12-17. The infrastructure for more than one language, with one window moved over as the pilot. Code: `layoutcraft-app/src/i18n.rs`, tables in
+`layoutcraft-app/locales/<code>.json` (flat `key: text`, `{name}` for a value the program puts in).
+
+- `i18n::tr(key)` gives the text in the language in use, else in English, else the key itself (a missing translation shows English, a missing key shows
+  its name, never a blank or a crash). `trf(key, &[(name, value)])` also puts values in.
+- The language comes from `language.txt` in the settings folder (one code, read at start; English when the file or the code is missing). There is no
+  language choice in Options yet: it is offered once a second language has been read through.
+- **The check** (a unit test, so `cargo test -p layoutcraft-app` in CI runs it): every language has every key of English and no more, each text keeps
+  the same `{placeholders}` (in any order), and every `i18n::tr("key")` or `trf("key", ..)` in `main.rs` names a key English has. The checker itself is
+  tested with broken tables.
+- Pilot: the "The file changed on disk" window (`disk.*` keys).
+- **Not done:** the other texts of the app (several thousand strings in `main.rs`, the ribbon names in `ribbon-web.json`, the help, the MCP
+  descriptions and the web shell), plural forms and number or date formats (`craft-i18n` would bring ICU4X, `docs/51`), right-to-left layout, a
+  language choice in Options, and any second language. The first languages named in the todo are German, French, Spanish, Simplified Chinese and
+  Japanese; each needs a native-speaker review noted here before it is offered. Moving the rest is a long, mechanical job that should go a window at a
+  time, with the check running.
+
+## Built-in templates (todo T3-04 step 1)
+
+2026-12-17. File > New from template has a "Built in" row above the folder list: **Flowchart**, **Org chart** and **Timeline**, and a check box "A4 paper
+(otherwise US Letter)". Code: `layoutcraft-engine/src/builtin_templates.rs` (`BUILTIN_TEMPLATES`, `Engine::new_from_builtin(id, metric)`).
+
+- **Provenance:** every template is built at run time from our own plain shapes (rectangles, rounded boxes, a diamond, ellipses, text boxes, a line) and
+  glued connectors by the drawing functions of the engine. There is no stored template file, no stencil geometry and no artwork of anyone else, so no
+  provenance entry is needed beyond this one (`AGENTS.md` 16, 21).
+- The new drawing has no undo history and belongs to no file, like a drawing from a `.vstx` template.
+- Tests: engine `builtin_templates.rs` (shapes, texts, connectors, saved and read again, A4 and Letter, shapes inside the page) and the app frame test
+  `a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen`.
+- **Not built:** the other templates of the todo (cross-functional flowchart, network, floor plan, basic electrical), more built-in stencils for the
+  Shapes panel (and their connection points), a preview picture in the list, and a template menu in the MCP server.
+
+## Automatic layout (todo T3-02 step 1: engine and MCP)
+
+2026-12-17. Approved by the maintainer on 2026-12-16 for the desktop app and the MCP server. Code: `layoutcraft-engine/src/layout.rs`
+(`Engine::layout_plan`, `Engine::layout_apply`, `SPACING_PRESETS`), MCP tool `layout_page` (tool 92).
+
+- **The method** (layered, deterministic): an arrow that closes a loop is set aside by a depth first walk that starts at the shapes nothing points to
+  (else at the shape highest on the page); each shape goes into the layer after its last predecessor; inside a layer the shapes are ordered by the
+  average place of their neighbours (two sweeps; ties by present place, then by id); layers follow each other with a gap, each centred on the middle of the
+  shapes' old box. The same drawing always gives the same layout.
+- **Direction and spacing:** top to bottom or left to right; Tight 0.3 in, Normal 0.5 in or Loose 0.9 in between neighbours (layers one and a half
+  times that).
+- **Scope:** the whole page, or the shapes named. Locked shapes (position locked), shapes inside a group and connectors are not moved; an arrow to
+  such a shape does not count. Connectors follow their shapes (the normal move). A preview returns the moves without changing anything; applying is ONE
+  undo step and nothing happens (no undo step) when everything is in its place.
+- **Not Visio's Re-layout Page:** it was not compared with Visio yet (the layout of Visio's own command depends on the page's layout settings; a
+  measurement through the automation interface is the next step). The rules above are ours.
+- **Not built:** the desktop command and its preview, tree layouts with a root choice (an org chart is laid out as layers today), radial or compact
+  layouts, long arrows that skip layers (no dummy points), aligning the layers' shapes on their connectors, containers and lists as units.
+
+### Automatic layout: the desktop command (T3-02 step 2)
+
+2026-12-17. Right-click on the empty page > "Lay out the page..." opens a small window: direction (top to bottom, left to right), spacing (Tight,
+Normal, Loose) and a live count of the shapes that would move ("Everything is in its place already" disables the button). With two or more shapes
+selected the layout is limited to them. "Lay out" is ONE undo step. The window only calls `layout_plan` and `layout_apply` of the engine (AGENTS.md 8).
+Test: `the_page_menu_lays_the_page_out_and_one_undo_puts_it_back`. Not built: a drawn preview of the new places on the page, a ribbon button (the
+Arrange group is for the Visio parity layout of the ribbon), keyboard shortcut.
+
+## Linking data (todo T3-03 step 2, engine and MCP)
+
+2026-12-17. The todo's order starts with reading Visio's own data graphics; that needs Visio-made files (private, AGENTS.md 17) and a measurement
+through Visio, so it is NOT started. This step is the second one: link a table to shapes by a key. Code: `layoutcraft-engine/src/data_link.rs`
+(`Engine::link_data`), MCP tool `link_data` (tool 93, a table as CSV text or a file below the root).
+
+- The first row of the table names the columns; one column is the key. A shape matches when its text, or its Shape Data field `matchField`, equals
+  the key of a row (no case, no surrounding space). Every other column becomes a Shape Data row of that name (the file keeps Visio's Shape Data, so
+  Visio shows it in its Shape Data window).
+- **Refresh keeps hand-typed values:** a field that already holds another, non-empty value is left alone and counted (`keptHandTyped`) unless
+  `overwrite` is on. The report also lists shapes that found no row and rows no shape asked for.
+- ONE undo step; nothing is written (no undo step) when everything is current. Tests: `layoutcraft-engine/tests/data_link.rs`, MCP test.
+- **Not built:** the data window of the desktop app, remembering which fields came from the table (so a refresh can tell "typed by hand" from
+  "an older table value" - today a changed value always counts as hand-typed unless `overwrite`), live links to a file or workbook, data graphics
+  (text callout, data bar, icon set, colour) and a legend, native Visio data graphics.
+
+### Linking data: the desktop window (T3-03 step 2b)
+
+2026-12-17. File > "Link data to shapes..." opens a window like "Diagram from a table": paste CSV or load a file, choose the key column, optionally
+the Shape Data field that holds the key (empty: the shape's text), and "Overwrite values that differ". It shows the row count and columns, and
+"Link the data" runs `Engine::link_data` as ONE undo step; the status line reports linked, written, kept-by-hand and unmatched counts. Test:
+`the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step`. Not built: a Shape Data window to look at the result next to it
+(the existing Shape Data editing shows it), a list of the unmatched shapes and rows in the window, remembered links, data graphics.
+
+## Undo history (todo T4-02)
+
+2026-12-17. File > "Undo history..." opens a window that lists the undo steps, newest first, as "N. name"; picking one undoes it and every step after it.
+The names come from the command that made the step (`finish_edit`); a step made by another path (a drag, a nudge) shows as "Change". The list lives
+in the app (the engine keeps only the saved states), so the names are lost when a drawing is opened again, which also empties the steps. Test:
+`the_undo_history_names_the_steps_and_undoes_back_through_the_one_picked`. Not built: a drop-down arrow on the Undo button of the quick access bar,
+the same list for Redo, names for steps made by dragging.
+
+## Version history (todo T4-05)
+
+2026-12-17. Before a Save writes over a file, the app keeps what the file held (`layoutcraft-app/src/versions.rs`) in the `versions/` folder of the
+settings folder, one folder per file (named from a hash of its path), the newest 20 per file, none when the contents equal the newest kept, none for a
+file over 64 MB. Nothing is kept beside the drawing and nothing leaves the machine. File > "Version history..." lists them (age and size, newest first);
+choosing one opens it as a NEW, unsaved drawing, so a restore writes over nothing: Save as decides where it goes. It refuses while there are unsaved
+changes. Tests: `versions.rs` unit tests and the frame test `a_save_keeps_the_earlier_file_and_the_version_window_opens_it_as_an_unsaved_drawing`.
+Not built: a side-by-side compare with the current drawing (Review changes can compare two files already), naming or pinning a version, a limit in
+the settings, versions for Save a copy and for drawings saved by other programs.
+
+## The colour picker (2026-12-17)
+
+`layoutcraft-app/src/colourpicker.rs`: a ring of hues with a triangle inside it (its corners the pure colour, white and black, turning with the hue, as
+in Photoshop's older picker), a before and after swatch, sliders for red, green, blue, hue, saturation and brightness, and a code field (in the
+swatch button's pop-up). The window colours (fill, line, text, paper, layer) and every swatch button use it instead of egui's picker; the New style form
+has a swatch next to each colour code. Hue, saturation and brightness are kept between frames so a grey keeps its hue and a drag does not jump.
+The ring and the triangle are pointer-only; the sliders and the code field are the keyboard and assistive-technology route to the same values (AGENTS.md
+13). Tests: the colour maths and the triangle geometry (unit tests) and a frame test that the colour window shows the sliders and named swatches.
+Not built: a gradient behind each slider, a list of recently used colours in the picker, an eyedropper.
+

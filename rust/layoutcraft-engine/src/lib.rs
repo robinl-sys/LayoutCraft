@@ -3,6 +3,10 @@
 //! in the C ABI of the web shell; the native app uses it directly. Every method returns `Result<_, String>` (the
 //! text is what the wasm build puts into its output buffer), so both hosts report errors the same way.
 pub mod borders;
+mod builtin_templates;
+pub mod layout;
+pub mod data_link;
+pub use builtin_templates::BUILTIN_TEMPLATES;
 pub mod check;
 pub mod compare;
 pub mod drawio_edges;
@@ -23,6 +27,8 @@ pub mod pdf;
 pub mod review;
 pub mod sharefile;
 pub mod mermaid;
+pub mod dot;
+pub mod pptx;
 pub mod table_import;
 pub mod svgpdf;
 pub mod ttf;
@@ -1184,6 +1190,7 @@ impl Engine {
         let moved = layoutcraft_vsdx::routeedit::move_segment(&route, segment, offset)?;
         let patch = editor.pinned_route_patch(id, &moved, self.pin_edited_routes()).ok_or("the route does not start and end at the connector's ends")?;
         let bytes = patch_page_cells(package, page, &[patch]).map_err(|e| e.to_string())?;
+        let bytes = self.with_hops_after_edit(page, bytes, id, Some(route))?;
         let previous = self.bytes.clone();
         self.adopt(bytes)?;
         self.history.push(previous);
@@ -2358,7 +2365,16 @@ impl Engine {
         };
         let (dx, dy) = direction.step();
         let middle = ((left + right) / 2.0, (bottom + top) / 2.0);
-        let offset = (dx * ((right - left) / 2.0 + avenue(0) + width / 2.0), dy * ((top - bottom) / 2.0 + avenue(1) + height / 2.0));
+        let mut offset = (dx * ((right - left) / 2.0 + avenue(0) + width / 2.0), dy * ((top - bottom) / 2.0 + avenue(1) + height / 2.0));
+        // A turned shape has its own sides: the neighbour goes out of the side the arrow is on, in the shape's turned direction.
+        let turned = self.document().and_then(|doc| doc.pages.get(page).and_then(|p| p.shapes.iter().find(|s| s.visio_id.as_deref() == Some(from)).map(|s| (s.w, s.h, s.rot))));
+        if let Some((own_w, own_h, rot)) = turned.filter(|(_, _, rot)| rot.abs() > 1e-9) {
+            let (own_half, neighbour_half, gap) = if dx != 0.0 { (own_w / 2.0, width / 2.0, avenue(0)) } else { (own_h / 2.0, height / 2.0, avenue(1)) };
+            let reach = own_half + gap + neighbour_half;
+            // the model turns clockwise; the page has y up
+            let (sin, cos) = (-rot).to_radians().sin_cos();
+            offset = (reach * (dx * cos - dy * sin), reach * (dx * sin + dy * cos));
+        }
         let depth = self.undo_depth();
         let made = match pick {
             Some((stencil, master)) => self.stencil_drop(page, stencil, master, middle.0 + offset.0, middle.1 + offset.1),
@@ -2446,7 +2462,9 @@ impl Engine {
                 layoutcraft_vsdx::groupedit::EndTarget::Free(free.0, free.1)
             }
         };
+        let old_route = GroupEditor::open(package, page).ok().and_then(|editor| editor.connector_route(connector));
         let bytes = layoutcraft_vsdx::groupedit::move_connector_end(package, page, connector, begin, target).map_err(|e| e.to_string())?;
+        let bytes = self.with_hops_after_edit(page, bytes, connector, old_route)?;
         self.commit(bytes)
     }
 }
@@ -2958,6 +2976,37 @@ impl Engine {
         let (bytes, shape) = layoutcraft_vsdx::writer::add_master_instance(&with_master, page, &new_master, x, y).map_err(|e| e.to_string())?;
         self.commit(bytes)?;
         Ok(shape)
+    }
+
+    /// `bytes` (the drawing after the route of connector `id` changed) with the hops of the connectors around it brought up to date: see
+    /// `GroupEditor::rehop_after_edit`. `old_route` is the connector's route before the change (page inches).
+    fn with_hops_after_edit(&self, page: usize, bytes: Vec<u8>, id: &str, old_route: Option<Vec<(f64, f64)>>) -> Result<Vec<u8>, String> {
+        let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let jump = moved.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.line_jump.clone().unwrap_or_default();
+        let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
+        let patches = editor.rehop_after_edit(&jump, id, old_route.as_deref());
+        if patches.is_empty() {
+            return Ok(bytes);
+        }
+        patch_page_cells(&moved, page, &patches).map_err(|e| e.to_string())
+    }
+
+    /// The line jump settings of `page` (the defaults when the page sheet has none).
+    pub fn line_jump(&self, page: usize) -> Result<layoutcraft_model::LineJump, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        Ok(package.pages().map_err(|e| e.to_string())?.get(page).ok_or_else(|| format!("no page {page}"))?.line_jump.clone().unwrap_or_default())
+    }
+
+    /// Set the line jumps of `page` (which lines hop and how the hop looks; `layoutcraft_vsdx::pageops::set_line_jump`) and give the
+    /// connectors their hops again (their paths stay), ONE undo step.
+    pub fn set_line_jump(&mut self, page: usize, jump: &layoutcraft_model::LineJump) -> Result<(), String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let bytes = layoutcraft_vsdx::pageops::set_line_jump(package, page, jump).map_err(|e| e.to_string())?;
+        let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
+        let patches = editor.rehop_connectors(jump);
+        let bytes = if patches.is_empty() { bytes } else { patch_page_cells(&moved, page, &patches).map_err(|e| e.to_string())? };
+        self.commit(bytes)
     }
 
     /// Change Shape: replace a shape by an instance of a master; `text` is `shape id|master id`; `index` < 0 means the master is one of the drawing, else it is imported from stencil `index`. Glued connectors are routed again. ONE undo step; returns the new id.

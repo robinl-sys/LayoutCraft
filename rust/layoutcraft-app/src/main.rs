@@ -14,10 +14,13 @@ use layoutcraft_vsdx::{
 
 mod appearance;
 mod autorecover;
+mod colourpicker;
+mod versions;
 mod connectors;
 mod connpoints;
 mod filepage;
 mod filewatch;
+mod i18n;
 mod fonts;
 mod gallery;
 mod styles;
@@ -1317,6 +1320,9 @@ fn shape_tile(ui: &egui::Ui, rect: egui::Rect, response: &egui::Response, pictur
 }
 
 /// A ribbon tab: its name, with a line under the chosen one (not a filled box).
+/// The path text that stands for a built-in template in `Action::UseTemplate` (a real path never starts with it).
+const BUILTIN_PREFIX: &str = "builtin:";
+
 fn ribbon_tab(ui: &mut egui::Ui, name: &str, chosen: bool) -> egui::Response {
     let text = if chosen { fonts::bold(name) } else { egui::RichText::new(name) };
     // as wide as the name in bold, chosen or not, so that the tabs stay where they are when another one is picked
@@ -4176,7 +4182,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
 
         let arrow = |driver: &Driver| serde_json::from_str::<serde_json::Value>(&driver.app.engine.style_info_json(0, &connector).unwrap()).unwrap()["endArrow"].as_f64();
         assert_ne!(arrow(&driver), Some(14.0));
-        choose(&mut driver, &["Styles \u{25be}", "Line ends \u{25be}", "End arrowhead", "Hollow triangle"]);
+        choose(&mut driver, &["Styles \u{25be}", "Line ends", "End arrowhead", "Hollow triangle"]);
         assert_eq!(arrow(&driver), Some(14.0), "{}", driver.app.status);
     }
 
@@ -4193,9 +4199,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
                 driver.frames(3);
             }
         };
-        choose(&mut driver, &["Styles \u{25be}", "Line ends \u{25be}", "End arrowhead", "Crow's foot"]);
+        choose(&mut driver, &["Styles \u{25be}", "Line ends", "End arrowhead", "Crow's foot"]);
         assert_eq!(driver.app.engine.connector_ends().end, 27, "{}", driver.app.status);
-        choose(&mut driver, &["Styles \u{25be}", "Line ends \u{25be}", "Start arrowhead", "Hollow triangle"]);
+        choose(&mut driver, &["Styles \u{25be}", "Line ends", "Start arrowhead", "Hollow triangle"]);
         assert_eq!(driver.app.engine.connector_ends().begin, 14, "{}", driver.app.status);
         // a connector made now comes with them, and making it (ends included) is one undo step
         let depth = driver.app.engine.undo_depth();
@@ -4205,7 +4211,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!((look["beginArrow"].as_f64(), look["endArrow"].as_f64()), (Some(14.0), Some(27.0)), "{}", driver.app.status);
         // and the menu has a way back to the default
         assert_eq!(driver.app.engine.connector_ends(), layoutcraft_engine::ConnectorEnds { begin: 14, end: 27, begin_size: 2, end_size: 2 });
-        choose(&mut driver, &["Styles \u{25be}", "Line ends \u{25be}", "Back to the default ends"]);
+        choose(&mut driver, &["Styles \u{25be}", "Line ends", "Back to the default ends"]);
         assert_eq!(driver.app.engine.connector_ends(), layoutcraft_engine::ConnectorEnds::default(), "{}", driver.app.status);
     }
 
@@ -4214,7 +4220,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let (mut driver, ids) = Driver::new();
         driver.app.selected = Some(ids[0].clone());
         driver.frames(3);
-        for label in ["Styles \u{25be}", "Fill \u{25be}", "More colours..."] {
+        for label in ["Styles \u{25be}", "Fill", "More colours..."] {
             let at = driver.texts(label).into_iter().min_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("nothing says {label:?}"));
             driver.click(at.center(), Modifiers::NONE);
             driver.frames(3);
@@ -4355,6 +4361,43 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         };
         assert!(state(6, 11) && !state(0, 5), "only \"world\" is bold");
         assert!(driver.app.text_editor.is_some(), "the editor stays open");
+    }
+
+    /// The rows of buttons in the text editor wrap: the window stays about as wide as its text field, not as wide as the longest row.
+    #[test]
+    fn the_text_editor_wraps_its_rows_of_buttons() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.open_text_editor();
+        driver.frames(5);
+        let label = *driver.texts("Selected characters (select some text):").first().expect("the row for the selected characters");
+        let colour = driver.texts("Colour").into_iter().filter(|r| r.left() >= label.left()).max_by(|a, b| a.right().total_cmp(&b.right())).expect("the Colour button");
+        assert!(colour.right() - label.left() < 520.0, "the row ends {} px from its start", colour.right() - label.left());
+    }
+
+    /// Closing the window with unsaved changes asks first; Cancel stays, Quit without saving closes.
+    #[test]
+    fn closing_with_unsaved_changes_asks_first() {
+        let (mut driver, _) = Driver::new();
+        driver.app.dirty = false;
+        let ctx = driver.ctx.clone();
+        driver.app.guard_quit(&ctx);
+        assert!(!driver.app.quit_ask, "nothing to ask when nothing changed");
+        driver.app.dirty = true;
+        driver.app.quit_ask = true;
+        driver.frames(3);
+        assert!(!driver.texts("Do you really want to quit?").is_empty());
+        driver.commands.clear();
+        let cancel = *driver.texts("Cancel").first().expect("Cancel");
+        driver.click(cancel.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(!driver.app.quit_ask && !driver.commands.contains(&egui::ViewportCommand::Close), "{:?}", driver.commands);
+        driver.app.quit_ask = true;
+        driver.frames(3);
+        let quit = *driver.texts("Quit without saving").first().expect("Quit without saving");
+        driver.click(quit.center(), Modifiers::NONE);
+        assert!(driver.commands.contains(&egui::ViewportCommand::Close), "{:?}", driver.commands);
+        assert!(driver.app.quit_confirmed);
     }
 
     #[test]
@@ -4578,6 +4621,40 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab() {
+        let (mut driver, _) = Driver::new();
+        driver.frames(3);
+        assert!(driver.texts("N").is_empty(), "no key tips before Alt is tapped");
+        let tap = |driver: &mut Driver| {
+            driver.modifiers = Modifiers::ALT;
+            driver.frames(1);
+            driver.modifiers = Modifiers::NONE;
+            driver.frames(2);
+        };
+        tap(&mut driver);
+        assert!(!driver.texts("N").is_empty() && !driver.texts("H").is_empty() && !driver.texts("W").is_empty(), "a letter over the Insert, Home and View tabs");
+        // a letter picks the tab and puts the tips away
+        let insert = driver.app.ribbon.tabs.iter().position(|tab| tab.name == "Insert").unwrap();
+        assert_ne!(driver.app.ribbon_tab, insert);
+        driver.run(vec![Event::Text("n".to_string())]);
+        driver.frames(2);
+        assert_eq!(driver.app.ribbon_tab, insert);
+        assert!(driver.texts("N").is_empty(), "the tips are gone after a letter");
+        // Esc puts them away without choosing
+        tap(&mut driver);
+        assert!(!driver.texts("H").is_empty());
+        driver.key(Key::Escape, Modifiers::NONE);
+        assert!(driver.texts("H").is_empty());
+        assert_eq!(driver.app.ribbon_tab, insert);
+        // Alt used with another key (Alt+Q is the command search) is not a tap
+        driver.modifiers = Modifiers::ALT;
+        driver.run(vec![Event::Key { key: Key::Q, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT }]);
+        driver.modifiers = Modifiers::NONE;
+        driver.frames(3);
+        assert!(driver.texts("H").is_empty(), "Alt+Q does not show the tips");
+    }
+
+    #[test]
     fn a_file_changed_on_disk_is_never_written_over_without_asking() {
         let (mut driver, _) = Driver::new();
         let ctx = driver.ctx.clone();
@@ -4743,6 +4820,30 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!names(&driver).contains(&"Alarm".to_string()) && names(&driver).len() == count - 1, "{}", driver.app.status);
         driver.key(Key::Escape, Modifiers::NONE);
         assert!(driver.app.style_pick.is_none());
+    }
+
+    /// A style made in the Styles window goes to the selected shapes; saving a style that exists changes it without touching the selection.
+    #[test]
+    fn a_new_style_from_the_styles_window_is_applied_to_the_selection() {
+        let (mut driver, ids) = Driver::new();
+        driver.click(driver.middle_of(&ids[0]), Modifiers::NONE);
+        driver.app.style_pick = Some(Default::default());
+        {
+            let form = &mut driver.app.style_pick.as_mut().unwrap().new;
+            form.name = "Mine".to_string();
+            form.fill = "#12ab34".to_string();
+        }
+        driver.frames(3);
+        let press = |driver: &mut Driver, label: &str| {
+            let at = driver.texts(label).into_iter().min_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("nothing says {label:?}"));
+            driver.click(at.center(), Modifiers::NONE);
+            driver.frames(12);
+        };
+        press(&mut driver, "New style");
+        press(&mut driver, "Save style");
+        let fill = |driver: &Driver, id: &str| driver.app.doc_shape(id).and_then(|shape| shape.fill.clone()).map(|fill| fill.to_lowercase());
+        assert_eq!(fill(&driver, &ids[0]).as_deref(), Some("#12ab34"), "{}", driver.app.status);
+        assert_ne!(fill(&driver, &ids[1]).as_deref(), Some("#12ab34"), "only the selection");
     }
 
     #[test]
@@ -5909,6 +6010,90 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.connector_route_pinned(0, &connector), Some(false), "undo takes the move and the pin back");
     }
 
+    /// A segment follows the pointer the way it is dragged: a vertical one dragged to the right ends up to the right, a horizontal one dragged
+    /// down ends up lower (the page runs up, the scene down: only the horizontal one needs the sign turned).
+    #[test]
+    fn a_dragged_segment_moves_the_way_the_pointer_moved() {
+        for (horizontal_segment, pull) in [(false, egui::vec2(40.0, 0.0)), (false, egui::vec2(-40.0, 0.0)), (true, egui::vec2(0.0, 40.0)), (true, egui::vec2(0.0, -40.0))] {
+            let (mut driver, _ids) = Driver::new();
+            let a = driver.app.engine.draw(0, 0, 1.0, 6.0, 2.0, 7.0).unwrap();
+            let b = driver.app.engine.draw(0, 0, 5.0, 2.0, 6.0, 3.0).unwrap();
+            let connector = driver.app.engine.add_connector(0, &a, None, &b, None).unwrap();
+            driver.app.build_page(&driver.ctx.clone(), false);
+            driver.frames(3);
+            driver.app.selected = Some(connector.clone());
+            driver.frames(2);
+            let route = |driver: &Driver| driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).unwrap().1;
+            let before = route(&driver);
+            let handles = driver.app.segment_handles(&connector);
+            let Some((segment, middle)) = handles.into_iter().find(|(segment, _)| {
+                let (p, q) = (before[*segment], before[*segment + 1]);
+                ((p.y - q.y).abs() < 0.5) == horizontal_segment
+            }) else {
+                continue; // this route has no segment of that direction
+            };
+            let image = driver.app.image_rect(driver.app.last_viewport);
+            let from = driver.app.scene_to_screen(middle, image);
+            driver.drag(from, from + pull);
+            driver.frames(3);
+            let after = route(&driver);
+            // where the segments of that direction lie across (x for vertical ones, y for horizontal ones, scene px); the one that moved is the
+            // line that is new (a moved end segment gets a stub, so indexes change)
+            let lines = |points: &[egui::Pos2]| -> Vec<f32> {
+                points.windows(2).filter(|pair| ((pair[0].y - pair[1].y).abs() < 0.5) == horizontal_segment && (pair[0] - pair[1]).length() > 0.5).map(|pair| if horizontal_segment { pair[0].y } else { pair[0].x }).collect()
+            };
+            let (old_lines, new_lines) = (lines(&before), lines(&after));
+            let old_place = if horizontal_segment { before[segment].y } else { before[segment].x };
+            let new_place = new_lines.iter().copied().find(|line| old_lines.iter().all(|old| (old - line).abs() > 0.5)).unwrap_or(old_place);
+            let moved = new_place - old_place;
+            let wanted = if horizontal_segment { pull.y } else { pull.x } / driver.app.view_scale();
+            assert!(moved * wanted > 0.0, "the segment moved by {moved} scene px for a pull of {wanted}: it goes the way of the pointer ({before:?} -> {after:?})");
+            assert!((moved.abs() - wanted.abs()).abs() < wanted.abs() * 0.25 + 1.0, "by about the amount pulled: {moved} against {wanted}");
+        }
+    }
+
+    /// A group has connect arrows round the box that holds it, and an arrow makes a connected neighbour of the whole group.
+    #[test]
+    fn a_selected_group_has_connect_arrows_round_all_its_parts() {
+        let (mut driver, ids) = Driver::new();
+        driver.frames(3);
+        let root = driver.app.engine.group_op(0, 0, &format!("{}\n{}", ids[0], ids[1])).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        driver.click(driver.middle_of(&ids[0]), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.arrow_shape.as_deref(), Some(root.as_str()), "the group's arrows: {:?}", driver.app.selected);
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let frame = driver.app.arrow_scene_rect(&root).expect("the box round the parts");
+        for id in [&ids[0], &ids[1]] {
+            let part = LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(id).unwrap());
+            assert!(frame.contains_rect(part), "the group's box holds {id}");
+        }
+        // a click on the arrow on the right adds a connected neighbour of the group
+        let right = driver.app.scene_rect_to_screen(frame, image).right_center() + egui::vec2(14.0, 0.0);
+        let before = driver.app.engine.document().unwrap().pages[0].connectors.len();
+        driver.run(vec![Event::PointerMoved(right)]);
+        driver.frames(2);
+        driver.click(right, Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].connectors.len(), before + 1, "{}", driver.app.status);
+    }
+
+    /// The colour window is more than a code field: sliders for red, green, blue, hue, saturation and brightness, named for assistive technology.
+    #[test]
+    fn the_colour_window_offers_sliders_and_the_swatches_for_the_picker() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        driver.click(driver.middle_of(&ids[0]), Modifiers::NONE);
+        driver.app.run_action(&ctx, None, Some(crate::Action::ColourDialog("fill")));
+        driver.frames(3);
+        for wanted in ["Red", "Green", "Blue", "Hue", "Saturation", "Brightness", "Colour code (#rrggbb)"] {
+            assert!(!driver.texts(wanted).is_empty(), "{wanted} is shown in the colour window");
+        }
+        assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Before: ")) && driver.named.iter().any(|(name, ..)| name.starts_with("Now: ")), "the swatches are named");
+    }
+
     /// The right-click menu of the empty page keeps every route or gives every route back to the router.
     #[test]
     fn the_page_menu_keeps_all_routes_and_gives_them_back() {
@@ -7001,6 +7186,137 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::NewFromTemplate));
+        driver.frames(3);
+        let entry = driver.named("Org chart");
+        assert_eq!(entry.len(), 1, "the built-in template is listed: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        let a4 = driver.named("A4 paper (otherwise US Letter)");
+        assert_eq!(a4.len(), 1, "the paper choice is there");
+        driver.click(a4[0].0.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.template_a4);
+        let entry = driver.named("Org chart");
+        driver.click(entry[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        let document = driver.app.engine.document().unwrap();
+        assert_eq!(document.pages[0].name, "Org chart", "{}", driver.app.status);
+        assert!(document.pages[0].shapes.len() >= 6 && !document.pages[0].connectors.is_empty());
+        assert!(driver.app.loaded_path.is_none() && !driver.app.dirty && driver.app.template_window.is_none());
+        assert!((driver.app.page_width_in - 11.693).abs() < 0.01, "A4 wide: {}", driver.app.page_width_in);
+    }
+
+    #[test]
+    fn the_page_menu_lays_the_page_out_and_one_undo_puts_it_back() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        let places = |app: &crate::LayoutCraftApp| serde_json::to_string(&app.engine.document().unwrap().pages[0].shapes.iter().map(|s| (s.x, s.y)).collect::<Vec<_>>()).unwrap();
+        let before = places(&driver.app);
+        let depth = driver.app.engine.undo_depth();
+        driver.app.run_action(&ctx, None, Some(crate::Action::AutoLayout));
+        driver.frames(3);
+        assert!(driver.app.layout_window.is_some());
+        let button = driver.named("Lay out");
+        assert_eq!(button.len(), 1, "the window offers Lay out: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.layout_window.is_none(), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step: {}", driver.app.status);
+        assert_ne!(places(&driver.app), before, "the shapes moved");
+        driver.app.engine.undo().unwrap();
+        assert_eq!(places(&driver.app), before);
+    }
+
+    #[test]
+    fn the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        driver.app.engine.edit(0, 8, &format!("{}\nWeb", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&ctx, false);
+        let depth = driver.app.engine.undo_depth();
+        driver.app.run_action(&ctx, None, Some(crate::Action::LinkData));
+        driver.app.link_window.as_mut().expect("the window opens").text = "Name,Owner\nWeb,Ann".to_string();
+        driver.frames(3);
+        let button = driver.named("Link the data");
+        assert_eq!(button.len(), 1, "{:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.link_window.is_none(), "{}", driver.app.status);
+        assert!(driver.app.status.contains("Linked 1 shape"), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1);
+        let model = serde_json::to_value(driver.app.engine.document().unwrap()).unwrap();
+        assert!(model.to_string().contains("\"Owner\""), "the field is in the model");
+    }
+
+    #[test]
+    fn the_undo_history_names_the_steps_and_undoes_back_through_the_one_picked() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        let start = driver.app.engine.undo_depth();
+        for text in ["One", "Two", "Three"] {
+            let result = driver.app.engine.edit(0, 8, &format!("{}\n{text}", ids[0]), 0.0, 0.0, 0.0, 0.0, 0);
+            driver.app.finish_edit(&ctx, result, &format!("Text {text}"), Some(ids[0].clone()));
+        }
+        assert_eq!(driver.app.engine.undo_depth(), start + 3);
+        driver.app.run_action(&ctx, None, Some(crate::Action::UndoHistory));
+        driver.frames(3);
+        let second = driver.named(&format!("{}. Text Two", start + 2));
+        assert_eq!(second.len(), 1, "{:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(second[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), start + 1, "steps two and three are undone: {}", driver.app.status);
+    }
+
+    #[test]
+    fn page_setup_offers_the_line_jump_choices_named_for_assistive_technology() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.page_setup_open = true;
+        driver.frames(3);
+        assert!(!driver.texts("Line jumps").is_empty(), "the code choice is labelled");
+        assert!(!driver.texts("Line jump style").is_empty(), "the style choice is labelled");
+    }
+
+    #[test]
+    fn a_save_keeps_the_earlier_file_and_the_version_window_opens_it_as_an_unsaved_drawing() {
+        let folder = std::env::temp_dir().join(format!("lc-version-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        let file = folder.join("keep.vsdx");
+        std::fs::write(&file, driver.app.engine.export().unwrap().to_vec()).unwrap();
+        driver.app.loaded_path = Some(file.clone());
+        driver.app.versions_dir = Some(folder.join("versions"));
+        // change the drawing, then save: the file's earlier contents become a version
+        let ids = driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.finish_edit(&ctx, Ok(()), "Drew", Some(ids));
+        driver.app.save();
+        assert!(!driver.app.dirty, "{}", driver.app.status);
+        assert_eq!(crate::versions::list(driver.app.versions_dir.as_ref().unwrap(), &file).len(), 1);
+        let saved = std::fs::read(&file).unwrap();
+        driver.app.run_action(&ctx, None, Some(crate::Action::VersionHistory));
+        driver.frames(3);
+        let open: Vec<_> = driver.named.iter().filter(|(name, ..)| name.starts_with("Open just now")).map(|(_, rect, ..)| *rect).collect();
+        assert_eq!(open.len(), 1, "{:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(open[0].center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.loaded_path.is_none() && driver.app.dirty && !driver.app.versions_open, "{}", driver.app.status);
+        assert_eq!(std::fs::read(&file).unwrap(), saved, "the file is not changed");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
         let (mut driver, ids) = Driver::new();
         let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
@@ -7240,10 +7556,13 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.style_pick.as_mut().unwrap().new.fill = "#e8c000".to_string();
         driver.frames(2);
         press(&mut driver, "Save style");
-        assert_eq!((styles(&driver), driver.app.engine.undo_depth()), (count + 1, depth + 1), "{}", driver.app.status);
+        // saving a new style is two undo steps: the style, and giving it to the selected shape
+        assert_eq!((styles(&driver), driver.app.engine.undo_depth()), (count + 1, depth + 2), "{}", driver.app.status);
+        let fill = |driver: &Driver| driver.app.doc_shape(&ids[0]).and_then(|shape| shape.fill.clone()).map(|fill| fill.to_lowercase());
+        assert_eq!(fill(&driver).as_deref(), Some("#e8c000"), "the selected shape has the new style: {}", driver.app.status);
+        // and the new style is the chosen one, so Apply still works
         press(&mut driver, "Apply style to selection");
-        let fill = driver.app.doc_shape(&ids[0]).and_then(|shape| shape.fill.clone()).map(|fill| fill.to_lowercase());
-        assert_eq!(fill.as_deref(), Some("#e8c000"), "the new style was chosen: {}", driver.app.status);
+        assert_eq!(fill(&driver).as_deref(), Some("#e8c000"), "the new style was chosen: {}", driver.app.status);
     }
 
     #[test]
@@ -7300,9 +7619,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(made != ids[0] && size(&made) == size(&ids[0]), "a copy, as the arrow gives: {:?} {:?} {}", size(&made), size(&ids[0]), driver.app.status);
     }
 
-    /// The connect arrows of a shape turned sit around the turned outline, not around the frame it had before the turn.
+    /// The connect arrows of a turned shape turn with it: they sit round the shape's own frame, turned by the shape's angle (a user report;
+    /// before, they stayed on the box that held the turned outline).
     #[test]
-    fn the_connect_arrows_of_a_turned_shape_surround_its_turned_outline() {
+    fn the_connect_arrows_of_a_turned_shape_turn_with_it() {
         let (mut driver, ids) = Driver::new();
         driver.app.shapes_open = false;
         driver.frames(3);
@@ -7312,10 +7632,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.build_page(&ctx, false);
         driver.frames(2);
         let after = driver.app.arrow_scene_rect(&ids[0]).unwrap();
-        // the box that holds a square turned by 45 degrees is wider by the diagonal, around the same middle
-        let diagonal = before.width() * std::f32::consts::SQRT_2;
-        assert!((after.width() - diagonal).abs() < 1.0 && (after.height() - diagonal).abs() < 1.0, "{before:?} {after:?}");
-        assert!((after.center() - before.center()).length() < 1.0);
+        assert!((after.size() - before.size()).length() < 1.0 && (after.center() - before.center()).length() < 1.0, "the frame is the shape's own: {before:?} {after:?}");
+        let turn = driver.app.arrow_turn(&ids[0]).abs().to_degrees();
+        assert!((turn - 45.0).abs() < 1.0 || (turn - 315.0).abs() < 1.0, "{turn}");
     }
 
     /// A shape that paints far outside its own frame can be clicked where it is seen (the Composite master of Basic UML component).
@@ -8342,6 +8661,17 @@ struct ShapeMetrics {
 
 /// The window of File > New from template.
 /// The "Diagram from a table" window (todo T2-04): the CSV text, which columns mean what, and the preview.
+/// The "Link data to shapes" window (todo T3-03): a table, the key column, what the shapes' key is, and whether to overwrite.
+struct LinkWindow {
+    path: String,
+    text: String,
+    key_column: usize,
+    /// Shape Data field holding the key; empty: the shape's text.
+    field: String,
+    overwrite: bool,
+    note: String,
+}
+
 struct TableWindow {
     path: String,
     text: String,
@@ -8363,6 +8693,13 @@ impl TableWindow {
             delimiter: None,
         }
     }
+}
+
+/// The window of the automatic layout (todo T3-02): the choices, and the shapes it is limited to (empty: the whole page).
+struct LayoutWindow {
+    down: bool,
+    spacing: usize,
+    ids: Vec<String>,
 }
 
 struct TemplateWindow {
@@ -8619,6 +8956,10 @@ struct LayoutCraftApp {
     drag: Option<DragState>,
     preview: Option<egui::Rect>,
     dirty: bool,
+    /// The question "quit with unsaved changes?" is open.
+    quit_ask: bool,
+    /// The question was answered with "quit without saving": the next close request goes through.
+    quit_confirmed: bool,
     pending_open: Option<PendingOpen>,
     text_editor: Option<TextEditor>,
     style_draft: Option<StyleDraft>,
@@ -8660,7 +9001,16 @@ struct LayoutCraftApp {
     package_report: Option<(String, serde_json::Value)>,
     /// File > New from template: the folder shown, the search text and the templates found.
     template_window: Option<TemplateWindow>,
+    layout_window: Option<LayoutWindow>,
     table_window: Option<TableWindow>,
+    link_window: Option<LinkWindow>,
+    /// The Undo history window (todo T4-02) is open.
+    undo_history_open: bool,
+    /// Where the earlier contents of saved files are kept (None: nowhere), and whether the Version history window is open.
+    versions_dir: Option<PathBuf>,
+    versions_open: bool,
+    /// What each undo step was, by the undo depth after it (steps made without a name show as "Change").
+    undo_labels: std::collections::BTreeMap<usize, String>,
     /// The hover tip last read: (page, undo depth, shape, tip), so the page is not parsed on every frame.
     hover_tip: std::cell::RefCell<Option<(usize, usize, String, String)>>,
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
@@ -8883,6 +9233,13 @@ struct LayoutCraftApp {
     /// The open file as it was last seen on disk, the time it was last looked at, and a change found by looking (the window asks what to do).
     disk_seen: Option<filewatch::Seen>,
     disk_checked: std::time::Instant,
+    /// Key tips (Alt tapped on its own): the letters over the ribbon tabs are shown, and a letter picks its tab. `alt_armed` is an Alt that went down and
+    /// has not been used with another key yet.
+    key_tips: bool,
+    /// The built-in templates of File > New from template are made on A4 instead of US Letter.
+    template_a4: bool,
+    alt_armed: bool,
+    alt_was_down: bool,
     disk_changed: Option<filewatch::Finding>,
     /// The Review window (a review of a batch of changes, `layoutcraft-engine/src/review.rs`) is shown.
     review_open: bool,
@@ -8950,6 +9307,8 @@ impl LayoutCraftApp {
             drag: None,
             preview: None,
             dirty: false,
+            quit_ask: false,
+            quit_confirmed: false,
             pending_open: None,
             text_editor: None,
             style_draft: None,
@@ -8975,7 +9334,13 @@ impl LayoutCraftApp {
             doc_props_draft: None,
             package_report: None,
             template_window: None,
+            layout_window: None,
             table_window: None,
+            link_window: None,
+            undo_history_open: false,
+            versions_dir: versions::folder(),
+            versions_open: false,
+            undo_labels: std::collections::BTreeMap::new(),
             hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
             help_shortcuts_open: false,
@@ -9121,6 +9486,13 @@ impl LayoutCraftApp {
             comments_open: false,
             disk_seen: None,
             disk_checked: std::time::Instant::now(),
+            template_a4: false,
+            key_tips: {
+                i18n::init();
+                false
+            },
+            alt_armed: false,
+            alt_was_down: false,
             disk_changed: None,
             review_open: false,
             comment_reply: None,
@@ -9152,6 +9524,44 @@ impl LayoutCraftApp {
             app.recovery_offer = autorecover::find_left(&folder, recovery.id(), std::time::SystemTime::now());
         }
         app
+    }
+
+    /// Key tips: tapping Alt on its own shows a letter over each ribbon tab, the letter picks the tab, Esc or a click puts them away. An Alt that is used
+    /// with another key (Alt+Q for the search, Alt+letter shortcuts) is not a tap. Nothing happens while a text box has the keyboard.
+    fn key_tip_input(&mut self, ctx: &egui::Context, letters: &[char]) {
+        let (alt, typed, esc, pressed, alt_key) = ctx.input(|input| {
+            let typed: Vec<char> = input.events.iter().filter_map(|event| if let egui::Event::Text(text) = event { text.chars().next() } else { None }).collect();
+            let alt_key = input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.alt));
+            (input.modifiers.alt, typed, input.key_pressed(egui::Key::Escape), input.pointer.any_pressed(), alt_key)
+        });
+        if alt && !self.alt_was_down {
+            self.alt_armed = !ctx.egui_wants_keyboard_input();
+        }
+        if alt_key && alt {
+            self.alt_armed = false;
+        }
+        if !alt && self.alt_was_down {
+            if self.alt_armed {
+                self.key_tips = !self.key_tips;
+            }
+            self.alt_armed = false;
+        }
+        self.alt_was_down = alt;
+        if !self.key_tips || alt {
+            return;
+        }
+        if esc || pressed {
+            self.key_tips = false;
+            return;
+        }
+        for c in typed {
+            if let Some(index) = letters.iter().position(|letter| letter.eq_ignore_ascii_case(&c)) {
+                self.ribbon_tab = index;
+                self.ribbon_peek = self.ribbon_collapsed;
+                self.key_tips = false;
+                return;
+            }
+        }
     }
 
     /// Look at the open file every couple of seconds (see `filewatch.rs`). A file that was saved under a new name (Save as) is simply followed.
@@ -9317,6 +9727,16 @@ impl LayoutCraftApp {
     /// A new drawing from the template file at `path`. The file is only read: the drawing has no file name, so Save asks for one.
     fn new_from_template(&mut self, ctx: &egui::Context, path: &Path) {
         if self.master_view_blocks() {
+            return;
+        }
+        if let Some(id) = path.to_str().and_then(|text| text.strip_prefix(BUILTIN_PREFIX)) {
+            let name = layoutcraft_engine::BUILTIN_TEMPLATES.iter().find(|(known, ..)| *known == id).map_or(id, |(_, name, _)| *name);
+            if let Err(error) = self.engine.new_from_builtin(id, self.template_a4) {
+                self.status = format!("Could not start from the template {name}: {error}");
+                return;
+            }
+            self.template_window = None;
+            self.show_new_drawing(ctx, format!("New drawing from the built-in template {name}; Save as keeps it."));
             return;
         }
         let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
@@ -9844,8 +10264,9 @@ impl LayoutCraftApp {
             .collect()
     }
 
-    /// While a segment is dragged: the route it would have (scene px) and how far the segment moved sideways (inches, in scene direction: right, down).
-    fn segment_drag_route(&self, drag: &DragState) -> Option<(Vec<egui::Pos2>, f64)> {
+    /// While a segment is dragged: the route it would have (scene px), how far the segment moved sideways (inches, in scene direction: right, down)
+    /// and whether the segment runs horizontally (then it moves up or down, else left or right).
+    fn segment_drag_route(&self, drag: &DragState) -> Option<(Vec<egui::Pos2>, f64, bool)> {
         let DragMode::Segment(segment) = drag.mode else { return None };
         let (_, route) = self.connector_routes().into_iter().find(|(other, _)| *other == drag.visio_id)?;
         let ppi = self.ppi();
@@ -9855,7 +10276,7 @@ impl LayoutCraftApp {
         let offset = f64::from(if horizontal { moved.y } else { moved.x }) / ppi;
         let in_inches: Vec<(f64, f64)> = route.iter().map(|p| (f64::from(p.x) / ppi, f64::from(p.y) / ppi)).collect();
         let shown = layoutcraft_vsdx::routeedit::move_segment(&in_inches, segment, offset).ok()?;
-        Some((shown.into_iter().map(|p| egui::pos2((p.0 * ppi) as f32, (p.1 * ppi) as f32)).collect(), offset))
+        Some((shown.into_iter().map(|p| egui::pos2((p.0 * ppi) as f32, (p.1 * ppi) as f32)).collect(), offset, horizontal))
     }
 
     /// The connector whose route passes within a few screen pixels of the point (scene px).
@@ -10089,9 +10510,9 @@ impl LayoutCraftApp {
         egui::Window::new("Paper colour").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.label("Only the view: the drawing, its export and its print are not changed.");
             let [r, g, b] = self.paper_draft;
-            let mut colour = egui::Color32::from_rgb(r, g, b);
-            if egui::widgets::color_picker::color_picker_color32(ui, &mut colour, egui::widgets::color_picker::Alpha::Opaque) {
-                self.paper_draft = [colour.r(), colour.g(), colour.b()];
+            let mut colour = [r, g, b];
+            if colourpicker::picker(ui, &mut colour) {
+                self.paper_draft = colour;
             }
             ui.horizontal(|ui| {
                 white = ui.button("White").clicked();
@@ -10996,12 +11417,14 @@ impl LayoutCraftApp {
         }
         if let DragMode::Segment(segment) = drag.mode {
             self.preview = None;
-            let Some((_, offset)) = self.segment_drag_route(&drag) else { return };
+            let Some((_, offset, horizontal)) = self.segment_drag_route(&drag) else { return };
             if offset.abs() < 0.005 {
                 return;
             }
-            // the scene runs down and the page up: a segment dragged down by `offset` inches (scene) is `-offset` up
-            let result = self.engine.connector_move_segment(self.page_index, &drag.visio_id, segment, -offset);
+            // the scene runs down and the page up, so a horizontal segment dragged down by `offset` inches (scene) is `-offset` up; a vertical one
+            // moves along x, which both share: its offset is the same (negating it moved it the other way)
+            let page_offset = if horizontal { -offset } else { offset };
+            let result = self.engine.connector_move_segment(self.page_index, &drag.visio_id, segment, page_offset);
             self.finish_edit(ctx, result, "Moved the segment; the route is kept", Some(drag.visio_id));
             return;
         }
@@ -11463,6 +11886,10 @@ impl LayoutCraftApp {
         let Some(bytes) = self.engine.export().map(|bytes| bytes.to_vec()) else {
             return;
         };
+        // what the file holds now is kept as a version before it is written over (best effort: a failure here never stops the save)
+        if let Some(root) = &self.versions_dir {
+            let _ = versions::keep(root, &path);
+        }
         match craft_atomic::atomic_write(&path, &bytes) {
             Ok(()) => {
                 self.disk_seen = Some(filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(&path) });
@@ -11582,6 +12009,45 @@ impl LayoutCraftApp {
 }
 
 impl LayoutCraftApp {
+    /// A request to close the window (the close button, Alt+F4, the window menu) with unsaved changes opens the question first.
+    fn guard_quit(&mut self, ctx: &egui::Context) {
+        if ctx.input(|input| input.viewport().close_requested()) && self.dirty && !self.quit_confirmed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quit_ask = true;
+        }
+    }
+
+    /// "Do you really want to quit?": Save (and quit when it saved), Quit without saving, or Cancel (Esc).
+    fn draw_quit_question(&mut self, ctx: &egui::Context) {
+        if !self.quit_ask {
+            return;
+        }
+        let name = self.loaded_path.as_ref().and_then(|path| path.file_name()).and_then(|name| name.to_str()).unwrap_or("this drawing").to_string();
+        let (mut save, mut quit, mut cancel) = (false, false, false);
+        let modal = egui::Modal::new(egui::Id::new("quit-question")).show(ctx, |ui| {
+            ui.set_width(340.0);
+            ui.heading("Do you really want to quit?");
+            ui.label(format!("{name} has changes that are not saved."));
+            ui.horizontal(|ui| {
+                save = ui.button("Save and quit").clicked();
+                quit = ui.button("Quit without saving").clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if save {
+            self.save();
+            // a cancelled file dialog or a refused save keeps the question open
+            quit = !self.dirty;
+        }
+        if quit {
+            self.quit_ask = false;
+            self.quit_confirmed = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if cancel || modal.should_close() {
+            self.quit_ask = false;
+        }
+    }
+
     fn open_dialog(&mut self, ctx: &egui::Context) {
         let Some(path) = file_dialog::open() else {
             return;
@@ -11881,11 +12347,23 @@ impl LayoutCraftApp {
             }
         });
         let mut search_field = None;
+        let tip_letters = {
+            let names: Vec<&str> = self.ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
+            ribbon::key_tip_letters(&names)
+        };
+        self.key_tip_input(&ctx, &tip_letters);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             for index in 0..self.ribbon.tabs.len() {
                 let name = self.ribbon.tabs[index].name.clone();
-                if ribbon_tab(ui, &name, self.ribbon_tab == index).clicked() {
+                let response = ribbon_tab(ui, &name, self.ribbon_tab == index);
+                if self.key_tips {
+                    // the letter sits under the tab's name, in a small box so that it reads on any background
+                    let badge = egui::Rect::from_center_size(egui::pos2(response.rect.center().x, response.rect.bottom() + 2.0), egui::vec2(16.0, 16.0));
+                    ui.painter().rect(badge, 3.0, ui.visuals().extreme_bg_color, ui.visuals().widgets.active.fg_stroke, egui::StrokeKind::Inside);
+                    ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, tip_letters[index].to_string(), egui::FontId::proportional(12.0), ui.visuals().strong_text_color());
+                }
+                if response.clicked() {
                     if self.ribbon_collapsed && self.ribbon_peek && self.ribbon_tab == index {
                         self.ribbon_peek = false;
                     } else {
@@ -12587,11 +13065,13 @@ impl LayoutCraftApp {
                 step(ui, "A+", 1.0, action);
             }
             _ => {
-                let (label, key) = if id == "p:fillColor" { ("Fill ▾", "fill") } else { ("Line ▾", "line") };
+                let (label, key) = if id == "p:fillColor" { ("Fill", "fill") } else { ("Line", "line") };
+                // a menu inside a menu draws its own arrow; the drop-down arrow is only for the one on the ribbon
+                let label = if egui::containers::menu::is_in_menu(ui) { label.to_string() } else { format!("{label} \u{25be}") };
                 // a connector has a line (and line ends) but no fill
                 let enabled = enabled || (key == "line" && self.can_set_line_ends());
                 ui.add_enabled_ui(enabled, |ui| {
-                    ui.menu_button(label, |ui| {
+                    ui.menu_button(label.as_str(), |ui| {
                         const SWATCHES: [[u8; 3]; 12] = [
                             [0, 0, 0], [255, 255, 255], [128, 128, 128], [192, 0, 0], [255, 128, 0], [255, 192, 0],
                             [0, 160, 0], [0, 128, 128], [0, 120, 215], [0, 32, 96], [112, 48, 160], [240, 240, 240],
@@ -14117,7 +14597,7 @@ impl LayoutCraftApp {
                     let field = ui.add(egui::TextEdit::singleline(code).hint_text("#rrggbb").desired_width(70.0)).labelled_by(label.id);
                     apply = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                     let mut picked = typed_colour(code).unwrap_or_default();
-                    if ui.color_edit_button_srgb(&mut picked).changed() {
+                    if colourpicker::button(ui, &mut picked, "Layer colour").changed() {
                         *code = hex(picked);
                     }
                 });
@@ -14680,9 +15160,9 @@ impl LayoutCraftApp {
             }
             apply = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             let [r, g, b] = typed_colour(&draft.text).unwrap_or(current);
-            let mut picked = egui::Color32::from_rgb(r, g, b);
-            if egui::widgets::color_picker::color_picker_color32(ui, &mut picked, egui::widgets::color_picker::Alpha::Opaque) {
-                draft.text = hex([picked.r(), picked.g(), picked.b()]);
+            let mut picked = [r, g, b];
+            if colourpicker::picker(ui, &mut picked) {
+                draft.text = hex(picked);
             }
             if draft.refused {
                 ui.colored_label(appearance::chrome(ui.visuals().dark_mode).warning, "Type a colour as #rrggbb, or pick one.");
@@ -15131,6 +15611,9 @@ impl LayoutCraftApp {
         self.drag = None;
         self.preview = None;
         self.build_page(ctx, false);
+        let depth = self.engine.undo_depth();
+        self.undo_labels.retain(|at, _| *at < depth);
+        self.undo_labels.insert(depth, verb.to_string());
         self.status = format!("{verb}; save as to keep it.");
     }
 }
@@ -15577,11 +16060,11 @@ impl eframe::App for LayoutCraftApp {
                                         first.request_focus();
                                         first.scroll_to_me(None);
                                     }
-                                    ui.color_edit_button_srgb(&mut draft.fill);
+                                    colourpicker::button(ui, &mut draft.fill, "Fill colour");
                                 });
                                 ui.horizontal(|ui| {
                                     ui.checkbox(&mut draft.has_line, "Line");
-                                    ui.color_edit_button_srgb(&mut draft.line);
+                                    colourpicker::button(ui, &mut draft.line, "Line colour");
                                     ui.add(egui::DragValue::new(&mut draft.weight_px).range(0.0..=40.0).speed(0.1).suffix(" px"));
                                 });
                                 egui::ComboBox::from_label("Pattern")
@@ -15607,7 +16090,7 @@ impl eframe::App for LayoutCraftApp {
                                     let what = if row.role == "fill" { "fill" } else { "line" };
                                     let name = format!("Part {}, {what}", number + 1);
                                     ui.label(&name);
-                                    let swatch = ui.color_edit_button_srgb(&mut row.color);
+                                    let swatch = colourpicker::button(ui, &mut row.color, "Colour");
                                     ui.ctx().accesskit_node_builder(swatch.id, |node| node.set_label(format!("Colour of {name}")));
                                     let apply = ui.add_enabled(row.color != row.initial, egui::Button::new("Apply"));
                                     ui.ctx().accesskit_node_builder(apply.id, |node| node.set_label(format!("Apply the colour of {name}")));
@@ -16262,7 +16745,7 @@ impl eframe::App for LayoutCraftApp {
                             ui.separator();
                             pick(ui, "Edit text", true, Action::EditText);
                             ui.separator();
-                            if ui.button("Add to stencil&").clicked() {
+                            if ui.button("Add to stencil...").clicked() {
                                 self.begin_master();
                                 ui.close();
                             }
@@ -16283,6 +16766,7 @@ impl eframe::App for LayoutCraftApp {
                             };
                             pick(ui, "Paste", can_paste, Action::Paste);
                             ui.separator();
+                            pick(ui, "Lay out the page...", true, Action::AutoLayout);
                             pick(ui, "Keep all routes", true, Action::PinRoutes { all: true, pinned: true });
                             pick(ui, "Route all connectors automatically", true, Action::PinRoutes { all: true, pinned: false });
                             ui.separator();
@@ -16473,7 +16957,7 @@ impl eframe::App for LayoutCraftApp {
                     }
                 }
                 if let Some(drag) = self.drag.as_ref().filter(|drag| matches!(drag.mode, DragMode::Segment(_))) {
-                    if let Some((route, _)) = self.segment_drag_route(drag) {
+                    if let Some((route, _, _)) = self.segment_drag_route(drag) {
                         let screen: Vec<egui::Pos2> = route.iter().map(|p| self.scene_to_screen(*p, image_rect)).collect();
                         painter.add(egui::Shape::line(screen, egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED)));
                     }
@@ -16783,6 +17267,8 @@ impl eframe::App for LayoutCraftApp {
             egui::Window::new("Edit text")
                 .collapsible(false)
                 .resizable(true)
+                // the rows of buttons wrap at this width instead of making the window as wide as they are long
+                .default_width(400.0)
                 .show(&ctx, |ui| {
                     let output = egui::TextEdit::multiline(&mut editor.text)
                         .desired_width(360.0)
@@ -16797,7 +17283,7 @@ impl eframe::App for LayoutCraftApp {
                     if std::mem::take(&mut editor.focus) {
                         field.request_focus();
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let chosen = editor.selection;
                         let label = ui.label(match chosen {
                             Some((start, end)) => format!("Selected characters ({}):", end - start),
@@ -16822,7 +17308,10 @@ impl eframe::App for LayoutCraftApp {
                             if ui.button("Size").on_hover_text("Give the selected characters this size").clicked() {
                                 pick(CharFormat::Size(editor.range_pt));
                             }
-                            ui.color_edit_button_srgba(&mut editor.range_colour).on_hover_text("The colour the Colour button gives");
+                            let mut rgb = [editor.range_colour.r(), editor.range_colour.g(), editor.range_colour.b()];
+                            if colourpicker::button(ui, &mut rgb, "Colour for the selected characters").changed() {
+                                editor.range_colour = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                            }
                             if ui.button("Colour").on_hover_text("Give the selected characters this colour").clicked() {
                                 let [r, g, b, _] = editor.range_colour.to_array();
                                 pick(CharFormat::Colour(format!("#{r:02x}{g:02x}{b:02x}")));
@@ -17208,6 +17697,7 @@ impl eframe::App for LayoutCraftApp {
             let mut background = assigned.clone();
             // the background page that is to be an ordinary page again
             let mut ordinary: Option<String> = None;
+            let mut jump_change: Option<layoutcraft_model::LineJump> = None;
             egui::Window::new("Page setup").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 egui::Grid::new("page-setup").num_columns(2).show(ui, |ui| {
                     ui.label("Width");
@@ -17244,6 +17734,38 @@ impl eframe::App for LayoutCraftApp {
                             .on_hover_text("Shown beneath this page; choosing applies at once");
                     }
                     ui.end_row();
+                    // line jumps: which lines hop and how the hop looks (Page setup > Layout and Routing in Visio); chosen at once
+                    let jump = self.engine.line_jump(self.page_index).unwrap_or_default();
+                    let mut next = jump.clone();
+                    let label = ui.label("Line jumps");
+                    let codes = [(0, "Never"), (1, "Horizontal lines hop"), (2, "Vertical lines hop"), (3, "The last routed hops"), (5, "The first routed hops")];
+                    egui::ComboBox::from_id_salt("line-jump-code")
+                        .selected_text(codes.iter().find(|(code, _)| *code == jump.code).map_or_else(|| format!("Setting {}", jump.code), |(_, name)| (*name).to_string()))
+                        .show_ui(ui, |ui| {
+                            for (code, name) in codes {
+                                ui.selectable_value(&mut next.code, code, name);
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id)
+                        .on_hover_text("Which crossing lines jump over the other; applies at once");
+                    ui.end_row();
+                    let label = ui.label("Line jump style");
+                    let styles = [(1, "Arc".to_string()), (2, "Gap".to_string()), (3, "Square".to_string()), (4, "Polygon, 2 sides".to_string()), (5, "Polygon, 3 sides".to_string()), (6, "Polygon, 4 sides".to_string()), (7, "Polygon, 5 sides".to_string()), (8, "Polygon, 6 sides".to_string())];
+                    egui::ComboBox::from_id_salt("line-jump-style")
+                        .selected_text(styles.iter().find(|(style, _)| *style == jump.style).map_or_else(|| if jump.style == 0 { "Arc".to_string() } else { format!("Style {}", jump.style) }, |(_, name)| name.clone()))
+                        .show_ui(ui, |ui| {
+                            for (style, name) in &styles {
+                                ui.selectable_value(&mut next.style, *style, name);
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id)
+                        .on_hover_text("The shape of the jump; applies at once");
+                    ui.end_row();
+                    if next != jump {
+                        jump_change = Some(next);
+                    }
                 });
                 for page in backgrounds["backgrounds"].as_array().into_iter().flatten() {
                     if let (Some(id), Some(name)) = (page["id"].as_str(), page["name"].as_str()) {
@@ -17258,6 +17780,11 @@ impl eframe::App for LayoutCraftApp {
             });
             if let Some(id) = ordinary {
                 self.run_page_op(&ctx, 14, 0, 0, &id, "Made an ordinary page again");
+            }
+            if let Some(next) = jump_change {
+                let result = self.engine.set_line_jump(self.page_index, &next);
+                let selected = self.selected.clone();
+                self.finish_edit(&ctx, result, "Line jumps changed", selected);
             }
             if background != assigned {
                 let result = self.engine.page_op(12, self.page_index, 0, &background).map(|_| ());
@@ -17403,6 +17930,8 @@ impl eframe::App for LayoutCraftApp {
         }
         self.draw_find(&ctx);
         self.draw_links(&ctx);
+        self.guard_quit(&ctx);
+        self.draw_quit_question(&ctx);
         self.draw_stencil_dialogs(&ctx);
         self.draw_snap_window(&ctx);
         self.draw_ruler_grid_window(&ctx);
@@ -17556,6 +18085,16 @@ impl eframe::App for LayoutCraftApp {
                         window.refresh();
                     }
                     ui.separator();
+                    ui.label(egui::RichText::new("Built in").strong());
+                    ui.horizontal_wrapped(|ui| {
+                        for (id, name, what) in layoutcraft_engine::BUILTIN_TEMPLATES {
+                            if ui.button(*name).on_hover_text(*what).clicked() {
+                                chosen = Some(format!("{BUILTIN_PREFIX}{id}"));
+                            }
+                        }
+                    });
+                    ui.checkbox(&mut self.template_a4, "A4 paper (otherwise US Letter)");
+                    ui.separator();
                     if window.found.is_empty() {
                         ui.label("No templates found. Choose a folder with .vstx files; the usual Office template folders are looked at too.");
                     }
@@ -17590,22 +18129,22 @@ impl eframe::App for LayoutCraftApp {
             }
         }
         if let Some(finding) = self.disk_changed {
-            let name = self.loaded_path.as_ref().and_then(|path| path.file_name()).map_or_else(|| "the file".to_string(), |name| name.to_string_lossy().into_owned());
+            let name = self.loaded_path.as_ref().and_then(|path| path.file_name()).map_or_else(|| i18n::tr("disk.the_file"), |name| name.to_string_lossy().into_owned());
             let (mut reload, mut keep, mut copy) = (false, false, false);
-            egui::Window::new("The file changed on disk").collapsible(false).resizable(false).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("disk.title")).collapsible(false).resizable(false).show(&ctx, |ui| {
                 ui.label(match finding {
-                    filewatch::Finding::Gone => format!("{name} is not there any more: it was moved, renamed or deleted."),
-                    _ => format!("{name} was changed by something else (a cloud drive, a colleague, another program)."),
+                    filewatch::Finding::Gone => i18n::trf("disk.gone", &[("name", &name)]),
+                    _ => i18n::trf("disk.changed", &[("name", &name)]),
                 });
                 if self.dirty {
-                    ui.label("You have changes that are not saved. Reloading throws them away.");
+                    ui.label(i18n::tr("disk.unsaved"));
                 }
                 ui.horizontal(|ui| {
                     if finding != filewatch::Finding::Gone {
-                        reload = ui.button(if self.dirty { "Reload and drop my changes" } else { "Reload from disk" }).clicked();
+                        reload = ui.button(i18n::tr(if self.dirty { "disk.reload_drop" } else { "disk.reload" })).clicked();
                     }
-                    copy = ui.button("Save mine as a copy...").clicked();
-                    keep = ui.button(if finding == filewatch::Finding::Gone { "Keep working" } else { "Keep mine (a Save writes over it)" }).clicked();
+                    copy = ui.button(i18n::tr("disk.copy")).clicked();
+                    keep = ui.button(i18n::tr(if finding == filewatch::Finding::Gone { "disk.keep_working" } else { "disk.keep" })).clicked();
                 });
             });
             if reload {
@@ -17619,6 +18158,51 @@ impl eframe::App for LayoutCraftApp {
                 self.disk_keep_mine();
             } else if keep {
                 self.disk_keep_mine();
+            }
+        }
+        if self.layout_window.is_some() {
+            let mut open = true;
+            let mut apply = false;
+            let page = self.page_index;
+            if let Some(window) = self.layout_window.as_mut() {
+                let would_move = self.engine.layout_plan(page, &window.ids, window.down, window.spacing);
+                egui::Window::new("Lay out the page").open(&mut open).collapsible(false).resizable(false).show(&ctx, |ui| {
+                    ui.label(if window.ids.is_empty() { "Puts the shapes of the page in layers along their connectors.".to_string() } else { format!("Puts the {} selected shapes in layers along their connectors.", window.ids.len()) });
+                    ui.horizontal(|ui| {
+                        ui.label("Direction");
+                        ui.radio_value(&mut window.down, true, "Top to bottom");
+                        ui.radio_value(&mut window.down, false, "Left to right");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Spacing");
+                        for (n, (name, _)) in layoutcraft_engine::layout::SPACING_PRESETS.iter().enumerate() {
+                            ui.radio_value(&mut window.spacing, n, *name);
+                        }
+                    });
+                    match &would_move {
+                        Ok(moves) if moves.is_empty() => {
+                            ui.label("Everything is in its place already.");
+                        }
+                        Ok(moves) => {
+                            ui.label(format!("{} shape(s) would move. Locked shapes and shapes in groups stay.", moves.len()));
+                        }
+                        Err(error) => {
+                            ui.label(format!("Cannot lay out: {error}"));
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        apply = ui.add_enabled(would_move.as_ref().is_ok_and(|moves| !moves.is_empty()), egui::Button::new("Lay out")).on_hover_text("One undo step").clicked();
+                    });
+                });
+            }
+            if apply {
+                let (ids, down, spacing) = self.layout_window.as_ref().map(|w| (w.ids.clone(), w.down, w.spacing)).unwrap_or_default();
+                let selected = self.selected.clone();
+                let result = self.engine.layout_apply(page, &ids, down, spacing).map(|_| ());
+                self.layout_window = None;
+                self.finish_edit(&ctx, result, "Laid out", selected);
+            } else if !open {
+                self.layout_window = None;
             }
         }
         if self.review_open {
@@ -17777,6 +18361,155 @@ impl eframe::App for LayoutCraftApp {
                 self.table_window = None;
             }
         }
+        if self.versions_open {
+            let mut open = true;
+            let mut chosen: Option<PathBuf> = None;
+            let list = match (&self.versions_dir, &self.loaded_path) {
+                (Some(root), Some(path)) => Some(versions::list(root, path)),
+                _ => None,
+            };
+            egui::Window::new("Version history").open(&mut open).collapsible(false).default_width(420.0).show(&ctx, |ui| match &list {
+                None => {
+                    ui.label("Versions are kept for a drawing that was saved to a file: each Save keeps what the file held before.");
+                }
+                Some(list) if list.is_empty() => {
+                    ui.label("No earlier version of this file is kept yet. The next Save keeps what the file holds now.");
+                }
+                Some(list) => {
+                    ui.label(format!("Earlier contents of this file, newest first (the last {} are kept). Opening one makes a new, unsaved drawing; the file is not changed.", versions::KEEP));
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        for version in list {
+                            let text = format!("{}, {} KB", versions::age(version.saved, std::time::SystemTime::now()), version.size.div_ceil(1024));
+                            if ui.button(format!("Open {text}")).clicked() {
+                                chosen = Some(version.path.clone());
+                            }
+                        }
+                    });
+                }
+            });
+            if let Some(version) = chosen {
+                if self.dirty {
+                    self.status = "Save or discard the changes first: opening a version replaces the drawing on screen.".to_string();
+                } else {
+                    let original = self.loaded_path.clone();
+                    self.load(&ctx, &version);
+                    if self.loaded_path.as_deref() == Some(version.as_path()) {
+                        self.loaded_path = None;
+                        self.dirty = true;
+                        self.status = match original {
+                            Some(original) => format!("Opened an earlier version of {}. Use Save as to keep it; the file itself was not changed.", original.display()),
+                            None => "Opened an earlier version. Use Save as to keep it.".to_string(),
+                        };
+                    }
+                    self.versions_open = false;
+                    open = false;
+                }
+            }
+            if !open {
+                self.versions_open = false;
+            }
+        }
+        if self.undo_history_open {
+            let mut open = true;
+            let mut back = 0usize;
+            let depth = self.engine.undo_depth();
+            egui::Window::new("Undo history").open(&mut open).collapsible(false).default_width(360.0).show(&ctx, |ui| {
+                if depth == 0 {
+                    ui.label("Nothing to undo yet.");
+                } else {
+                    ui.label("Newest first. Pick a step to undo it and everything after it.");
+                }
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for at in (1..=depth).rev() {
+                        let name = self.undo_labels.get(&at).map_or("Change", String::as_str);
+                        if ui.button(format!("{at}. {name}")).clicked() {
+                            back = depth - at + 1;
+                        }
+                    }
+                });
+            });
+            for _ in 0..back {
+                self.undo(&ctx);
+            }
+            if back > 0 {
+                self.status = format!("Undid {back} step(s)");
+            }
+            if !open {
+                self.undo_history_open = false;
+            }
+        }
+        if self.link_window.is_some() {
+            let mut open = true;
+            let mut link = false;
+            if let Some(window) = self.link_window.as_mut() {
+                egui::Window::new("Link data to shapes").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    ui.label("Paste CSV text, or load a file. The first row names the columns. A shape whose text (or Shape Data field) is the key gets the other columns as Shape Data. A value already there that differs is kept, unless you overwrite.");
+                    ui.horizontal(|ui| {
+                        let label = ui.label("File");
+                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv file")).labelled_by(label.id);
+                        if ui.button("Load").clicked() {
+                            window.note = match std::fs::read_to_string(window.path.trim()) {
+                                Ok(text) => {
+                                    window.text = text;
+                                    String::new()
+                                }
+                                Err(error) => format!("Could not read the file: {error}"),
+                            };
+                        }
+                    });
+                    let label = ui.label("Table text");
+                    egui::ScrollArea::vertical().max_height(120.0).id_salt("link-text").show(ui, |ui| {
+                        ui.add(egui::TextEdit::multiline(&mut window.text).desired_width(f32::INFINITY).desired_rows(5).font(egui::TextStyle::Monospace)).labelled_by(label.id);
+                    });
+                    ui.horizontal(|ui| {
+                        let label = ui.label("Key column");
+                        ui.add(egui::DragValue::new(&mut window.key_column).range(1..=64)).labelled_by(label.id);
+                        let label = ui.label("Shape Data field with the key (empty: the shape's text)");
+                        ui.add(egui::TextEdit::singleline(&mut window.field).desired_width(120.0)).labelled_by(label.id);
+                    });
+                    ui.checkbox(&mut window.overwrite, "Overwrite values that differ");
+                    ui.separator();
+                    match layoutcraft_engine::table_import::parse_csv(&window.text, None) {
+                        Ok(rows) if rows.len() >= 2 => {
+                            ui.label(format!("{} row(s). Columns: {}", rows.len() - 1, rows[0].join(" | ")));
+                            link = ui.button("Link the data").clicked();
+                        }
+                        Ok(_) => {
+                            ui.label(if window.note.is_empty() { "Nothing to link yet: a header row and at least one row are needed." } else { window.note.as_str() });
+                        }
+                        Err(error) => {
+                            ui.label(format!("Cannot read this table: {error}"));
+                        }
+                    }
+                });
+            }
+            if link {
+                if let Some(window) = self.link_window.take() {
+                    let rows = layoutcraft_engine::table_import::parse_csv(&window.text, None).unwrap_or_default();
+                    let key = rows.first().and_then(|header| header.get(window.key_column.saturating_sub(1))).cloned().unwrap_or_default();
+                    let field = Some(window.field.trim()).filter(|f| !f.is_empty());
+                    let selected = self.selected.clone();
+                    match self.engine.link_data(self.page_index, &rows, &key, field, window.overwrite, &[]) {
+                        Ok(report) => {
+                            let verb = format!(
+                                "Linked {} shape(s), wrote {} field(s), kept {} typed by hand; {} shape(s) and {} table row(s) found no partner",
+                                report.linked, report.written, report.kept, report.unmatched_shapes.len(), report.unmatched_rows.len()
+                            );
+                            self.finish_edit(&ctx, Ok(()), &verb, selected);
+                            self.status = verb;
+                        }
+                        Err(error) => {
+                            self.status = format!("Could not link the table: {error}");
+                            self.link_window = Some(window);
+                        }
+                    }
+                }
+            }
+            if !open {
+                self.link_window = None;
+            }
+        }
         if self.package_report.is_some() {
             let mut open = true;
             let mut copy = None;
@@ -17933,6 +18666,10 @@ impl LayoutCraftApp {
                 };
                 self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
             }
+            Some(Action::AutoLayout) => {
+                let picked = self.all_selected();
+                self.layout_window = Some(LayoutWindow { down: true, spacing: 1, ids: if picked.len() >= 2 { picked } else { Vec::new() } });
+            }
             Some(Action::PinRoutes { all, pinned }) => {
                 let selected = self.selected.clone();
                 let ids = if all { Vec::new() } else { self.all_selected() };
@@ -17965,6 +18702,15 @@ impl LayoutCraftApp {
                         }
                     }
                     self.review_open = self.engine.review_active();
+                }
+            }
+            Some(Action::VersionHistory) => self.versions_open = !self.versions_open,
+            Some(Action::UndoHistory) => self.undo_history_open = !self.undo_history_open,
+            Some(Action::LinkData) => {
+                if self.engine.export().is_none() {
+                    self.status = "Open or start a drawing first.".to_string();
+                } else if !self.master_view_blocks() {
+                    self.link_window = Some(LinkWindow { path: String::new(), text: String::new(), key_column: 1, field: String::new(), overwrite: false, note: String::new() });
                 }
             }
             Some(Action::DiagramFromTable) => {
@@ -18274,9 +19020,17 @@ enum Action {
     /// File > New from template...: the window that lists templates.
     NewFromTemplate,
     DiagramFromTable,
+    /// Open the window that links a table to the shapes by a key.
+    LinkData,
+    /// Open the Undo history window.
+    UndoHistory,
+    /// Open the Version history window.
+    VersionHistory,
     ReviewChanges,
     /// A new drawing from this template file.
     UseTemplate(String),
+    /// Open the automatic layout window.
+    AutoLayout,
     /// A new empty drawing of this page width and height (inches), in millimetres or not.
     NewSized(f64, f64, bool),
     /// File > Check a file...: the package check of one file chosen in a dialog.

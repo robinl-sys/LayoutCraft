@@ -9,11 +9,11 @@ use serde_json::{json, Value};
 
 use crate::Engine;
 
-pub const MAX_NODES: usize = 200;
-pub const MAX_BYTES: usize = 200_000;
+pub(crate) const MAX_NODES: usize = 200;
+pub(crate) const MAX_BYTES: usize = 200_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shape {
+pub(crate) enum Shape {
     Rect,
     Round,
     Circle,
@@ -21,17 +21,17 @@ enum Shape {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Node {
-    id: String,
-    label: String,
-    shape: Shape,
+pub(crate) struct Node {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) shape: Shape,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Edge {
-    from: usize,
-    to: usize,
-    label: String,
+pub(crate) struct Edge {
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) label: String,
 }
 
 /// The diagram read from the text.
@@ -45,6 +45,10 @@ pub struct Flowchart {
 }
 
 impl Flowchart {
+    /// A diagram made by another reader (the DOT reader): `direction` is TD, LR, BT or RL.
+    pub(crate) fn from_parts(direction: &str, nodes: Vec<Node>, edges: Vec<Edge>, losses: Vec<String>) -> Flowchart {
+        Flowchart { nodes, edges, direction: direction.to_string(), losses }
+    }
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }
@@ -383,7 +387,12 @@ impl Engine {
     /// Draw the flowchart `text` on a NEW page called `name` (one undo step); what was read but not drawn is in the answer's `losses`.
     pub fn import_mermaid(&mut self, text: &str, name: &str) -> Result<Import, String> {
         let chart = parse(text)?;
-        let layer = layers(&chart);
+        self.draw_flowchart(&chart, name)
+    }
+
+    /// Draw a read diagram on a NEW page called `name` (one undo step), in layers.
+    pub(crate) fn draw_flowchart(&mut self, chart: &Flowchart, name: &str) -> Result<Import, String> {
+        let layer = layers(chart);
         let n = chart.nodes.len();
         let depth_count = layer.iter().copied().max().unwrap_or(0) + 1;
         // the place in its layer: the order of first mention

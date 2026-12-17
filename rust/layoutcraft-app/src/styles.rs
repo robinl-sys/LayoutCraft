@@ -1,4 +1,4 @@
-//! The Styles window: give the selection one of the drawing's styles, and make or delete styles of the drawing's own. The
+//! The Named styles window: give the selection one of the drawing's styles, and make or delete styles of the drawing's own. The
 //! styles and the changes are the engine's; this file asks and draws.
 use super::{hex, typed_colour, LayoutCraftApp};
 use eframe::egui;
@@ -123,7 +123,8 @@ impl LayoutCraftApp {
             pick.style = None;
         }
         let (mut open, mut apply, mut delete, mut save, mut load) = (true, false, false, false, false);
-        egui::Window::new("Styles").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+        egui::Window::new("Named styles").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(egui::RichText::new("Styles saved in the drawing: shapes that use one follow it when you change it. For a one-click look, use Shape Styles on the Home tab.").small().weak());
             if styles.is_empty() {
                 ui.label("This drawing has no styles.");
             }
@@ -164,16 +165,22 @@ impl LayoutCraftApp {
             header.show(ui, |ui| {
                 let new = &mut pick.new;
                 egui::Grid::new("new-style").num_columns(2).show(ui, |ui| {
-                    for (name, value, hint) in [
-                        ("Name", &mut new.name, ""),
-                        ("Line colour", &mut new.line, "#rrggbb"),
-                        ("Line weight (pt)", &mut new.weight, ""),
-                        ("Fill colour", &mut new.fill, "#rrggbb"),
-                        ("Text colour", &mut new.text, "#rrggbb"),
-                        ("Font size (pt)", &mut new.size, ""),
+                    // the colours are a code with a swatch that opens the picker; the others are plain text
+                    for (name, value, colour) in [
+                        ("Name", &mut new.name, false),
+                        ("Line colour", &mut new.line, true),
+                        ("Line weight (pt)", &mut new.weight, false),
+                        ("Fill colour", &mut new.fill, true),
+                        ("Text colour", &mut new.text, true),
+                        ("Font size (pt)", &mut new.size, false),
                     ] {
-                        let label = ui.label(name);
-                        ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(140.0)).labelled_by(label.id);
+                        if colour {
+                            let label = ui.label(name);
+                            super::colourpicker::field(ui, value, "#rrggbb", name, label.id);
+                        } else {
+                            let label = ui.label(name);
+                            ui.add(egui::TextEdit::singleline(value).desired_width(140.0)).labelled_by(label.id);
+                        }
                         ui.end_row();
                     }
                 });
@@ -217,12 +224,23 @@ impl LayoutCraftApp {
         }
         match described {
             Some((name, Ok(spec))) => {
+                // a style of this name that already exists is changed (its shapes follow); a new one is given to the selection
+                let existed = self.style_list().iter().any(|style| style.1 == name);
                 let result = self.engine.page_op(37, self.page_index, 0, &spec.to_string()).map(|_| ());
                 let saved = result.is_ok();
                 let primary = self.selected.clone();
                 self.finish_edit(ctx, result, "Saved the style", primary);
-                // the new style is the chosen one, ready to apply
+                // the new style is the chosen one
                 let made = self.style_list().into_iter().find(|style| style.1 == name).map(|style| style.0);
+                if let (true, false, Some(id)) = (saved, existed, made.as_ref()) {
+                    let selection = self.all_selected();
+                    if !selection.is_empty() {
+                        let request = format!("{id}|all|{}", selection.join(","));
+                        let result = self.engine.page_op(36, self.page_index, 0, &request).map(|_| ());
+                        let primary = self.selected.clone();
+                        self.finish_edit(ctx, result, "Saved the style and applied it to the selection", primary);
+                    }
+                }
                 if let Some(pick) = self.style_pick.as_mut().filter(|_| saved) {
                     pick.style = made;
                 }

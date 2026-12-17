@@ -107,3 +107,11 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 `create_list` (ids, direction right, left, down or up): put shapes into a new list; the first stays, the rest follow with a 1.5 mm gap, the list is the box round them; one undo step.
 
 `create_table` (left, top, rows, columns, optional cellWidth, cellHeight, header, cells): draw a table as a group of rectangles; one undo step.
+
+`layout_page` (ids optional, direction down or right, spacing tight, normal or loose, preview): automatic layout in layers along the connectors; preview returns the moves, otherwise one undo step.
+
+`link_data` (csv or path, keyColumn, matchField, overwrite, ids): put the columns of a table into the Shape Data of the shapes whose text is the key; hand-typed values are kept unless overwrite; one undo step.
+
+`import_dot` (text or path, name): draw a Graphviz DOT graph on a new page, one undo step; what is not drawn is in `losses`.
+
+`set_line_jumps` (code, style, factorX, factorY, all optional): read or set the line jump settings of a page; connectors get their hops again, one undo step.

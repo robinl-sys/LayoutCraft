@@ -2054,19 +2054,22 @@ fn render_connector(out: &mut String, connector: &SceneConnector) {
         let Some((kind, size)) = end else { continue };
         let (dx, dy) = (tip.x - from.x, tip.y - from.y);
         let len = dx.hypot(dy);
-        if len > 1e-9 {
+        // the plain connector arrowhead (4) carries its size only when it is not the medium one
+        if kind == 4 {
+            render_arrow(out, from, tip, connector, true, size as usize);
+        } else if len > 1e-9 {
             draw_gallery_end(out, kind, size as usize, (tip.x, tip.y), (dx / len, dy / len), weight_pt, connector.stroke_width, &paint);
         }
     }
     if connector.begin_line_end.is_none() && arrow_kind(connector.arrow_start.as_deref()) {
         let start_from = connector.curve.map_or(points[1], |(c1, _)| c1);
-        render_arrow(out, start_from, points[0], connector, arrow_filled(connector.arrow_start.as_deref()));
+        render_arrow(out, start_from, points[0], connector, arrow_filled(connector.arrow_start.as_deref()), 2);
     }
     if connector.end_line_end.is_none() && arrow_kind(connector.arrow_end.as_deref()) {
         let end_from = connector
             .curve
             .map_or(points[points.len() - 2], |(_, c2)| c2);
-        render_arrow(out, end_from, points[points.len() - 1], connector, arrow_filled(connector.arrow_end.as_deref()));
+        render_arrow(out, end_from, points[points.len() - 1], connector, arrow_filled(connector.arrow_end.as_deref()), 2);
     }
     if !connector.label.is_empty() {
         let layout = connector_label_box(connector);
@@ -2181,8 +2184,9 @@ fn render_arrow(
     tip: Point,
     connector: &SceneConnector,
     filled: bool,
+    size_index: usize,
 ) {
-    let Some([p1, p2]) = plain_arrow_corners(from, tip, connector.stroke_width) else {
+    let Some([p1, p2]) = plain_arrow_corners(from, tip, connector.stroke_width, size_index) else {
         return;
     };
     out.push_str(&format!(
@@ -2216,7 +2220,7 @@ fn dot_diameter_px(index: usize, weight_pt: f64) -> f64 {
 }
 
 /// The two back corners of the plain connector arrowhead whose tip is `tip`.
-fn plain_arrow_corners(from: Point, tip: Point, stroke_width: f64) -> Option<[(f64, f64); 2]> {
+fn plain_arrow_corners(from: Point, tip: Point, stroke_width: f64, size_index: usize) -> Option<[(f64, f64); 2]> {
     let (dx, dy) = (tip.x - from.x, tip.y - from.y);
     let len = dx.hypot(dy);
     if len < 1e-9 {
@@ -2225,7 +2229,7 @@ fn plain_arrow_corners(from: Point, tip: Point, stroke_width: f64) -> Option<[(f
     let (ux, uy) = (dx / len, dy / len);
     // Measured in Visio's export (Quick Draw connectors, medium size, 0.75 pt line): about 8.8 px long and 9.5 px wide, the size of the
     // gallery's medium line end (`arrow_size_px`) on a line of this weight.
-    let size = arrow_size_px(2, stroke_width * 0.75);
+    let size = arrow_size_px(size_index, stroke_width * 0.75);
     let half = size * 0.54;
     let (base_x, base_y) = (tip.x - ux * size, tip.y - uy * size);
     Some([(base_x - uy * half, base_y + ux * half), (base_x + uy * half, base_y - ux * half)])
@@ -2316,12 +2320,18 @@ pub(crate) fn connector_arrow_extent(connector: &SceneConnector) -> Vec<(f64, f6
     for (line_end, name, tip, from) in ends {
         let (dx, dy) = (tip.x - from.x, tip.y - from.y);
         let len = dx.hypot(dy);
-        if let Some((kind, size)) = line_end {
+        if let Some((4, size)) = line_end {
+            if let Some(corners) = plain_arrow_corners(from, tip, connector.stroke_width, size as usize) {
+                for corner in [(tip.x, tip.y), corners[0], corners[1]] {
+                    push_padded(&mut points, corner, 0.5);
+                }
+            }
+        } else if let Some((kind, size)) = line_end {
             if len > 1e-9 {
                 gallery_end_extent(&mut points, kind, size as usize, (tip.x, tip.y), (dx / len, dy / len), connector.stroke_width * 0.75, connector.stroke_width);
             }
         } else if arrow_kind(name) {
-            if let Some(corners) = plain_arrow_corners(from, tip, connector.stroke_width) {
+            if let Some(corners) = plain_arrow_corners(from, tip, connector.stroke_width, 2) {
                 // the plain arrow has a one px outline
                 for corner in [(tip.x, tip.y), corners[0], corners[1]] {
                     push_padded(&mut points, corner, 0.5);

@@ -74,3 +74,27 @@ fn a_connector_draws_the_dot_line_end() {
     assert!(!draw(None).contains("<circle"));
     assert!(draw(Some(42)).contains("<circle"), "the dot end is a circle");
 }
+
+/// The plain connector arrowhead (line end 4, the default) follows the size of the line end: a larger size draws a larger head.
+#[test]
+fn the_plain_connector_arrowhead_follows_the_end_size() {
+    let head_length = |size: Option<u32>| {
+        let shape = |id: &str, x: f64, y: f64| serde_json::json!({
+            "id": id, "type": "rect", "x": x, "y": y, "w": 80, "h": 40,
+            "parts": [{ "d": "M0 0L80 0L80 40L0 40Z", "fill": "#ffffff", "stroke": "#000000", "strokeWidth": 1.0 }]
+        });
+        let connector = serde_json::json!({ "id": "c1", "from": { "point": { "x": 140, "y": 120 } }, "to": { "point": { "x": 300, "y": 120 } },
+            "route": "straight", "stroke": "#000000", "strokeWidth": 1.0, "arrowEnd": "filled" });
+        let mut document: Document = serde_json::from_value(serde_json::json!({
+            "pages": [{ "name": "p", "shapes": [shape("a", 100.0, 80.0), shape("b", 260.0, 200.0)], "connectors": [connector] }]
+        })).unwrap();
+        document.pages[0].connectors[0].end_line_end = size.map(|size| layoutcraft_model::LineEnd { kind: 4, size });
+        let svg = to_svg(&scene_from_document(&document, 0).unwrap());
+        // the head is the small filled triangle: its tip is the route's end, its back corners are left of it
+        let head = svg.split("<path d=\"M").filter(|part| part.contains("Z\" fill=\"#000000\" stroke=\"#000000\" stroke-width=\"1\"")).last().expect("an arrowhead").to_string();
+        let numbers: Vec<f64> = head.split("Z\"").next().unwrap().split(|c: char| c == ' ' || c == 'L').filter_map(|token| token.parse().ok()).collect();
+        numbers.chunks(2).map(|point| point[0]).fold(f64::MIN, f64::max) - numbers.chunks(2).map(|point| point[0]).fold(f64::MAX, f64::min)
+    };
+    let (small, medium, large) = (head_length(Some(0)), head_length(None), head_length(Some(5)));
+    assert!(small < medium && medium < large, "{small} {medium} {large}");
+}

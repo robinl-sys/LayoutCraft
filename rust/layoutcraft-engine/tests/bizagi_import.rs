@@ -58,39 +58,67 @@ fn every_corpus_bpm_is_drawn_and_written_back_without_losing_an_element() {
                 continue;
             }
         };
-        let exported = match engine.export_bpmn(0) {
-            Ok(exported) => exported,
-            Err(error) => {
-                problems.push(format!("{name}: export failed: {error}"));
-                continue;
-            }
-        };
-        let (written, report) = match layoutcraft_bpmn::read(exported.text.as_bytes()) {
-            Ok(read) => read,
-            Err(error) => {
-                problems.push(format!("{name}: written file does not read: {error}"));
-                continue;
-            }
-        };
         let (original, _) = layoutcraft_bpmn::bizagi::read_bpm(&bytes).unwrap();
         let before = all_items(&original);
-        let after = all_items(&written);
+        let mut after: Vec<(String, String)> = Vec::new();
+        for page in 0..made.pages {
+            let exported = match engine.export_bpmn(page) {
+                Ok(exported) => exported,
+                Err(error) => {
+                    problems.push(format!("{name}: export of page {page} failed: {error}"));
+                    continue;
+                }
+            };
+            let (written, report) = match layoutcraft_bpmn::read(exported.text.as_bytes()) {
+                Ok(read) => read,
+                Err(error) => {
+                    problems.push(format!("{name}: written file of page {page} does not read: {error}"));
+                    continue;
+                }
+            };
+            if report.count(layoutcraft_bpmn::FindingKind::Dangling) > 0 {
+                problems.push(format!("{name}: written file of page {page} has dangling references: {:?}", report.findings.iter().filter(|f| f.kind == layoutcraft_bpmn::FindingKind::Dangling).map(|f| &f.message).collect::<Vec<_>>()));
+            }
+            after.extend(all_items(&written));
+        }
+        after.sort();
+        after.dedup();
         let lost: Vec<&(String, String)> = before.iter().filter(|item| !after.contains(item)).collect();
         let extra: Vec<&(String, String)> = after.iter().filter(|item| !before.contains(item)).collect();
         if !lost.is_empty() {
-            problems.push(format!("{name}: elements lost or changed type in written file: {lost:?}"));
+            problems.push(format!("{name}: elements lost or changed type in the written pages: {lost:?}"));
         }
         if !extra.is_empty() {
-            problems.push(format!("{name}: elements appear in written file: {extra:?}"));
+            problems.push(format!("{name}: elements appear in the written pages: {extra:?}"));
         }
         let _ = node_ids(&original);
-        if report.count(layoutcraft_bpmn::FindingKind::Dangling) > 0 {
-            problems.push(format!("{name}: written file has dangling references: {:?}", report.findings.iter().filter(|f| f.kind == layoutcraft_bpmn::FindingKind::Dangling).map(|f| &f.message).collect::<Vec<_>>()));
-        }
         let issues = engine.check_bpmn(0).map(|v| v.len()).unwrap_or(0);
-        table.push_str(&format!("{name}: {} shapes, {} connections drawn; {} notes; {issues} check findings\n", made.shapes, made.connectors, made.losses.len()));
+        table.push_str(&format!("{name}: {} page(s), {} shapes, {} connections drawn; {} notes; {issues} check findings\n", made.pages, made.shapes, made.connectors, made.losses.len()));
         if made.shapes == 0 {
             problems.push(format!("{name}: nothing drawn"));
+        }
+        if name == "external-expande-vendas.bpm" {
+            if made.pages != 2 || engine.page_count() != Some(2) {
+                problems.push(format!("{name}: expected 2 pages, got pages={} count={:?}", made.pages, engine.page_count()));
+            }
+            let names: Vec<String> = serde_json::from_str(&engine.page_names_json().unwrap()).unwrap();
+            for wanted in ["Expande Vendas", "Vendas Agregadas"] {
+                if !names.iter().any(|n| n == wanted) {
+                    problems.push(format!("{name}: page \"{wanted}\" is missing: {names:?}"));
+                }
+            }
+            let has = |page: usize, id: &str| engine.document().unwrap().pages[page].shapes.iter().any(|s| s.data.iter().any(|r| r.name == "BPMN_Id" && r.value == id));
+            if !has(0, "Id_b83e3bcb-6fb0-4a58-8d03-2ee625d0df0e") {
+                problems.push(format!("{name}: page 1 does not show the first page's task"));
+            }
+            if !has(1, "Id_653452b9-27c0-4240-8862-797f7b4c9b0e") {
+                problems.push(format!("{name}: page 2 does not show \"Consultar Disponibilidade do Item\""));
+            }
+            if made.losses.iter().any(|l| l.contains("the first is drawn") || l.contains("first is drawn")) {
+                problems.push(format!("{name}: the old single-page note is still present: {:?}", made.losses));
+            }
+        } else if made.pages != 1 {
+            problems.push(format!("{name}: expected 1 page, got {}", made.pages));
         }
     }
     println!("{table}");

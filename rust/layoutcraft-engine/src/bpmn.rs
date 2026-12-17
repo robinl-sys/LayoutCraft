@@ -19,7 +19,10 @@ const MARGIN_IN: f64 = 0.6;
 /// What an import made.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BpmnImport {
+    /// The first page the import made (always 0 for a new drawing).
     pub page: usize,
+    /// How many pages were made (one for each diagram of the file, or one when it has none).
+    pub pages: usize,
     pub shapes: usize,
     pub connectors: usize,
     /// What the reader repaired or did not understand and what the drawing cannot show: for the person.
@@ -28,7 +31,7 @@ pub struct BpmnImport {
 
 impl BpmnImport {
     pub fn to_json(&self) -> Value {
-        json!({"page": self.page, "shapes": self.shapes, "connectors": self.connectors, "losses": self.losses})
+        json!({"page": self.page, "pages": self.pages, "shapes": self.shapes, "connectors": self.connectors, "losses": self.losses})
     }
 }
 
@@ -340,12 +343,8 @@ fn spec_name(spec: &Spec) -> String {
 }
 
 /// The drawing of a file with a diagram: the shapes in the order of the diagram, each at its bounds.
-fn plan_from_diagram(defs: &Definitions, index: &Index) -> Plan {
+fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&str, &str>, diagram: &Diagram) -> Plan {
     let mut plan = Plan::default();
-    let diagram = &defs.diagrams[0];
-    if defs.diagrams.len() > 1 {
-        plan.notes.push(format!("The file has {} diagrams; the first is drawn.", defs.diagrams.len()));
-    }
     let mut drawn: HashSet<String> = HashSet::new();
     for item in &diagram.plane.items {
         let DiItem::Shape(shape) = item else { continue };
@@ -384,8 +383,20 @@ fn plan_from_diagram(defs: &Definitions, index: &Index) -> Plan {
             plan.items.push(Item { id: target.to_string(), type_name, spec, rect, name, label_rect });
         }
     }
-    // what the diagram does not show is not drawn: say which
-    let mut hidden: Vec<&str> = index.nodes.keys().copied().filter(|id| !drawn.contains(*id)).collect();
+    // what the diagram does not show is not drawn: say which (only the processes of this diagram's collaboration)
+    let diagram_processes: HashSet<&str> = defs
+        .collaborations()
+        .filter(|collaboration| diagram.plane.bpmn_element.as_deref() == Some(collaboration.id.as_str()))
+        .flat_map(|collaboration| collaboration.participants.iter())
+        .filter_map(|participant| participant.process_ref.as_deref())
+        .collect();
+    let mut hidden: Vec<&str> = index
+        .nodes
+        .keys()
+        .copied()
+        .filter(|id| diagram_processes.is_empty() || process_of.get(*id).is_some_and(|owner| diagram_processes.contains(owner)))
+        .filter(|id| !drawn.contains(*id))
+        .collect();
     hidden.sort_unstable();
     if !hidden.is_empty() {
         let shown: Vec<&str> = hidden.iter().copied().take(8).collect();
@@ -703,21 +714,84 @@ impl Engine {
                 index.participants.insert(&participant.id, participant);
             }
         }
-        let plan = if defs.diagrams.is_empty() { plan_without_diagram(&defs) } else { plan_from_diagram(&defs, &index) };
-        let mut losses = report_lines(&report);
-        losses.extend(plan.notes.iter().cloned());
-        if plan.items.is_empty() {
-            return Err(format!("The file has nothing to draw.{}", if losses.is_empty() { String::new() } else { format!(" ({})", losses.join(" ")) }));
+        let details = details_of(&defs);
+        let mut base_losses = report_lines(&report);
+        let multiple = defs.diagrams.len() > 1;
+        let plans: Vec<(String, Plan)> = if defs.diagrams.is_empty() {
+            let mut plan = plan_without_diagram(&defs);
+            plan.details = details;
+            vec![(name.to_string(), plan)]
+        } else {
+            let mut plans = Vec::new();
+            for (number, diagram) in defs.diagrams.iter().enumerate() {
+                let mut plan = plan_from_diagram(&defs, &index, &process_of, diagram);
+                if plan.items.is_empty() {
+                    let page_name = diagram.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("Diagram {}", number + 1));
+                    base_losses.push(format!("The diagram page \"{page_name}\" has nothing to draw; no page was made for it."));
+                    continue;
+                }
+                let page_name = if multiple {
+                    diagram.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("{name} {}", number + 1))
+                } else {
+                    name.to_string()
+                };
+                plan.details = details.clone();
+                plans.push((page_name, plan));
+            }
+            plans
+        };
+        if plans.is_empty() || plans.iter().any(|(_, plan)| plan.items.is_empty()) {
+            for (_, plan) in &plans {
+                base_losses.extend(plan.notes.iter().cloned());
+            }
+            return Err(format!("The file has nothing to draw.{}", if base_losses.is_empty() { String::new() } else { format!(" ({})", base_losses.join(" ")) }));
         }
-        let mut plan = plan;
-        plan.details = details_of(&defs);
-        let drawn: HashSet<String> = plan.items.iter().map(|item| item.id.clone()).chain(plan.links.iter().map(|link| link.id.clone())).collect();
-        let made = self.draw_plan(&plan, name, losses)?;
+        let mut drawn: HashSet<String> = HashSet::new();
+        let mut shapes = 0usize;
+        let mut connectors = 0usize;
+        let mut made_pages = 0usize;
+        let mut losses = Vec::new();
+        for (page_index, (page_name, plan)) in plans.iter().enumerate() {
+            drawn.extend(plan.items.iter().map(|item| item.id.clone()));
+            drawn.extend(plan.links.iter().map(|link| link.id.clone()));
+            let mut page_losses = if page_index == 0 { std::mem::take(&mut base_losses) } else { Vec::new() };
+            let page_name = if made_pages == 0 { page_name.clone() } else { self.unique_page_name(page_name) };
+            let page_notes: Vec<String> = if multiple { plan.notes.iter().map(|note| format!("Page \"{page_name}\": {note}")).collect() } else { plan.notes.clone() };
+            page_losses.extend(page_notes);
+            let (_, page_shapes, page_connectors) = self.draw_plan(plan, &page_name, &mut page_losses, made_pages == 0)?;
+            shapes += page_shapes;
+            connectors += page_connectors;
+            losses.extend(page_losses);
+            made_pages += 1;
+        }
+        if made_pages > 1 {
+            losses.push(format!("The file has {made_pages} diagram pages; each was drawn on its own page."));
+        }
         self.bpmn_source = Some(BpmnSource { defs, drawn });
-        Ok(made)
+        Ok(BpmnImport { page: 0, pages: made_pages, shapes, connectors, losses })
     }
 
-    fn draw_plan(&mut self, plan: &Plan, name: &str, mut losses: Vec<String>) -> Result<BpmnImport, String> {
+    fn unique_page_name(&self, base: &str) -> String {
+        let existing: Vec<String> = self
+            .page_names_json()
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let base = if base.trim().is_empty() { "BPMN" } else { base.trim() };
+        let taken = |candidate: &str| existing.iter().any(|name| name.eq_ignore_ascii_case(candidate));
+        if !taken(base) {
+            return base.to_string();
+        }
+        for n in 2..10_000 {
+            let candidate = format!("{base} ({n})");
+            if !taken(&candidate) {
+                return candidate;
+            }
+        }
+        base.to_string()
+    }
+
+    fn draw_plan(&mut self, plan: &Plan, name: &str, losses: &mut Vec<String>, first_page: bool) -> Result<(usize, usize, usize), String> {
         let (mut right, mut bottom) = (0.0f64, 0.0f64);
         let (mut left, mut top) = (f64::MAX, f64::MAX);
         for item in &plan.items {
@@ -731,8 +805,19 @@ impl Engine {
         let page_w = ((right - left) / PX + 2.0 * MARGIN_IN).max(4.0);
         let page_h = ((bottom - top) / PX + 2.0 * MARGIN_IN).max(3.0);
         let (page_w, page_h) = ((page_w * 4.0).ceil() / 4.0, (page_h * 4.0).ceil() / 4.0);
-        self.new_blank(page_w, page_h, false, name)?;
-        let page = 0;
+        let page = if first_page {
+            self.new_blank(page_w, page_h, false, name)?;
+            0
+        } else {
+            let after = self.page_count().ok_or("no document")?.checked_sub(1).ok_or("no page to add one after")?;
+            let page: usize = self.page_op(1, after, 0, name)?.parse().map_err(|_| "the new page number is not a number".to_string())?;
+            let size: Value = self.page_size_json(page).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
+            let same_size = (size["w"].as_f64().unwrap_or(0.0) - page_w).abs() < 0.01 && (size["h"].as_f64().unwrap_or(0.0) - page_h).abs() < 0.01;
+            if !same_size {
+                self.page_op(6, page, 0, &format!("{page_w},{page_h}"))?;
+            }
+            page
+        };
         let stencil: Value = serde_json::from_str(&self.stencil_bundled("BPMN")?).map_err(|e| e.to_string())?;
         let stencil_index = stencil["index"].as_u64().ok_or("no stencil index")? as usize;
         let master_ids: HashMap<String, String> = stencil["masters"]
@@ -841,7 +926,7 @@ impl Engine {
         if connectors > 0 {
             losses.push("The routes of the connections are not taken from the file: each connection is routed again.".to_string());
         }
-        Ok(BpmnImport { page, shapes, connectors, losses })
+        Ok((page, shapes, connectors))
     }
 
     /// The Shape Data rows of a shape (a connector's are not in the model): name to value, read from its sheet.
@@ -1199,7 +1284,12 @@ fn merge_source(defs: &mut Definitions, src: &Definitions, drawn: &HashSet<Strin
                 merge_content(&mut process.content, old.map(|o| &o.content), &index, drawn);
             }
             Root::Collaboration(collaboration) => {
-                if let Some(old) = src.collaborations().next() {
+                // a drawing made from one diagram page of a multi-page file matches the collaboration that holds its participants
+                let old = src
+                    .collaborations()
+                    .find(|old| old.participants.iter().any(|p| collaboration.participants.iter().any(|now| now.id == p.id)))
+                    .or_else(|| src.collaborations().next());
+                if let Some(old) = old {
                     collaboration.id = old.id.clone();
                     collaboration.name = old.name.clone();
                     collaboration.common = old.common.clone();

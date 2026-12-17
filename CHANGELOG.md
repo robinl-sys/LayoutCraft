@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Graphviz DOT graphs can be drawn on a new page (MCP tool `import_dot`): nodes, edges, labels, shapes and direction; what is not drawn is reported.
 - Page setup has Line jumps and Line jump style: choose which crossing lines hop and the shape of the hop; the connectors' hops follow, one undo step.
 - File > Undo history...: a list of the undo steps with their names; pick one to undo back through it.
 - File > Link data to shapes...: put the columns of a CSV table into the Shape Data of the shapes whose text is the key; typed values are kept; one undo step.

@@ -903,6 +903,15 @@ impl Server {
                 let report: Value = serde_json::from_str(&self.engine.open_repaired(bytes, extension.as_deref())?).map_err(|e| e.to_string())?;
                 Ok(pretty(&report))
             }
+            "import_dot" => {
+                let text = match (a.get("text").and_then(Value::as_str), a.get("path")) {
+                    (Some(text), None) => text.to_string(),
+                    (None, Some(path)) => std::fs::read_to_string(self.inside(Some(path))?).map_err(|e| format!("could not read the text: {e}"))?,
+                    _ => return Err("give the graph as either `text` or `path`".into()),
+                };
+                let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Graph");
+                Ok(pretty(&self.engine.import_dot(&text, name)?.to_json()))
+            }
             "import_mermaid" => {
                 let text = match (a.get("text").and_then(Value::as_str), a.get("path")) {
                     (Some(text), None) => text.to_string(),
@@ -1420,7 +1429,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 93);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 94);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1521,6 +1530,19 @@ mod tests {
         assert_eq!(out["keptHandTyped"], 1);
         assert!(call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Nope"})).0);
         assert!(call(&mut s, "link_data", json!({"path":"../outside.csv","keyColumn":"Name"})).0, "outside the root is refused");
+    }
+
+    #[test]
+    fn import_dot_draws_a_new_page_reports_losses_and_stays_below_the_root() {
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, out) = call(&mut s, "import_dot", json!({"text":"digraph { a -> b [color=red]; b -> c }","name":"G"}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((out["nodes"].as_u64(), out["connectors"].as_u64()), (Some(3), Some(2)));
+        assert!(out["losses"].as_array().is_some_and(|l| !l.is_empty()), "the colour is reported");
+        assert!(call(&mut s, "import_dot", json!({"text":"flowchart TD\nA-->B"})).0, "other text is refused");
+        assert!(call(&mut s, "import_dot", json!({"path":"../g.dot"})).0, "outside the root");
+        assert!(call(&mut s, "import_dot", json!({})).0);
     }
 
     #[test]

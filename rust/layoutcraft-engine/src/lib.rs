@@ -27,6 +27,7 @@ pub mod pdf;
 pub mod review;
 pub mod sharefile;
 pub mod mermaid;
+pub mod dot;
 pub mod table_import;
 pub mod svgpdf;
 pub mod ttf;

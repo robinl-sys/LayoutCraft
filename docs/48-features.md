@@ -116,3 +116,16 @@ Layout: layers by the longest path from a node nothing points at (a link back to
 
 Tests: the reader (shapes, labels, chains, quotes, comments, the loss messages, refusals, layers with a loop), the new page and its one undo step down to the bytes, the directions, a refused text adds nothing, and the MCP tool (new page, losses, below the root, not both inputs). **Not built:** subgraph frames, link and node styles, sequence and class diagrams, **export** as Mermaid text, a window in the app; the writer's connector styles are not set (all links are plain arrows).
 
+## Graphviz DOT reader (todo T4-07, engine and MCP)
+
+2026-12-17. `Engine::import_dot(text, name)` and the MCP tool `import_dot` (tool 94) draw a DOT graph on a NEW page in one undo step, with the layered
+drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT grammar; no Graphviz code was read or used (AGENTS.md 15).
+
+- **Read:** `digraph` / `graph` (also `strict`), node statements with `label` and `shape` (box-like, ellipse-like, diamond, rounded), edges `->` and `--`,
+  chains `a -> b -> c`, groups `a -> {b c}`, edge `label`, `rankdir` (TB, LR, BT, RL), quoted and unquoted ids, `//`, `/* */` and `#` comments.
+- **Reported in `losses`, not drawn:** subgraph and cluster frames (their nodes are drawn), colours, fonts, sizes, line styles, arrow heads, `node [..]`
+  and `edge [..]` defaults, ports, an undirected graph's missing arrows (drawn with arrows). Other text is refused with its line.
+- At most 200 nodes and 200 KB. Tests: `dot.rs` unit tests, `layoutcraft-engine/tests/dot_import.rs`, the MCP test.
+- **Not built:** a desktop window or a File menu entry (the table window is the model), GraphML and BPMN XML readers (the rest of T4-07), HTML-like labels,
+  `record` field shapes, edge ports.
+

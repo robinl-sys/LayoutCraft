@@ -111,3 +111,5 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 `layout_page` (ids optional, direction down or right, spacing tight, normal or loose, preview): automatic layout in layers along the connectors; preview returns the moves, otherwise one undo step.
 
 `link_data` (csv or path, keyColumn, matchField, overwrite, ids): put the columns of a table into the Shape Data of the shapes whose text is the key; hand-typed values are kept unless overwrite; one undo step.
+
+`import_dot` (text or path, name): draw a Graphviz DOT graph on a new page, one undo step; what is not drawn is in `losses`.

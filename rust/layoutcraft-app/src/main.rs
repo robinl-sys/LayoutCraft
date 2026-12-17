@@ -7063,6 +7063,31 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_page_menu_lays_the_page_out_and_one_undo_puts_it_back() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        let places = |app: &crate::LayoutCraftApp| serde_json::to_string(&app.engine.document().unwrap().pages[0].shapes.iter().map(|s| (s.x, s.y)).collect::<Vec<_>>()).unwrap();
+        let before = places(&driver.app);
+        let depth = driver.app.engine.undo_depth();
+        driver.app.run_action(&ctx, None, Some(crate::Action::AutoLayout));
+        driver.frames(3);
+        assert!(driver.app.layout_window.is_some());
+        let button = driver.named("Lay out");
+        assert_eq!(button.len(), 1, "the window offers Lay out: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.layout_window.is_none(), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step: {}", driver.app.status);
+        assert_ne!(places(&driver.app), before, "the shapes moved");
+        driver.app.engine.undo().unwrap();
+        assert_eq!(places(&driver.app), before);
+    }
+
+    #[test]
     fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
         let (mut driver, ids) = Driver::new();
         let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
@@ -8427,6 +8452,13 @@ impl TableWindow {
     }
 }
 
+/// The window of the automatic layout (todo T3-02): the choices, and the shapes it is limited to (empty: the whole page).
+struct LayoutWindow {
+    down: bool,
+    spacing: usize,
+    ids: Vec<String>,
+}
+
 struct TemplateWindow {
     folder: String,
     query: String,
@@ -8722,6 +8754,7 @@ struct LayoutCraftApp {
     package_report: Option<(String, serde_json::Value)>,
     /// File > New from template: the folder shown, the search text and the templates found.
     template_window: Option<TemplateWindow>,
+    layout_window: Option<LayoutWindow>,
     table_window: Option<TableWindow>,
     /// The hover tip last read: (page, undo depth, shape, tip), so the page is not parsed on every frame.
     hover_tip: std::cell::RefCell<Option<(usize, usize, String, String)>>,
@@ -9044,6 +9077,7 @@ impl LayoutCraftApp {
             doc_props_draft: None,
             package_report: None,
             template_window: None,
+            layout_window: None,
             table_window: None,
             hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
@@ -16419,6 +16453,7 @@ impl eframe::App for LayoutCraftApp {
                             };
                             pick(ui, "Paste", can_paste, Action::Paste);
                             ui.separator();
+                            pick(ui, "Lay out the page...", true, Action::AutoLayout);
                             pick(ui, "Keep all routes", true, Action::PinRoutes { all: true, pinned: true });
                             pick(ui, "Route all connectors automatically", true, Action::PinRoutes { all: true, pinned: false });
                             ui.separator();
@@ -17767,6 +17802,51 @@ impl eframe::App for LayoutCraftApp {
                 self.disk_keep_mine();
             }
         }
+        if self.layout_window.is_some() {
+            let mut open = true;
+            let mut apply = false;
+            let page = self.page_index;
+            if let Some(window) = self.layout_window.as_mut() {
+                let would_move = self.engine.layout_plan(page, &window.ids, window.down, window.spacing);
+                egui::Window::new("Lay out the page").open(&mut open).collapsible(false).resizable(false).show(&ctx, |ui| {
+                    ui.label(if window.ids.is_empty() { "Puts the shapes of the page in layers along their connectors.".to_string() } else { format!("Puts the {} selected shapes in layers along their connectors.", window.ids.len()) });
+                    ui.horizontal(|ui| {
+                        ui.label("Direction");
+                        ui.radio_value(&mut window.down, true, "Top to bottom");
+                        ui.radio_value(&mut window.down, false, "Left to right");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Spacing");
+                        for (n, (name, _)) in layoutcraft_engine::layout::SPACING_PRESETS.iter().enumerate() {
+                            ui.radio_value(&mut window.spacing, n, *name);
+                        }
+                    });
+                    match &would_move {
+                        Ok(moves) if moves.is_empty() => {
+                            ui.label("Everything is in its place already.");
+                        }
+                        Ok(moves) => {
+                            ui.label(format!("{} shape(s) would move. Locked shapes and shapes in groups stay.", moves.len()));
+                        }
+                        Err(error) => {
+                            ui.label(format!("Cannot lay out: {error}"));
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        apply = ui.add_enabled(would_move.as_ref().is_ok_and(|moves| !moves.is_empty()), egui::Button::new("Lay out")).on_hover_text("One undo step").clicked();
+                    });
+                });
+            }
+            if apply {
+                let (ids, down, spacing) = self.layout_window.as_ref().map(|w| (w.ids.clone(), w.down, w.spacing)).unwrap_or_default();
+                let selected = self.selected.clone();
+                let result = self.engine.layout_apply(page, &ids, down, spacing).map(|_| ());
+                self.layout_window = None;
+                self.finish_edit(&ctx, result, "Laid out", selected);
+            } else if !open {
+                self.layout_window = None;
+            }
+        }
         if self.review_open {
             let mut open = true;
             let (mut keep, mut reject) = (false, false);
@@ -18078,6 +18158,10 @@ impl LayoutCraftApp {
                     None => Err("no connector is selected".to_string()),
                 };
                 self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
+            }
+            Some(Action::AutoLayout) => {
+                let picked = self.all_selected();
+                self.layout_window = Some(LayoutWindow { down: true, spacing: 1, ids: if picked.len() >= 2 { picked } else { Vec::new() } });
             }
             Some(Action::PinRoutes { all, pinned }) => {
                 let selected = self.selected.clone();
@@ -18423,6 +18507,8 @@ enum Action {
     ReviewChanges,
     /// A new drawing from this template file.
     UseTemplate(String),
+    /// Open the automatic layout window.
+    AutoLayout,
     /// A new empty drawing of this page width and height (inches), in millimetres or not.
     NewSized(f64, f64, bool),
     /// File > Check a file...: the package check of one file chosen in a dialog.

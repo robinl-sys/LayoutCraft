@@ -316,3 +316,11 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - **Not built:** the desktop command and its preview, tree layouts with a root choice (an org chart is laid out as layers today), radial or compact
   layouts, long arrows that skip layers (no dummy points), aligning the layers' shapes on their connectors, containers and lists as units.
 
+### Automatic layout: the desktop command (T3-02 step 2)
+
+2026-12-17. Right-click on the empty page > "Lay out the page..." opens a small window: direction (top to bottom, left to right), spacing (Tight,
+Normal, Loose) and a live count of the shapes that would move ("Everything is in its place already" disables the button). With two or more shapes
+selected the layout is limited to them. "Lay out" is ONE undo step. The window only calls `layout_plan` and `layout_apply` of the engine (AGENTS.md 8).
+Test: `the_page_menu_lays_the_page_out_and_one_undo_puts_it_back`. Not built: a drawn preview of the new places on the page, a ribbon button (the
+Arrange group is for the Visio parity layout of the ribbon), keyboard shortcut.
+

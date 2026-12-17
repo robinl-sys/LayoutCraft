@@ -26,8 +26,8 @@ This build is not notarised by Apple (the project has no Apple Developer ID yet)
 - older macOS: Control-click the app, Open.
 - or remove the download mark in Terminal:  xattr -dr com.apple.quarantine /Applications/LayoutCraft.app
 
-AI assistants (MCP): LayoutCraft.app/Contents/MacOS/layoutcraft-mcp is the server an AI client (for example Claude) starts itself; it needs no
-node and opens no network port. Help > AI assistant in the app shows the configuration with the right path. The tar.gz has both programs
+AI assistants (MCP): LayoutCraft.app/Contents/MacOS/layoutcraft-app is also the server an AI client (for example Claude) starts itself, with `--mcp --root <folder>`;
+it needs no node and opens no network port. Help > AI assistant in the app shows the configuration with the right path. The tar.gz has the program
 without the app bundle.
 
 THIRD-PARTY-NOTICES.txt lists the libraries inside the programs with their licences. PROVENANCE.md states what the project's provenance rules
@@ -52,7 +52,7 @@ done
 # ---- tarball of the raw programs ----
 tar_root="$work/tar/$base"
 mkdir -p "$tar_root"
-cp "$app/Contents/MacOS/layoutcraft-app" "$app/Contents/MacOS/layoutcraft-mcp" "$tar_root/"
+cp "$app/Contents/MacOS/layoutcraft-app" "$tar_root/"
 lc_stage_docs "$tar_root"
 cp "$readme" "$tar_root/"
 lc_archive targz "$LC_DIST/$base.tar.gz" "$tar_root"

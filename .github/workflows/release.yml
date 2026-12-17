@@ -84,13 +84,13 @@ jobs:
       - name: Start the MCP server (x64 only, the ARM64 build cannot run here)
         if: matrix.arch == 'x64'
         shell: bash
-        run: tools/packaging/smoke-mcp.sh "rust/target/${{ matrix.target }}/release/layoutcraft-mcp.exe"
+        run: tools/packaging/smoke-mcp.sh "rust/target/${{ matrix.target }}/release/layoutcraft-app.exe"
       # Authenticode. Without WINDOWS_CERT_PFX_BASE64 (and always outside a tag build) the script says so and does nothing.
       - name: Sign the programs
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ github.ref_type == 'tag' && secrets.WINDOWS_CERT_PFX_BASE64 || '' }}
           WINDOWS_CERT_PASSWORD: ${{ github.ref_type == 'tag' && secrets.WINDOWS_CERT_PASSWORD || '' }}
-        run: tools/packaging/windows/sign.ps1 -Path rust/target/${{ matrix.target }}/release/layoutcraft-app.exe, rust/target/${{ matrix.target }}/release/layoutcraft-mcp.exe
+        run: tools/packaging/windows/sign.ps1 -Path rust/target/${{ matrix.target }}/release/layoutcraft-app.exe
       - name: Portable zip
         run: tools/package-portable.ps1 -Arch ${{ matrix.arch }} -NoBuild -OutDir dist
       - name: Install WiX
@@ -143,7 +143,7 @@ jobs:
         run: tools/packaging/linux/build.sh ${{ matrix.arch }}
       - name: Start the MCP server (x86_64 only, the aarch64 build cannot run here)
         if: matrix.arch == 'x86_64'
-        run: tools/packaging/smoke-mcp.sh "rust/target/${{ matrix.target }}/release/layoutcraft-mcp"
+        run: tools/packaging/smoke-mcp.sh "rust/target/${{ matrix.target }}/release/layoutcraft-app"
       - name: tar.gz, deb, rpm, AppImage
         run: tools/packaging/linux/package.sh ${{ matrix.arch }}
       - name: Check the packages
@@ -174,7 +174,7 @@ jobs:
       - name: Build the programs (both architectures, joined with lipo)
         run: tools/packaging/macos/build.sh
       - name: Start the MCP server (the arm64 half; the runner is an Apple-silicon Mac)
-        run: tools/packaging/smoke-mcp.sh rust/target/universal-apple-darwin/release/layoutcraft-mcp
+        run: tools/packaging/smoke-mcp.sh rust/target/universal-apple-darwin/release/layoutcraft-app
       - name: LayoutCraft.app
         run: tools/packaging/macos/make-app.sh
       # Without the secrets this is an ad-hoc signature (Apple-silicon Macs run no unsigned code); with them, Developer ID + hardened runtime.

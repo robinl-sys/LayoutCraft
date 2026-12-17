@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Assembles LayoutCraft.app from the universal programs built by build.sh (docs/36-packaging.md). The bundle is NOT signed yet: run sign.sh next.
 #   tools/packaging/macos/make-app.sh            writes $LC_APP_DIR/LayoutCraft.app (default $LC_DIST/macos-app)
-# Contents/MacOS has layoutcraft-app (the program the bundle starts) and layoutcraft-mcp (the MCP server of the AI assistant feature, next to it as the
-# app expects), Contents/Resources the icon (AppIcon.icns, made here from rust/resources/layoutcraft-256.png with sips and iconutil) and the notices.
+# Contents/MacOS has layoutcraft-app (the program the bundle starts; started with --mcp it is the MCP server of the AI assistant feature), Contents/Resources the icon (AppIcon.icns, made here from rust/resources/layoutcraft-256.png with sips and iconutil) and the notices.
 set -euo pipefail
 # shellcheck source=tools/packaging/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
@@ -17,7 +16,7 @@ trap 'rm -rf "$work"' EXIT
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin/layoutcraft-app" "$bin/layoutcraft-mcp" "$app/Contents/MacOS/"
+cp "$bin/layoutcraft-app" "$app/Contents/MacOS/"
 chmod 755 "$app/Contents/MacOS/"*
 sed "s/@VERSION@/$bundle_version/g" "$LC_ROOT/tools/packaging/macos/Info.plist.in" > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" > /dev/null

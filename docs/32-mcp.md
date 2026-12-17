@@ -12,7 +12,7 @@ layoutcraft-mcp --root <folder>
 layoutcraft-app --mcp --root <folder>     (the same server, inside the desktop program: no window opens)
 ```
 
-Build it with `cargo build --release -p layoutcraft-mcp` in `rust/` (the program is `rust/target/release/layoutcraft-mcp`, `.exe` on Windows); the Windows portable zip no longer ships it: `layoutcraft-app --mcp --root <folder>` is the same server (see "One program" below). The installers and the Linux and macOS packages still ship `layoutcraft-mcp` as well.
+Build it with `cargo build --release -p layoutcraft-mcp` in `rust/` (the program is `rust/target/release/layoutcraft-mcp`, `.exe` on Windows); no package ships it any more: `layoutcraft-app --mcp --root <folder>` is the same server (see "One program" below).
 Files are read and written only below `<folder>` (default: the current directory); a path outside it is refused. The drawing lives in memory until `save`.
 An assistant connected this way can change files below that folder, so choose it with care.
 
@@ -123,5 +123,6 @@ The desktop program is also the MCP server: `layoutcraft-app --mcp [--root <fold
 set-up and ends when stdin closes. The Windows release program is built as a window program (`windows_subsystem = "windows"`, not in debug builds or
 tests), so starting it from the desktop no longer opens a console window; a client that starts it with `--mcp` still gets its pipes, because the standard
 handles are inherited. Help > AI assistant writes the configuration for the running program with `--mcp`. `layoutcraft-mcp` stays a crate and a small
-program of its own (it has no window toolkit, so a server or a CI job can build it alone). Test: `layoutcraft-app/tests/mcp_mode.rs`. Not done yet: the
-MSI, the Linux and macOS packages and the release workflow still build and ship `layoutcraft-mcp` too, and their smoke checks start that program.
+program of its own (it has no window toolkit, so a server or a CI job can build it alone). Test: `layoutcraft-app/tests/mcp_mode.rs`. The packages (Windows portable zip and MSI, Linux tar.gz, deb, rpm and AppImage, macOS app and disk image) hold the one program, and the release smoke check
+(`tools/packaging/smoke-mcp.sh`) starts it with `--mcp`. The Windows packaging was checked on a real build; the Linux, macOS and MSI scripts and the release workflow were edited but not run
+here (no such machine), so expect the first release run to show a slip.

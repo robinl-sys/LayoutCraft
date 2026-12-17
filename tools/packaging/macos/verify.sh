@@ -18,7 +18,7 @@ hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount" > /dev/null
 app="$mount/LayoutCraft.app"
 plutil -lint "$app/Contents/Info.plist"
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = layoutcraft-app ] || lc_die "CFBundleExecutable is not layoutcraft-app"
-for exe in layoutcraft-app layoutcraft-mcp; do
+for exe in layoutcraft-app; do
   archs="$(lipo -archs "$app/Contents/MacOS/$exe")"
   case "$archs" in *arm64*x86_64* | *x86_64*arm64*) ;; *) lc_die "$exe is not universal ($archs)" ;; esac
 done
@@ -26,5 +26,5 @@ done
 for f in THIRD-PARTY-NOTICES.txt LICENSE-MIT LICENSE-APACHE PROVENANCE.md; do [ -s "$mount/$f" ] || lc_die "the disk image has no $f"; done
 codesign --verify --strict --verbose=2 "$app"
 # the runner is an Apple-silicon Mac: this starts the arm64 half
-"$LC_ROOT/tools/packaging/smoke-mcp.sh" "$app/Contents/MacOS/layoutcraft-mcp"
+"$LC_ROOT/tools/packaging/smoke-mcp.sh" "$app/Contents/MacOS/layoutcraft-app"
 lc_log "disk image is fine"

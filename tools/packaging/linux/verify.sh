@@ -14,7 +14,7 @@ appimage="$LC_DIST/LayoutCraft-$version-$arch.AppImage" # no "linux" in the name
 for ext in tar.gz deb rpm; do [ -s "$base.$ext" ] || lc_die "$base.$ext is missing"; done
 [ -s "$appimage" ] || lc_die "$appimage is missing"
 
-want_files='usr/bin/layoutcraft-app usr/bin/layoutcraft-mcp usr/share/applications/layoutcraft.desktop usr/share/mime/packages/layoutcraft.xml usr/share/icons/hicolor/256x256/apps/layoutcraft.png usr/share/doc/layoutcraft/THIRD-PARTY-NOTICES.txt usr/share/doc/layoutcraft/LICENSE-MIT usr/share/doc/layoutcraft/LICENSE-APACHE usr/share/doc/layoutcraft/PROVENANCE.md'
+want_files='usr/bin/layoutcraft-app usr/share/applications/layoutcraft.desktop usr/share/mime/packages/layoutcraft.xml usr/share/icons/hicolor/256x256/apps/layoutcraft.png usr/share/doc/layoutcraft/THIRD-PARTY-NOTICES.txt usr/share/doc/layoutcraft/LICENSE-MIT usr/share/doc/layoutcraft/LICENSE-APACHE usr/share/doc/layoutcraft/PROVENANCE.md'
 
 lc_log ".deb contents"
 deb_list="$(dpkg-deb --contents "$base.deb" | awk '{ print $NF }')"
@@ -30,7 +30,7 @@ rpm -qp --requires "$base.rpm"
 lc_log ".tar.gz contents"
 # list first, then search: `tar | grep -q` fails under pipefail when grep exits early and tar gets SIGPIPE
 listing=$(tar -tzf "$base.tar.gz")
-grep -q '/layoutcraft-mcp$' <<<"$listing" || lc_die "the tarball has no layoutcraft-mcp"
+grep -q '/layoutcraft-app$' <<<"$listing" || lc_die "the tarball has no layoutcraft-app"
 
 lc_log ".AppImage header"
 file "$appimage"
@@ -45,7 +45,7 @@ grep -qxF "URL: $(basename "$appimage")" <<<"$header" || lc_die "$appimage.zsync
 if [ "$arch" = "$(uname -m)" ]; then
   lc_log "install the .deb"
   sudo apt-get install -y --no-install-recommends "$base.deb"
-  "$LC_ROOT/tools/packaging/smoke-mcp.sh" /usr/bin/layoutcraft-mcp
+  "$LC_ROOT/tools/packaging/smoke-mcp.sh" /usr/bin/layoutcraft-app
   # the shared libraries the program links must all be there; what it loads later (window system, OpenGL) is not a link-time dependency
   if ldd /usr/bin/layoutcraft-app | grep 'not found'; then lc_die "layoutcraft-app has unresolved shared libraries"; fi
   desktop-file-validate /usr/share/applications/layoutcraft.desktop
@@ -56,7 +56,7 @@ if [ "$arch" = "$(uname -m)" ]; then
   lc_log "unpack the AppImage"
   scratch="$(mktemp -d)"
   (cd "$scratch" && "$appimage" --appimage-extract > /dev/null)
-  "$LC_ROOT/tools/packaging/smoke-mcp.sh" "$scratch/squashfs-root/usr/bin/layoutcraft-mcp"
+  "$LC_ROOT/tools/packaging/smoke-mcp.sh" "$scratch/squashfs-root/usr/bin/layoutcraft-app"
   [ -x "$scratch/squashfs-root/AppRun" ] || lc_die "the AppImage has no AppRun"
 fi
 lc_log "packages of $arch are fine"

@@ -1,10 +1,10 @@
-//! Export glyph advances of the open-licensed fonts in `web/fonts` (Liberation, Carlito, Caladea; SIL OFL 1.1) into `src/font_metrics.bin`,
+//! Export glyph advances of the open-licensed fonts in `fonts` (Liberation, Carlito, Caladea; SIL OFL 1.1) into `src/font_metrics.bin`,
 //! so text is measured the same way on every platform (the browser/WASM build has no system fonts).
 //!
 //! Liberation Sans / Serif / Mono, Carlito and Caladea are metric-compatible with Arial, Times New Roman, Courier New, Calibri and
 //! Cambria: the table is filed under both names. No proprietary font is read.
 //!
-//! usage: export_open_font_metrics <web/fonts dir> <out.bin>      (same format as export_font_metrics)
+//! usage: export_open_font_metrics <fonts dir> <out.bin>      (same format as export_font_metrics)
 use std::env;
 use std::path::Path;
 
@@ -20,8 +20,8 @@ const STYLES: &[(&str, bool, bool)] = &[("Regular", false, false), ("Bold", true
 const BLOCKS: &[(u32, u32)] = &[(0x20, 0x24F), (0x370, 0x3FF), (0x400, 0x4FF), (0x2000, 0x206F), (0x20A0, 0x20BF), (0x2100, 0x214F), (0x2190, 0x21FF)];
 
 fn main() {
-    let dir = env::args().nth(1).expect("usage: export_open_font_metrics <web/fonts dir> <out.bin>");
-    let out = env::args().nth(2).expect("usage: export_open_font_metrics <web/fonts dir> <out.bin>");
+    let dir = env::args().nth(1).expect("usage: export_open_font_metrics <fonts dir> <out.bin>");
+    let out = env::args().nth(2).expect("usage: export_open_font_metrics <fonts dir> <out.bin>");
     let mut fonts: Vec<Vec<u8>> = Vec::new();
     for (stem, names) in FONTS {
         for (style, bold, italic) in STYLES {

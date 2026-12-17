@@ -46,8 +46,8 @@ const EXCERPT_UNITS: usize = 180;
 const PRIVATE_PREFIXES: [&str; 5] = ["docs-private/", "private/", "test/", "examples/", "rust/layoutcraft-engine/tests/oracle/"];
 /// Provenance material that must exist.
 const REQUIRED_FILES: [&str; 4] =
-    ["PROVENANCE.md", "web/fonts/LICENSE-Liberation.txt", "web/fonts/LICENSE-Carlito-OFL.txt", "web/fonts/LICENSE-Caladea-OFL.txt"];
-const ICON_README: &str = "web/assets/icons/README.md";
+    ["PROVENANCE.md", "fonts/LICENSE-Liberation.txt", "fonts/LICENSE-Carlito-OFL.txt", "fonts/LICENSE-Caladea-OFL.txt"];
+const ICON_README: &str = "rust/layoutcraft-app/assets/icons/README.md";
 
 pub fn run(root: &Path) -> Outcome {
     let (checked, findings) = check_tree(root).map_err(|e| format!("provenance guard: {e}"))?;

@@ -12431,7 +12431,7 @@ impl LayoutCraftApp {
         self.finish_edit(ctx, result, "Moved", self.selected.clone());
     }
 
-    /// The icon of the web ribbon (`web/assets/icons`) as an egui texture, drawn once at 36 px in the light text colour.
+    /// The icon of the ribbon (`assets/icons`) as an egui texture, drawn once at 36 px in the light text colour.
     fn icon_texture(&mut self, ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
         let dark = ctx.global_style().visuals.dark_mode;
         let key = format!("{name} {dark}");

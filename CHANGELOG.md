@@ -70,6 +70,7 @@ the GitHub releases page.
 - Closing the window with unsaved changes asks first: Save and quit, Quit without saving, or Cancel.
 - The connect arrows of a turned shape turn with it, and a new neighbour is placed out of the side the arrow is on.
 - Fix: the plain connector arrowhead ignored the end size (small, large ...); it follows it now, and the medium size is unchanged.
+- Fix: the plain connector arrowhead ignored the end size (small, large ...); it follows it now, and the medium size is unchanged. A drawing with such arrowheads at another size exports slightly differently, so the recorded DXF, PDF and web page comparisons of four private drawings were re-recorded.
 - Fix: Fill, Line and Line ends showed two arrows (a drop-down and a sub-menu arrow) inside a menu.
 - Fix: the Edit text window wraps its rows of buttons instead of growing as wide as the longest row.
 - Fix: Save style in the Styles window gives a new style to the selected shapes (two undo steps: the style, then its use); saving a style that exists still only changes that style.

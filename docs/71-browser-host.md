@@ -96,3 +96,22 @@ Each stage is a commit (or a short series) on this packet's branch, with its own
 - A service worker or installable offline app (`docs/07-known-gaps.md`).
 - A second UI feature set: the app's own gaps (`docs/52-desktop-todo.md`) stay their own issues.
 - The MCP server, which stays a native stdio program.
+
+## Status
+
+**Stage 1, first part (2026-12-17): the app compiles for the browser.** `cargo check -p layoutcraft-app --target wasm32-unknown-unknown`
+passes (`CARGO_TOOLCHAIN= LAYOUTCRAFT_PUBLIC_BUILD=1`, offline). The dependency tree needed no change: the engine, vsdx, render, resvg and
+image all build for wasm. What it took:
+
+- a browser `main` (`eframe::WebRunner` into a canvas with the id `layoutcraft_canvas`), the native `main` and the MCP server entry stay
+  native-only; `layoutcraft-mcp` and `rfd` are native-only dependencies, `wasm-bindgen`, `wasm-bindgen-futures` and `web-sys` are wasm-only;
+- `file_dialog` has a wasm module whose dialogs all answer "nothing chosen" (a placeholder; stage 3 replaces them, and until then the
+  browser build must say so in its UI, `AGENTS.md` rule 7);
+- the installed-font search, the window icon and the graphics backend choice are native-only (the browser draws with the toolkit's fonts;
+  stage 2 decides on fonts for the browser).
+
+**Not done yet, and why:** nothing has been run in a browser. The page that loads the wasm needs the generated loader from the
+`wasm-bindgen` command line tool, which is not installed here and not in the offline registry cache (only the library crates are). The
+acceptance of stage 1 (a page that `cargo xtask serve` shows, one corpus page drawn, a click selecting a shape, bundle size and time to first
+frame) is therefore open. Still unknown: whether the app starts without panics in a browser (it uses `std::fs`, threads and `Instant` in
+places, which compile but fail at run time on wasm32-unknown-unknown).

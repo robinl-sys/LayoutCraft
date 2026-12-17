@@ -8112,6 +8112,7 @@ impl Drop for Timer {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The window / taskbar icon (the same picture as the exe's icon resource, `rust/resources/layoutcraft-256.png`).
 fn window_icon() -> Option<egui::IconData> {
     let image = image::load_from_memory(include_bytes!("../../resources/layoutcraft-256.png")).ok()?.to_rgba8();
@@ -8119,6 +8120,7 @@ fn window_icon() -> Option<egui::IconData> {
     Some(egui::IconData { rgba: image.into_raw(), width, height })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The graphics backends the window may use. On Windows: DirectX 12, with OpenGL as the fallback, not Vulkan: the Vulkan driver of some Intel
 /// graphics (igvk64.dll 30.0.101.1122) crashes the process when the window opens. `WGPU_BACKEND` (`vulkan`, `dx12`, `opengl`) still decides when it is set.
 /// `None` leaves the choice to the graphics library (every other system).
@@ -8127,6 +8129,7 @@ fn preferred_backends(windows: bool, chosen_by_user: bool) -> Option<eframe::egu
     (windows && !chosen_by_user).then_some(Backends::DX12 | Backends::GL)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     // `--mcp [--root <folder>]`: the MCP server on stdin and stdout, no window (the same server as `layoutcraft-mcp`, docs/32-mcp.md)
     let args: Vec<String> = std::env::args().collect();
@@ -8165,6 +8168,26 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// The browser build (docs/71-browser-host.md, stage 1): the app draws into the canvas `layoutcraft_canvas` of the page. The host
+/// services of the desktop (dialogs, files, settings) are not there yet; see the stubs of `file_dialog`.
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast;
+    wasm_bindgen_futures::spawn_local(async {
+        let canvas = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.get_element_by_id("layoutcraft_canvas"))
+            .and_then(|element| element.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+            .expect("the page has no canvas with the id layoutcraft_canvas");
+        let started = eframe::WebRunner::new()
+            .start(canvas, eframe::WebOptions::default(), Box::new(|cc| Ok(Box::new(LayoutCraftApp::new(cc, None)))))
+            .await;
+        if let Err(error) = started {
+            web_sys::console::error_1(&format!("LayoutCraft could not start: {error:?}").into());
+        }
+    });
 }
 
 #[cfg(test)]
@@ -8366,7 +8389,24 @@ mod file_dialog {
     }
 }
 
-#[cfg(not(windows))]
+/// In the browser there is no file chooser yet: every dialog answers "nothing chosen" (stage 3 of docs/71 replaces these with the
+/// browser's file input and downloads).
+#[cfg(target_arch = "wasm32")]
+mod file_dialog {
+    use std::path::PathBuf;
+    pub fn open() -> Option<PathBuf> { None }
+    pub fn save_as(_default_name: &str) -> Option<PathBuf> { None }
+    pub fn save_model_json(_default_name: &str) -> Option<PathBuf> { None }
+    pub fn open_model_json() -> Option<PathBuf> { None }
+    pub fn save_csv(_default_name: &str) -> Option<PathBuf> { None }
+    pub fn save_ext(_default_name: &str, _label: &str, _ext: &str) -> Option<PathBuf> { None }
+    pub fn open_stencil() -> Option<PathBuf> { None }
+    pub fn open_package() -> Option<PathBuf> { None }
+    pub fn open_svg_files() -> Vec<PathBuf> { Vec::new() }
+    pub fn open_picture() -> Option<PathBuf> { None }
+}
+
+#[cfg(not(any(windows, target_arch = "wasm32")))]
 mod file_dialog {
     //! Open and save dialogs through the desktop's file chooser (xdg-desktop-portal on Linux, the system panel on macOS).
     use rfd::FileDialog;

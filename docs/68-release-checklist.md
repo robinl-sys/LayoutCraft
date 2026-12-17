@@ -21,7 +21,7 @@ tells the truth. A person publishes a release (`AGENTS.md` rule 3); an agent may
 - A "Known limits" line for anything a person might expect and not find (for example "no part selection in the app yet").
 - Say what the files are compatible with, never that the product is Microsoft's or approved by them (`AGENTS.md` rule 19).
 - Move the "Not released yet" part of `CHANGELOG.md` under a heading with the version and date, start a new empty "Not released yet" section, and use the highlights as the release text.
-- Keep the notes in one place the release job can read; the draft release carries them together with `SHA256SUMS.txt`.
+- Keep the notes in one place the release job can read; the release carries them together with `SHA256SUMS.txt`.
 
 ## 3. Bring the front page (README.md) up to date
 
@@ -54,8 +54,9 @@ creating a release. Install one package, open a drawing, save it, start the MCP 
 
 ## 7. Tag and publish (a person does this)
 
-Pushing a tag `v<version>` makes the workflow build everything and create a **draft** release with all files and `SHA256SUMS.txt`.
-Read the draft, paste in the notes of step 2, check the checksums, then publish it. Code signing follows `50-code-signing-policy.md`
+Pushing a tag `v<version>` makes the workflow build everything, create the release with all files and `SHA256SUMS.txt`, compare the checksums
+and **publish it itself** (it does not stop at a draft; 0.2.5 showed this). The text is GitHub's generated list of pull requests: replace it
+at once with the notes of step 2 (`gh release edit v<version> --notes-file <file>`) and check the checksums. Only a person pushes the tag. Code signing follows `50-code-signing-policy.md`
 once it takes effect; until then the notes say the Windows builds are not signed.
 
 ## 8. After the release

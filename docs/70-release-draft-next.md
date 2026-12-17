@@ -1,4 +1,4 @@
-# Draft notes for the next release (not published)
+# Draft notes for the next release (superseded: release 0.2.5 used the changelog section instead)
 
 2026-12-16. This is the draft that step 2 of [the release checklist](68-release-checklist.md) asks for, written from `CHANGELOG.md` ("Not released yet", including
 the part marked "On a branch, not merged yet", which is pull request 326) and from the notes of each change in `docs/48`, `52`, `53`, `54`, `69`.

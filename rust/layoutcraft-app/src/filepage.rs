@@ -118,6 +118,7 @@ impl LayoutCraftApp {
                 (true, "New", Action::NewDrawing),
                 (true, "New from template...", Action::NewFromTemplate),
                 (true, "Diagram from a table...", Action::DiagramFromTable),
+                (true, "Link data to shapes...", Action::LinkData),
                 (true, "Review changes...", Action::ReviewChanges),
                 (true, "Open...", Action::OpenDialog),
                 (true, "Open model JSON...", Action::OpenModelJson),

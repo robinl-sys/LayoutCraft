@@ -340,3 +340,11 @@ through Visio, so it is NOT started. This step is the second one: link a table t
   "an older table value" - today a changed value always counts as hand-typed unless `overwrite`), live links to a file or workbook, data graphics
   (text callout, data bar, icon set, colour) and a legend, native Visio data graphics.
 
+### Linking data: the desktop window (T3-03 step 2b)
+
+2026-12-17. File > "Link data to shapes..." opens a window like "Diagram from a table": paste CSV or load a file, choose the key column, optionally
+the Shape Data field that holds the key (empty: the shape's text), and "Overwrite values that differ". It shows the row count and columns, and
+"Link the data" runs `Engine::link_data` as ONE undo step; the status line reports linked, written, kept-by-hand and unmatched counts. Test:
+`the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step`. Not built: a Shape Data window to look at the result next to it
+(the existing Shape Data editing shows it), a list of the unmatched shapes and rows in the window, remembered links, data graphics.
+

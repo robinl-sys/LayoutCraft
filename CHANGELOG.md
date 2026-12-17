@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- File > Link data to shapes...: put the columns of a CSV table into the Shape Data of the shapes whose text is the key; typed values are kept; one undo step.
 - Link a table to shapes by a key (MCP tool `link_data`): the columns become Shape Data, a refresh keeps hand-typed values; one undo step.
 - Right-click on the empty page > Lay out the page...: direction and spacing choices, a count of the shapes that would move, one undo step.
 - Automatic layout (MCP tool `layout_page`; the engine can do it, the desktop command is next): shapes go into layers along their connectors, top to bottom or left to right, with a preview and one undo step.

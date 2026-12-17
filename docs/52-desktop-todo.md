@@ -348,3 +348,11 @@ the Shape Data field that holds the key (empty: the shape's text), and "Overwrit
 `the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step`. Not built: a Shape Data window to look at the result next to it
 (the existing Shape Data editing shows it), a list of the unmatched shapes and rows in the window, remembered links, data graphics.
 
+## Undo history (todo T4-02)
+
+2026-12-17. File > "Undo history..." opens a window that lists the undo steps, newest first, as "N. name"; picking one undoes it and every step after it.
+The names come from the command that made the step (`finish_edit`); a step made by another path (a drag, a nudge) shows as "Change". The list lives
+in the app (the engine keeps only the saved states), so the names are lost when a drawing is opened again, which also empties the steps. Test:
+`the_undo_history_names_the_steps_and_undoes_back_through_the_one_picked`. Not built: a drop-down arrow on the Undo button of the quick access bar,
+the same list for Redo, names for steps made by dragging.
+

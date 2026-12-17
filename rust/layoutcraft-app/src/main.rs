@@ -7110,6 +7110,26 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_undo_history_names_the_steps_and_undoes_back_through_the_one_picked() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        let start = driver.app.engine.undo_depth();
+        for text in ["One", "Two", "Three"] {
+            let result = driver.app.engine.edit(0, 8, &format!("{}\n{text}", ids[0]), 0.0, 0.0, 0.0, 0.0, 0);
+            driver.app.finish_edit(&ctx, result, &format!("Text {text}"), Some(ids[0].clone()));
+        }
+        assert_eq!(driver.app.engine.undo_depth(), start + 3);
+        driver.app.run_action(&ctx, None, Some(crate::Action::UndoHistory));
+        driver.frames(3);
+        let second = driver.named(&format!("{}. Text Two", start + 2));
+        assert_eq!(second.len(), 1, "{:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(second[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), start + 1, "steps two and three are undone: {}", driver.app.status);
+    }
+
+    #[test]
     fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
         let (mut driver, ids) = Driver::new();
         let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
@@ -8790,6 +8810,10 @@ struct LayoutCraftApp {
     layout_window: Option<LayoutWindow>,
     table_window: Option<TableWindow>,
     link_window: Option<LinkWindow>,
+    /// The Undo history window (todo T4-02) is open.
+    undo_history_open: bool,
+    /// What each undo step was, by the undo depth after it (steps made without a name show as "Change").
+    undo_labels: std::collections::BTreeMap<usize, String>,
     /// The hover tip last read: (page, undo depth, shape, tip), so the page is not parsed on every frame.
     hover_tip: std::cell::RefCell<Option<(usize, usize, String, String)>>,
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
@@ -9114,6 +9138,8 @@ impl LayoutCraftApp {
             layout_window: None,
             table_window: None,
             link_window: None,
+            undo_history_open: false,
+            undo_labels: std::collections::BTreeMap::new(),
             hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
             help_shortcuts_open: false,
@@ -15336,6 +15362,9 @@ impl LayoutCraftApp {
         self.drag = None;
         self.preview = None;
         self.build_page(ctx, false);
+        let depth = self.engine.undo_depth();
+        self.undo_labels.retain(|at, _| *at < depth);
+        self.undo_labels.insert(depth, verb.to_string());
         self.status = format!("{verb}; save as to keep it.");
     }
 }
@@ -18038,6 +18067,35 @@ impl eframe::App for LayoutCraftApp {
                 self.table_window = None;
             }
         }
+        if self.undo_history_open {
+            let mut open = true;
+            let mut back = 0usize;
+            let depth = self.engine.undo_depth();
+            egui::Window::new("Undo history").open(&mut open).collapsible(false).default_width(360.0).show(&ctx, |ui| {
+                if depth == 0 {
+                    ui.label("Nothing to undo yet.");
+                } else {
+                    ui.label("Newest first. Pick a step to undo it and everything after it.");
+                }
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for at in (1..=depth).rev() {
+                        let name = self.undo_labels.get(&at).map_or("Change", String::as_str);
+                        if ui.button(format!("{at}. {name}")).clicked() {
+                            back = depth - at + 1;
+                        }
+                    }
+                });
+            });
+            for _ in 0..back {
+                self.undo(&ctx);
+            }
+            if back > 0 {
+                self.status = format!("Undid {back} step(s)");
+            }
+            if !open {
+                self.undo_history_open = false;
+            }
+        }
         if self.link_window.is_some() {
             let mut open = true;
             let mut link = false;
@@ -18304,6 +18362,7 @@ impl LayoutCraftApp {
                     self.review_open = self.engine.review_active();
                 }
             }
+            Some(Action::UndoHistory) => self.undo_history_open = !self.undo_history_open,
             Some(Action::LinkData) => {
                 if self.engine.export().is_none() {
                     self.status = "Open or start a drawing first.".to_string();
@@ -18620,6 +18679,8 @@ enum Action {
     DiagramFromTable,
     /// Open the window that links a table to the shapes by a key.
     LinkData,
+    /// Open the Undo history window.
+    UndoHistory,
     ReviewChanges,
     /// A new drawing from this template file.
     UseTemplate(String),

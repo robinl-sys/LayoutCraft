@@ -1829,6 +1829,29 @@ impl GroupEditor {
         }
     }
 
+    /// New hops for every page-level straight connector after the page's line jump settings changed: each keeps its stored (hop-free) path and
+    /// gets the hops `jump` asks for where it crosses another one (none when the code says so). Only a connector whose rows change gets a patch.
+    pub fn rehop_connectors(&self, jump: &LineJump) -> Vec<ShapeCellPatch> {
+        let mut entries: Vec<(&ResolvedShape, Vec<(f64, f64)>, (f64, f64))> = Vec::new();
+        for node in &self.roots {
+            if ["BeginX", "BeginY", "EndX", "EndY"].iter().any(|name| num(node, name).is_none()) || num(node, "Angle").unwrap_or(0.0).abs() > EPS {
+                continue;
+            }
+            if let Some((route, origin, _)) = stored_base_route(node) {
+                entries.push((node, route, origin));
+            }
+        }
+        let hops = compute_hops(&entries.iter().map(|e| e.1.clone()).collect::<Vec<_>>(), jump);
+        let mut patches = Vec::new();
+        for (index, (node, route, origin)) in entries.iter().enumerate() {
+            let rows = without_inherited_tail(node, hop_rows(route, &hops[index], *origin, jump));
+            if !same_rows(node, &rows) {
+                patches.push(ShapeCellPatch::new(node.id.clone()).geometry_rows("0", rows));
+            }
+        }
+        patches
+    }
+
     /// Ancestor chain `[root, ..., node]` for a Visio shape ID.
     fn chain(&self, id: &str) -> Option<Vec<&ResolvedShape>> {
         fn walk<'a>(nodes: &'a [ResolvedShape], id: &str, path: &mut Vec<&'a ResolvedShape>) -> bool {

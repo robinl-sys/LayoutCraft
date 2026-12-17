@@ -2964,6 +2964,24 @@ impl Engine {
         Ok(shape)
     }
 
+    /// The line jump settings of `page` (the defaults when the page sheet has none).
+    pub fn line_jump(&self, page: usize) -> Result<layoutcraft_model::LineJump, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        Ok(package.pages().map_err(|e| e.to_string())?.get(page).ok_or_else(|| format!("no page {page}"))?.line_jump.clone().unwrap_or_default())
+    }
+
+    /// Set the line jumps of `page` (which lines hop and how the hop looks; `layoutcraft_vsdx::pageops::set_line_jump`) and give the
+    /// connectors their hops again (their paths stay), ONE undo step.
+    pub fn set_line_jump(&mut self, page: usize, jump: &layoutcraft_model::LineJump) -> Result<(), String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let bytes = layoutcraft_vsdx::pageops::set_line_jump(package, page, jump).map_err(|e| e.to_string())?;
+        let moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let editor = GroupEditor::open(&moved, page).map_err(|e| e.to_string())?;
+        let patches = editor.rehop_connectors(jump);
+        let bytes = if patches.is_empty() { bytes } else { patch_page_cells(&moved, page, &patches).map_err(|e| e.to_string())? };
+        self.commit(bytes)
+    }
+
     /// Change Shape: replace a shape by an instance of a master; `text` is `shape id|master id`; `index` < 0 means the master is one of the drawing, else it is imported from stencil `index`. Glued connectors are routed again. ONE undo step; returns the new id.
     pub fn replace_shape(&mut self, page: usize, index: i32, text: &str) -> Result<String, String> {
         let package = self.package_ref()?;

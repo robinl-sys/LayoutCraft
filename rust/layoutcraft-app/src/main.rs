@@ -7130,6 +7130,16 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn page_setup_offers_the_line_jump_choices_named_for_assistive_technology() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.page_setup_open = true;
+        driver.frames(3);
+        assert!(!driver.texts("Line jumps").is_empty(), "the code choice is labelled");
+        assert!(!driver.texts("Line jump style").is_empty(), "the style choice is labelled");
+    }
+
+    #[test]
     fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
         let (mut driver, ids) = Driver::new();
         let group = driver.app.engine.group_op(0, 0, &ids.join("\n")).unwrap();
@@ -17443,6 +17453,7 @@ impl eframe::App for LayoutCraftApp {
             let mut background = assigned.clone();
             // the background page that is to be an ordinary page again
             let mut ordinary: Option<String> = None;
+            let mut jump_change: Option<layoutcraft_model::LineJump> = None;
             egui::Window::new("Page setup").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 egui::Grid::new("page-setup").num_columns(2).show(ui, |ui| {
                     ui.label("Width");
@@ -17479,6 +17490,38 @@ impl eframe::App for LayoutCraftApp {
                             .on_hover_text("Shown beneath this page; choosing applies at once");
                     }
                     ui.end_row();
+                    // line jumps: which lines hop and how the hop looks (Page setup > Layout and Routing in Visio); chosen at once
+                    let jump = self.engine.line_jump(self.page_index).unwrap_or_default();
+                    let mut next = jump.clone();
+                    let label = ui.label("Line jumps");
+                    let codes = [(0, "Never"), (1, "Horizontal lines hop"), (2, "Vertical lines hop"), (3, "The last routed hops"), (5, "The first routed hops")];
+                    egui::ComboBox::from_id_salt("line-jump-code")
+                        .selected_text(codes.iter().find(|(code, _)| *code == jump.code).map_or_else(|| format!("Setting {}", jump.code), |(_, name)| (*name).to_string()))
+                        .show_ui(ui, |ui| {
+                            for (code, name) in codes {
+                                ui.selectable_value(&mut next.code, code, name);
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id)
+                        .on_hover_text("Which crossing lines jump over the other; applies at once");
+                    ui.end_row();
+                    let label = ui.label("Line jump style");
+                    let styles = [(1, "Arc".to_string()), (2, "Gap".to_string()), (3, "Square".to_string()), (4, "Polygon, 2 sides".to_string()), (5, "Polygon, 3 sides".to_string()), (6, "Polygon, 4 sides".to_string()), (7, "Polygon, 5 sides".to_string()), (8, "Polygon, 6 sides".to_string())];
+                    egui::ComboBox::from_id_salt("line-jump-style")
+                        .selected_text(styles.iter().find(|(style, _)| *style == jump.style).map_or_else(|| if jump.style == 0 { "Arc".to_string() } else { format!("Style {}", jump.style) }, |(_, name)| name.clone()))
+                        .show_ui(ui, |ui| {
+                            for (style, name) in &styles {
+                                ui.selectable_value(&mut next.style, *style, name);
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id)
+                        .on_hover_text("The shape of the jump; applies at once");
+                    ui.end_row();
+                    if next != jump {
+                        jump_change = Some(next);
+                    }
                 });
                 for page in backgrounds["backgrounds"].as_array().into_iter().flatten() {
                     if let (Some(id), Some(name)) = (page["id"].as_str(), page["name"].as_str()) {
@@ -17493,6 +17536,11 @@ impl eframe::App for LayoutCraftApp {
             });
             if let Some(id) = ordinary {
                 self.run_page_op(&ctx, 14, 0, 0, &id, "Made an ordinary page again");
+            }
+            if let Some(next) = jump_change {
+                let result = self.engine.set_line_jump(self.page_index, &next);
+                let selected = self.selected.clone();
+                self.finish_edit(&ctx, result, "Line jumps changed", selected);
             }
             if background != assigned {
                 let result = self.engine.page_op(12, self.page_index, 0, &background).map(|_| ());

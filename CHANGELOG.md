@@ -66,6 +66,7 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Page setup has Line jumps and Line jump style: choose which crossing lines hop and the shape of the hop; the connectors' hops follow, one undo step.
 - File > Undo history...: a list of the undo steps with their names; pick one to undo back through it.
 - File > Link data to shapes...: put the columns of a CSV table into the Shape Data of the shapes whose text is the key; typed values are kept; one undo step.
 - Link a table to shapes by a key (MCP tool `link_data`): the columns become Shape Data, a refresh keeps hand-typed values; one undo step.

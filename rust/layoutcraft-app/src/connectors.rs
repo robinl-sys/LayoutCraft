@@ -111,7 +111,24 @@ impl LayoutCraftApp {
 
     /// Whether shape `id` gets connect arrows: a shape of the page itself (no connector, no member of a group).
     fn takes_connect_arrows(&self, id: &str) -> bool {
-        self.doc_shape(id).is_some_and(|shape| shape.group.is_none()) && self.scene_shape(id).is_some()
+        (self.doc_shape(id).is_some_and(|shape| shape.group.is_none()) && self.scene_shape(id).is_some()) || !self.group_members(id).is_empty()
+    }
+
+    /// The root of the group a shape is a part of (the shape itself when it is in none). The group's own shape need not be in the model: it draws nothing.
+    fn arrow_root(&self, id: &str) -> String {
+        self.doc_shape(id).and_then(|shape| shape.group.as_ref()?.get("rootId")?.as_str().map(str::to_string)).unwrap_or_else(|| id.to_string())
+    }
+
+    /// The drawn parts of the group `root` (every shape whose group says `root` is its root), empty for anything that is not a group.
+    fn group_members(&self, root: &str) -> Vec<String> {
+        let Some(document) = self.engine.document() else { return Vec::new() };
+        let Some(page) = document.pages.get(self.page_index) else { return Vec::new() };
+        page.shapes
+            .iter()
+            .filter(|shape| shape.group.as_ref().and_then(|group| group.get("rootId")).and_then(|id| id.as_str()) == Some(root))
+            .filter_map(|shape| shape.visio_id.clone())
+            .filter(|id| self.scene_shape(id).is_some())
+            .collect()
     }
 
     fn connect_arrows_allowed(&self) -> bool {
@@ -121,6 +138,10 @@ impl LayoutCraftApp {
     /// The box the connect arrows of shape `id` are placed around, in scene px: the frame of a shape turned by a quarter turn or any
     /// other angle is the box that holds the turned outline (the scene frame is the one before the turn), as Visio puts them.
     pub(super) fn arrow_scene_rect(&self, id: &str) -> Option<egui::Rect> {
+        // a group has no drawing of its own: its arrows go round the box that holds its parts (as Visio puts them round a group)
+        if self.scene_shape(id).is_none() {
+            return self.group_members(id).iter().filter_map(|member| self.scene_shape(member)).map(Self::selection_scene_rect).reduce(|all, one| all.union(one));
+        }
         let shape = self.scene_shape(id)?;
         let frame = Self::selection_scene_rect(shape);
         if shape.rot.abs() < 1e-9 {
@@ -133,7 +154,7 @@ impl LayoutCraftApp {
     /// The shape's rectangle on screen and whether its rotate handle is shown above it.
     fn arrow_frame(&self, id: &str, image_rect: egui::Rect) -> Option<(egui::Rect, bool)> {
         let rect = self.scene_rect_to_screen(self.arrow_scene_rect(id)?, image_rect);
-        Some((rect, self.selected.as_deref() == Some(id)))
+        Some((rect, self.selected.as_deref().is_some_and(|selected| selected == id || self.arrow_root(selected) == id)))
     }
 
     /// The connect arrow under the screen point `pointer`, of the shape whose arrows are shown.
@@ -216,6 +237,8 @@ impl LayoutCraftApp {
             self.arrow_picker = None;
             // as in Visio the arrows belong to the selected shape (a click shows them); only a shape dragged in from the panel finds its target by the pointer
             let candidate = if self.pane_drag.is_some() { self.pick_shape(self.screen_to_scene(pointer, image_rect)) } else { self.selected.clone().filter(|_| self.extra_selected.is_empty()) };
+            // a part of a group stands for the whole group: the arrows are the group's
+            let candidate = candidate.map(|id| self.arrow_root(&id));
             let under = candidate.filter(|id| self.takes_connect_arrows(id));
             self.arrow_shape = under.or_else(|| {
                 self.pane_drag.as_ref()?;

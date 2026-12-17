@@ -66,6 +66,8 @@ the GitHub releases page.
 
 ### On a branch, not merged yet
 
+- Fix: dragging a connector segment sideways moved a vertical segment the opposite way (a horizontal drag of a vertical segment went the other direction by the same amount); it now follows the pointer.
+- Fix: a selected group (or a part of one) had no blue connect arrows; they now go round the box that holds the group and add a neighbour connected to the whole group.
 - MCP tool `set_line_jumps`: read or set which lines hop and the look of the hop.
 - Export to a presentation (MCP `export` with format `pptx`): one slide per page, each a picture of the page. Not checked in PowerPoint yet.
 - File > Version history...: each Save keeps what the file held (the last 20, in the settings folder); open one as a new unsaved drawing.

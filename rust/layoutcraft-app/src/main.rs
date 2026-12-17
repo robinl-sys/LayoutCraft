@@ -5948,6 +5948,75 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.connector_route_pinned(0, &connector), Some(false), "undo takes the move and the pin back");
     }
 
+    /// A segment follows the pointer the way it is dragged: a vertical one dragged to the right ends up to the right, a horizontal one dragged
+    /// down ends up lower (the page runs up, the scene down: only the horizontal one needs the sign turned).
+    #[test]
+    fn a_dragged_segment_moves_the_way_the_pointer_moved() {
+        for (horizontal_segment, pull) in [(false, egui::vec2(40.0, 0.0)), (false, egui::vec2(-40.0, 0.0)), (true, egui::vec2(0.0, 40.0)), (true, egui::vec2(0.0, -40.0))] {
+            let (mut driver, _ids) = Driver::new();
+            let a = driver.app.engine.draw(0, 0, 1.0, 6.0, 2.0, 7.0).unwrap();
+            let b = driver.app.engine.draw(0, 0, 5.0, 2.0, 6.0, 3.0).unwrap();
+            let connector = driver.app.engine.add_connector(0, &a, None, &b, None).unwrap();
+            driver.app.build_page(&driver.ctx.clone(), false);
+            driver.frames(3);
+            driver.app.selected = Some(connector.clone());
+            driver.frames(2);
+            let route = |driver: &Driver| driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).unwrap().1;
+            let before = route(&driver);
+            let handles = driver.app.segment_handles(&connector);
+            let Some((segment, middle)) = handles.into_iter().find(|(segment, _)| {
+                let (p, q) = (before[*segment], before[*segment + 1]);
+                ((p.y - q.y).abs() < 0.5) == horizontal_segment
+            }) else {
+                continue; // this route has no segment of that direction
+            };
+            let image = driver.app.image_rect(driver.app.last_viewport);
+            let from = driver.app.scene_to_screen(middle, image);
+            driver.drag(from, from + pull);
+            driver.frames(3);
+            let after = route(&driver);
+            // where the segments of that direction lie across (x for vertical ones, y for horizontal ones, scene px); the one that moved is the
+            // line that is new (a moved end segment gets a stub, so indexes change)
+            let lines = |points: &[egui::Pos2]| -> Vec<f32> {
+                points.windows(2).filter(|pair| ((pair[0].y - pair[1].y).abs() < 0.5) == horizontal_segment && (pair[0] - pair[1]).length() > 0.5).map(|pair| if horizontal_segment { pair[0].y } else { pair[0].x }).collect()
+            };
+            let (old_lines, new_lines) = (lines(&before), lines(&after));
+            let old_place = if horizontal_segment { before[segment].y } else { before[segment].x };
+            let new_place = new_lines.iter().copied().find(|line| old_lines.iter().all(|old| (old - line).abs() > 0.5)).unwrap_or(old_place);
+            let moved = new_place - old_place;
+            let wanted = if horizontal_segment { pull.y } else { pull.x } / driver.app.view_scale();
+            assert!(moved * wanted > 0.0, "the segment moved by {moved} scene px for a pull of {wanted}: it goes the way of the pointer ({before:?} -> {after:?})");
+            assert!((moved.abs() - wanted.abs()).abs() < wanted.abs() * 0.25 + 1.0, "by about the amount pulled: {moved} against {wanted}");
+        }
+    }
+
+    /// A group has connect arrows round the box that holds it, and an arrow makes a connected neighbour of the whole group.
+    #[test]
+    fn a_selected_group_has_connect_arrows_round_all_its_parts() {
+        let (mut driver, ids) = Driver::new();
+        driver.frames(3);
+        let root = driver.app.engine.group_op(0, 0, &format!("{}\n{}", ids[0], ids[1])).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        driver.click(driver.middle_of(&ids[0]), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.arrow_shape.as_deref(), Some(root.as_str()), "the group's arrows: {:?}", driver.app.selected);
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let frame = driver.app.arrow_scene_rect(&root).expect("the box round the parts");
+        for id in [&ids[0], &ids[1]] {
+            let part = LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(id).unwrap());
+            assert!(frame.contains_rect(part), "the group's box holds {id}");
+        }
+        // a click on the arrow on the right adds a connected neighbour of the group
+        let right = driver.app.scene_rect_to_screen(frame, image).right_center() + egui::vec2(14.0, 0.0);
+        let before = driver.app.engine.document().unwrap().pages[0].connectors.len();
+        driver.run(vec![Event::PointerMoved(right)]);
+        driver.frames(2);
+        driver.click(right, Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].connectors.len(), before + 1, "{}", driver.app.status);
+    }
+
     /// The right-click menu of the empty page keeps every route or gives every route back to the router.
     #[test]
     fn the_page_menu_keeps_all_routes_and_gives_them_back() {
@@ -10109,8 +10178,9 @@ impl LayoutCraftApp {
             .collect()
     }
 
-    /// While a segment is dragged: the route it would have (scene px) and how far the segment moved sideways (inches, in scene direction: right, down).
-    fn segment_drag_route(&self, drag: &DragState) -> Option<(Vec<egui::Pos2>, f64)> {
+    /// While a segment is dragged: the route it would have (scene px), how far the segment moved sideways (inches, in scene direction: right, down)
+    /// and whether the segment runs horizontally (then it moves up or down, else left or right).
+    fn segment_drag_route(&self, drag: &DragState) -> Option<(Vec<egui::Pos2>, f64, bool)> {
         let DragMode::Segment(segment) = drag.mode else { return None };
         let (_, route) = self.connector_routes().into_iter().find(|(other, _)| *other == drag.visio_id)?;
         let ppi = self.ppi();
@@ -10120,7 +10190,7 @@ impl LayoutCraftApp {
         let offset = f64::from(if horizontal { moved.y } else { moved.x }) / ppi;
         let in_inches: Vec<(f64, f64)> = route.iter().map(|p| (f64::from(p.x) / ppi, f64::from(p.y) / ppi)).collect();
         let shown = layoutcraft_vsdx::routeedit::move_segment(&in_inches, segment, offset).ok()?;
-        Some((shown.into_iter().map(|p| egui::pos2((p.0 * ppi) as f32, (p.1 * ppi) as f32)).collect(), offset))
+        Some((shown.into_iter().map(|p| egui::pos2((p.0 * ppi) as f32, (p.1 * ppi) as f32)).collect(), offset, horizontal))
     }
 
     /// The connector whose route passes within a few screen pixels of the point (scene px).
@@ -11261,12 +11331,14 @@ impl LayoutCraftApp {
         }
         if let DragMode::Segment(segment) = drag.mode {
             self.preview = None;
-            let Some((_, offset)) = self.segment_drag_route(&drag) else { return };
+            let Some((_, offset, horizontal)) = self.segment_drag_route(&drag) else { return };
             if offset.abs() < 0.005 {
                 return;
             }
-            // the scene runs down and the page up: a segment dragged down by `offset` inches (scene) is `-offset` up
-            let result = self.engine.connector_move_segment(self.page_index, &drag.visio_id, segment, -offset);
+            // the scene runs down and the page up, so a horizontal segment dragged down by `offset` inches (scene) is `-offset` up; a vertical one
+            // moves along x, which both share: its offset is the same (negating it moved it the other way)
+            let page_offset = if horizontal { -offset } else { offset };
+            let result = self.engine.connector_move_segment(self.page_index, &drag.visio_id, segment, page_offset);
             self.finish_edit(ctx, result, "Moved the segment; the route is kept", Some(drag.visio_id));
             return;
         }
@@ -16758,7 +16830,7 @@ impl eframe::App for LayoutCraftApp {
                     }
                 }
                 if let Some(drag) = self.drag.as_ref().filter(|drag| matches!(drag.mode, DragMode::Segment(_))) {
-                    if let Some((route, _)) = self.segment_drag_route(drag) {
+                    if let Some((route, _, _)) = self.segment_drag_route(drag) {
                         let screen: Vec<egui::Pos2> = route.iter().map(|p| self.scene_to_screen(*p, image_rect)).collect();
                         painter.add(egui::Shape::line(screen, egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED)));
                     }

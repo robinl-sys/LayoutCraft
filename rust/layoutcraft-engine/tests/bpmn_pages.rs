@@ -257,3 +257,35 @@ fn a_condition_typed_on_a_connector_of_a_page_without_a_file_is_written() {
     // and the check no longer asks for a condition on either way out
     assert!(engine.check_bpmn(0).unwrap().iter().all(|i| i.rule != "gateway-condition"));
 }
+
+#[test]
+fn a_sub_process_without_a_diagram_is_drawn_open_around_what_it_holds_and_written_back_with_it() {
+    let mut engine = Engine::new();
+    let made = engine.import_bpmn(&fixture("subprocess-no-diagram.bpmn"), "Sub").expect("imports");
+    assert!(made.losses.iter().all(|line| !line.contains("is not drawn")), "{:?}", made.losses);
+    assert_eq!((made.shapes, made.connectors), (7, 5));
+    let sub = shape_by_bpmn_id(&engine, "Sub");
+    let inside = |id: &str| {
+        let shape = shape_by_bpmn_id(&engine, id);
+        shape.x >= sub.x && shape.y >= sub.y && shape.x + shape.w <= sub.x + sub.w && shape.y + shape.h <= sub.y + sub.h
+    };
+    assert!(["SubStart", "SubA", "SubB", "SubEnd"].iter().all(|id| inside(id)), "what the sub-process holds lies inside it");
+    assert!(!inside("S") && !inside("E"), "the outer events are outside");
+    assert!(sub.w > shape_by_bpmn_id(&engine, "SubA").w * 3.0, "it is as wide as its content");
+    // no two shapes of the page overlap, except what the sub-process holds
+    let shapes = &engine.document().unwrap().pages[0].shapes;
+    let plain: Vec<_> = shapes.iter().filter(|s| s.data.iter().any(|r| r.name == "BPMN_Id") && !s.data.iter().any(|r| r.name == "BPMN_LabelOf") && s.visio_id != sub.visio_id).collect();
+    for (k, a) in plain.iter().enumerate() {
+        for b in &plain[k + 1..] {
+            let apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+            assert!(apart, "{:?} and {:?} overlap", a.label, b.label);
+        }
+    }
+    let (written, _) = layoutcraft_bpmn::read(engine.export_bpmn(0).unwrap().text.as_bytes()).unwrap();
+    let process = written.processes().next().unwrap();
+    let outer: Vec<&str> = process.content.nodes().map(|n| n.id.as_str()).collect();
+    assert_eq!(outer, ["S", "Sub", "E"], "{outer:?}");
+    let NodeKind::SubProcess(sub) = &process.content.nodes().find(|n| n.id == "Sub").unwrap().kind else { panic!() };
+    assert_eq!(sub.content.nodes().count(), 4);
+    assert_eq!(sub.content.flows().count(), 3);
+}

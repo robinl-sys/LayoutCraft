@@ -429,6 +429,110 @@ fn host_of(node: &FlowNode) -> Option<&str> {
 }
 
 /// Layered placement for a file without a diagram: every process is a row of columns, left to right.
+/// A flow laid out without a diagram: columns by the longest path, a sub-process with content as big as what it holds.
+struct Laid<'a> {
+    content: &'a FlowContent,
+    placed: Vec<Placed<'a>>,
+    width: f64,
+    height: f64,
+    columns: usize,
+}
+
+struct Placed<'a> {
+    node: &'a FlowNode,
+    spec: Spec,
+    /// Relative to the origin of the flow.
+    rect: (f64, f64, f64, f64),
+    inner: Option<Laid<'a>>,
+}
+
+const GAP_X: f64 = 50.0;
+const GAP_Y: f64 = 30.0;
+const INNER_PAD: (f64, f64) = (20.0, 40.0);
+
+fn lay_out<'a>(content: &'a FlowContent, notes: &mut Vec<String>) -> Laid<'a> {
+    let top_nodes: Vec<&FlowNode> = content.nodes().collect();
+    // boundary events sit on their host: only the other nodes take part in the layers
+    let main: Vec<&FlowNode> = top_nodes.iter().copied().filter(|node| host_of(node).is_none()).collect();
+    let at: HashMap<&str, usize> = main.iter().enumerate().map(|(k, node)| (node.id.as_str(), k)).collect();
+    let resolve = |id: &str| -> Option<usize> { at.get(id).copied().or_else(|| top_nodes.iter().find(|node| node.id == id).and_then(|node| host_of(node)).and_then(|host| at.get(host).copied())) };
+    let edges: Vec<(usize, usize)> = content.flows().filter_map(|flow| Some((resolve(&flow.source_ref)?, resolve(&flow.target_ref)?))).filter(|(a, b)| a != b).collect();
+    let layer = layers(main.len(), &edges);
+    let depth = layer.iter().copied().max().map_or(0, |m| m + 1);
+    // sizes first: what a sub-process holds decides how big it is
+    let mut sized: Vec<(Spec, (f64, f64), Option<Laid<'a>>)> = Vec::new();
+    for node in &main {
+        let holds = matches!(&node.kind, NodeKind::SubProcess(sub) if sub.content.nodes().next().is_some());
+        let (spec, extra) = notation::spec_of(node, Some(holds), None);
+        notes.extend(extra);
+        let (mut w, mut h) = notation::size(&spec);
+        let inner = match &node.kind {
+            NodeKind::SubProcess(sub) if holds => {
+                let inner = lay_out(&sub.content, notes);
+                w = w.max(inner.width + 2.0 * INNER_PAD.0);
+                h = h.max(inner.height + INNER_PAD.1 + INNER_PAD.0);
+                Some(inner)
+            }
+            _ => None,
+        };
+        sized.push((spec, (w, h), inner));
+    }
+    let mut column_width = vec![0.0f64; depth];
+    let mut column_height = vec![0.0f64; depth];
+    let mut count = vec![0usize; depth];
+    for (k, (_, (w, h), _)) in sized.iter().enumerate() {
+        column_width[layer[k]] = column_width[layer[k]].max(*w);
+        column_height[layer[k]] += h + if count[layer[k]] > 0 { GAP_Y } else { 0.0 };
+        count[layer[k]] += 1;
+    }
+    let total_height = column_height.iter().copied().fold(0.0, f64::max);
+    let mut column_x = vec![0.0f64; depth];
+    for c in 1..depth {
+        column_x[c] = column_x[c - 1] + column_width[c - 1] + GAP_X;
+    }
+    let mut cursor: Vec<f64> = (0..depth).map(|c| (total_height - column_height[c]) / 2.0).collect();
+    let mut rects: HashMap<&str, (f64, f64, f64, f64)> = HashMap::new();
+    let mut placed: Vec<Placed<'a>> = Vec::new();
+    for (k, (node, (spec, (w, h), inner))) in main.iter().zip(sized).enumerate() {
+        let c = layer[k];
+        let rect = (column_x[c] + (column_width[c] - w) / 2.0, cursor[c], w, h);
+        cursor[c] += h + GAP_Y;
+        rects.insert(&node.id, rect);
+        placed.push(Placed { node, spec, rect, inner });
+    }
+    for node in &top_nodes {
+        let Some(host) = host_of(node) else { continue };
+        let Some(host_rect) = rects.get(host).copied() else {
+            notes.push(format!("The boundary event {} is attached to something that is not drawn.", node.id));
+            continue;
+        };
+        let (spec, extra) = notation::spec_of(node, None, None);
+        notes.extend(extra);
+        let (w, h) = notation::size(&spec);
+        placed.push(Placed { node, spec, rect: (host_rect.0 + host_rect.2 * 0.7 - w / 2.0, host_rect.1 + host_rect.3 - h / 2.0, w, h), inner: None });
+    }
+    let width = placed.iter().map(|p| p.rect.0 + p.rect.2).fold(0.0, f64::max);
+    let height = placed.iter().map(|p| p.rect.1 + p.rect.3).fold(0.0, f64::max);
+    Laid { content, placed, width, height, columns: depth }
+}
+
+fn emit_laid(laid: &Laid, ox: f64, oy: f64, plan: &mut Plan, drawn: &mut HashSet<String>, placed: &mut HashMap<String, (f64, f64, f64, f64)>) {
+    for item in &laid.placed {
+        let rect = (ox + item.rect.0, oy + item.rect.1, item.rect.2, item.rect.3);
+        drawn.insert(item.node.id.clone());
+        placed.insert(item.node.id.clone(), rect);
+        plan.items.push(Item { id: item.node.id.clone(), type_name: node_type(item.node), spec: item.spec, rect, name: item.node.name.clone().unwrap_or_default(), label_rect: None });
+        if let Some(inner) = &item.inner {
+            emit_laid(inner, rect.0 + INNER_PAD.0, rect.1 + INNER_PAD.1, plan, drawn, placed);
+        }
+    }
+    for flow in laid.content.flows() {
+        if drawn.contains(&flow.source_ref) && drawn.contains(&flow.target_ref) {
+            plan.links.push(Link { id: flow.id.clone(), kind: LinkKind::Sequence, from: flow.source_ref.clone(), to: flow.target_ref.clone(), name: flow.name.clone().unwrap_or_default() });
+        }
+    }
+}
+
 fn plan_without_diagram(defs: &Definitions) -> Plan {
     let mut plan = Plan::default();
     plan.notes.push("The file has no diagram; the elements were laid out automatically.".to_string());
@@ -446,56 +550,15 @@ fn plan_without_diagram(defs: &Definitions) -> Plan {
         }
     }
     for (participant, process) in rows {
-        let top_nodes: Vec<&FlowNode> = process.content.nodes().collect();
-        // boundary events sit on their host: only the other nodes take part in the layers
-        let main: Vec<&FlowNode> = top_nodes.iter().copied().filter(|node| host_of(node).is_none()).collect();
-        let at: HashMap<&str, usize> = main.iter().enumerate().map(|(k, node)| (node.id.as_str(), k)).collect();
-        let resolve = |id: &str| -> Option<usize> {
-            at.get(id).copied().or_else(|| top_nodes.iter().find(|node| node.id == id).and_then(|node| host_of(node)).and_then(|host| at.get(host).copied()))
-        };
-        let edges: Vec<(usize, usize)> = process.content.flows().filter_map(|flow| Some((resolve(&flow.source_ref)?, resolve(&flow.target_ref)?))).filter(|(a, b)| a != b).collect();
-        let layer = layers(main.len(), &edges);
-        let depth = layer.iter().copied().max().map_or(0, |m| m + 1);
-        let mut slots = vec![0usize; depth];
-        let mut placed: HashMap<&str, (f64, f64, f64, f64)> = HashMap::new();
         let left = if participant.is_some() { 70.0 } else { 40.0 };
-        let mut tallest = 0.0f64;
-        let mut cells: Vec<(usize, usize)> = Vec::new();
-        for (k, _) in main.iter().enumerate() {
-            cells.push((layer[k], slots[layer[k]]));
-            slots[layer[k]] += 1;
-        }
-        let rows_needed = slots.iter().copied().max().unwrap_or(1).max(1);
-        for (k, node) in main.iter().enumerate() {
-            let expanded = Some(false);
-            let (spec, notes) = notation::spec_of(node, expanded, None);
-            plan.notes.extend(notes);
-            if let NodeKind::SubProcess(sub) = &node.kind {
-                if sub.content.nodes().next().is_some() {
-                    plan.notes.push(format!("The content of the sub-process {} is not drawn: the file has no diagram to place it by.", node.id));
-                }
-            }
-            let (w, h) = notation::size(&spec);
-            let (column, slot) = cells[k];
-            let cx = left + column as f64 * 150.0 + 50.0;
-            let cy = row_top + 50.0 + slot as f64 * 110.0 + (rows_needed - slots[column]) as f64 * 55.0;
-            placed.insert(&node.id, (cx - w / 2.0, cy - h / 2.0, w, h));
-            tallest = tallest.max(cy + h / 2.0 - row_top);
-        }
-        for node in &top_nodes {
-            let Some(host) = host_of(node) else { continue };
-            let Some(host_rect) = placed.get(host).copied() else {
-                plan.notes.push(format!("The boundary event {} is attached to something that is not drawn.", node.id));
-                continue;
-            };
-            let (spec, notes) = notation::spec_of(node, None, None);
-            plan.notes.extend(notes);
-            let (w, h) = notation::size(&spec);
-            placed.insert(&node.id, (host_rect.0 + host_rect.2 * 0.7 - w / 2.0, host_rect.1 + host_rect.3 - h / 2.0, w, h));
-        }
+        let laid = lay_out(&process.content, &mut plan.notes);
+        let mut placed: HashMap<String, (f64, f64, f64, f64)> = HashMap::new();
+        emit_laid(&laid, left, row_top + 20.0, &mut plan, &mut drawn, &mut placed);
+        let depth = laid.columns;
+        let tallest = laid.height + 20.0;
         let pool_height = (tallest + 60.0).max(120.0);
         if let Some(participant) = participant {
-            let width = (depth.max(1) as f64) * 150.0 + left + 20.0;
+            let width = (laid.width.max(depth as f64 * 20.0)) + left + 20.0;
             plan.items.push(Item {
                 id: participant.id.clone(),
                 type_name: "participant".into(),
@@ -504,18 +567,6 @@ fn plan_without_diagram(defs: &Definitions) -> Plan {
                 name: participant.name.clone().unwrap_or_default(),
                 label_rect: None,
             });
-        }
-        for node in top_nodes {
-            let Some(&rect) = placed.get(node.id.as_str()) else { continue };
-            let (spec, _) = notation::spec_of(node, Some(false), None);
-            let label_rect = None;
-            drawn.insert(node.id.clone());
-            plan.items.push(Item { id: node.id.clone(), type_name: node_type(node), spec, rect, name: node.name.clone().unwrap_or_default(), label_rect });
-        }
-        for flow in process.content.flows() {
-            if drawn.contains(&flow.source_ref) && drawn.contains(&flow.target_ref) {
-                plan.links.push(Link { id: flow.id.clone(), kind: LinkKind::Sequence, from: flow.source_ref.clone(), to: flow.target_ref.clone(), name: flow.name.clone().unwrap_or_default() });
-            }
         }
         // data and annotations: a strip under the row, or next to what they are tied to
         let mut strip = left;

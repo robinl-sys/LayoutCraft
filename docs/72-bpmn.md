@@ -97,4 +97,7 @@ whether it is read, written, kept as written, drawn, validated and tested.
   `BPMN_Ref` (the message, error, escalation or signal an event refers to, by id) and `BPMN_Calls` (the element a call activity calls). An export
   writes what the rows say, over what the opened file said; a page drawn by hand gets its conditions and default flows this way. Not built: a
   picker for the references (the root elements are not listed on the page), and the details of elements other than these.
+- **Sub-processes without a diagram.** The automatic layout draws a sub-process that holds elements open, as big as what it holds (the columns of
+  its content inside it, nested sub-processes the same way), and the export writes the content back inside it. Not done yet: compensation and
+  ad-hoc markers on every activity, data associations as such (a data association is drawn as a dotted link and written as an association).
 

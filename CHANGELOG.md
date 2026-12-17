@@ -9,7 +9,10 @@ the GitHub releases page.
 
 ## Not released yet
 
-Nothing yet.
+- The browser version is now the desktop app itself, compiled to WebAssembly (it replaces the separate JavaScript page, which is removed). It opens
+  drawings by the browser's file chooser or by dropping a file, saves and exports as downloads, and keeps its settings in the browser. It is early:
+  some commands (printing, checking a file, pictures, SVG files) say they are not available in the browser yet. See
+  [docs/71-browser-host.md](docs/71-browser-host.md).
 
 ## 0.2.5 (17 December 2026)
 

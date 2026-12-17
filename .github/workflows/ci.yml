@@ -100,25 +100,32 @@ jobs:
             rust/target
           key: cargo-web-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: cargo-web-${{ runner.os }}-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
       - name: Provenance guard (public wording and private paths)
         working-directory: rust
         run: cargo xtask provenance
-      - name: Build the wasm (public build)
+      - name: wasm-bindgen command line tool (the version of Cargo.lock)
+        id: bindgen
+        run: echo "version=$(sh tools/wasm-bindgen-version.sh)" >> "$GITHUB_OUTPUT"
+      - name: Cache the wasm-bindgen tool
+        id: bindgen-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-${{ runner.os }}-${{ steps.bindgen.outputs.version }}
+      - name: Install the wasm-bindgen tool
+        if: steps.bindgen-cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --locked --version "${{ steps.bindgen.outputs.version }}"
+      - name: Build the browser app (public build)
+        # The app for wasm32 and the loader wasm-bindgen makes of it (docs/71-browser-host.md). The wasm-bindgen glue is generated for exactly
+        # the imports the module has, so a dependency that pulls in browser glue no longer leaves the page unable to start.
         env:
           CARGO_TOOLCHAIN: '' # the script pins a toolchain for the maintainers' machine; on the runner the default one is used
-        run: sh tools/build-web-wasm.sh public
-      - name: The wasm loads through the shell's loader
-        # A dependency update can add imports the shell does not provide (wasm-bindgen glue pulled in through getrandom): the build still
-        # succeeds, but the page cannot start. Load the module the way the page does; the release pipeline makes the same check.
+        run: sh tools/build-web-host.sh public
+      - name: The build output is there
         run: |
-          node --input-type=module -e "
-            import { loadEngine } from './web/engine.js'
-            import { readFileSync } from 'node:fs'
-            const engine = await loadEngine(readFileSync('web/layoutcraft.wasm'))
-            if (typeof engine.import !== 'function') throw new Error('the engine has no import()')"
+          test -s web-host/layoutcraft-app.js
+          test -s web-host/layoutcraft-app_bg.wasm
+          test "$(head -c 4 web-host/layoutcraft-app_bg.wasm | od -An -c | tr -d ' ')" = '\0asm'
       - name: Third-party notices are current
         working-directory: rust
         env:

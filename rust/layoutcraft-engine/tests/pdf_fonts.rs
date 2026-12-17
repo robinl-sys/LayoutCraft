@@ -1,5 +1,5 @@
 //! The vector PDF embeds TrueType subsets when the host gives fonts, and writes the standard fonts when it does not. Uses our own public sample drawing
-//! (`fixtures/public`) and the open-licence fonts of the web shell (`web/fonts`); a checkout without the fonts skips the test.
+//! (`fixtures/public`) and the open-licence fonts of the web shell (`fonts`); a checkout without the fonts skips the test.
 use std::collections::HashMap;
 
 use layoutcraft_engine::pdf::HostPicture;
@@ -7,7 +7,7 @@ use layoutcraft_engine::ttf::PdfFonts;
 use layoutcraft_engine::Engine;
 
 fn fonts() -> Option<PdfFonts> {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fonts");
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fonts");
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(format!("{dir}/manifest.json")).ok()?).ok()?;
     let mut files = HashMap::new();
     for entry in manifest["fonts"].as_array()? {

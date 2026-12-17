@@ -1,10 +1,15 @@
 //! The font of the window: an installed sans face with a real bold, looked for after the start. The toolkit's own fonts stay behind it
 //! for the signs it lacks, and stay alone when no listed face is installed or one cannot be read. No font file comes with the app, and
 //! the drawing's fonts are the renderer's business.
-use eframe::egui::{self, FontData, FontDefinitions, FontFamily, RichText, TextStyle};
+#[cfg(not(target_arch = "wasm32"))]
+use eframe::egui::FontData;
+use eframe::egui::{self, FontDefinitions, FontFamily, RichText, TextStyle};
+#[cfg(not(target_arch = "wasm32"))]
 use resvg::usvg::fontdb::{Database, Family, Query, Weight};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The families tried, the first installed one with a regular and a bold face wins.
 const FAMILIES: &[&str] = if cfg!(windows) {
     &["Segoe UI"]
@@ -37,6 +42,7 @@ fn fallback() -> FontDefinitions {
     definitions
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// `fallback` with the two faces (file bytes and the face's number in the file) in front.
 fn with_faces(regular: (Vec<u8>, u32), bold: (Vec<u8>, u32)) -> FontDefinitions {
     let mut definitions = fallback();
@@ -49,6 +55,7 @@ fn with_faces(regular: (Vec<u8>, u32), bold: (Vec<u8>, u32)) -> FontDefinitions 
     definitions
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Whether the toolkit can draw with these fonts. It stops the program on a face it cannot parse, so it is tried on a context of its own.
 fn usable(definitions: &FontDefinitions) -> bool {
     let definitions = definitions.clone();
@@ -65,12 +72,14 @@ fn usable(definitions: &FontDefinitions) -> bool {
     .is_ok()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn face(database: &Database, family: &str, weight: Weight) -> Option<(resvg::usvg::fontdb::ID, Vec<u8>, u32)> {
     let id = database.query(&Query { families: &[Family::Name(family)], weight, ..Query::default() })?;
     let (bytes, index) = database.with_face_data(id, |bytes, index| (bytes.to_vec(), index))?;
     Some((id, bytes, index))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The fonts of the first listed family that has two faces, one of them bold.
 fn installed() -> Option<FontDefinitions> {
     let mut database = Database::new();
@@ -96,6 +105,7 @@ pub(super) fn prepare(ctx: &egui::Context) {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Look for an installed face without holding up the window (listing the system's fonts takes a moment).
 pub(super) fn load_installed(ctx: egui::Context) {
     std::thread::spawn(move || {

@@ -173,7 +173,7 @@ impl LayoutCraftApp {
                     ui.label("No drawings opened yet.");
                 }
                 if self.recent_dates.iter().map(|(path, _)| path).ne(recent.iter()) {
-                    let now = std::time::SystemTime::now();
+                    let now = crate::host::now();
                     self.recent_dates = recent.iter().map(|path| (path.clone(), std::fs::metadata(path).and_then(|file| file.modified()).map(|changed| age_text(changed, now)).unwrap_or_default())).collect();
                 }
                 for (path, changed) in &self.recent_dates {

@@ -1,6 +1,6 @@
-//! The ribbon as DATA (docs/34, step N3.1): the tabs, groups and commands of the web ribbon (`web/ribbon.js`, dumped to
-//! `ribbon-web.json` by `visio-test-harness/dump-ribbon.mjs`), the icon files the web uses (`web/assets/icons`, embedded by
-//! `ribbon_icons.rs`) and the map from a web command id to what the native app can do with it today.
+//! The ribbon as DATA (docs/34, step N3.1; docs/71, stage 6): the tabs, groups and commands (`ribbon-web.json`, the data of the app now: it was
+//! dumped from the JavaScript shell's ribbon once, and is edited by hand since the shell was removed), the icon files (`assets/icons`, embedded
+//! by `ribbon_icons.rs`) and the map from a command id to what the app can do with it today. The ids are the shell's and stay as they are.
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
@@ -695,19 +695,6 @@ mod tests {
         let home = ribbon.tabs.iter().find(|tab| tab.name == "Home").unwrap();
         let groups: Vec<&str> = home.groups.iter().map(|group| group.name.as_str()).collect();
         assert_eq!(groups, ["Clipboard", "Font", "Paragraph", "Tools", "Shape Styles", "Arrange", "Editing"]);
-    }
-
-    /// The dump is in step with web/ribbon.js: every tab and group name of the dump is written in the web source (the exact check is
-    /// `node visio-test-harness/dump-ribbon.mjs --check`, part of the harness).
-    #[test]
-    fn every_tab_and_group_name_is_written_in_the_web_source() {
-        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/ribbon.js")).expect("web/ribbon.js");
-        for tab in Ribbon::load().tabs {
-            assert!(source.contains(&format!("'{}'", tab.name)), "tab {}", tab.name);
-            for group in tab.groups {
-                assert!(source.contains(&format!("'{}'", group.name)), "group {} of {}", group.name, tab.name);
-            }
-        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! PRIVATE tool: export glyph advances of the installed Windows fonts (proprietary) into a table. The output belongs in `private/font-metrics-windows/`, never in `src/`
-//! (the public table is made by `export_open_font_metrics` from the open fonts in `web/fonts`).
+//! (the public table is made by `export_open_font_metrics` from the open fonts in `fonts`).
 //!
 //! usage: export_font_metrics <out.bin>
 //!

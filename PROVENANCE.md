@@ -24,7 +24,7 @@ a claim of a separated-team process.
 
 ## Third-party material in the public repository
 
-- `web/fonts/` contains open-licensed fonts (Liberation, Carlito, Caladea) with their licence files. Proprietary fonts are not
+- `fonts/` contains open-licensed fonts (Liberation, Carlito, Caladea) with their licence files. Proprietary fonts are not
   redistributed; VSDX font names are preserved only as names and rendering falls back.
 - Rust and npm dependencies are inventoried in `THIRD-PARTY-NOTICES.txt`; every dependency offers a permissive licence compatible with
   MIT OR Apache-2.0.

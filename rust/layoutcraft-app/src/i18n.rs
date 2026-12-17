@@ -36,7 +36,7 @@ pub(crate) fn set_language(code: &str) {
 /// language). Not read in tests. No file, or a code that is not built in: English.
 pub(crate) fn init() {
     #[cfg(not(test))]
-    if let Some(code) = crate::settings::file("language.txt").and_then(|file| std::fs::read_to_string(file).ok()) {
+    if let Some(code) = crate::settings::read_text("language.txt") {
         set_language(code.trim());
     }
 }

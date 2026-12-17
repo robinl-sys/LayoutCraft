@@ -1,5 +1,5 @@
-# Code scanning with CodeQL: the Rust crates and the JavaScript of the web shell. Results appear under Security > Code scanning.
-# Both languages are analysed without a build (build-mode: none), so this needs no Rust toolchain and no system libraries.
+# Code scanning with CodeQL: the Rust crates (the JavaScript shell was removed, docs/71, so no JavaScript is analysed any more). Results appear under Security > Code scanning.
+# The analysis runs without a build (build-mode: none), so this needs no Rust toolchain and no system libraries.
 # Every action is pinned to a commit SHA (the tag is in the comment); keep them current with Dependabot (github-actions).
 name: codeql
 
@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [rust, javascript-typescript]
+        language: [rust]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6

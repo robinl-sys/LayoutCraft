@@ -1,7 +1,7 @@
 //! The editing engine (docs/34-desktop-build.md, step N1): the open drawing with its undo and redo history, the
-//! clipboard and the opened stencils, behind a safe Rust API. The wasm crate (`layoutcraft-wasm`) wraps one `Engine`
-//! in the C ABI of the web shell; the native app uses it directly. Every method returns `Result<_, String>` (the
-//! text is what the wasm build puts into its output buffer), so both hosts report errors the same way.
+//! clipboard and the opened stencils, behind a safe Rust API. The desktop app and the browser build (the same app
+//! compiled to wasm, docs/71) use it directly, and so does the MCP server. Every method returns `Result<_, String>`, so every host reports
+//! errors the same way.
 pub mod borders;
 mod builtin_templates;
 pub mod layout;

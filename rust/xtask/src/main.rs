@@ -25,7 +25,7 @@ commands:
                          (env: LC_TARGET = target triple, default x86_64-pc-windows-gnu;
                           CARGO_TOOLCHAIN = `+toolchain` argument, default +stable-x86_64-pc-windows-gnu, empty = none)
   serve [port] [--host <address>]
-                         static files of the repository for local development, e.g. /web/shell.html
+                         static files of the repository for local development, e.g. /web-host/index.html
                          (default 127.0.0.1:8137, or the PORT environment variable)
 ";
 

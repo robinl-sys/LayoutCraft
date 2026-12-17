@@ -19,7 +19,9 @@ on:
       - tools/packaging/**
       - tools/installer/**
       - tools/package-portable.ps1
-      - tools/build-web-wasm.sh
+      - tools/build-web-host.sh
+      - tools/wasm-bindgen-version.sh
+      - web-host/index.html
       - rust/resources/**
   workflow_dispatch:
 
@@ -223,6 +225,12 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: wasm32-unknown-unknown
+      - name: wasm-bindgen command line tool (the version of Cargo.lock)
+        id: bindgen
+        run: echo "version=$(sh tools/wasm-bindgen-version.sh)" >> "$GITHUB_OUTPUT"
+      - name: Install the wasm-bindgen tool
+        # no cache in the release pipeline: the tool that makes the published module is built from its sources every time
+        run: cargo install wasm-bindgen-cli --locked --version "${{ steps.bindgen.outputs.version }}"
       - name: Public wasm build and zip
         run: tools/packaging/web/package.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

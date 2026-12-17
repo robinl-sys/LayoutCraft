@@ -1950,6 +1950,7 @@ dependencies = [
  "craft-atomic",
  "eframe",
  "image",
+ "js-sys",
  "layoutcraft-engine",
  "layoutcraft-mcp",
  "layoutcraft-model",
@@ -1960,6 +1961,10 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "windows-sys 0.101.0",
  "zbus",
 ]
@@ -2057,17 +2062,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "zip",
-]
-
-[[package]]
-name = "layoutcraft-wasm"
-version = "0.1.0"
-dependencies = [
- "layoutcraft-engine",
- "layoutcraft-model",
- "layoutcraft-render",
- "layoutcraft-vsdx",
- "serde_json",
 ]
 
 [[package]]

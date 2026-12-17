@@ -1,5 +1,6 @@
 //! File > Options: which commands the quick access toolbar holds, and which the ribbon shows. Two small text files keep
 //! the choices (`qat.txt`, `ribbon-hidden.txt`); both are lists of command ids, in order.
+#[cfg(test)]
 use std::path::Path;
 
 use eframe::egui;
@@ -16,27 +17,27 @@ pub(super) fn default_qat() -> Vec<String> {
     QAT_DEFAULT.iter().map(|id| id.to_string()).collect()
 }
 
-#[cfg(not(test))]
-fn qat_file() -> Option<std::path::PathBuf> {
-    settings::file("qat.txt")
-}
-
-#[cfg(not(test))]
-fn hidden_file() -> Option<std::path::PathBuf> {
-    settings::file("ribbon-hidden.txt")
+/// The command ids in `text`, one per line, in order.
+fn parse_ids(text: &str) -> Vec<String> {
+    text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect()
 }
 
 /// The command ids in `file`, one per line, in order; an empty list when it cannot be read.
+#[cfg(test)]
 fn read_ids(file: &Path) -> Vec<String> {
-    std::fs::read_to_string(file).unwrap_or_default().lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect()
+    parse_ids(&std::fs::read_to_string(file).unwrap_or_default())
 }
 
+fn ids_text(ids: &[String]) -> String {
+    ids.iter().map(|id| format!("{id}\n")).collect()
+}
+
+#[cfg(test)]
 fn write_ids(file: &Path, ids: &[String]) -> std::io::Result<()> {
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    let text: String = ids.iter().map(|id| format!("{id}\n")).collect();
-    craft_atomic::atomic_write(file, text.as_bytes())
+    craft_atomic::atomic_write(file, ids_text(ids).as_bytes())
 }
 
 impl LayoutCraftApp {
@@ -44,11 +45,11 @@ impl LayoutCraftApp {
     pub(super) fn restore_ribbon_options(&mut self) {
         #[cfg(not(test))]
         {
-            if let Some(file) = qat_file().filter(|file| file.exists()) {
-                self.qat_commands = read_ids(&file);
+            if let Some(text) = settings::read_text("qat.txt") {
+                self.qat_commands = parse_ids(&text);
             }
-            if let Some(file) = hidden_file().filter(|file| file.exists()) {
-                self.hidden_commands = read_ids(&file).into_iter().collect();
+            if let Some(text) = settings::read_text("ribbon-hidden.txt") {
+                self.hidden_commands = parse_ids(&text).into_iter().collect();
             }
         }
         self.rebuild_ribbon();
@@ -63,12 +64,8 @@ impl LayoutCraftApp {
     fn persist_ribbon_options(&self) {
         #[cfg(not(test))]
         {
-            if let Some(file) = qat_file() {
-                let _ = write_ids(&file, &self.qat_commands);
-            }
-            if let Some(file) = hidden_file() {
-                let _ = write_ids(&file, &self.hidden_commands.iter().cloned().collect::<Vec<_>>());
-            }
+            let _ = settings::write_text("qat.txt", &ids_text(&self.qat_commands));
+            let _ = settings::write_text("ribbon-hidden.txt", &ids_text(&self.hidden_commands.iter().cloned().collect::<Vec<_>>()));
         }
     }
 

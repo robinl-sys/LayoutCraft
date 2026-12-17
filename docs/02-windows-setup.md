@@ -1,7 +1,7 @@
 # Running on Windows
 
 The JavaScript editor that this page used to start (`npm start`, `server.mjs`) was removed ([42](42-javascript-removal.md)). What runs now is the Rust core: the native
-app, and the browser shell over the core compiled to WebAssembly.
+app, and the same app compiled to WebAssembly and run in a browser ([71](71-browser-host.md)).
 
 ## Prerequisites
 
@@ -9,8 +9,9 @@ app, and the browser shell over the core compiled to WebAssembly.
 - Rust, the current stable toolchain, through `rustup`. The maintainers' machine has no MSVC linker and builds with `cargo +stable-x86_64-pc-windows-gnu`
   (the scripts that name a toolchain default to it: set `CARGO_TOOLCHAIN=` to the empty string to use your default toolchain instead). The MSVC toolchain works too;
   the MSVC linker fails on very long paths, so keep the repository at a short path or point `CARGO_TARGET_DIR` at a short one.
-- Git for Windows (it brings the `sh` that runs `tools/build-web-wasm.sh`)
-- For the browser shell: the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) and a current Chrome or Edge
+- Git for Windows (it brings the `sh` that runs `tools/build-web-host.sh`)
+- For the browser build: the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`), the `wasm-bindgen` tool in the version of `rust/Cargo.lock`
+  (`cargo install wasm-bindgen-cli --locked --version "$(sh tools/wasm-bindgen-version.sh)"`) and a current Chrome or Edge
 - Microsoft Visio 2021/365 for the compatibility checks
 - No Node.js and no `npm install`
 
@@ -29,23 +30,24 @@ cargo run --release -p layoutcraft-app
 The release build of both programs is `cargo build --release -p layoutcraft-app -p layoutcraft-mcp`; they are `rust\target\release\layoutcraft-app.exe` and `layoutcraft-mcp.exe`
 ([36](36-packaging.md) packages them). Use `CARGO_TARGET_DIR=<a short folder>` if the linker complains about the path length.
 
-## The browser shell
+## The browser build
 
-The shell is `web/shell.html` with the modules next to it. It needs `web/layoutcraft.wasm`, which is not committed:
+The page is `web-host/index.html`. It needs the module and loader that `tools/build-web-host.sh` makes (`web-host/layoutcraft-app_bg.wasm` and
+`web-host/layoutcraft-app.js`), which are not committed:
 
 ```sh
 cd /c/src/LayoutCraft
-CARGO_TOOLCHAIN= sh tools/build-web-wasm.sh public    # the build that may be published; leave CARGO_TOOLCHAIN= out on the maintainers' machine
+CARGO_TOOLCHAIN= sh tools/build-web-host.sh public    # the build that may be published; leave CARGO_TOOLCHAIN= out on the maintainers' machine
 cd rust
 cargo xtask serve
 ```
 
-Open <http://127.0.0.1:8137/web/shell.html> in Chrome or Edge. `cargo xtask serve [port] [--host <address>]` takes a port (or the `PORT` variable); if 8137 is busy it says so and
+Open <http://127.0.0.1:8137/web-host/index.html> in Chrome or Edge (add `?open=../fixtures/public/sources/public-connectors.vsdx` to open a drawing at the start). `cargo xtask serve [port] [--host <address>]` takes a port (or the `PORT` variable); if 8137 is busy it says so and
 `cargo xtask serve 8138` picks another. A server is required because browsers do not run ES modules or fetch the wasm from `file://` pages.
 
 ### What the server does
 
-`cargo xtask serve` replaces the Node script `server.mjs`. It serves the repository root, so `/web/shell.html` is the page; it maps a few extensions to a type (`.html`, `.js`, `.mjs`, `.css`, `.json`,
+`cargo xtask serve` replaces the Node script `server.mjs`. It serves the repository root, so `/web-host/index.html` is the page; it maps a few extensions to a type (`.html`, `.js`, `.mjs`, `.css`, `.json`,
 `.svg`, `.png`, `.ico`, `.wasm` as `application/wasm`; anything else `application/octet-stream`), sends `Cache-Control: no-cache`, answers a folder without a trailing slash with a redirect and a folder
 with its `index.html`, and answers 404 for what is not there. It is made for development, not for the network:
 
@@ -57,13 +59,13 @@ with its `index.html`, and answers 404 for what is not there. It is made for dev
 
 ## Source control
 
-Do not commit generated `.vsdx` outputs or browser test folders; `.gitignore` already lists `web/layoutcraft.wasm`, the private folders and the build output.
+Do not commit generated `.vsdx` outputs or browser test folders; `.gitignore` already lists the generated files in `web-host/`, the private folders and the build output.
 
 ## First-run smoke test
 
-1. Start the app (or the browser shell) and open a `.vsdx` with the Open command; `fixtures/public/sources/` has self-authored ones.
+1. Start the app (or the browser build) and open a `.vsdx` with the Open command; `fixtures/public/sources/` has self-authored ones.
 2. Check that the page renders: shapes, connectors and labels.
-3. Save a copy (`Ctrl+S` in the app, which writes a copy; the browser shell downloads the file).
+3. Save a copy (`Ctrl+S` in the app, which writes a copy; the browser build downloads the file).
 4. Open the saved file in Microsoft Visio and check that it opens without a repair dialog.
 
 ## Working with Visio on Windows
@@ -82,18 +84,18 @@ Do not commit generated `.vsdx` outputs or browser test folders; `.gitignore` al
 ## File types on Windows
 
 - `.vsdx`, `.vstx`, `.vssx` are ZIP/OPC packages. You can rename a copy to `.zip` and use Explorer or `Expand-Archive` to inspect the XML.
-- The older `.vsd` and `.vdx` formats are converted to `.vsdx` when opened in the desktop app or the MCP server ([47](47-legacy-formats.md)); the browser shell's file pickers do not offer them yet.
+- The older `.vsd` and `.vdx` formats are converted to `.vsdx` when opened in the desktop app or the MCP server ([47](47-legacy-formats.md)).
 
 ## Browser choice
 
-Chrome and Edge are the primary targets for the browser shell. The wasm core does the file work, so the shell needs no more of the browser than the page itself.
+Chrome and Edge are the primary targets for the browser build (the measurements in [71](71-browser-host.md) are from Edge). The app does the file work in WebAssembly, so it needs no more of the browser than a canvas, local storage and file inputs.
 
 ## Troubleshooting
 
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
-| Blank page / module error | Opened `web/shell.html` via `file://` | Use `cargo xtask serve` and `http://127.0.0.1:8137/web/shell.html` |
-| 404 for `/web/layoutcraft.wasm` | The wasm is not built | `sh tools/build-web-wasm.sh public` |
+| Blank page / module error | Opened `web-host/index.html` via `file://` | Use `cargo xtask serve` and `http://127.0.0.1:8137/web-host/index.html` |
+| 404 for `/web-host/layoutcraft-app_bg.wasm` | The browser app is not built | `sh tools/build-web-host.sh public` |
 | `cargo xtask serve` says the port is in use | Another program has 8137 | `cargo xtask serve 8138` |
 | 403 for a page you know exists | A hidden name (`.x`), or a `Host` that is not local | Use `127.0.0.1` or `localhost` in the address |
 | The linker fails on a long path | MSVC linker limit | Short repository path or a short `CARGO_TARGET_DIR` |

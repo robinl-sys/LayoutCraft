@@ -24,7 +24,7 @@ const RESIZE_MARGIN_OVER_CONTROL: f32 = 2.0;
 /// Whether this run draws its own title bar (decided once, before the window is made).
 pub(crate) fn own_title_bar() -> bool {
     static OWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OWN.get_or_init(|| !cfg!(target_os = "macos") && std::env::var_os("LAYOUTCRAFT_SYSTEM_TITLE_BAR").is_none_or(|value| value.is_empty() || value == "0"))
+    *OWN.get_or_init(|| !cfg!(target_os = "macos") && !cfg!(target_arch = "wasm32") && std::env::var_os("LAYOUTCRAFT_SYSTEM_TITLE_BAR").is_none_or(|value| value.is_empty() || value == "0"))
 }
 
 /// The app icon at the start of the row (`rust/resources/layoutcraft-256.png`, the same picture as the window icon).
@@ -414,7 +414,7 @@ mod native {
         let [left, top, right, bottom] = BUTTON.each_ref().map(|slot| slot.load(Ordering::Relaxed));
         // SAFETY: a valid window
         let zoomed = unsafe { IsZoomed(hwnd) } != 0;
-        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis()).unwrap_or(0);
+        let at = crate::host::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis()).unwrap_or(0);
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(
                 file,

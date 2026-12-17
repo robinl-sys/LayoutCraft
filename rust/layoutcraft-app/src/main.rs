@@ -27,6 +27,7 @@ mod i18n;
 mod fonts;
 mod gallery;
 mod styles;
+mod host;
 mod titlebar;
 mod help;
 mod masteredit;
@@ -71,7 +72,7 @@ fn comment_threads(list: &[serde_json::Value]) -> Vec<(usize, serde_json::Value)
 }
 
 fn iso_now() -> String {
-    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let seconds = host::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     iso_from_unix(seconds)
 }
 
@@ -9640,7 +9641,7 @@ impl LayoutCraftApp {
             staging::sweep_in_background(folder);
         }
         if let (Some(recovery), Some(folder)) = (&app.recovery, autorecover::folder()) {
-            app.recovery_offer = autorecover::find_left(&folder, recovery.id(), std::time::SystemTime::now());
+            app.recovery_offer = autorecover::find_left(&folder, recovery.id(), host::now());
         }
         app
     }
@@ -15795,7 +15796,7 @@ impl eframe::App for LayoutCraftApp {
             self.shown_title = title;
         }
 
-        let all_dropped: Vec<PathBuf> = ctx.input(|input| input.raw.dropped_files.iter().map(|file| file.path().to_path_buf()).collect());
+        let all_dropped: Vec<PathBuf> = host::dropped_paths(&ctx);
         // SVG files, however many, go onto the page
         let svgs: Vec<PathBuf> = all_dropped.iter().filter(|path| svgimport::is_svg_name(path)).cloned().collect();
         let on_pane = ctx.pointer_latest_pos().zip(self.stencil_ui.pane).is_some_and(|(at, pane)| pane.contains(at));
@@ -15812,6 +15813,17 @@ impl eframe::App for LayoutCraftApp {
                 self.pending_open = Some(PendingOpen::Load(self.path_input.clone()));
             } else {
                 self.load(&ctx, &path);
+            }
+        }
+
+        // in the browser the dropped drawings arrive here once their bytes are read
+        for (name, bytes) in host::finished_reads() {
+            match bytes {
+                Ok(_) if self.dirty => {
+                    self.status = format!("Not opened: {} (the open drawing has unsaved changes; the browser build cannot ask yet)", name.display());
+                }
+                Ok(bytes) => self.load_bytes(&ctx, &name, bytes),
+                Err(error) => self.status = format!("Could not read {}: {error}", name.display()),
             }
         }
 
@@ -18505,7 +18517,7 @@ impl eframe::App for LayoutCraftApp {
                     ui.label(format!("Earlier contents of this file, newest first (the last {} are kept). Opening one makes a new, unsaved drawing; the file is not changed.", versions::KEEP));
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for version in list {
-                            let text = format!("{}, {} KB", versions::age(version.saved, std::time::SystemTime::now()), version.size.div_ceil(1024));
+                            let text = format!("{}, {} KB", versions::age(version.saved, host::now()), version.size.div_ceil(1024));
                             if ui.button(format!("Open {text}")).clicked() {
                                 chosen = Some(version.path.clone());
                             }

@@ -136,3 +136,24 @@ the first frame came about 0.7 s after the module started. The page was not trie
 date in print headers, AutoRecover, version history) and `std::fs` will panic or fail in the browser when their menu items are used, and are
 untested; the file chooser, saving, settings and recent files do not exist in the browser build; the bundle needs `wasm-opt`, compression and a
 size look (stage 4/6); no automated browser test yet (stage 7: the checks above were done by hand with a debugging port).
+
+**Stage 2 (2026-12-17): the host layer.** `layoutcraft-app/src/host.rs` holds the services taken from the machine, each with its browser
+equivalent, so the rest of the app does not ask which platform it is on:
+
+| Service | Desktop | Browser |
+|---|---|---|
+| Wall clock (`host::now`) | `SystemTime::now()` | the page's `Date` (the standard call panics); used by the print header date, version history, AutoRecover, the recent-files age, the title bar's double-click time |
+| Dropped files (`host::dropped_paths`, `host::finished_reads`) | the paths, read at once | the browser reads each file in the background; the bytes arrive a frame or more later and open through `load_bytes` |
+| Title bar and window buttons (`titlebar::own_title_bar`) | the app's own | none: the page is the window |
+| Settings, recent files (`settings::file`) | the per-user folder | already "no folder": the app remembers nothing between runs (stage 3 stores them in the browser) |
+| File dialogs | the system's | placeholders that choose nothing (stage 3) |
+| Clipboard, theme | egui and eframe | egui and eframe (not tried here) |
+
+Checked by hand in headless Edge: a `.vsdx` dropped on the canvas (a synthetic drop event with the fixture's bytes) opens and draws, and the
+window buttons are gone from the title bar.
+
+**Limits of stage 2:** a drawing dropped while the open one has unsaved changes is refused with a message in the status line, because the
+"discard changes?" step works on paths (stage 3); dropped SVG files and pictures are not handled in the browser; the drawing's name is not
+shown anywhere (there is no title bar and the page title is not set); settings and recent files are not kept between visits; the clipboard
+and the theme were not tried in a browser; `std::fs` users that are not behind `settings::file` (My Shapes, templates, AutoRecover's own
+folder, the file watcher) fail with an error or find nothing, and were not each exercised.

@@ -1,5 +1,8 @@
 //! Native LayoutCraft shell: open a VSDX, render a page through the shared
 //! SVG/`resvg` path, and move/resize shapes with patch-save and undo.
+// On Windows the release program is a window program: started from the desktop or the start menu it opens no console window. An AI client
+// that starts `layoutcraft-app --mcp` still gets its pipes (the standard handles are inherited), so the server below works without one.
+#![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8125,6 +8128,12 @@ fn preferred_backends(windows: bool, chosen_by_user: bool) -> Option<eframe::egu
 }
 
 fn main() -> eframe::Result {
+    // `--mcp [--root <folder>]`: the MCP server on stdin and stdout, no window (the same server as `layoutcraft-mcp`, docs/32-mcp.md)
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().skip(1).any(|arg| arg == "--mcp") {
+        layoutcraft_mcp::serve_stdio(layoutcraft_mcp::root_from_args(&args));
+        return Ok(());
+    }
     let initial = std::env::args().nth(1);
     let mut options = eframe::NativeOptions {
         viewport: {
@@ -17983,7 +17992,7 @@ impl eframe::App for LayoutCraftApp {
                 ui.add_space(4.0);
                 let bundled = mcpinfo::bundled_server();
                 if let Some(exe) = &bundled {
-                    ui.add(egui::Label::new(egui::RichText::new(format!("Server: {} (bundled with this app, no node needed)", exe.display())).small()).wrap());
+                    ui.add(egui::Label::new(egui::RichText::new(format!("Server: {} (this program itself, started with --mcp; no node needed)", exe.display())).small()).wrap());
                 }
                 egui::Grid::new("mcp-inputs").num_columns(2).show(ui, |ui| {
                     if bundled.is_none() {
@@ -17999,7 +18008,8 @@ impl eframe::App for LayoutCraftApp {
                     Some(exe) => exe.to_string_lossy().into_owned(),
                     None => self.mcp_server.trim().to_string(),
                 };
-                let config = mcpinfo::mcp_config(&server, self.mcp_root.trim(), "layoutcraft");
+                // the bundled server is this program: it is the server when it gets `--mcp`
+                let config = mcpinfo::mcp_config_with(&server, if bundled.is_some() { &["--mcp"] } else { &[] }, self.mcp_root.trim(), "layoutcraft");
                 ui.label("Configuration for Claude Desktop and other clients that read a JSON file:");
                 let mut json = config.json.clone();
                 ui.add(egui::TextEdit::multiline(&mut json).font(egui::TextStyle::Monospace).desired_rows(9).desired_width(500.0).interactive(false));

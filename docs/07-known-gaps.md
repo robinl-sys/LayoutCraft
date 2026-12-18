@@ -186,29 +186,30 @@ Machine: Intel Core i5-8250U (4 cores, 1.6 GHz), 16 GB, Windows 11, release buil
 measured while the machine was also compiling, so read it as a rough upper bound. The editor (egui window) and the browser build were not
 timed: these are engine and renderer steps only.
 
-The 100 and 500 rows are the median of three runs measured on 2026-12-18 after #324 (an edit patches and imports only the shapes it changed);
-the 2000 row is one run on the same machine, as its build takes about 40 minutes.
+The 100 and 500 rows are the median of three runs measured on 2026-12-18 after #324 (an edit patches and imports only the shapes it changed,
+keeps the node cache up to 5000 top-level shapes, indexes glue and hops, reuses converted connectors and writes the page once); the 2000 row
+is one run on the same machine, as its build takes about 26 minutes.
 
 | Shapes | Build (N edits) | Save | Open | SVG | PNG (0.5x) | Move 10 | Undo | Peak memory |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 3.9 s | cached | 25 ms | 4 ms | 19 ms | 18 ms | 7 ms | 44 MB |
-| 500 | 92 s | cached | 121 ms | 16 ms | 100 ms | 70 ms | 21 ms | 185 MB |
-| 2000 | 2398 s | cached | 666 ms | 86 ms | 422 ms | 1443 ms | 605 ms | 715 MB |
+| 100 | 4.0 s | cached | 26 ms | 3 ms | 19 ms | 11 ms | 6 ms | 44 MB |
+| 500 | 91.7 s | cached | 123 ms | 16 ms | 100 ms | 26 ms | 16 ms | 205 MB |
+| 2000 | 1559 s | cached | 498 ms | 88 ms | 423 ms | 92 ms | 62 ms | 1349 MB |
 
 What it says:
 
 - **Opening, drawing and saving scale roughly with the size** and stay under a second at 2000 shapes (save returns the bytes kept after the
   last edit, so its time is not a measure).
-- **An edit is incremental where the node cache is kept**: moving ten shapes takes 18 ms at 100 shapes and 70 ms at 500 (was 70 ms and
-  345 ms), and undo of that move 7 ms and 21 ms (was 22 ms and 101 ms). At 2000 shapes the page has more than the 1500 top-level shapes
-  `MAX_CACHED_NODES` keeps (`import.rs`), so the cache is off and the full import path runs: the move is 1.4 s (was 2.0 s) and undo
-  605 ms (was 632 ms).
-- **Building a drawing one command at a time still grows with the square of its size**: 3.9 s at 100 shapes, 92 s at 500 and 40
-  minutes at 2000 shapes (#325). Memory is about 0.4 MB per shape.
+- **An edit is incremental and stays under about 100 ms up to 2000 shapes**: moving ten shapes takes 11 ms at 100 shapes, 26 ms at 500
+  and 92 ms at 2000 (was 70 ms, 345 ms and 1984 ms), and undo of that move 6 ms, 16 ms and 62 ms (was 22 ms, 101 ms and 632 ms). Peak
+  memory rose at 2000 shapes from 813 MB to 1349 MB: the node cache keeps the page's resolved shapes up to `MAX_CACHED_NODES = 5000`, and
+  page XML is written with a quick deflate level after each edit. Pages with more than 5000 top-level shapes fall back to the full import.
+- **Building a drawing one command at a time still grows with the square of its size**: 4.0 s at 100 shapes, 92 s at 500 and 26
+  minutes at 2000 shapes (#325).
 - Not measured: a drag with the pointer in the app (the engine is called once per drop, not per mouse move), zoom and pan, drawings with
   many pictures, the browser build, and Visio on the same drawings, so there is no claim against Visio here.
-- Filed as issues #324 (edit cost; fixed for pages whose node cache is kept) and #325 (the quadratic cost of building a drawing by
-  commands, MCP and scripted use).
+- Filed as issues #324 (edit cost; fixed for the cached pages) and #325 (the quadratic cost of building a drawing by commands, MCP and
+  scripted use).
 
 ## Browser preferences between visits (todo T2-12), checked 2026-12-16
 

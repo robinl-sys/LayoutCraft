@@ -192,7 +192,7 @@ is one run on the same machine, as its build takes about 26 minutes.
 
 | Shapes | Build (N edits) | Save | Open | SVG | PNG (0.5x) | Move 10 | Undo | Peak memory |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 4.0 s | cached | 26 ms | 3 ms | 19 ms | 11 ms | 6 ms | 44 MB |
+| 100 | 3.9 s | cached | 25 ms | 3 ms | 19 ms | 12 ms | 6 ms | 44 MB |
 | 500 | 91.7 s | cached | 123 ms | 16 ms | 100 ms | 26 ms | 16 ms | 205 MB |
 | 2000 | 1559 s | cached | 498 ms | 88 ms | 423 ms | 92 ms | 62 ms | 1349 MB |
 

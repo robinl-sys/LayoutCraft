@@ -273,7 +273,7 @@ pub fn unfolded(menu: &str, width: f32) -> Option<&'static [&'static [&'static s
 }
 
 /// The height of a group's commands: a large button, or two small ones above each other.
-pub const ITEMS_HEIGHT: f32 = 62.0;
+pub const ITEMS_HEIGHT: f32 = 70.0;
 
 /// The commands shown large (icon over name, the full height of the group): the main command of a group.
 pub fn is_large(id: &str) -> bool {

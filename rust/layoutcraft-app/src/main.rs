@@ -1361,7 +1361,8 @@ enum Kind {
 /// A ribbon command with its icon over its name, as high as a group.
 fn large_button(ui: &mut egui::Ui, icon: &egui::TextureHandle, label: &str, enabled: bool, selected: bool) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
-        // names of more than one word may take two lines
+        // names of more than one word may take two lines; the icon and the two lines are centred in the group's height, so
+        // the second line stays inside the button's box (Check Drawing, Check Process)
         let mut job = egui::text::LayoutJob::simple(label.to_string(), egui::TextStyle::Button.resolve(ui.style()), egui::Color32::PLACEHOLDER, 74.0);
         job.halign = egui::Align::Center;
         let galley = ui.painter().layout_job(job);
@@ -1372,15 +1373,27 @@ fn large_button(ui: &mut egui::Ui, icon: &egui::TextureHandle, label: &str, enab
         if selected || response.hovered() || response.has_focus() {
             ui.painter().rect(rect, visuals.corner_radius, visuals.weak_bg_fill, visuals.bg_stroke, egui::StrokeKind::Inside);
         }
-        let image = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 17.0), egui::vec2(28.0, 28.0));
+        const ICON: f32 = 28.0;
+        const GAP: f32 = 2.0;
+        let top = (ribbon::ITEMS_HEIGHT - (ICON + GAP + galley.size().y)) / 2.0;
+        let image = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + top + ICON / 2.0), egui::vec2(ICON, ICON));
         let tint = if enabled { egui::Color32::WHITE } else { egui::Color32::from_white_alpha(110) };
         ui.painter().image(icon.id(), image, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
         // centred lines are laid out around x = 0
-        let at = egui::pos2(rect.center().x, rect.top() + 33.0);
+        let at = egui::pos2(rect.center().x, rect.top() + top + ICON + GAP);
         ui.painter().galley(at, galley, visuals.text_color());
         response
     })
     .inner
+}
+
+/// A ribbon drop-down button `width` wide (0 = natural width), keeping its own menu.
+fn ribbon_menu_button<R>(ui: &mut egui::Ui, title: impl Into<egui::WidgetText>, width: f32, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> (egui::Response, Option<egui::InnerResponse<R>>) {
+    let mut button = egui::Button::new(title);
+    if width > 0.0 {
+        button = button.min_size(egui::vec2(width, 0.0));
+    }
+    egui::containers::menu::MenuButton::from_button(button).ui(ui, add_contents)
 }
 
 /// The `Engine::page_op` number that applies a theme (or, with `variant`, a colour variant) to every page or to one page.
@@ -3647,6 +3660,54 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         let last = driver.texts("Select \u{25be}");
         assert!(last.len() == 1 && last[0].right() <= driver.width, "Home fits the window: its last button is inside it: {last:?}");
+    }
+
+    /// Buttons stacked in one ribbon column (Shapes above Size and Position, Select above Points) have one width with
+    /// their names centred, and a large button's wrapped name stays inside its box (Check Drawing, Check Process).
+    #[test]
+    fn stacked_ribbon_buttons_line_up_and_large_labels_stay_inside_their_boxes() {
+        let (mut driver, _) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.width = 1920.0;
+        let tab = |driver: &Driver, name: &str| driver.app.ribbon.tabs.iter().position(|tab| tab.name == name).unwrap();
+        driver.app.ribbon_tab = tab(&driver, "View");
+        driver.frames(3);
+        for (upper, lower) in [("Shapes", "Size and Position"), ("Shape Formulas", "Page Overview")] {
+            let above = driver.named(upper);
+            let below = driver.named(lower);
+            assert_eq!(above.len(), 1, "one button named {upper:?}: {above:?}");
+            assert_eq!(below.len(), 1, "one button named {lower:?}: {below:?}");
+            let (above_rect, _) = above[0];
+            let (below_rect, _) = below[0];
+            assert!((above_rect.width() - below_rect.width()).abs() < 0.5, "{upper} and {lower} share one width: {above_rect:?} {below_rect:?}");
+            assert!((above_rect.center().x - below_rect.center().x).abs() < 0.5, "they stand in one column: {above_rect:?} {below_rect:?}");
+            for (name, button) in [(upper, above_rect), (lower, below_rect)] {
+                // the right-hand panel may repeat a name: take the one in the button's row
+                let text: Vec<_> = driver.texts(name).into_iter().filter(|text| text.center().y >= button.top() && text.center().y <= button.bottom()).collect();
+                assert_eq!(text.len(), 1, "the name of {name:?} is drawn in its button: {text:?}");
+                assert!((text[0].center().x - button.center().x).abs() <= 1.0, "the name {name:?} is centred in its button: {:?} in {button:?}", text[0]);
+            }
+        }
+        // Select and the Points drop-down share the first column of Home's Tools group
+        driver.app.ribbon_tab = tab(&driver, "Home");
+        driver.frames(3);
+        let select = driver.named("Select");
+        let points = driver.named("Points \u{25be}");
+        assert_eq!(select.len(), 1, "one Select button: {select:?}");
+        assert_eq!(points.len(), 1, "one Points button: {points:?}");
+        assert!((select[0].0.width() - points[0].0.width()).abs() < 0.5, "Select and Points share one width: {:?} {:?}", select[0].0, points[0].0);
+        assert!((select[0].0.center().x - points[0].0.center().x).abs() < 0.5, "Select and Points stand in one column: {:?} {:?}", select[0].0, points[0].0);
+        // the two large buttons of Process wrap their names onto two lines; both lines stay inside the button's box
+        driver.app.ribbon_tab = tab(&driver, "Process");
+        driver.frames(3);
+        for name in ["Check Drawing", "Check Process"] {
+            let button = driver.named(name);
+            assert_eq!(button.len(), 1, "one button named {name:?}: {button:?}");
+            let (button, _) = button[0];
+            let text: Vec<_> = driver.texts(name).into_iter().filter(|text| text.center().y >= button.top() && text.center().y <= button.bottom()).collect();
+            assert_eq!(text.len(), 1, "the name of {name:?} is drawn in its button: {text:?}");
+            assert!(text[0].top() >= button.top() && text[0].bottom() <= button.bottom(), "the name of {name:?} stays inside its box: {:?} in {button:?}", text[0]);
+        }
     }
 
     #[test]
@@ -9292,6 +9353,8 @@ struct LayoutCraftApp {
     ribbon_compact: bool,
     /// The command being drawn is the large one of its group.
     ribbon_large: bool,
+    /// While a column of the ribbon is drawn: the width every button of that column takes (0 = natural width).
+    ribbon_width: f32,
     /// The Font and Paragraph controls are being drawn in the ribbon itself, where they are short.
     ribbon_unfolded: bool,
     /// Installed font families for the picker (listed on first use) and the picker's search text.
@@ -9636,6 +9699,7 @@ impl LayoutCraftApp {
             command_search: String::new(),
             ribbon_compact: false,
             ribbon_large: false,
+            ribbon_width: 0.0,
             ribbon_unfolded: false,
             font_list: None,
             font_filter: String::new(),
@@ -12850,13 +12914,56 @@ impl LayoutCraftApp {
                             return;
                         }
                         for column in ribbon::columns(&large) {
-                            ui.vertical(|ui| {
+                            // Every button stacked in a column takes the width of the widest one, with its text centred, so
+                            // Shapes and Size and Position (and Select and Points) line up instead of each being as wide as its own name.
+                            // Only a column that stacks two or more buttons needs a shared width; a single button keeps its natural
+                            // width so it does not widen the ribbon (Home already fills a 1920 window).
+                            let pad = ui.spacing().button_padding.x * 2.0;
+                            let width = if column.len() > 1 {
+                                column
+                                    .iter()
+                                    .filter_map(|&index| match &cells[index] {
+                                        Cell::Select => Some(pad + fonts::text_width(ui, "Select")),
+                                        Cell::Command(id) if !large[index] => {
+                                            let label = ribbon::label(id);
+                                            match id.as_str() {
+                                                "gridStep" => Some(70.0),
+                                                "selectMenu" => Some(pad + fonts::text_width(ui, "Select \u{25be}")),
+                                                "zl" => Some(pad + fonts::text_width(ui, &format!("{:.0}% \u{25be}", zoom_percent(self.zoom, self.raster_scale)))),
+                                                "designSize" => Some(pad + fonts::text_width(ui, "Size \u{25be}")),
+                                                "designOrientation" => Some(pad + fonts::text_width(ui, "Orientation \u{25be}")),
+                                                "drawTools" | "file" | "pageTools" | "paletteSel" => None,
+                                                id if id.starts_with("p:") => None,
+                                                _ if ribbon::is_check(id) => Some(ui.spacing().icon_width + ui.spacing().icon_spacing + fonts::text_width(ui, &label)),
+                                                _ if self.ribbon.icons.contains_key(id) => Some(if self.ribbon_compact {
+                                                    pad + 18.0
+                                                } else {
+                                                    pad + 18.0 + ui.spacing().icon_spacing + fonts::text_width(ui, &label)
+                                                }),
+                                                _ => Some(pad + fonts::text_width(ui, &label)),
+                                            }
+                                        }
+                                        Cell::Menu(label, ids) if !matches!(ids.as_slice(), [id] if id == "themeGallery" || id == "variantGallery") => {
+                                            Some(pad + fonts::text_width(ui, &format!("{label} \u{25be}")))
+                                        }
+                                        _ => None,
+                                    })
+                                    .fold(0.0_f32, f32::max)
+                            } else {
+                                0.0
+                            };
+                            let draw_column = |ui: &mut egui::Ui| {
                                 for index in column {
                                     let cell = &cells[index];
+                                    self.ribbon_width = width;
                                     match cell {
                                         Cell::Select => {
                                             let selecting = self.tool == Tool::Select;
-                                            if ui.add(egui::Button::new("Select").selected(selecting)).on_hover_text("Select, move and resize shapes").clicked() {
+                                            let mut button = egui::Button::new("Select").selected(selecting);
+                                            if width > 0.0 {
+                                                button = button.min_size(egui::vec2(width, 0.0));
+                                            }
+                                            if ui.add(button).on_hover_text("Select, move and resize shapes").clicked() {
                                                 self.tool = Tool::Select;
                                             }
                                         }
@@ -12882,25 +12989,38 @@ impl LayoutCraftApp {
                                         Cell::Menu(label, ids) => {
                                             // the Font popup stays open while A- / A+ and B / I / U are clicked again and again; the others close after a click
                                             let behavior = if label == "Font" { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
-                                            egui::containers::menu::MenuButton::new({
+                                            let mut button = egui::Button::new({
                                                 let title = egui::RichText::new(format!("{label} \u{25be}"));
                                                 if label == "Font" && self.selected_font().is_some_and(|(_, replaced)| replaced.is_some()) { title.color(appearance::chrome(ui.visuals().dark_mode).error) } else { title }
-                                            }).config(egui::containers::menu::MenuConfig::new().close_behavior(behavior)).ui(ui, |ui| {
+                                            });
+                                            if width > 0.0 {
+                                                button = button.min_size(egui::vec2(width, 0.0));
+                                            }
+                                            egui::containers::menu::MenuButton::from_button(button).config(egui::containers::menu::MenuConfig::new().close_behavior(behavior)).ui(ui, |ui| {
                                                 // the popup lists the commands with their names; Shape Styles leads with its gallery
                                                 if label.as_str() == "Styles" {
                                                     self.quick_style_gallery(ui, action);
                                                     ui.separator();
                                                 }
                                                 let compact = std::mem::replace(&mut self.ribbon_compact, false);
+                                                let column_width = std::mem::take(&mut self.ribbon_width);
                                                 for id in ids {
                                                     ui.horizontal(|ui| self.ribbon_button(ui, ctx, id, action));
                                                 }
                                                 self.ribbon_compact = compact;
+                                                self.ribbon_width = column_width;
                                             });
                                         }
                                     }
+                                    self.ribbon_width = 0.0;
                                 }
-                            });
+                            };
+                            if width > 0.0 {
+                                let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, ui.available_height()));
+                                ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Center)), |ui| draw_column(ui));
+                            } else {
+                                ui.vertical(|ui| draw_column(ui));
+                            }
                         }
                     });
                     // the group name centred under the items (the label takes the width of the items, not the whole row)
@@ -12952,7 +13072,7 @@ impl LayoutCraftApp {
         }
         if id == "selectMenu" {
             ui.add_enabled_ui(self.texture.is_some(), |ui| {
-                ui.menu_button("Select \u{25be}", |ui| {
+                let (response, _) = ribbon_menu_button(ui, "Select \u{25be}", self.ribbon_width, |ui| {
                     for (label, kind) in [("Select all", Kind::All), ("All shapes", Kind::Shapes), ("All connectors", Kind::Connectors), ("All containers", Kind::Containers)] {
                         if ui.button(label).clicked() {
                             *action = Some(Action::SelectKind(kind));
@@ -12999,9 +13119,8 @@ impl LayoutCraftApp {
                         *action = Some(Action::Lasso);
                         ui.close();
                     }
-                })
-                .response
-                .on_hover_text("Select objects on this page");
+                });
+                response.on_hover_text("Select objects on this page");
             });
             return;
         }
@@ -13054,15 +13173,16 @@ impl LayoutCraftApp {
             self.ribbon_large = true;
             self.ribbon_button(ui, ctx, "pageAdd", action);
             self.ribbon_large = false;
-            ui.menu_button("Pages \u{25be}", |ui| {
+            let (response, _) = ribbon_menu_button(ui, "Pages \u{25be}", self.ribbon_width, |ui| {
                 let compact = std::mem::replace(&mut self.ribbon_compact, false);
+                let column_width = std::mem::take(&mut self.ribbon_width);
                 for page_id in ["pageDup", "pageRename", "pageDel", "pageLeft", "pageRight"] {
                     ui.horizontal(|ui| self.ribbon_button(ui, ctx, page_id, action));
                 }
                 self.ribbon_compact = compact;
-            })
-            .response
-            .on_hover_text("Duplicate, rename, delete and move the page");
+                self.ribbon_width = column_width;
+            });
+            response.on_hover_text("Duplicate, rename, delete and move the page");
             return;
         }
         if matches!(id, "p:bold" | "p:strike" | "p:alignL" | "p:indLeft" | "p:lineSp" | "p:fontSize" | "p:fontFamily" | "p:fillColor" | "p:lineColor" | "p:shadow") {
@@ -13085,10 +13205,19 @@ impl LayoutCraftApp {
             Some(texture) if large => large_button(ui, &texture, &label, enabled, selected),
             Some(texture) => {
                 let image = egui::Image::new(egui::load::SizedTexture::new(texture.id(), egui::vec2(18.0, 18.0)));
-                let button = if compact { egui::Button::image(image) } else { egui::Button::image_and_text(image, label.clone()) };
+                let mut button = if compact { egui::Button::image(image) } else { egui::Button::image_and_text(image, label.clone()) };
+                if self.ribbon_width > 0.0 {
+                    button = button.min_size(egui::vec2(self.ribbon_width, 0.0));
+                }
                 ui.add_enabled(enabled, button.selected(selected))
             }
-            None => ui.add_enabled(enabled, egui::Button::new(label.clone()).selected(selected)),
+            None => {
+                let mut button = egui::Button::new(label.clone()).selected(selected);
+                if self.ribbon_width > 0.0 {
+                    button = button.min_size(egui::vec2(self.ribbon_width, 0.0));
+                }
+                ui.add_enabled(enabled, button)
+            }
         };
         if compact {
             // an icon only: the command's name for assistive technology
@@ -14486,7 +14615,7 @@ impl LayoutCraftApp {
         let (engine, page, enabled) = (&self.engine, self.page_index, self.texture.is_some());
         let title = if id == "designSize" { "Size \u{25be}" } else { "Orientation \u{25be}" };
         ui.add_enabled_ui(enabled, |ui| {
-            ui.menu_button(title, |ui| {
+            ribbon_menu_button(ui, title, self.ribbon_width, |ui| {
                 let Some(current) = page_dimensions(engine, page) else {
                     ui.label("The page size cannot be read.");
                     return;
@@ -15317,7 +15446,7 @@ impl LayoutCraftApp {
     fn ribbon_zoom(&self, ui: &mut egui::Ui, action: &mut Option<Action>) {
         let percent = zoom_percent(self.zoom, self.raster_scale);
         ui.add_enabled_ui(self.texture.is_some(), |ui| {
-            ui.menu_button(format!("{percent:.0}% \u{25be}"), |ui| {
+            ribbon_menu_button(ui, format!("{percent:.0}% \u{25be}"), self.ribbon_width, |ui| {
                 for level in ZOOM_PERCENTS {
                     if ui.selectable_label((percent - f64::from(level)).abs() < 0.5, format!("{level}%")).clicked() {
                         *action = Some(Action::ZoomTo(level));
@@ -15341,7 +15470,7 @@ impl LayoutCraftApp {
                     }
                 }
             })
-            .response
+            .0
             .on_hover_text("Zoom");
         });
     }
@@ -18282,9 +18411,10 @@ impl eframe::App for LayoutCraftApp {
                 .and_then(|document| document.pages.get(self.page_index))
                 .map(|page| page.name.clone())
                 .unwrap_or_default();
-            egui::Window::new("Check Process").open(&mut open).collapsible(false).default_width(560.0).default_height(360.0).show(&ctx, |ui| {
+            egui::Window::new("Check Process").open(&mut open).collapsible(false).default_width(620.0).default_height(380.0).show(&ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(format!("Page: {page_name}"));
+                    ui.label(egui::RichText::new(format!("Page: {page_name}")).strong());
+                    ui.separator();
                     if ui.button("Check again").clicked() {
                         recheck = true;
                     }
@@ -18292,6 +18422,7 @@ impl eframe::App for LayoutCraftApp {
                         save_csv = true;
                     }
                 });
+                ui.separator();
                 if let Some(error) = &self.check_bpmn_error {
                     ui.label(error);
                 } else if self.check_bpmn_issues.is_empty() {
@@ -18305,20 +18436,27 @@ impl eframe::App for LayoutCraftApp {
                         count("warning"),
                         count("note")
                     ));
-                }
-                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                    for issue in &self.check_bpmn_issues {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.strong(format!("{} ({})", issue.severity, issue.rule));
-                            if let Some(id) = &issue.shape {
-                                if ui.link(format!("Select shape {id}")).clicked() {
-                                    goto = Some(id.clone());
-                                }
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        for (at, issue) in self.check_bpmn_issues.iter().enumerate() {
+                            if at > 0 {
+                                ui.add_space(6.0);
                             }
-                            ui.label(&issue.message);
-                        });
-                    }
-                });
+                            ui.horizontal(|ui| {
+                                ui.strong(format!("{} ({})", issue.severity, issue.rule));
+                                if let Some(id) = &issue.shape {
+                                    if ui.link(format!("Select shape {id}")).on_hover_text("Select this shape on the page").clicked() {
+                                        goto = Some(id.clone());
+                                    }
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add_space(12.0);
+                                ui.label(&issue.message);
+                            });
+                        }
+                    });
+                }
             });
             if recheck {
                 self.refresh_bpmn_check();

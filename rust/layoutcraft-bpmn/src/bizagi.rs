@@ -99,7 +99,21 @@ pub fn read_bpm(bytes: &[u8]) -> Result<(Definitions, Report), Error> {
         report.add(FindingKind::Extension, "", "Bizagi's preferences, simulation scaffold and empty participants/actions parts were ignored; they are not part of the process.".to_string());
     }
 
-    let mut attachments = Vec::new();
+    // Custom attribute definitions live in Documentation/<attrId>.xml of the outer archive (c08).
+    let mut attr_defs: HashMap<String, AttrDef> = HashMap::new();
+    for name in names.iter().filter(|name| name.starts_with("Documentation/") && name.ends_with(".xml")) {
+        let Ok(bytes) = zip_entry(&mut outer, name, name) else { continue };
+        let Ok((root, _)) = xml::parse(&bytes) else { continue };
+        if root.name.local != "ExtendedAttribute" {
+            continue;
+        }
+        let id = root.attr("Id").unwrap_or("");
+        let attr_name = root.elements().find(|c| c.name.local == "Name").map(|c| c.text().trim().to_string()).unwrap_or_default();
+        if !id.is_empty() && !attr_name.is_empty() {
+            attr_defs.insert(id.to_string(), AttrDef { name: attr_name, kind: root.attr("Type").unwrap_or("").to_string() });
+        }
+    }
+
     for diag_name in &diag_names {
         let diag_bytes = zip_entry(&mut outer, diag_name, diag_name)?;
         let mut inner = zip_open(&diag_bytes, &format!("The diagram archive {diag_name}"))?;
@@ -119,18 +133,63 @@ pub fn read_bpm(bytes: &[u8]) -> Result<(Definitions, Report), Error> {
             };
             return Err(Error::new(format!("This is not a Bizagi Process Modeler .bpm file: the root of {diag_name}/Diagram.xml is {found}, not Package in {XPDL}.")));
         }
-        // attachment payloads stay out of the process; only their names are recorded in the report
-        for entry in inner_names.iter().filter(|n| n.starts_with("Files/")) {
-            attachments.push(entry.clone());
+        // Custom attribute values (c08) and attachment names; payload bytes and source paths never enter the model.
+        let mut ext_values: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        let mut attachment_notes: Vec<String> = Vec::new();
+        if inner_names.iter().any(|name| name == "ExtendedAttributeValues.xml") {
+            let values_xml = zip_entry(&mut inner, "ExtendedAttributeValues.xml", "ExtendedAttributeValues.xml")?;
+            let (values_root, _) = xml::parse(&values_xml)?;
+            for element_values in values_root.elements().filter(|c| c.name.local == "ElementAttributeValues") {
+                let elem_raw = element_values.attr("ElementId").unwrap_or("").to_string();
+                let mut rows = Vec::new();
+                for values in element_values.elements().filter(|c| c.name.local == "Values") {
+                    for value in values.elements().filter(|c| c.name.local == "ExtendedAttributeValue") {
+                        let attr_id = value.attr("Id").unwrap_or("");
+                        let Some(def) = attr_defs.get(attr_id) else { continue };
+                        let embedded = def.kind.eq_ignore_ascii_case("FileEmbedded")
+                            || value.attrs.iter().any(|a| a.name.local == "type" && a.value.contains("AttachmentAttributeValue"));
+                        if embedded {
+                            let display = value
+                                .elements()
+                                .find(|c| c.name.local == "DisplayName")
+                                .map(|c| c.text().trim().to_string())
+                                .filter(|t| !t.is_empty())
+                                .unwrap_or_else(|| "attachment".to_string());
+                            let prefix = format!("Files/{elem_raw}/");
+                            let payload = inner_names.iter().find(|n| n.starts_with(&prefix));
+                            let size = payload.and_then(|entry| zip_entry_size(&mut inner, entry));
+                            rows.push((def.name.clone(), display.clone()));
+                            let size_text = size.map_or_else(|| "size unknown".to_string(), |bytes| format!("{bytes} bytes"));
+                            attachment_notes.push(format!(
+                                "The embedded attachment \"{display}\" of {} ({size_text}) is not imported; only its name is recorded as the shape's {name:?} value. Its source path is not shown.",
+                                bpmn_id(&elem_raw),
+                                name = def.name
+                            ));
+                        } else {
+                            let content = value.elements().find(|c| c.name.local == "Content").map(|c| c.text()).unwrap_or_default();
+                            let plain = plain_text_from_html(&content);
+                            if !plain.is_empty() {
+                                rows.push((def.name.clone(), plain));
+                            }
+                        }
+                    }
+                }
+                if !rows.is_empty() {
+                    ext_values.insert(elem_raw, rows);
+                }
+            }
         }
-        let mut builder = Builder { report: &mut report, simple_roots: Vec::new(), used_ids: HashSet::new(), next_id: 0 };
-        let (roots, collaboration, diagram, doc) = builder.read_package(&root, diag_name)?;
+        let (roots, collaboration, diagram, doc, simple_roots) = {
+            let mut builder = Builder { report: &mut report, simple_roots: Vec::new(), used_ids: HashSet::new(), next_id: 0, ext_values };
+            let (roots, collaboration, diagram, doc) = builder.read_package(&root, diag_name)?;
+            (roots, collaboration, diagram, doc, std::mem::take(&mut builder.simple_roots))
+        };
         if first_diagram {
             defs.id = root.attr("Id").map(|id| format!("Definitions_{id}"));
             defs.name = root.attr("Name").map(str::to_string);
             first_diagram = false;
         }
-        for simple in builder.simple_roots {
+        for simple in simple_roots {
             let exists = defs.roots.iter().any(|r| match (r, &simple) {
                 (Root::Simple(k1, s1), Root::Simple(k2, s2)) => k1 == k2 && s1.id == s2.id,
                 _ => false,
@@ -149,9 +208,9 @@ pub fn read_bpm(bytes: &[u8]) -> Result<(Definitions, Report), Error> {
         if let Some(text) = doc {
             report.add(FindingKind::Note, "", format!("Documentation of {diag_name}: {text}"));
         }
-    }
-    if !attachments.is_empty() {
-        report.add(FindingKind::Note, "", format!("The file carries {} embedded attachment(s) that are not imported; their source paths are not shown.", attachments.len()));
+        for note in attachment_notes {
+            report.add(FindingKind::Note, "", note);
+        }
     }
     if defs.diagrams.len() > 1 {
         report.add(FindingKind::Note, "", format!("The .bpm file has {} diagram page(s); each is kept as a diagram of the model.", defs.diagrams.len()));
@@ -174,6 +233,78 @@ fn zip_entry<R: Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>, name: &s
         return Err(Error::new(format!("The archive entry {shown} is larger than {} MB.", MAX_ENTRY_BYTES / (1024 * 1024))));
     }
     Ok(data)
+}
+
+fn zip_entry_size<R: Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>, name: &str) -> Option<usize> {
+    archive.by_name(name).ok().map(|file| file.size() as usize)
+}
+
+#[derive(Clone, Debug)]
+struct AttrDef {
+    name: String,
+    kind: String,
+}
+
+/// Plain text of the small HTML fragments Bizagi writes in descriptions and custom attributes (tags stripped, entities decoded).
+fn plain_text_from_html(html: &str) -> String {
+    let mut without_tags = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => without_tags.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = decode_html_entities(&without_tags);
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn decode_html_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        if let Some(end) = rest.find(';') {
+            let name = &rest[..end];
+            let expanded = match name {
+                "amp" => Some("&"),
+                "lt" => Some("<"),
+                "gt" => Some(">"),
+                "quot" => Some("\""),
+                "apos" | "#39" => Some("'"),
+                "nbsp" => Some(" "),
+                "uuml" => Some("ü"),
+                "ouml" => Some("ö"),
+                "auml" => Some("ä"),
+                "Uuml" => Some("Ü"),
+                "Ouml" => Some("Ö"),
+                "Auml" => Some("Ä"),
+                "szlig" => Some("ß"),
+                _ => None,
+            };
+            if let Some(value) = expanded {
+                out.push_str(value);
+                rest = &rest[end + 1..];
+                continue;
+            }
+            if let Some(number) = name.strip_prefix('#').filter(|n| !n.starts_with(['x', 'X'])).and_then(|n| n.parse::<u32>().ok()).and_then(char::from_u32) {
+                out.push(number);
+                rest = &rest[end + 1..];
+                continue;
+            }
+            if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")).and_then(|n| u32::from_str_radix(n, 16).ok()).and_then(char::from_u32) {
+                out.push(hex);
+                rest = &rest[end + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+    }
+    out.push_str(rest);
+    out
 }
 
 // ---- XPDL to BPMN ---------------------------------------------------------------------------------------------------------------------
@@ -286,6 +417,7 @@ struct PendingEdge {
 }
 
 struct PoolInfo {
+    raw_id: String,
     bpmn_id: String,
     name: Option<String>,
     process_raw: Option<String>,
@@ -296,6 +428,7 @@ struct PoolInfo {
 }
 
 struct LaneInfo {
+    raw_id: String,
     bpmn_id: String,
     name: Option<String>,
     geometry: Option<Geometry>,
@@ -321,9 +454,15 @@ struct Builder<'r> {
     simple_roots: Vec<Root>,
     used_ids: HashSet<String>,
     next_id: u32,
+    /// Custom Shape Data rows of the custom attributes, by native element id (without the `Id_` prefix).
+    ext_values: HashMap<String, Vec<(String, String)>>,
 }
 
 impl<'r> Builder<'r> {
+    fn rows_for(&self, raw_id: &str) -> Vec<(String, String)> {
+        self.ext_values.get(raw_id).cloned().unwrap_or_default()
+    }
+
     fn note(&mut self, subject: &str, message: impl Into<String>) {
         self.report.add(FindingKind::Note, subject, message);
     }
@@ -361,7 +500,7 @@ impl<'r> Builder<'r> {
             }
         }
         let mut package_common = Common::default();
-        if let Some(desc) = header.and_then(|h| child(h, "Description")).map(|e| e.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+        if let Some(desc) = header.and_then(|h| child(h, "Description")).map(|e| plain_text_from_html(&e.text())).filter(|t| !t.is_empty()) {
             package_common.documentation.push(Documentation { id: None, text_format: None, text: desc });
         }
 
@@ -397,7 +536,7 @@ impl<'r> Builder<'r> {
                             bpmn_id(&lane_raw)
                         };
                         self.used_ids.insert(lane_id.clone());
-                        lanes.push(LaneInfo { bpmn_id: lane_id, name: attr(lane, "Name").map(str::to_string), geometry: parse_geometry(lane) });
+                        lanes.push(LaneInfo { raw_id: lane_raw, bpmn_id: lane_id, name: attr(lane, "Name").map(str::to_string), geometry: parse_geometry(lane) });
                     }
                 }
                 if !visible {
@@ -405,7 +544,7 @@ impl<'r> Builder<'r> {
                         self.note(&id, format!("The hidden default pool \"{name}\" is skipped when drawing."));
                     }
                 }
-                pools.push(PoolInfo { bpmn_id: id, name, process_raw, visible, geometry, lanes, multi_instance });
+                pools.push(PoolInfo { raw_id, bpmn_id: id, name, process_raw, visible, geometry, lanes, multi_instance });
             }
         }
 
@@ -413,32 +552,37 @@ impl<'r> Builder<'r> {
         let mut store_names: HashMap<String, String> = HashMap::new();
         if let Some(stores) = child(root, "DataStores") {
             for store in children(stores, "DataStore") {
-                let id = bpmn_id(attr(store, "Id").unwrap_or(""));
+                let raw = attr(store, "Id").unwrap_or("").to_string();
+                let id = bpmn_id(&raw);
                 self.used_ids.insert(id.clone());
                 let name = attr(store, "Name").map(str::to_string);
                 if let Some(text) = &name {
                     store_names.insert(id.clone(), text.clone());
                 }
-                self.simple_roots.push(Root::Simple(SimpleKind::DataStore, Simple { id, name, common: Common::default() }));
+                let mut common = Common::default();
+                common.properties = self.rows_for(&raw);
+                self.simple_roots.push(Root::Simple(SimpleKind::DataStore, Simple { id, name, common }));
             }
         }
 
         let mut package_artifacts: Vec<(FlowItem, Option<Geometry>)> = Vec::new();
         if let Some(artifacts) = child(root, "Artifacts") {
             for artifact in children(artifacts, "Artifact") {
-                let id = bpmn_id(attr(artifact, "Id").unwrap_or(""));
+                let raw = attr(artifact, "Id").unwrap_or("").to_string();
+                let id = bpmn_id(&raw);
                 self.used_ids.insert(id.clone());
                 let kind = artifact.attr("ArtifactType").unwrap_or("");
+                let mut common = Common::default();
+                common.properties = self.rows_for(&raw);
                 let item = if kind == "Group" {
                     let name = child(artifact, "Group").and_then(|g| attr(g, "Name")).filter(|n| !(*n).is_empty());
-                    let mut common = Common::default();
                     if let Some(name) = name {
                         common.set_attr("name", name);
                     }
                     FlowItem::Artifact(Artifact::Group { id: id.clone(), category_value_ref: None, common })
                 } else {
                     let text = artifact.attr("TextAnnotation").map(str::to_string).or_else(|| child(artifact, "TextAnnotation").map(|t| t.text())).unwrap_or_default();
-                    FlowItem::Artifact(Artifact::TextAnnotation { id: id.clone(), text_format: None, text, common: Common::default() })
+                    FlowItem::Artifact(Artifact::TextAnnotation { id: id.clone(), text_format: None, text, common })
                 };
                 package_artifacts.push((item, parse_geometry(artifact)));
             }
@@ -465,7 +609,9 @@ impl<'r> Builder<'r> {
                 }
                 let (points, label) = parse_waypoints(flow);
                 message_edges.push(PendingEdge { element_id: id.clone(), source_element: Some(diagram_shape_id(&source)), target_element: Some(diagram_shape_id(&target)), waypoints: points, label });
-                message_flows.push(MessageFlow { id: id.clone(), name: attr(flow, "Name").map(str::to_string), source_ref: source, target_ref: target, message_ref: None, common: Common::default() });
+                let mut common = Common::default();
+                common.properties = self.rows_for(&raw);
+                message_flows.push(MessageFlow { id: id.clone(), name: attr(flow, "Name").map(str::to_string), source_ref: source, target_ref: target, message_ref: None, common });
             }
         }
 
@@ -474,6 +620,7 @@ impl<'r> Builder<'r> {
         let mut process_shapes: Vec<PendingShape> = Vec::new();
         let mut process_edges: Vec<PendingEdge> = Vec::new();
         let mut process_associations: Vec<(String, String, String)> = Vec::new();
+        let mut process_descriptions: HashMap<String, String> = HashMap::new();
         let mut data_inputs_outputs = 0usize;
 
         if let Some(workflows_el) = child(root, "WorkflowProcesses") {
@@ -489,8 +636,9 @@ impl<'r> Builder<'r> {
                 self.used_ids.insert(process_id.clone());
                 let name = attr(workflow, "Name").map(str::to_string);
                 let mut common = Common::default();
-                if let Some(desc) = child(workflow, "ProcessHeader").and_then(|h| child(h, "Description")).map(|e| e.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
-                    common.documentation.push(Documentation { id: None, text_format: None, text: desc });
+                if let Some(desc) = child(workflow, "ProcessHeader").and_then(|h| child(h, "Description")).map(|e| plain_text_from_html(&e.text())).filter(|t| !t.is_empty()) {
+                    common.documentation.push(Documentation { id: None, text_format: None, text: desc.clone() });
+                    process_descriptions.insert(raw_wp.clone(), desc);
                 }
                 let mut sets: HashMap<String, &Element> = HashMap::new();
                 if let Some(asets) = child(workflow, "ActivitySets") {
@@ -507,7 +655,9 @@ impl<'r> Builder<'r> {
                     if !pool.lanes.is_empty() {
                         let mut lane_set = LaneSet { id: Some(format!("{}_laneset", pool.bpmn_id)), name: None, lanes: Vec::new(), common: Common::default() };
                         for lane in &pool.lanes {
-                            lane_set.lanes.push(Lane { id: lane.bpmn_id.clone(), name: lane.name.clone(), flow_node_refs: Vec::new(), child_lane_set: None, common: Common::default() });
+                            let mut lane_common = Common::default();
+                            lane_common.properties = self.rows_for(&lane.raw_id);
+                            lane_set.lanes.push(Lane { id: lane.bpmn_id.clone(), name: lane.name.clone(), flow_node_refs: Vec::new(), child_lane_set: None, common: lane_common });
                         }
                         for (lane, info) in lane_set.lanes.iter_mut().zip(&pool.lanes) {
                             let Some(g) = &info.geometry else { continue };
@@ -525,13 +675,15 @@ impl<'r> Builder<'r> {
                 // WorkflowProcess-level data
                 if let Some(objects) = child(workflow, "DataObjects") {
                     for object in children(objects, "DataObject") {
-                        let id = bpmn_id(attr(object, "Id").unwrap_or(""));
+                        let raw = attr(object, "Id").unwrap_or("").to_string();
+                        let id = bpmn_id(&raw);
                         self.used_ids.insert(id.clone());
                         let mut common = Common::default();
+                        common.properties = self.rows_for(&raw);
                         if child(object, "DataField").and_then(|f| parse_bool(f.attr("IsArray"))).unwrap_or(false) {
                             common.set_attr("isCollection", "true");
                         }
-                        if let Some(desc) = child(object, "Object").and_then(|o| child(o, "Documentation")).map(|d| d.text()).filter(|t| !t.trim().is_empty()) {
+                        if let Some(desc) = child(object, "Object").and_then(|o| child(o, "Documentation")).map(|d| plain_text_from_html(&d.text())).filter(|t| !t.is_empty()) {
                             common.documentation.push(Documentation { id: None, text_format: None, text: desc });
                         }
                         scope.content.items.push(FlowItem::DataObject(Simple { id: id.clone(), name: attr(object, "Name").map(str::to_string), common }));
@@ -547,11 +699,14 @@ impl<'r> Builder<'r> {
                 }
                 if let Some(refs) = child(workflow, "DataStoreReferences") {
                     for reference in children(refs, "DataStoreReference") {
-                        let id = bpmn_id(attr(reference, "Id").unwrap_or(""));
+                        let raw = attr(reference, "Id").unwrap_or("").to_string();
+                        let id = bpmn_id(&raw);
                         self.used_ids.insert(id.clone());
                         let target = attr(reference, "DataStoreRef").map(bpmn_id);
                         let name = attr(reference, "Name").map(str::to_string).or_else(|| target.as_ref().and_then(|t| store_names.get(t).cloned()));
-                        scope.content.items.push(FlowItem::DataStoreReference(DataReference { id: id.clone(), name, target_ref: target, common: Common::default() }));
+                        let mut common = Common::default();
+                        common.properties = self.rows_for(&raw);
+                        scope.content.items.push(FlowItem::DataStoreReference(DataReference { id: id.clone(), name, target_ref: target, common }));
                         if let Some(g) = parse_geometry(reference) {
                             if process_visible {
                                 scope.shapes.push(make_shape(&id, &g, None, None, 3));
@@ -615,7 +770,9 @@ impl<'r> Builder<'r> {
                     }
                     let (points, label) = parse_waypoints(association);
                     package_edges.push(PendingEdge { element_id: id.clone(), source_element: Some(diagram_shape_id(&source)), target_element: Some(diagram_shape_id(&target)), waypoints: points, label });
-                    processes[at].content.items.push(FlowItem::Artifact(Artifact::Association { id, source_ref: source, target_ref: target, direction: None, common: Common::default() }));
+                    let mut common = Common::default();
+                    common.properties = self.rows_for(&raw);
+                    processes[at].content.items.push(FlowItem::Artifact(Artifact::Association { id, source_ref: source, target_ref: target, direction: None, common }));
                 }
             }
         }
@@ -626,6 +783,12 @@ impl<'r> Builder<'r> {
                 .iter()
                 .map(|pool| {
                     let mut common = Common::default();
+                    common.properties = self.rows_for(&pool.raw_id);
+                    if let Some(description) = pool.process_raw.as_ref().and_then(|p| process_descriptions.get(p)) {
+                        if !common.properties.iter().any(|(name, _)| name.eq_ignore_ascii_case("Description")) {
+                            common.properties.push(("Description".to_string(), description.clone()));
+                        }
+                    }
                     if let Some((max, id)) = &pool.multi_instance {
                         let mut child_el = Element::new(MODEL, "participantMultiplicity");
                         child_el.set_attr("id", id);
@@ -794,7 +957,9 @@ impl<'r> Builder<'r> {
                 }
                 let name = attr(transition, "Name").map(str::to_string);
                 flow_records.push((id.clone(), from.clone(), to.clone(), default_of.clone()));
-                content.items.push(FlowItem::Flow(SequenceFlow { id: id.clone(), name, source_ref: from.clone(), target_ref: to.clone(), is_immediate: None, condition: expr, common: Common::default() }));
+                let mut flow_common = Common::default();
+                flow_common.properties = self.rows_for(&raw);
+                content.items.push(FlowItem::Flow(SequenceFlow { id: id.clone(), name, source_ref: from.clone(), target_ref: to.clone(), is_immediate: None, condition: expr, common: flow_common }));
                 let (points, label) = parse_waypoints(transition);
                 if emit_shapes && !from.is_empty() && !to.is_empty() {
                     edges.push(PendingEdge { element_id: id.clone(), source_element: Some(diagram_shape_id(&from)), target_element: Some(diagram_shape_id(&to)), waypoints: points, label });
@@ -842,10 +1007,16 @@ impl<'r> Builder<'r> {
         let name = activity.attr("Name").map(str::to_string).filter(|n| !n.is_empty());
         let geometry = parse_geometry(activity);
         let mut common = Common::default();
-        if let Some(description) = child(activity, "Description").map(|d| d.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
-            common.documentation.push(Documentation { id: None, text_format: None, text: description });
-        } else if let Some(documentation) = child(activity, "Documentation").map(|d| d.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
-            common.documentation.push(Documentation { id: None, text_format: None, text: documentation });
+        common.properties = self.rows_for(&raw);
+        let description = child(activity, "Description")
+            .map(|d| plain_text_from_html(&d.text()))
+            .filter(|t| !t.is_empty())
+            .or_else(|| child(activity, "Documentation").map(|d| plain_text_from_html(&d.text())).filter(|t| !t.is_empty()));
+        if let Some(description) = description {
+            common.documentation.push(Documentation { id: None, text_format: None, text: description.clone() });
+            if !common.properties.iter().any(|(name, _)| name.eq_ignore_ascii_case("Description")) {
+                common.properties.push(("Description".to_string(), description));
+            }
         }
         let mut expanded_marker: Option<bool> = None;
         let mut child_scope: Option<ScopeResult> = None;

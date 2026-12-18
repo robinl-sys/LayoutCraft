@@ -78,6 +78,63 @@ struct Plan {
     notes: Vec<String>,
     /// Shape Data rows (beyond the id and type) of an element or connection, by BPMN id: what a person can read and edit on the page.
     details: HashMap<String, Vec<(&'static str, String)>>,
+    /// Shape Data rows carried beside the BPMN model by an importer of another format (Bizagi custom attributes, descriptions).
+    shape_data: HashMap<String, Vec<(String, String)>>,
+}
+
+/// The Shape Data rows an importer put beside the elements of `defs` (`Common::properties`).
+fn properties_of(defs: &Definitions) -> HashMap<String, Vec<(String, String)>> {
+    fn add(common: &Common, id: &str, out: &mut HashMap<String, Vec<(String, String)>>) {
+        if !common.properties.is_empty() {
+            out.entry(id.to_string()).or_default().extend(common.properties.iter().cloned());
+        }
+    }
+    fn lane_set(set: &LaneSet, out: &mut HashMap<String, Vec<(String, String)>>) {
+        for lane in &set.lanes {
+            add(&lane.common, &lane.id, out);
+            if let Some(child) = &lane.child_lane_set {
+                lane_set(child, out);
+            }
+        }
+    }
+    fn walk(content: &FlowContent, out: &mut HashMap<String, Vec<(String, String)>>) {
+        for set in &content.lane_sets {
+            lane_set(set, out);
+        }
+        for item in &content.items {
+            match item {
+                FlowItem::Node(node) => {
+                    add(&node.common, &node.id, out);
+                    if let NodeKind::SubProcess(sub) = &node.kind {
+                        walk(&sub.content, out);
+                    }
+                }
+                FlowItem::Flow(flow) => add(&flow.common, &flow.id, out),
+                FlowItem::DataObject(object) => add(&object.common, &object.id, out),
+                FlowItem::DataObjectReference(reference) | FlowItem::DataStoreReference(reference) => add(&reference.common, &reference.id, out),
+                FlowItem::Artifact(Artifact::TextAnnotation { id, common, .. } | Artifact::Association { id, common, .. } | Artifact::Group { id, common, .. }) => add(common, id, out),
+                FlowItem::Other(_) => {}
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for process in defs.processes() {
+        walk(&process.content, &mut out);
+    }
+    for collaboration in defs.collaborations() {
+        for participant in &collaboration.participants {
+            add(&participant.common, &participant.id, &mut out);
+        }
+        for flow in &collaboration.message_flows {
+            add(&flow.common, &flow.id, &mut out);
+        }
+        for artifact in &collaboration.artifacts {
+            match artifact {
+                Artifact::TextAnnotation { id, common, .. } | Artifact::Association { id, common, .. } | Artifact::Group { id, common, .. } => add(common, id, &mut out),
+            }
+        }
+    }
+    out
 }
 
 /// The details of the elements of `defs` that go into Shape Data rows (docs/72-bpmn.md): conditions, default flows, event triggers.
@@ -715,11 +772,13 @@ impl Engine {
             }
         }
         let details = details_of(&defs);
+        let shape_data = properties_of(&defs);
         let mut base_losses = report_lines(&report);
         let multiple = defs.diagrams.len() > 1;
         let plans: Vec<(String, Plan)> = if defs.diagrams.is_empty() {
             let mut plan = plan_without_diagram(&defs);
             plan.details = details;
+            plan.shape_data = shape_data;
             vec![(name.to_string(), plan)]
         } else {
             let mut plans = Vec::new();
@@ -736,6 +795,7 @@ impl Engine {
                     name.to_string()
                 };
                 plan.details = details.clone();
+                plan.shape_data = shape_data.clone();
                 plans.push((page_name, plan));
             }
             plans
@@ -848,6 +908,11 @@ impl Engine {
             for (name, value) in plan.details.get(&item.id).into_iter().flatten() {
                 self.data_row(page, &shape, name, value)?;
             }
+            for (name, value) in plan.shape_data.get(&item.id).into_iter().flatten() {
+                if !name.trim().is_empty() {
+                    self.data_row(page, &shape, name, value)?;
+                }
+            }
             let inside = matches!(item.spec, Spec::Task { .. } | Spec::Collapsed { .. } | Spec::CallActivity { .. } | Spec::TextAnnotation | Spec::Expanded { .. });
             if !item.name.is_empty() {
                 if let Spec::Pool { horizontal } | Spec::Lane { horizontal } = item.spec {
@@ -917,6 +982,11 @@ impl Engine {
             })?;
             for (name, value) in plan.details.get(&link.id).into_iter().flatten() {
                 self.data_row(page, &id, name, value)?;
+            }
+            for (name, value) in plan.shape_data.get(&link.id).into_iter().flatten() {
+                if !name.trim().is_empty() {
+                    self.data_row(page, &id, name, value)?;
+                }
             }
             if !link.name.is_empty() {
                 self.edit(page, 8, &format!("{id}\n{}", link.name), 0.0, 0.0, 0.0, 0.0, 0)?;

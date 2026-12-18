@@ -25,6 +25,9 @@ pub struct Common {
     pub attrs: Vec<Attr>,
     /// Child elements the model does not read, as written.
     pub children: Vec<Element>,
+    /// Shape Data rows an importer of another format carries beside the BPMN element (for example Bizagi's custom
+    /// extended attributes and a plain-text description). They are not BPMN XML and are not written to a `.bpmn` file.
+    pub properties: Vec<(String, String)>,
 }
 
 impl Common {

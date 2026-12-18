@@ -120,6 +120,33 @@ fn every_corpus_bpm_is_drawn_and_written_back_without_losing_an_element() {
         } else if made.pages != 1 {
             problems.push(format!("{name}: expected 1 page, got {}", made.pages));
         }
+        if name == "c08-docs.bpm" {
+            let row = |bpmn_id: &str, row: &str| {
+                engine.document().unwrap().pages[0]
+                    .shapes
+                    .iter()
+                    .find(|s| s.data.iter().any(|r| r.name == "BPMN_Id" && r.value == bpmn_id))
+                    .and_then(|s| s.data.iter().find(|r| r.name == row).map(|r| r.value.clone()))
+            };
+            let task = "Id_0bde221e-42ff-4ec0-9592-4e672dd51a2e";
+            if row(task, "KostenstelleX").as_deref() != Some("K-4711") {
+                problems.push(format!("{name}: custom shape data row KostenstelleX is missing or wrong: {:?}", row(task, "KostenstelleX")));
+            }
+            if row(task, "Anhang").as_deref() != Some("README.md") {
+                problems.push(format!("{name}: attachment name row is missing: {:?}", row(task, "Anhang")));
+            }
+            if !row(task, "Description").is_some_and(|v| v.contains("Prüfung größer 5 %") && !v.contains('<')) {
+                problems.push(format!("{name}: description row is missing or still HTML: {:?}", row(task, "Description")));
+            }
+            let pool = "Id_0a21ea9a-8b2e-4132-a3da-a74222afdd79";
+            if !row(pool, "Description").is_some_and(|v| v.contains("Prozessdokumentation")) {
+                problems.push(format!("{name}: pool description row is missing: {:?}", row(pool, "Description")));
+            }
+            let said = made.losses.join(" | ");
+            if !said.contains("README.md") || !said.contains("not imported") || said.contains("AppData") {
+                problems.push(format!("{name}: attachment loss note is wrong: {said}"));
+            }
+        }
     }
     println!("{table}");
     assert!(problems.is_empty(), "{}", problems.join("\n"));

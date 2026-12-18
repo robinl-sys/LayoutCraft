@@ -1048,6 +1048,23 @@ impl BpmnIssue {
     }
 }
 
+/// The findings of `check_bpmn` as CSV text (a report to keep or send): columns Page, Severity, Rule, Shape, Message. `page` is the page's name.
+/// A field with a comma, a quote or a line break is quoted, quotes doubled; lines end with CRLF (what spreadsheets expect).
+pub fn issues_to_csv(issues: &[BpmnIssue], page: &str) -> String {
+    fn field(value: &str) -> String {
+        if value.contains(['"', ',', '\r', '\n']) {
+            format!("\"{}\"", value.replace('"', "\"\""))
+        } else {
+            value.to_string()
+        }
+    }
+    let mut rows: Vec<[String; 5]> = vec![["Page", "Severity", "Rule", "Shape", "Message"].map(str::to_string)];
+    for i in issues {
+        rows.push([page.to_string(), i.severity.to_string(), i.rule.to_string(), i.shape.clone().unwrap_or_default(), i.message.clone()]);
+    }
+    rows.iter().map(|r| r.iter().map(|f| field(f)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n") + "\r\n"
+}
+
 /// A shape of the page that shows a BPMN element.
 struct Drawn {
     visio: String,
@@ -1925,5 +1942,12 @@ mod tests {
         assert_eq!(layers(3, &[(0, 1), (1, 2), (0, 2), (2, 0)]), [0, 1, 2]);
         assert_eq!(layers(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]), [0, 1, 1, 2]);
         assert_eq!(layers(2, &[(0, 1), (1, 0)]), [0, 1], "a cycle still ends");
+    }
+
+    #[test]
+    fn findings_are_saved_as_csv_with_the_severity_in_words_and_quoted_fields() {
+        let issues = vec![BpmnIssue { severity: "error", rule: "duplicate-id", shape: Some("5".into()), message: "The id \"A, B\" is used by more than one element.".into() }];
+        let csv = issues_to_csv(&issues, "Orders");
+        assert_eq!(csv, "Page,Severity,Rule,Shape,Message\r\nOrders,error,duplicate-id,5,\"The id \"\"A, B\"\" is used by more than one element.\"\r\n");
     }
 }

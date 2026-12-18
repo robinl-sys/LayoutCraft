@@ -2342,13 +2342,76 @@ impl Engine {
         self.one_step_or_nothing(depth, result)
     }
 
+    /// The centre of a `width` x `height` neighbour of shape `from` in `direction`, one avenue away, and its offset from `from`'s middle.
+    fn neighbour_place(&self, page: usize, from: &str, direction: Direction, width: f64, height: f64) -> Result<((f64, f64), (f64, f64)), String> {
+        let editor = GroupEditor::open(self.package_ref()?, page).map_err(|e| e.to_string())?;
+        let (left, bottom, right, top) = editor.shape_page_box(from).ok_or_else(|| format!("no shape {from}"))?;
+        let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
+        let avenue = |axis: usize| size["avenue"][axis].as_f64().unwrap_or(0.0);
+        let (dx, dy) = direction.step();
+        let middle = ((left + right) / 2.0, (bottom + top) / 2.0);
+        let mut offset = (dx * ((right - left) / 2.0 + avenue(0) + width / 2.0), dy * ((top - bottom) / 2.0 + avenue(1) + height / 2.0));
+        // A turned shape has its own sides: the neighbour goes out of the side the arrow is on, in the shape's turned direction.
+        let turned = self.document().and_then(|doc| doc.pages.get(page).and_then(|p| p.shapes.iter().find(|s| s.visio_id.as_deref() == Some(from)).map(|s| (s.w, s.h, s.rot))));
+        if let Some((own_w, own_h, rot)) = turned.filter(|(_, _, rot)| rot.abs() > 1e-9) {
+            let (own_half, neighbour_half, gap) = if dx != 0.0 { (own_w / 2.0, width / 2.0, avenue(0)) } else { (own_h / 2.0, height / 2.0, avenue(1)) };
+            let reach = own_half + gap + neighbour_half;
+            // the model turns clockwise; the page has y up
+            let (sin, cos) = (-rot).to_radians().sin_cos();
+            offset = (reach * (dx * cos - dy * sin), reach * (dx * sin + dy * cos));
+        }
+        Ok(((middle.0 + offset.0, middle.1 + offset.1), offset))
+    }
+
+    /// The default size (inches) of a shape drawn from scratch with `kind` (0 rectangle .. 6 line).
+    fn default_shape_size(kind: i32) -> Option<(f64, f64)> {
+        Some(match kind {
+            0 | 1 => (1.5, 0.75),
+            2 | 3 | 4 => (1.25, 1.0),
+            5 => (2.0, 0.5),
+            6 => (1.5, 0.0),
+            _ => return None,
+        })
+    }
+
+    /// Place a shape of `kind` with its default size centred on (`x`, `y`) in page inches (y up). ONE undo step; returns the new shape's id.
+    pub fn place_shape(&mut self, page: usize, kind: i32, x: f64, y: f64) -> Result<String, String> {
+        let (width, height) = Self::default_shape_size(kind).ok_or_else(|| format!("unknown shape kind {kind}"))?;
+        self.draw(page, kind, x - width / 2.0, y - height / 2.0, x + width / 2.0, y + height / 2.0)
+    }
+
+    /// Connect two shapes of `page` with a glued connector (whole shapes, the current line ends). ONE undo step; returns the connector's id.
+    pub fn connect_shapes(&mut self, page: usize, from: &str, to: &str) -> Result<String, String> {
+        if from == to {
+            return Err("choose two different shapes to connect".to_string());
+        }
+        let page_data = self.document().and_then(|document| document.pages.get(page)).ok_or("no such page")?;
+        for id in [from, to] {
+            if !page_data.shapes.iter().any(|shape| shape.visio_id.as_deref() == Some(id)) {
+                return Err(if page_data.connectors.iter().any(|connector| connector.visio_id.as_deref() == Some(id)) {
+                    format!("{id} is a connector, not a shape")
+                } else {
+                    format!("shape {id} is not on the page")
+                });
+            }
+        }
+        self.add_connector(page, from, None, to, None)
+    }
+
+    /// Place a default-size shape of `kind` next to shape `from` in `direction`, one avenue away, and connect the two. ONE undo step; returns its id.
+    pub fn connect_new_shape(&mut self, page: usize, from: &str, direction: Direction, kind: i32) -> Result<String, String> {
+        let (width, height) = Self::default_shape_size(kind).ok_or_else(|| format!("unknown shape kind {kind}"))?;
+        let ((centre_x, centre_y), _) = self.neighbour_place(page, from, direction, width, height)?;
+        let depth = self.undo_depth();
+        let result = self.place_shape(page, kind, centre_x, centre_y).and_then(|id| self.add_connector(page, from, None, &id, None).map(|_| id));
+        self.one_step_or_nothing(depth, result)
+    }
+
     /// Place a shape next to shape `from` in `direction`, one avenue (the page's spacing) away and centred on its axis, and connect
     /// the two. The new shape is master `pick` of an open stencil, or without it a copy of `from`. ONE undo step; returns its id.
     pub fn connect_new_neighbour(&mut self, page: usize, from: &str, direction: Direction, pick: Option<(usize, &str)>) -> Result<String, String> {
         let editor = GroupEditor::open(self.package_ref()?, page).map_err(|e| e.to_string())?;
         let (left, bottom, right, top) = editor.shape_page_box(from).ok_or_else(|| format!("no shape {from}"))?;
-        let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
-        let avenue = |axis: usize| size["avenue"][axis].as_f64().unwrap_or(0.0);
         let (width, height) = match pick {
             Some((stencil, master)) => {
                 let masters = if stencil == DOCUMENT_STENCIL {
@@ -2363,21 +2426,10 @@ impl Engine {
             }
             None => (right - left, top - bottom),
         };
-        let (dx, dy) = direction.step();
-        let middle = ((left + right) / 2.0, (bottom + top) / 2.0);
-        let mut offset = (dx * ((right - left) / 2.0 + avenue(0) + width / 2.0), dy * ((top - bottom) / 2.0 + avenue(1) + height / 2.0));
-        // A turned shape has its own sides: the neighbour goes out of the side the arrow is on, in the shape's turned direction.
-        let turned = self.document().and_then(|doc| doc.pages.get(page).and_then(|p| p.shapes.iter().find(|s| s.visio_id.as_deref() == Some(from)).map(|s| (s.w, s.h, s.rot))));
-        if let Some((own_w, own_h, rot)) = turned.filter(|(_, _, rot)| rot.abs() > 1e-9) {
-            let (own_half, neighbour_half, gap) = if dx != 0.0 { (own_w / 2.0, width / 2.0, avenue(0)) } else { (own_h / 2.0, height / 2.0, avenue(1)) };
-            let reach = own_half + gap + neighbour_half;
-            // the model turns clockwise; the page has y up
-            let (sin, cos) = (-rot).to_radians().sin_cos();
-            offset = (reach * (dx * cos - dy * sin), reach * (dx * sin + dy * cos));
-        }
+        let ((centre_x, centre_y), offset) = self.neighbour_place(page, from, direction, width, height)?;
         let depth = self.undo_depth();
         let made = match pick {
-            Some((stencil, master)) => self.stencil_drop(page, stencil, master, middle.0 + offset.0, middle.1 + offset.1),
+            Some((stencil, master)) => self.stencil_drop(page, stencil, master, centre_x, centre_y),
             None => {
                 // The user's clipboard stays what it was.
                 let kept = (std::mem::take(&mut self.clipboard), std::mem::take(&mut self.clipboard_connects));

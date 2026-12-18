@@ -6815,6 +6815,66 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn keyboard_only_makes_three_connected_labelled_shapes_and_saves() {
+        let (mut driver, _) = Driver::new();
+        driver.key(Key::A, CTRL);
+        driver.key(Key::Delete, Modifiers::NONE);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), 0, "{}", driver.app.status);
+        let mut made: Vec<String> = Vec::new();
+        for (index, label) in ["Start", "Middle", "End"].into_iter().enumerate() {
+            driver.key(Key::Num8, CTRL);
+            driver.key(Key::Enter, Modifiers::NONE);
+            let id = driver.app.selected.clone().unwrap_or_else(|| panic!("shape {index} is selected: {}", driver.app.status));
+            if index == 0 {
+                assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), 1, "{}", driver.app.status);
+            } else {
+                assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), index + 1, "{}", driver.app.status);
+                assert_eq!(driver.app.engine.document().unwrap().pages[0].connectors.len(), index, "{}", driver.app.status);
+            }
+            assert!(driver.app.tool == super::Tool::Select, "the tool returns to Select so F2 can type");
+            driver.key(Key::F2, Modifiers::NONE);
+            driver.write(label);
+            driver.key(Key::Enter, CTRL);
+            assert_eq!(driver.app.doc_shape(&id).unwrap().label, label, "{}", driver.app.status);
+            made.push(id);
+        }
+        let connectors: serde_json::Value = serde_json::from_str(&driver.app.engine.connectors_json(0).unwrap()).unwrap();
+        let pair = |c: &serde_json::Value| (c["begin"]["glue"]["sheet"].as_str().unwrap_or("").to_string(), c["end"]["glue"]["sheet"].as_str().unwrap_or("").to_string());
+        assert!(connectors.as_array().unwrap().iter().any(|c| pair(c) == (made[0].clone(), made[1].clone())), "{connectors}");
+        assert!(connectors.as_array().unwrap().iter().any(|c| pair(c) == (made[1].clone(), made[2].clone())), "{connectors}");
+        let folder = std::env::temp_dir().join(format!("layoutcraft-keyboard-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("keyboard.vsdx");
+        driver.app.loaded_path = Some(file.clone());
+        driver.key(Key::S, CTRL);
+        assert!(std::fs::metadata(&file).is_ok_and(|m| m.len() > 0), "Ctrl+S saves: {}", driver.app.status);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn keyboard_connect_joins_the_selected_shape_to_the_next_or_two_selected_shapes() {
+        let (mut driver, ids) = Driver::new();
+        let ctrl_shift = Modifiers { ctrl: true, shift: true, ..Modifiers::NONE };
+        // one shape selected: connect it to the next shape in Tab order
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.extra_selected.clear();
+        driver.frames(1);
+        driver.key(Key::Enter, ctrl_shift);
+        let connectors: serde_json::Value = serde_json::from_str(&driver.app.engine.connectors_json(0).unwrap()).unwrap();
+        assert_eq!(connectors.as_array().unwrap().len(), 1, "{}", driver.app.status);
+        let c = &connectors.as_array().unwrap()[0];
+        assert_eq!(c["begin"]["glue"]["sheet"].as_str(), Some(ids[0].as_str()));
+        assert_eq!(c["end"]["glue"]["sheet"].as_str(), Some(ids[1].as_str()));
+        // undo, select both, and connect the two selected shapes
+        driver.key(Key::Z, CTRL);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].connectors.len(), 0);
+        driver.key(Key::A, CTRL);
+        assert_eq!(driver.app.all_selected().len(), 2);
+        driver.key(Key::Enter, ctrl_shift);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].connectors.len(), 1, "{}", driver.app.status);
+    }
+
+    #[test]
     fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
         assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
         for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.dxf", "plan"] {
@@ -15218,10 +15278,10 @@ impl LayoutCraftApp {
         });
     }
 
-    /// Tab / Shift+Tab: select the next or previous shape of the page (a group as one shape), in drawing order.
-    fn cycle_shape(&mut self, backwards: bool) {
+    /// The shapes Tab steps through: the shapes of the page (a group as one shape), in drawing order.
+    fn shape_cycle_ids(&self) -> Vec<String> {
         let Some(scene) = self.scene.as_ref() else {
-            return;
+            return Vec::new();
         };
         let mut ids: Vec<String> = Vec::new();
         for item in &scene.items {
@@ -15234,11 +15294,99 @@ impl LayoutCraftApp {
                 }
             }
         }
+        ids
+    }
+
+    /// Tab / Shift+Tab: select the next or previous shape of the page (a group as one shape), in drawing order.
+    fn cycle_shape(&mut self, backwards: bool) {
+        let ids = self.shape_cycle_ids();
         if let Some(next) = next_in_cycle(&ids, self.selected.as_deref(), backwards) {
             let at = ids.iter().position(|id| *id == next).map_or(0, |at| at + 1);
             self.status = format!("Shape {next} selected ({at} of {}); Esc leaves the shapes.", ids.len());
             self.selected = Some(next);
             self.extra_selected.clear();
+        }
+    }
+
+    /// Enter with a draw shape tool: place a shape of `kind` at the centre of the view (or to the right of the one selected
+    /// shape, connected to it) with its default size, and select it for F2.
+    fn place_shape_key(&mut self, ctx: &egui::Context, kind: i32) {
+        if self.engine.export().is_none() {
+            self.status = "Open or start a drawing first.".to_string();
+            return;
+        }
+        let page = self.page_index;
+        let name = match kind {
+            0 => "rectangle",
+            1 => "rounded rectangle",
+            2 => "ellipse",
+            3 => "diamond",
+            4 => "triangle",
+            5 => "text box",
+            6 => "line",
+            _ => "shape",
+        };
+        let selected = self.whole(&self.all_selected());
+        let outcome = if selected.len() == 1 && !self.is_connector(&selected[0]) && self.doc_shape(&selected[0]).is_some() {
+            self.engine
+                .connect_new_shape(page, &selected[0], layoutcraft_engine::Direction::Right, kind)
+                .map(|id| (id, format!("Placed a {name} to the right of the selected shape and connected it")))
+        } else {
+            let (x, y) = if self.last_viewport.is_positive() {
+                let image = self.image_rect(self.last_viewport);
+                let centre = self.screen_to_scene(self.last_viewport.center(), image);
+                self.scene_to_page(centre)
+            } else {
+                (self.page_width_in / 2.0, self.page_height_in / 2.0)
+            };
+            self.engine.place_shape(page, kind, x, y).map(|id| (id, format!("Placed a {name} at the centre of the view")))
+        };
+        match outcome {
+            Ok((id, verb)) => {
+                self.tool = Tool::Select;
+                self.finish_edit(ctx, Ok(()), &verb, Some(id));
+            }
+            Err(error) => self.status = format!("Could not place a shape: {error}"),
+        }
+    }
+
+    /// Ctrl+Shift+Enter: connect two selected shapes, or the one selected shape to the next shape in Tab order.
+    fn connect_selected_shapes(&mut self, ctx: &egui::Context) {
+        if self.engine.export().is_none() {
+            self.status = "Open or start a drawing first.".to_string();
+            return;
+        }
+        let page = self.page_index;
+        let selected = self.whole(&self.all_selected());
+        let pair = match selected.as_slice() {
+            [] => {
+                self.status = "Select a shape (connect to the next) or two shapes.".to_string();
+                return;
+            }
+            [one] => {
+                let ids = self.shape_cycle_ids();
+                let next = if ids.len() < 2 { None } else { next_in_cycle(&ids, Some(one.as_str()), false).filter(|id| id != one) };
+                match next {
+                    Some(to) => (one.clone(), to),
+                    None => {
+                        self.status = "Place or select another shape to connect to.".to_string();
+                        return;
+                    }
+                }
+            }
+            [from, to] => (from.clone(), to.clone()),
+            _ => {
+                self.status = "Select one shape (connect to the next) or two shapes.".to_string();
+                return;
+            }
+        };
+        let (from, to) = pair;
+        match self.engine.connect_shapes(page, &from, &to) {
+            Ok(_) => {
+                let selection = self.selected.clone();
+                self.finish_edit(ctx, Ok(()), &format!("Connected shape {from} to shape {to}"), selection);
+            }
+            Err(error) => self.status = format!("Could not connect the shapes: {error}"),
         }
     }
 
@@ -15956,6 +16104,17 @@ impl eframe::App for LayoutCraftApp {
                 && ctx.input(|input| input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace))
             {
                 action = Some(Action::DeleteGuide);
+            }
+            // keyboard shape making: Enter with a draw shape tool places it; Ctrl+Shift+Enter connects shapes
+            if action.is_none() && self.text_editor.is_none() && self.drag.is_none() {
+                if let Tool::Draw(kind) = self.tool {
+                    if (0..=6).contains(&kind) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                        action = Some(Action::PlaceShape(kind));
+                    }
+                }
+                if ctx.input_mut(|input| input.consume_key(CTRL_SHIFT, egui::Key::Enter)) {
+                    action = Some(Action::ConnectShapes);
+                }
             }
             // text and arrange keys (`consume_edit_key`), then select all, zoom, F2 and the arrow nudge
             if let Some(command) = ctx.input_mut(consume_edit_key) {
@@ -18831,6 +18990,8 @@ impl LayoutCraftApp {
             Some(Action::SaveModelJson) => self.save_model_json_dialog(),
             Some(Action::DeleteSelected) => self.delete_selected(&ctx),
             Some(Action::EditText) => self.open_text_editor(),
+            Some(Action::PlaceShape(kind)) => self.place_shape_key(&ctx, kind),
+            Some(Action::ConnectShapes) => self.connect_selected_shapes(&ctx),
             Some(Action::ApplyStyle) => self.apply_style(&ctx),
             Some(Action::ApplyPart(ref part, ref json)) => {
                 let page = self.page_index;
@@ -19277,6 +19438,10 @@ enum Action {
     /// Give new connectors the built-in default line ends again (no undo step).
     ResetDefaultLineEnds,
     Arrange(ArrangeCmd),
+    /// Place the chosen draw shape at the centre of the view or next to the selected shape (keyboard).
+    PlaceShape(i32),
+    /// Connect the selected shape to the next one, or two selected shapes (keyboard).
+    ConnectShapes,
     Page(usize),
     Fit,
     ActualSize,

@@ -60,6 +60,8 @@ The desktop app's keyboard commands. The table is the app's own list (Help > Key
 | Ctrl+3 | Connector tool |
 | Ctrl+Shift+4 | Text block tool (move the text inside a shape) |
 | Ctrl+4 / Ctrl+5 / Ctrl+6 / Ctrl+7 / Ctrl+8 / Ctrl+9 | Draw with the pencil / freeform / line / arc / rectangle / ellipse |
+| Enter with a draw tool | Place the chosen shape at the centre of the view (next to the selected shape and connected when one is selected) |
+| Ctrl+Shift+Enter | Connect the selected shape to the next shape, or two selected shapes |
 
 ## View
 

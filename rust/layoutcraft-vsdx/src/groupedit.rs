@@ -333,6 +333,38 @@ const MIN_LOOSE_LENGTH: f64 = 0.05;
 /// two shapes; with a loose end it is the straight line between the ends, which the scene routes at right angles when it draws it.
 pub fn add_connector_between(package: &Package, page_index: usize, from: &EndTarget, to: &EndTarget) -> Result<(Vec<u8>, String)> {
     let editor = GroupEditor::open(package, page_index)?;
+    let id = crate::writer::next_shape_id(package, page_index)?.to_string();
+    let catalog = MasterCatalog::load(package)?;
+    let (xml, rows, master) = connector_between_parts(&editor, package, page_index, from, to, &id, &catalog)?;
+    let bytes = crate::writer::append_shape_with_connects(package, page_index, &xml, &rows)?;
+    // The page must relate to the connector master too (see `writer::page_master_relationship`).
+    let bytes = match &master {
+        Some(m) => {
+            let added = Package::from_reader(std::io::Cursor::new(bytes.clone()))?;
+            match crate::writer::page_master_relationship(&added, page_index, m)? {
+                Some((rels_part, rels)) => crate::writer::with_part(&added, &rels_part, rels.into_bytes())?,
+                None => bytes,
+            }
+        }
+        None => bytes,
+    };
+    Ok((bytes, id))
+}
+
+/// The XML of a connector from `from` to `to` with the given ID, its `Connect` rows, and the master it
+/// uses (when the drawing has a "Dynamic connector" master). Shared by `add_connector_between` and a
+/// page batch, which appends many shapes and connectors to the page before writing it once.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn connector_between_parts(
+    editor: &GroupEditor,
+    package: &Package,
+    page_index: usize,
+    from: &EndTarget,
+    to: &EndTarget,
+    id: &str,
+    catalog: &MasterCatalog,
+) -> Result<(String, String, Option<String>)> {
+    let _ = page_index;
     let glue = |end: &EndTarget| match end {
         EndTarget::Glue(shape, site) => Some((shape.clone(), *site)),
         EndTarget::Free(..) => None,
@@ -365,8 +397,6 @@ pub fn add_connector_between(package: &Package, page_index: usize, from: &EndTar
             ConnectorPlan { begin, end, route: vec![begin, end] }
         }
     };
-    let id = crate::writer::next_shape_id(package, page_index)?.to_string();
-    let catalog = MasterCatalog::load(package)?;
     let master = catalog
         .masters
         .values()
@@ -427,21 +457,9 @@ pub fn add_connector_between(package: &Package, page_index: usize, from: &EndTar
         ));
     }
     xml.push_str("</Section></Shape>");
-    let row = |from_cell: &str, from_part: u32, end: &Option<(String, Option<usize>)>| end.as_ref().map_or_else(String::new, |(shape, site)| connect_row(&id, from_cell, from_part, &(shape.as_str(), *site)));
+    let row = |from_cell: &str, from_part: u32, end: &Option<(String, Option<usize>)>| end.as_ref().map_or_else(String::new, |(shape, site)| connect_row(id, from_cell, from_part, &(shape.as_str(), *site)));
     let rows = format!("{}{}", row("BeginX", 9, &from_glue), row("EndX", 12, &to_glue));
-    let bytes = crate::writer::append_shape_with_connects(package, page_index, &xml, &rows)?;
-    // The page must relate to the connector master too (see `writer::page_master_relationship`).
-    let bytes = match &master {
-        Some(m) => {
-            let added = Package::from_reader(std::io::Cursor::new(bytes.clone()))?;
-            match crate::writer::page_master_relationship(&added, page_index, m)? {
-                Some((rels_part, rels)) => crate::writer::with_part(&added, &rels_part, rels.into_bytes())?,
-                None => bytes,
-            }
-        }
-        None => bytes,
-    };
-    Ok((bytes, id))
+    Ok((xml, rows, master))
 }
 
 /// The glue formula of a connector end: the connection point's position, or `_WALKGLUE` when the
@@ -1067,6 +1085,11 @@ impl GroupEditor {
     /// An editor over page shapes resolved already, shared with the import cache: opening it clones no shape.
     pub(crate) fn from_shared_roots(roots: Vec<std::sync::Arc<ResolvedShape>>) -> Self {
         Self { roots, shift: Default::default(), avoid: Default::default() }
+    }
+
+    /// Add a shape resolved from XML just appended to the page (a page batch drawing several shapes before writing it).
+    pub(crate) fn push_root(&mut self, root: ResolvedShape) {
+        self.roots.push(std::sync::Arc::new(root));
     }
 
     /// Like `open` with a master catalog that was loaded from the same masters already (loading it is ~30 ms on a drawing with many masters).

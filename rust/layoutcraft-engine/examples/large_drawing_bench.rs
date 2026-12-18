@@ -1,7 +1,9 @@
 //! Times the everyday steps on generated drawings of 100, 500 and 2000 shapes with glued connectors: build, save, open, draw the page (SVG and
 //! PNG), move a selection, undo. Prints a Markdown table (median of the runs) and, on Windows, the peak memory of the process.
 //!
-//! usage: cargo run --release -p layoutcraft-engine --example large_drawing_bench -- [--runs N] [sizes...]
+//! usage: cargo run --release -p layoutcraft-engine --example large_drawing_bench -- [--runs N] [--commands] [sizes...]
+//! The drawing is built inside one page batch (`begin_batch`/`end_batch`, one undo step); `--commands` builds it one
+//! command at a time instead.
 //!
 //! The drawings are made here (a grid of boxes with a label each, a connector from every box to the next), so no third-party file is used.
 //! Timing code lives in this example, not in the library (AGENTS.md rule 9).
@@ -14,9 +16,12 @@ fn median(mut values: Vec<f64>) -> f64 {
     values[values.len() / 2]
 }
 
-fn build(count: usize) -> Engine {
+fn build(count: usize, commands: bool) -> Engine {
     let mut engine = Engine::new();
     engine.new_blank(60.0, 60.0, false, "Page-1").unwrap();
+    if !commands {
+        engine.begin_batch(0).unwrap();
+    }
     let columns = (count as f64).sqrt().ceil() as usize;
     let mut ids = Vec::with_capacity(count);
     for n in 0..count {
@@ -28,6 +33,9 @@ fn build(count: usize) -> Engine {
     }
     for pair in ids.windows(2) {
         engine.add_connector_between(0, &EndTarget::Glue(pair[0].clone(), None), &EndTarget::Glue(pair[1].clone(), None)).unwrap();
+    }
+    if !commands {
+        engine.end_batch().unwrap();
     }
     engine
 }
@@ -59,10 +67,13 @@ fn peak_memory_mb() -> f64 {
 fn main() {
     let mut runs = 3usize;
     let mut sizes = Vec::new();
+    let mut commands = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--runs" {
             runs = args.next().and_then(|n| n.parse().ok()).unwrap_or(3);
+        } else if arg == "--commands" {
+            commands = true;
         } else if let Ok(n) = arg.parse::<usize>() {
             sizes.push(n);
         }
@@ -74,7 +85,7 @@ fn main() {
     println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     for count in sizes {
         let start = Instant::now();
-        let mut engine = build(count);
+        let mut engine = build(count, commands);
         let build_s = start.elapsed().as_secs_f64();
         let (mut save, mut open, mut svg, mut png, mut moved, mut undo) = (vec![], vec![], vec![], vec![], vec![], vec![]);
         let time = |f: &mut dyn FnMut()| {

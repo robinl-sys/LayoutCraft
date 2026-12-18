@@ -122,6 +122,29 @@ pub struct SvgChoice {
     pub shapes: Result<Vec<String>, String>,
 }
 
+/// The open page batch: its page, the package bytes before it (for undo), and the builder that collects shapes and
+/// connectors until the batch ends and writes the page once.
+struct BatchState {
+    page: usize,
+    before: Vec<u8>,
+    builder: layoutcraft_vsdx::batch::PageBatch,
+}
+
+/// What a batch did:
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchSummary {
+    pub page: usize,
+    pub operations: usize,
+    pub shapes: usize,
+    pub connectors: usize,
+}
+
+impl BatchSummary {
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({"page": self.page, "operations": self.operations, "shapes": self.shapes, "connectors": self.connectors})
+    }
+}
+
 /// The open drawing and everything an edit session keeps next to it. The fields are public while the wasm crate
 /// still holds functions that have not moved into methods yet (they go away as the methods arrive).
 #[derive(Default)]
@@ -173,6 +196,8 @@ pub struct Engine {
     pub conversion: Option<Conversion>,
     /// While a master is edited: the session put aside, the stencil and the master.
     master_view: Option<Box<(Engine, usize, String)>>,
+    /// An open page batch (issue #325): shapes, text and connectors collect until `end_batch` writes the page once.
+    batch: Option<BatchState>,
 }
 
 /// How the open drawing came out of an old format.
@@ -351,6 +376,61 @@ impl Engine {
         self.clipboard_connects.clear();
         self.conversion = None;
         self.edit_hint = None;
+        self.batch = None;
+    }
+
+    /// Is a page batch open (shapes, text and connectors collecting until `end_batch`)?
+    pub fn batch_active(&self) -> bool {
+        self.batch.is_some()
+    }
+
+    /// Open a page batch (issue #325): many shapes, their text and connectors are collected in memory and written to
+    /// the page once in `end_batch`, which is ONE undo step. Inside a batch `draw`, `add_connector`/`connect_shapes`/
+    /// `add_connector_between` and `edit` op 8 (text) work; other commands are refused until the batch ends.
+    pub fn begin_batch(&mut self, page: usize) -> Result<(), String> {
+        self.not_while_editing_a_master()?;
+        if self.batch.is_some() {
+            return Err("a batch is already open: end or cancel it first".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let pages = package.pages().map_err(|error| error.to_string())?;
+        if page >= pages.len() {
+            return Err(format!("page {page} is out of range"));
+        }
+        if self.layer_switches(page)?.iter().any(|layer| layer.active) {
+            return Err("a page with active layers cannot be batched yet: turn off the active layer switches or add shapes one at a time".to_string());
+        }
+        let mut builder = layoutcraft_vsdx::batch::PageBatch::new(package, page).map_err(|error| error.to_string())?;
+        builder.set_avoid_shapes(self.avoid_shapes);
+        self.batch = Some(BatchState { page, before: self.bytes.clone(), builder });
+        Ok(())
+    }
+
+    /// End the open batch: write every shape and connector it collected onto the page in one package write, as ONE
+    /// undo step. Returns what the batch did.
+    pub fn end_batch(&mut self) -> Result<BatchSummary, String> {
+        let Some(state) = self.batch.take() else {
+            return Err("no batch is open".to_string());
+        };
+        let counts = state.builder.counts();
+        if counts.operations == 0 {
+            return Ok(BatchSummary { page: state.page, operations: 0, shapes: 0, connectors: 0 });
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let (bytes, counts) = state.builder.finish(package).map_err(|error| error.to_string())?;
+        let package_new = Package::from_written_bytes(&bytes).map_err(|error| error.to_string())?;
+        self.adopt_package_edit(bytes, package_new, None)?;
+        self.history.push(state.before);
+        self.edit_hint = None;
+        Ok(BatchSummary { page: state.page, operations: counts.operations, shapes: counts.shapes, connectors: counts.connectors })
+    }
+
+    /// Drop the open batch without writing anything. Returns how many operations it had collected.
+    pub fn cancel_batch(&mut self) -> Result<usize, String> {
+        let Some(state) = self.batch.take() else {
+            return Err("no batch is open".to_string());
+        };
+        Ok(state.builder.counts().operations)
     }
 
     /// Re-open `bytes` as the current document and make it the export source.
@@ -367,6 +447,9 @@ impl Engine {
     /// `adopt_package`, with `edit` naming the shape IDs the page edit changed: the importer then parses and resolves only
     /// those shapes and takes the rest of the page from the previous import.
     pub fn adopt_package_edit(&mut self, bytes: Vec<u8>, package: Package, edit: Option<&layoutcraft_vsdx::EditHint>) -> Result<(), String> {
+        if self.batch.is_some() {
+            return Err("a batch is open: end or cancel it first".to_string());
+        }
         let previous = match (&self.package, &self.document, &self.import_state) {
             (Some(old_package), Some(old_document), Some(old_state)) => Some((old_package, old_document, old_state)),
             _ => None,
@@ -451,6 +534,9 @@ impl Engine {
 
     /// Undo the last edit. `Ok(false)` when there is nothing to undo.
     pub fn undo(&mut self) -> Result<bool, String> {
+        if self.batch.is_some() {
+            return Err("a batch is open: end or cancel it first".to_string());
+        }
         let Some(previous) = self.history.pop() else {
             return Ok(false);
         };
@@ -482,6 +568,9 @@ impl Engine {
 
     /// Redo the last undone edit (`Ok(false)` when there is nothing to redo; a new edit after the undo makes the undone states stale and drops them).
     pub fn redo(&mut self) -> Result<bool, String> {
+        if self.batch.is_some() {
+            return Err("a batch is open: end or cancel it first".to_string());
+        }
         let current = fingerprint(&self.bytes);
         let Some((led_to, bytes)) = self.redo.pop() else {
             return Ok(false);
@@ -554,6 +643,14 @@ impl Engine {
 
     /// Draw a shape from scratch: `kind` 0 rectangle, 1 rounded rectangle, 2 ellipse, 3 diamond, 4 triangle, 5 text box, 6 line, in the box (x0,y0)-(x1,y1) in page inches (y up).
     pub fn draw(&mut self, page: usize, kind: i32, x0: f64, y0: f64, x1: f64, y1: f64) -> Result<String, String> {
+        if let Some(batch) = self.batch.as_mut() {
+            if batch.page != page {
+                return Err(format!("a batch is open on page {}: end or cancel it first", batch.page));
+            }
+            let kind = layoutcraft_vsdx::draw::DrawKind::from_code(kind).ok_or_else(|| format!("unknown shape kind {kind}"))?;
+            let package = self.package.as_ref().ok_or("no document")?;
+            return batch.builder.draw(package, kind, x0, y0, x1, y1).map_err(|error| error.to_string());
+        }
         let package = self.package_ref()?;
         let kind = layoutcraft_vsdx::draw::DrawKind::from_code(kind).ok_or_else(|| format!("unknown shape kind {kind}"))?;
         let (bytes, id) = layoutcraft_vsdx::draw::draw_shape(package, page, kind, x0, y0, x1, y1).map_err(|e| e.to_string())?;
@@ -699,6 +796,16 @@ impl Engine {
     /// and re-import. Glued connectors follow.
     #[allow(clippy::too_many_arguments)]
     pub fn edit(&mut self, page: usize, op: i32, id: &str, a: f64, b: f64, c: f64, d: f64, flag: i32) -> Result<(), String> {
+        if let Some(batch) = self.batch.as_mut() {
+            if batch.page != page {
+                return Err(format!("a batch is open on page {}: end or cancel it first", batch.page));
+            }
+            if op == 8 {
+                let (target, text) = id.split_once('\n').unwrap_or((id, ""));
+                return batch.builder.set_text(target, text).map_err(|error| error.to_string());
+            }
+            return Err("a batch is open: only drawing shapes, setting their text and adding connectors are supported until end_batch".to_string());
+        }
         let mut id = id.to_string();
         let mut op = op;
         // moving or deleting a container or a list takes what it holds with it (2 and 4 take one shape, 5 and 6 several)
@@ -2407,6 +2514,9 @@ impl Engine {
 
     /// Add a glued right-angle connector from shape `from` to shape `to`; `from_site` / `to_site` are 1-based connection points or `None` for the whole shape. The connector takes the line ends of `connector_ends`. ONE undo step; returns the id.
     pub fn add_connector(&mut self, page: usize, from: &str, from_site: Option<usize>, to: &str, to_site: Option<usize>) -> Result<String, String> {
+        if self.batch.is_some() {
+            return self.add_connector_between(page, &EndTarget::Glue(from.to_string(), from_site), &EndTarget::Glue(to.to_string(), to_site));
+        }
         let package = self.package_ref()?;
         let (bytes, id) = layoutcraft_vsdx::groupedit::add_connector(package, page, (from, from_site), (to, to_site)).map_err(|e| e.to_string())?;
         let bytes = self.with_connector_ends(page, bytes, &id)?;
@@ -2416,6 +2526,24 @@ impl Engine {
 
     /// Add a connector whose ends are each glued to a shape or loose at a page position. The connector takes the line ends of `connector_ends`. ONE undo step; returns the id.
     pub fn add_connector_between(&mut self, page: usize, from: &EndTarget, to: &EndTarget) -> Result<String, String> {
+        if self.batch.is_some() {
+            let batch_page = self.batch.as_ref().map_or(page, |batch| batch.page);
+            if batch_page != page {
+                return Err(format!("a batch is open on page {batch_page}: end or cancel it first"));
+            }
+            let ends = self.connector_ends;
+            let package = self.package.as_ref().ok_or("no document")?;
+            let batch = self.batch.as_mut().expect("batch checked");
+            let id = batch.builder.add_connector(package, from, to).map_err(|error| error.to_string())?;
+            let cells = vec![
+                ("BeginArrow".to_string(), ends.begin.to_string()),
+                ("EndArrow".to_string(), ends.end.to_string()),
+                ("BeginArrowSize".to_string(), ends.begin_size.to_string()),
+                ("EndArrowSize".to_string(), ends.end_size.to_string()),
+            ];
+            batch.builder.set_new_cells(&id, &cells).map_err(|error| error.to_string())?;
+            return Ok(id);
+        }
         let package = self.package_ref()?;
         let (bytes, id) = layoutcraft_vsdx::groupedit::add_connector_between(package, page, from, to).map_err(|e| e.to_string())?;
         let bytes = self.with_connector_ends(page, bytes, &id)?;

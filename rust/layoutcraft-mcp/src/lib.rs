@@ -313,7 +313,23 @@ impl Server {
     }
 
     fn call_tool(&mut self, name: &str, a: &Value) -> ToolResult {
+        if self.engine.batch_active() && !matches!(name, "begin_batch" | "end_batch" | "cancel_batch" | "draw_shape" | "set_text" | "add_connector") {
+            return Err("a batch is open: only draw_shape, set_text and add_connector work until end_batch or cancel_batch".into());
+        }
         match name {
+            "begin_batch" => {
+                let p = self.page(a)?;
+                self.engine.begin_batch(p)?;
+                Ok(pretty(&json!({ "page": p, "batch": true })))
+            }
+            "end_batch" => {
+                let summary = self.engine.end_batch()?;
+                Ok(pretty(&summary.to_json()))
+            }
+            "cancel_batch" => {
+                let cancelled = self.engine.cancel_batch()?;
+                Ok(pretty(&json!({ "cancelled": cancelled })))
+            }
             "new_drawing" => {
                 let num = |k: &str, d: f64| a.get(k).and_then(Value::as_f64).unwrap_or(d);
                 let label = a.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("Page-1");
@@ -426,6 +442,9 @@ impl Server {
             }
             "draw_shape" => {
                 let p = self.page(a)?;
+                if self.engine.batch_active() && a.get("style").filter(|s| !s.is_null()).is_some() {
+                    return Err("style is not applied inside a batch: draw without style, then style the shapes after end_batch".into());
+                }
                 let kinds = ["rectangle", "rounded", "ellipse", "diamond", "triangle", "textbox", "line"];
                 let kind = a.get("kind").and_then(Value::as_str).and_then(|k| kinds.iter().position(|x| *x == k)).ok_or_else(|| format!("kind must be one of {}", kinds.join(", ")))?;
                 let (x0, y0, x1, y1) = (num(a, "x0")?, num(a, "y0")?, num(a, "x1")?, num(a, "y1")?);
@@ -1511,12 +1530,48 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 98);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 101);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
         let r = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})).unwrap()["result"].clone();
         (r["isError"] == json!(true), r["content"][0]["text"].as_str().unwrap_or("").to_string())
+    }
+
+    #[test]
+    fn a_batch_collects_shapes_text_and_connectors_as_one_undo_step() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let (err, out) = call(&mut s, "begin_batch", json!({}));
+        assert!(!err, "{out}");
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":3,"y1":2,"text":"A"})).1);
+        let b = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":5,"y0":1,"x1":7,"y1":2})).1);
+        assert!(!call(&mut s, "set_text", json!({"id":b.clone(),"text":"B"})).0);
+        let line = id(&call(&mut s, "add_connector", json!({"from":{"id":a.clone()},"to":{"id":b.clone()}})).1);
+        // other tools wait until the batch ends
+        let (err, text) = call(&mut s, "list_shapes", json!({}));
+        assert!(err && text.contains("batch is open"), "{text}");
+        let (err, out) = call(&mut s, "end_batch", json!({}));
+        assert!(!err, "{out}");
+        let summary: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((summary["shapes"].as_u64(), summary["connectors"].as_u64(), summary["operations"].as_u64()), (Some(2), Some(1), Some(5)), "{out}");
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        assert_eq!(shapes.as_array().unwrap().len(), 2, "{shapes}");
+        assert!(shapes.as_array().unwrap().iter().any(|shape| shape["id"] == a && shape["text"] == "A"), "{shapes}");
+        let connectors: Value = serde_json::from_str(&call(&mut s, "list_connectors", json!({})).1).unwrap();
+        assert_eq!(connectors.as_array().unwrap().len(), 1, "{connectors}");
+        assert!(connectors.as_array().unwrap().iter().any(|c| c["id"] == line), "{connectors}");
+        // one undo step takes the whole batch back
+        assert!(s.engine.undo().unwrap());
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        assert!(shapes.as_array().unwrap().is_empty(), "{shapes}");
+        // a batch that is cancelled changes nothing
+        assert!(!call(&mut s, "begin_batch", json!({})).0);
+        call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":2,"y0":2,"x1":3,"y1":3}));
+        let (err, out) = call(&mut s, "cancel_batch", json!({}));
+        assert!(!err && serde_json::from_str::<Value>(&out).unwrap()["cancelled"] == 1, "{out}");
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        assert!(shapes.as_array().unwrap().is_empty());
     }
 
     #[test]

@@ -45,7 +45,7 @@ tells the truth. A person publishes a release (`AGENTS.md` rule 3); an agent may
 
 Run the checks of `AGENTS.md` for every crate that changed, and the full gate on a maintainer's machine for engine, vsdx, render and
 wasm changes. Then `cargo xtask provenance`, the public build (`LAYOUTCRAFT_PUBLIC_BUILD=1 cargo test --workspace`), and the wasm build
-(`tools/build-web-wasm.sh public`). Write down what ran and what did not in the release pull request.
+(`tools/build-web-host.sh public`). Write down what ran and what did not in the release pull request.
 
 ## 6. Dry run
 

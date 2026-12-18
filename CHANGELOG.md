@@ -1,7 +1,7 @@
 # Changelog
 
 What changed for people who use LayoutCraft, newest first. Each line names the pull request it came from. The newest
-section is **0.2.5** (17 December 2026, prepared for tagging); anything under "Not released yet" came after it. How a release is
+section is **0.3.0** (18 December 2026, prepared for tagging); anything under "Not released yet" came after it. How a release is
 put together: [docs/68-release-checklist.md](docs/68-release-checklist.md).
 
 Entries up to 322 were written from the titles and descriptions of the merged pull requests; the notes of the earlier releases are on
@@ -9,28 +9,76 @@ the GitHub releases page.
 
 ## Not released yet
 
-- **Faster edits on large drawings.** Moving shapes patches and re-imports only the shapes that changed instead of the whole page:
-  moving ten shapes takes about 26 ms on a 500-shape drawing and 81 ms on a 2000-shape drawing (was 345 ms and 1.98 s), and undo of that
-  move 16 ms and 55 ms (was 101 ms and 632 ms) (#342, fixes #324).
-- **Fast drawing in batches.** An open page batch collects drawn shapes, their text and connectors and writes the page once as ONE undo
-  step: building a 2000-shape drawing takes about 2 seconds instead of 26 minutes one command at a time. MCP has `begin_batch`,
-  `end_batch` and `cancel_batch` (#342, fixes #325).
-- **BPMN 2.0 files (based on BPMN 2.0, in progress).** Open a `.bpmn` file as a drawing with a BPMN stencil of our own (139 shapes: events, gateways,
-  tasks, sub-processes, data, pools and lanes), export the page back as a `.bpmn` file that keeps what the file said, check a process for common
-  mistakes (Check diagram in the MCP server: `check_bpmn`), and use `import_bpmn` and `export_bpmn` from AI assistants (#339).
-- **Bizagi Process Modeler files (`.bpm`), read-only.** Open a `.bpm` file in the desktop app or with MCP `import_bpmn`: each diagram page
-  becomes a page with pools, lanes, tasks, events, gateways, sub-processes, data and associations; descriptions and custom extended attributes
-  become Shape Data, embedded attachments are reported by name and size but not imported, and a `.bpm` file is never written back. The drawing
-  saves as `.vsdx` or exports as `.bpmn` (#339).
-- On a narrow window the ribbon scrolls sideways as soon as its commands no longer fit, and keeps one height: the menu names stay on one line
-  instead of wrapping letter by letter (#338).
-- For screen readers, the page and its shapes and connectors are exposed in the accessibility tree with their text or alt text, bounds and selected state, and Tab selection updates it (automated tree check; real screen reader reading not yet verified) (#328).
-- The browser build opens a `.layoutcraft.json` model file with File > Open model JSON (and saves it as a download) (#296).
-- Shapes and connectors can be made with the keyboard only: with a draw tool chosen, Enter places its shape at the centre of the view (or beside the selected shape, connected); Ctrl+Shift+Enter connects the selected shape to the next one, or two selected shapes (#327).
-- The browser version is now the desktop app itself, compiled to WebAssembly (it replaces the separate JavaScript page, which is removed). It opens
-  drawings by the browser's file chooser or by dropping a file, saves and exports as downloads, and keeps its settings in the browser. It is early:
-  some commands (printing, checking a file, pictures, SVG files) say they are not available in the browser yet. See
-  [docs/71-browser-host.md](docs/71-browser-host.md).
+Nothing yet.
+
+## 0.3.0 (18 December 2026)
+
+The changes since 0.2.5.
+
+### Highlights
+
+- **BPMN 2.0 process diagrams (based on BPMN 2.0, in progress).** Open and export `.bpmn` files with a BPMN stencil of our own,
+  open Bizagi `.bpm` files read-only, and check a process for common mistakes with Process > Check Process in the desktop app or
+  `check_bpmn` in an AI assistant (#339, #341).
+- **The browser build is now the desktop app itself,** compiled to WebAssembly; it replaces the separate JavaScript page and opens,
+  saves and exports drawings in the browser (#306).
+- **Large drawings stay fast.** An edit patches and re-imports only what changed: moving ten shapes on a 2000-shape drawing takes
+  81 ms instead of 1.98 s. A page batch builds a 2000-shape drawing in about 2 seconds instead of 26 minutes, as one undo step (#342, #343).
+- **Easier drawing:** pulling a connector marks the connection point it will land on before release; stacked ribbon buttons share one
+  width with centred names; shapes and connectors can be made with the keyboard (#345, #344, #340).
+- **For screen readers,** the page, its shapes and connectors are exposed in the accessibility tree with their text, bounds and
+  selected state (automated check; reading by a real screen reader is not yet verified) (#340).
+
+### New in the desktop app
+
+- BPMN 2.0 process files: File > Open reads `.bpmn`, File > Export writes the shown page back as `.bpmn`, and the drawing uses our own
+  BPMN stencil (139 shapes: events, gateways, tasks, sub-processes, data, pools and lanes) (#339).
+- Bizagi Process Modeler files (`.bpm`), read-only: each diagram page becomes a page with pools, lanes, tasks, events, gateways,
+  sub-processes, data and associations; descriptions and custom extended attributes become Shape Data, embedded attachments are
+  reported by name and size but not imported, and a `.bpm` file is never written back. The drawing saves as `.vsdx` or exports as
+  `.bpmn` (#339).
+- Process > Check Process runs the BPMN check on the shown page and lists each finding with severity and rule in words, a link that
+  selects the shape, a count per severity, Check again and Save list as CSV; a page with no BPMN shapes is explained (#341, #344).
+- Pulling a connector with the Connector tool, or dragging a connector end, marks the connection point the connector will land on,
+  snaps the preview route to it and names the shape and connection point in the status bar (#345).
+- Shapes and connectors can be made with the keyboard only: with a draw tool chosen, Enter places its shape at the centre of the view
+  (or beside the selected shape, connected); Ctrl+Shift+Enter connects the selected shape to the next one, or two selected shapes
+  (#340, fixes #327).
+- Ribbon layout: buttons stacked in one column share a width with centred names; large buttons keep two-line names inside their box;
+  on a narrow window the ribbon scrolls sideways as soon as its commands no longer fit and keeps one height (#344, #340, fixes #338).
+- For screen readers, the page and its shapes and connectors are exposed in the accessibility tree with their text or alt text,
+  bounds and selected state, and Tab selection updates it (#340, issue #328).
+
+### Faster large drawings
+
+- Moving shapes patches and re-imports only the shapes that changed instead of the whole page: moving ten shapes takes about 26 ms on
+  a 500-shape drawing and 81 ms on a 2000-shape drawing (was 345 ms and 1.98 s), and undo of that move 16 ms and 55 ms (was 101 ms and
+  632 ms) (#342, fixes #324).
+- An open page batch collects drawn shapes, their text and connectors and writes the page once as ONE undo step: building a
+  2000-shape drawing takes about 2 seconds instead of 26 minutes one command at a time (#343, fixes #325).
+
+### Browser build
+
+- The browser version is now the desktop app itself, compiled to WebAssembly (it replaces the separate JavaScript page, which is
+  removed). It opens drawings by the browser's file chooser or by dropping a file, saves and exports as downloads, and keeps its
+  settings in the browser. It is early: some commands (printing, checking a file, pictures, SVG files) say they are not available in
+  the browser yet. See [docs/71-browser-host.md](docs/71-browser-host.md) (#306, fixes #295).
+- The browser build opens a `.layoutcraft.json` model file with File > Open model JSON and saves it as a download (#340, fixes #296).
+
+### MCP server (for AI assistants)
+
+- `import_bpmn` (for `.bpmn` and `.bpm` files), `export_bpmn` and `check_bpmn` cover BPMN drawings and process checks (#339, #341).
+- `begin_batch`, `end_batch` and `cancel_batch` collect drawn shapes, text and connectors into one undo step (#343).
+- 101 tools in all.
+
+### Known limits
+
+- BPMN support is based on BPMN 2.0 and still in progress: not every file feature is drawn or preserved, `.bpm` files are read-only,
+  and the BPMN check does not make a model complete or executable.
+- The browser build is early: printing, checking a file, pictures and SVG files are not available there yet, and there is no hosted
+  browser version.
+- Accessibility: the tree is checked by a test; reading by a real screen reader is not yet verified.
+- The Windows builds are not code-signed yet.
 
 ## 0.2.5 (17 December 2026)
 

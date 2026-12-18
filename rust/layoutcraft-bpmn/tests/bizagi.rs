@@ -1,14 +1,18 @@
 //! Bizagi Process Modeler `.bpm` reader tests, against the private corpus (`test/bizagi-bpm/corpus`, never committed) when it is present.
+#[cfg(private_fixtures)]
 use std::collections::BTreeMap;
+#[cfg(private_fixtures)]
 use std::path::PathBuf;
 
 use layoutcraft_bpmn::model::*;
 use layoutcraft_bpmn::{bizagi, FindingKind};
 
+#[cfg(private_fixtures)]
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test/bizagi-bpm/corpus")
 }
 
+#[cfg(private_fixtures)]
 fn bpm_files() -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(corpus()) else { return Vec::new() };
     let mut files: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "bpm")).collect();
@@ -16,6 +20,7 @@ fn bpm_files() -> Vec<PathBuf> {
     files
 }
 
+#[cfg(private_fixtures)]
 fn kind_name(node: &FlowNode) -> &'static str {
     match &node.kind {
         NodeKind::Task(kind, _) => kind.xml_name(),
@@ -30,6 +35,7 @@ fn kind_name(node: &FlowNode) -> &'static str {
     }
 }
 
+#[cfg(private_fixtures)]
 fn collect_nodes(content: &FlowContent, out: &mut BTreeMap<String, (String, String)>) {
     for node in content.nodes() {
         out.insert(node.id.clone(), (kind_name(node).to_string(), node.name.clone().unwrap_or_default()));
@@ -39,6 +45,7 @@ fn collect_nodes(content: &FlowContent, out: &mut BTreeMap<String, (String, Stri
     }
 }
 
+#[cfg(private_fixtures)]
 fn nodes_of(defs: &Definitions) -> BTreeMap<String, (String, String)> {
     let mut out = BTreeMap::new();
     for process in defs.processes() {
@@ -47,6 +54,7 @@ fn nodes_of(defs: &Definitions) -> BTreeMap<String, (String, String)> {
     out
 }
 
+#[cfg(private_fixtures)]
 fn flows_of(defs: &Definitions) -> BTreeMap<String, (String, String, Option<String>, Option<String>)> {
     fn walk(content: &FlowContent, out: &mut BTreeMap<String, (String, String, Option<String>, Option<String>)>, defaults: &mut std::collections::HashSet<String>) {
         for flow in content.flows() {
@@ -117,6 +125,7 @@ fn a_non_bizagi_zip_is_refused_in_words() {
 }
 
 #[test]
+#[cfg(private_fixtures)]
 fn the_corpus_reads_and_matches_the_paired_bpmn_exports() {
     let files = bpm_files();
     if files.is_empty() {
@@ -177,12 +186,14 @@ fn the_corpus_reads_and_matches_the_paired_bpmn_exports() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+#[cfg(private_fixtures)]
 fn read_one(name: &str) -> (Definitions, layoutcraft_bpmn::Report) {
     let path = corpus().join(name);
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     bizagi::read_bpm(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+#[cfg(private_fixtures)]
 fn node<'a>(defs: &'a Definitions, id: &str) -> &'a FlowNode {
     fn find<'a>(content: &'a FlowContent, id: &str) -> Option<&'a FlowNode> {
         for node in content.nodes() {
@@ -201,6 +212,7 @@ fn node<'a>(defs: &'a Definitions, id: &str) -> &'a FlowNode {
 }
 
 #[test]
+#[cfg(private_fixtures)]
 fn events_carry_their_position_trigger_and_boundary_host() {
     let (defs, report) = read_one("c04-events.bpm");
     let mut counts = std::collections::BTreeMap::new();
@@ -232,6 +244,7 @@ fn events_carry_their_position_trigger_and_boundary_host() {
 }
 
 #[test]
+#[cfg(private_fixtures)]
 fn event_definitions_cover_triggers_results_and_multiple_events() {
     let (defs, _) = read_one("c04-events.bpm");
     let signs: Vec<Vec<std::mem::Discriminant<EventDefinitionKind>>> = defs
@@ -248,6 +261,7 @@ fn event_definitions_cover_triggers_results_and_multiple_events() {
 }
 
 #[test]
+#[cfg(private_fixtures)]
 fn gateways_conditions_and_default_flows_are_read() {
     let (defs, report) = read_one("c03-gateways.bpm");
     let process = defs.processes().find(|p| p.content.nodes().next().is_some()).unwrap();
@@ -266,6 +280,7 @@ fn gateways_conditions_and_default_flows_are_read() {
     assert_eq!(process.content.flows().filter(|f| f.condition.is_some()).count(), 1, "empty CONDITION flows are unconditional");
 }
 
+#[cfg(private_fixtures)]
 fn default_flow_source(defs: &Definitions, flow_id: &str) -> String {
     for process in defs.processes() {
         for node in process.content.nodes() {
@@ -282,6 +297,7 @@ fn default_flow_source(defs: &Definitions, flow_id: &str) -> String {
 }
 
 #[test]
+#[cfg(private_fixtures)]
 fn pools_lanes_multiplicity_and_message_flows_are_read() {
     let (defs, report) = read_one("c05-pools-lanes.bpm");
     let collaboration = defs.collaborations().next().expect("a collaboration");
@@ -298,6 +314,7 @@ fn pools_lanes_multiplicity_and_message_flows_are_read() {
 }
 
 #[test]
+#[cfg(private_fixtures)]
 fn subprocesses_keep_their_kind_content_and_malformed_references_are_reported() {
     let (defs, report) = read_one("c06-subprocess.bpm");
     let process = defs.processes().find(|p| p.content.nodes().next().is_some()).unwrap();
@@ -331,6 +348,7 @@ fn subprocesses_keep_their_kind_content_and_malformed_references_are_reported() 
 }
 
 #[test]
+#[cfg(private_fixtures)]
 fn data_objects_stores_and_artifacts_are_read() {
     let (defs, report) = read_one("c07-data.bpm");
     let process = defs.processes().find(|p| p.content.nodes().next().is_some()).unwrap();
@@ -366,6 +384,7 @@ fn data_objects_stores_and_artifacts_are_read() {
 }
 
 #[test]
+#[cfg(private_fixtures)]
 fn documentation_and_collapsed_pages_are_kept() {
     let (defs, report) = read_one("c08-docs.bpm");
     assert!(report.findings.iter().any(|f| f.kind == FindingKind::Note && f.message.contains("4.3.0.008")));
@@ -393,6 +412,7 @@ fn documentation_and_collapsed_pages_are_kept() {
 }
 
 #[test]
+#[cfg(private_fixtures)]
 fn the_external_example_has_two_diagram_pages() {
     let (defs, report) = read_one("external-expande-vendas.bpm");
     assert_eq!(defs.diagrams.len(), 2);

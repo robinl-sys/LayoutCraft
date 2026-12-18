@@ -2,15 +2,18 @@
 use layoutcraft_bpmn::model::*;
 use layoutcraft_engine::Engine;
 
+#[cfg(private_fixtures)]
 fn corpus() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/bizagi-bpm/corpus")
 }
 
+#[cfg(private_fixtures)]
 fn node_ids(defs: &Definitions) -> Vec<String> {
     all_items(defs).into_iter().filter(|(kind, _)| kind == "node").map(|(_, id)| id).collect()
 }
 
 /// The data associations of the activities of every process (id, kind, sources, target), sorted.
+#[cfg(private_fixtures)]
 fn data_associations(defs: &Definitions) -> Vec<(String, String, Vec<String>, Option<String>)> {
     fn walk(content: &FlowContent, out: &mut Vec<(String, String, Vec<String>, Option<String>)>) {
         for node in content.nodes() {
@@ -36,6 +39,7 @@ fn data_associations(defs: &Definitions) -> Vec<(String, String, Vec<String>, Op
 }
 
 /// Every flow element of every process (nested content included), as (kind, id), sorted.
+#[cfg(private_fixtures)]
 fn all_items(defs: &Definitions) -> Vec<(String, String)> {
     fn walk(content: &FlowContent, out: &mut Vec<(String, String)>) {
         for item in &content.items {
@@ -84,6 +88,7 @@ fn the_public_bpm_fixture_is_drawn_and_exported_without_the_private_corpus() {
 }
 
 #[test]
+#[cfg(private_fixtures)]
 fn every_corpus_bpm_is_drawn_and_written_back_without_losing_an_element() {
     let Ok(entries) = std::fs::read_dir(corpus()) else { return };
     let mut files: Vec<_> = entries.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "bpm")).collect();

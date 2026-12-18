@@ -10,6 +10,31 @@ fn node_ids(defs: &Definitions) -> Vec<String> {
     all_items(defs).into_iter().filter(|(kind, _)| kind == "node").map(|(_, id)| id).collect()
 }
 
+/// The data associations of the activities of every process (id, kind, sources, target), sorted.
+fn data_associations(defs: &Definitions) -> Vec<(String, String, Vec<String>, Option<String>)> {
+    fn walk(content: &FlowContent, out: &mut Vec<(String, String, Vec<String>, Option<String>)>) {
+        for node in content.nodes() {
+            if let Some(activity) = node.kind.activity() {
+                for association in &activity.data_inputs {
+                    out.push((association.id.clone().unwrap_or_default(), "dataInputAssociation".to_string(), association.sources.clone(), association.target.clone()));
+                }
+                for association in &activity.data_outputs {
+                    out.push((association.id.clone().unwrap_or_default(), "dataOutputAssociation".to_string(), association.sources.clone(), association.target.clone()));
+                }
+            }
+            if let NodeKind::SubProcess(sub) = &node.kind {
+                walk(&sub.content, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for process in defs.processes() {
+        walk(&process.content, &mut out);
+    }
+    out.sort();
+    out
+}
+
 /// Every flow element of every process (nested content included), as (kind, id), sorted.
 fn all_items(defs: &Definitions) -> Vec<(String, String)> {
     fn walk(content: &FlowContent, out: &mut Vec<(String, String)>) {
@@ -60,7 +85,9 @@ fn every_corpus_bpm_is_drawn_and_written_back_without_losing_an_element() {
         };
         let (original, _) = layoutcraft_bpmn::bizagi::read_bpm(&bytes).unwrap();
         let before = all_items(&original);
+        let before_associations = data_associations(&original);
         let mut after: Vec<(String, String)> = Vec::new();
+        let mut after_associations: Vec<(String, String, Vec<String>, Option<String>)> = Vec::new();
         for page in 0..made.pages {
             let exported = match engine.export_bpmn(page) {
                 Ok(exported) => exported,
@@ -80,9 +107,15 @@ fn every_corpus_bpm_is_drawn_and_written_back_without_losing_an_element() {
                 problems.push(format!("{name}: written file of page {page} has dangling references: {:?}", report.findings.iter().filter(|f| f.kind == layoutcraft_bpmn::FindingKind::Dangling).map(|f| &f.message).collect::<Vec<_>>()));
             }
             after.extend(all_items(&written));
+            after_associations.extend(data_associations(&written));
         }
         after.sort();
         after.dedup();
+        after_associations.sort();
+        after_associations.dedup();
+        if before_associations != after_associations {
+            problems.push(format!("{name}: data associations differ in written pages: {:?} -> {:?}", before_associations, after_associations));
+        }
         let lost: Vec<&(String, String)> = before.iter().filter(|item| !after.contains(item)).collect();
         let extra: Vec<&(String, String)> = after.iter().filter(|item| !before.contains(item)).collect();
         if !lost.is_empty() {

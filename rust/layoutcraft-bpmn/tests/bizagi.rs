@@ -322,6 +322,25 @@ fn data_objects_stores_and_artifacts_are_read() {
     assert!(artifacts.iter().any(|a| matches!(a, Artifact::Group { .. })));
     assert_eq!(artifacts.iter().filter(|a| matches!(a, Artifact::Association { .. })).count(), 4);
     assert!(report.findings.iter().any(|f| f.kind == FindingKind::Note && f.message.contains("data association")), "{:?}", report.findings);
+    // the three data associations become input/output associations of the task that owns the data inputs/outputs
+    let task = node(&defs, "Id_c0ae90f8-89d7-4ba3-b94e-daf9baadc501");
+    let activity = task.kind.activity().expect("a task");
+    assert_eq!(activity.io.len(), 1);
+    assert_eq!(activity.io[0].name.local, "ioSpecification");
+    let io_ids: Vec<(String, Option<String>)> = activity.io[0].elements().map(|c| (c.name.local.clone(), c.attr("id").map(str::to_string))).collect();
+    assert!(io_ids.iter().any(|(tag, id)| tag == "dataInput" && id.as_deref() == Some("Id_6728d3c5-6115-4eb1-b1f1-11b55e5baef2")), "{io_ids:?}");
+    assert_eq!(io_ids.iter().filter(|(tag, _)| tag == "dataOutput").count(), 2);
+    assert_eq!(activity.data_inputs.len(), 1);
+    let input = &activity.data_inputs[0];
+    assert_eq!(input.id.as_deref(), Some("Id_a0f4c4d7-7b6d-47c9-a518-2c48838e502d"));
+    assert_eq!(input.sources, ["Id_e9cc117d-2857-4d78-828a-79416753b97e"]);
+    assert_eq!(input.target.as_deref(), Some("Id_6728d3c5-6115-4eb1-b1f1-11b55e5baef2"));
+    assert_eq!(activity.data_outputs.len(), 2);
+    let output = &activity.data_outputs[0];
+    assert_eq!(output.id.as_deref(), Some("Id_3c6d3f93-771b-461f-a06b-c79c74426215"));
+    assert_eq!(output.sources, ["Id_4362d4da-996d-4489-bede-14e29b386ebc"]);
+    assert_eq!(output.target.as_deref(), Some("Id_777f82e6-83a6-45c6-b676-9b04c53edebe"));
+    assert_eq!(activity.data_outputs[1].target.as_deref(), Some("Id_c38c84f7-49d8-4da3-a274-f40403dfa708"));
 }
 
 #[test]
@@ -361,4 +380,10 @@ fn the_external_example_has_two_diagram_pages() {
     assert!(report.findings.iter().any(|f| f.kind == FindingKind::Dangling && f.message.contains("call activity")), "{:?}", report.findings);
     let nodes: usize = nodes_of(&defs).len();
     assert_eq!(nodes, 23, "16 activities on page 1 and 7 on page 2");
+    // the example's data associations attach to their tasks' outputs
+    let finish = node(&defs, "Id_8012fdc9-025e-4be6-9bf3-39d51c7b2f29");
+    let activity = finish.kind.activity().expect("a task");
+    assert!(activity.data_outputs.iter().any(|a| a.id.as_deref() == Some("Id_33f9af4c-a732-469d-93e4-4909dc3b7297") && a.target.as_deref() == Some("Id_9b6d29b7-e168-4e03-8a7b-9f86cb1f22a4")), "{:?}", activity.data_outputs);
+    let consult = node(&defs, "Id_653452b9-27c0-4240-8862-797f7b4c9b0e");
+    assert!(consult.kind.activity().is_some_and(|a| a.data_outputs.iter().any(|d| d.id.as_deref() == Some("Id_951d30a5-d583-42eb-852c-0260f7738994"))));
 }

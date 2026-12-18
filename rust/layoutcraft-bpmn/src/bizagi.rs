@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 
 use crate::model::*;
-use crate::xml::{self, Element};
+use crate::xml::{self, Element, Node};
 use crate::{Error, FindingKind, Report};
 
 /// The XPDL 2.2 namespace of `Diagram.xml`.
@@ -180,7 +180,15 @@ pub fn read_bpm(bytes: &[u8]) -> Result<(Definitions, Report), Error> {
             }
         }
         let (roots, collaboration, diagram, doc, simple_roots) = {
-            let mut builder = Builder { report: &mut report, simple_roots: Vec::new(), used_ids: HashSet::new(), next_id: 0, ext_values };
+            let mut builder = Builder {
+                report: &mut report,
+                simple_roots: Vec::new(),
+                used_ids: HashSet::new(),
+                next_id: 0,
+                ext_values,
+                input_owner: HashMap::new(),
+                output_owner: HashMap::new(),
+            };
             let (roots, collaboration, diagram, doc) = builder.read_package(&root, diag_name)?;
             (roots, collaboration, diagram, doc, std::mem::take(&mut builder.simple_roots))
         };
@@ -456,6 +464,9 @@ struct Builder<'r> {
     next_id: u32,
     /// Custom Shape Data rows of the custom attributes, by native element id (without the `Id_` prefix).
     ext_values: HashMap<String, Vec<(String, String)>>,
+    /// The activity that owns each data input/output (`InputSets`/`OutputSets` of an activity), by BPMN id.
+    input_owner: HashMap<String, String>,
+    output_owner: HashMap<String, String>,
 }
 
 impl<'r> Builder<'r> {
@@ -734,8 +745,40 @@ impl<'r> Builder<'r> {
         if data_inputs_outputs > 0 {
             self.note("", format!("{data_inputs_outputs} data input/output definition(s) have no diagram shape of their own in the file and are not drawn."));
         }
-        if !process_associations.is_empty() {
-            self.note("", format!("{} data association(s) between data objects, inputs/outputs and stores are read but not drawn yet.", process_associations.len()));
+        // data associations become the input/output associations of the activity that owns the data input/output
+        let mut attached_associations = 0usize;
+        let mut unattached_associations = Vec::new();
+        for (id, from, to) in process_associations {
+            let as_input = self.input_owner.get(&to).cloned().map(|owner| (owner, DataAssociation { id: Some(id.clone()), sources: vec![from.clone()], target: Some(to.clone()), common: Common::default() }));
+            let as_output = if as_input.is_none() {
+                self.output_owner.get(&from).cloned().map(|owner| (owner, DataAssociation { id: Some(id.clone()), sources: vec![from.clone()], target: Some(to.clone()), common: Common::default() }))
+            } else {
+                None
+            };
+            if let Some((owner, association)) = as_input {
+                if let Some(node) = processes.iter_mut().find_map(|process| find_node_mut(&mut process.content, &owner)) {
+                    if let Some(activity) = node_activity_mut(&mut node.kind) {
+                        activity.data_inputs.push(association);
+                        attached_associations += 1;
+                        continue;
+                    }
+                }
+            } else if let Some((owner, association)) = as_output {
+                if let Some(node) = processes.iter_mut().find_map(|process| find_node_mut(&mut process.content, &owner)) {
+                    if let Some(activity) = node_activity_mut(&mut node.kind) {
+                        activity.data_outputs.push(association);
+                        attached_associations += 1;
+                        continue;
+                    }
+                }
+            }
+            unattached_associations.push(id);
+        }
+        if attached_associations > 0 {
+            self.note("", format!("{attached_associations} data association(s) are kept as input/output associations of their activities; no separate connector is drawn for them."));
+        }
+        if !unattached_associations.is_empty() {
+            self.note("", format!("{} data association(s) could not be attached to an activity input/output and are not imported: {}.", unattached_associations.len(), unattached_associations.join(", ")));
         }
 
         // package artifacts and associations join the first process with activities (or the first process)
@@ -1018,6 +1061,13 @@ impl<'r> Builder<'r> {
                 common.properties.push(("Description".to_string(), description));
             }
         }
+        let (input_ids, output_ids) = activity_sets(activity);
+        for input in &input_ids {
+            self.input_owner.insert(input.clone(), id.clone());
+        }
+        for output in &output_ids {
+            self.output_owner.insert(output.clone(), id.clone());
+        }
         let mut expanded_marker: Option<bool> = None;
         let mut child_scope: Option<ScopeResult> = None;
         let kind = if let Some(event_el) = child(activity, "Event") {
@@ -1107,6 +1157,43 @@ impl<'r> Builder<'r> {
                     }
                 }
                 _ => {}
+            }
+        }
+        if !input_ids.is_empty() || !output_ids.is_empty() {
+            match &mut node.kind {
+                NodeKind::Event(event) => {
+                    for input in &input_ids {
+                        event.io.push(data_element("dataInput", input));
+                    }
+                    for output in &output_ids {
+                        event.io.push(data_element("dataOutput", output));
+                    }
+                    if !input_ids.is_empty() {
+                        event.io.push(set_element("inputSet", &format!("{id}_inputSet"), &input_ids, "dataInputRefs"));
+                    }
+                    if !output_ids.is_empty() {
+                        event.io.push(set_element("outputSet", &format!("{id}_outputSet"), &output_ids, "dataOutputRefs"));
+                    }
+                }
+                _ => {
+                    if let Some(act) = activity_mut(&mut node.kind) {
+                        let mut io = Element::new(MODEL, "ioSpecification");
+                        io.set_attr("id", &format!("{id}_io"));
+                        for input in &input_ids {
+                            io.children.push(Node::Element(data_element("dataInput", input)));
+                        }
+                        for output in &output_ids {
+                            io.children.push(Node::Element(data_element("dataOutput", output)));
+                        }
+                        if !input_ids.is_empty() {
+                            io.children.push(Node::Element(set_element("inputSet", &format!("{id}_inputSet"), &input_ids, "dataInputRefs")));
+                        }
+                        if !output_ids.is_empty() {
+                            io.children.push(Node::Element(set_element("outputSet", &format!("{id}_outputSet"), &output_ids, "dataOutputRefs")));
+                        }
+                        act.io.push(io);
+                    }
+                }
             }
         }
         Ok(ActivityRead { node, geometry, expanded: expanded_marker, child_scope })
@@ -1252,6 +1339,66 @@ fn activity_mut(kind: &mut NodeKind) -> Option<&mut Activity> {
         NodeKind::SubProcess(sub) => Some(&mut sub.activity),
         _ => None,
     }
+}
+
+fn node_activity_mut(kind: &mut NodeKind) -> Option<&mut Activity> {
+    activity_mut(kind)
+}
+
+fn find_node_mut<'a>(content: &'a mut FlowContent, id: &str) -> Option<&'a mut FlowNode> {
+    for item in &mut content.items {
+        if let FlowItem::Node(node) = item {
+            if node.id == id {
+                return Some(node);
+            }
+            if let NodeKind::SubProcess(sub) = &mut node.kind {
+                if let Some(found) = find_node_mut(&mut sub.content, id) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The data input and output ids an activity's `InputSets`/`OutputSets` name.
+fn activity_sets(activity: &Element) -> (Vec<String>, Vec<String>) {
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    if let Some(sets) = child(activity, "InputSets") {
+        for set in children(sets, "InputSet") {
+            for input in children(set, "Input") {
+                if let Some(id) = attr(input, "ArtifactId") {
+                    inputs.push(bpmn_id(id));
+                }
+            }
+        }
+    }
+    if let Some(sets) = child(activity, "OutputSets") {
+        for set in children(sets, "OutputSet") {
+            for output in children(set, "Output") {
+                if let Some(id) = attr(output, "ArtifactId") {
+                    outputs.push(bpmn_id(id));
+                }
+            }
+        }
+    }
+    (inputs, outputs)
+}
+
+fn data_element(local: &str, id: &str) -> Element {
+    let mut element = Element::new(MODEL, local);
+    element.set_attr("id", id);
+    element
+}
+
+fn set_element(local: &str, id: &str, refs: &[String], ref_local: &str) -> Element {
+    let mut element = Element::new(MODEL, local);
+    element.set_attr("id", id);
+    for reference in refs {
+        element.children.push(Node::Element(Element::with_text(MODEL, ref_local, reference)));
+    }
+    element
 }
 
 fn make_shape(element_id: &str, g: &Geometry, horizontal: Option<bool>, expanded: Option<bool>, group: u8) -> PendingShape {

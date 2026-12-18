@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "layoutcraft-app",
+    "layoutcraft-bpmn",
     "layoutcraft-conformance",
     "layoutcraft-engine",
     "layoutcraft-fixtures",

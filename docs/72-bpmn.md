@@ -1,0 +1,111 @@
+# 72. BPMN 2.0: scope, decisions and evidence
+
+Status: phase 0 (the file layer). Branch `bpmn/phase-0`. Nothing here is drawn yet; this note says what is built, what it rests on and how
+the standard is named.
+
+## What this adds
+
+LayoutCraft reads and writes **BPMN 2.0 XML** (`.bpmn`) next to `.vsdx`. A BPMN file has two parts that the code keeps apart:
+
+- the **semantic model** (what the process is: processes, collaborations, flow nodes, flows, data, events and their definitions), and
+- the **diagram interchange** (where and how it is drawn: a flat, ordered list of shapes and edges with bounds, waypoints and labels).
+
+The crate is `rust/layoutcraft-bpmn`. It has no I/O, no drawing and no execution engine. It turns bytes into a model and a report, and a model
+into text. Per rule 8 of `AGENTS.md` it is engine-level code, so the desktop app, the browser host and the MCP server get the same result; it
+uses no clock and no `Instant`, so it also builds for WebAssembly.
+
+## How the standard is named
+
+- Until a conformance class of the specification is met in full, the product says **"based on BPMN 2.0"**. It never says "BPMN 2.0
+  compliant" or "certified" for a partial match.
+- The first target is the *process modeling conformance* sub-classes in the order **descriptive, then analytic**, then the full class.
+  `docs/73-bpmn-coverage.md` is the element-by-element table that decides when a sub-class can be claimed.
+- Execution semantics, BPEL export and choreography animation are out of scope.
+- The specification text is not copied here or anywhere in the repository. Documents cite it by element name and section only.
+
+## Decisions
+
+1. **Separate crate for the semantics.** `layoutcraft-bpmn` owns the BPMN model. The drawing side (masters, Shape Data, the mapping between a
+   drawn page and the model) is a later phase and lives in the engine, so `.vsdx` stays the primary format and `.bpmn` is an equal open and
+   save format.
+2. **Lenient reader, loud report.** The standard asks importers to cope with incomplete models, and files written by other tools often are.
+   A missing id is made up, a missing target namespace is written empty, a number that is not a number is read as 0, a reference to nothing
+   is kept. Each of these is a finding in the `Report` (`Repaired`, `Dangling`), so the person is told. Elements and attributes the model
+   does not read are kept as written (`NotUnderstood`), and so is content of other vocabularies (`Extension`).
+3. **Nothing is lost silently.** Extension elements, foreign attributes and unknown children travel with the element they were on and are
+   written back. This is a stronger promise than the schema asks for, and the main reason a file can go through LayoutCraft and back to a
+   tool that needs its own extensions.
+4. **Deterministic writer.** The same model gives the same bytes: UTF-8, two-space indentation, the namespace prefixes of the source file
+   (so prefixed names inside text, such as the value of `xsi:type`, keep their meaning), and the children of each element in the order the
+   schema lists them (documentation, extension elements, incoming and outgoing, input and output, resources, loop characteristics).
+5. **Hostile input.** Size (64 MB), nesting depth (256) and node count (4 million) are limited; a DOCTYPE is refused so no entity can expand;
+   the encodings read are UTF-8, UTF-16 with a byte order mark, ISO-8859-1 and Windows-1252, and any other declared encoding is refused with a
+   plain message. `tests/hostile.rs` holds the tests.
+6. **Diagram interchange is read as written.** Shapes and edges are one ordered list (the order is the drawing order), coordinates are kept as
+   numbers, and a missing bounds is repaired and reported. The diagram carries no colour, as the standard says; colour belongs to a
+   vendor extension and travels as one.
+
+## Evidence
+
+- The **specification and the XML schemas** of the Object Management Group are the normative reference. The specification is BPMN 2.0.2
+  (the PDF produced in December 2013, SHA-256 `d3d9258a...22f2`); a maintainer fetched it by hand (the site refuses scripted downloads) and it
+  is kept outside both repositories, in the git-ignored `examples/standards/bpmn/`. It is read by element name and section number only; no text,
+  table or figure is copied. The five schema files are kept beside it. `tools/bpmn-schema-check.sh` writes every public fixture and every reference file back out and validates the result against them (JDK validator, no third-party code); all 24 files are valid. Running it found four child-order mistakes in the first writer (process-level io specification, auditing and monitoring, event properties, lane partition elements); they are fixed and `the_order_of_children_follows_the_schema_even_when_the_file_has_another` guards them.
+- The **BPMN Model Interchange Working Group** publishes a public set of reference files (tests A.1.0 to A.4.1, B.1.0, B.2.0 and C.1.0 to
+  C.10.0) under CC BY 3.0. They are third-party data, so by rule 17 they are **not committed**. The test
+  `the_reference_files_of_the_interchange_working_group_read_and_write_stably` reads `.cache/miwg-bpmn/*.bpmn` when the folder exists (it is
+  git-ignored) and passes silently when it does not. To use it, put the reference files in that folder; the attribution is: BPMN MIWG test
+  suite, CC BY 3.0, https://github.com/bpmn-miwg/bpmn-miwg-test-suite. On the 22 reference files so far, each one reads, writes, reads again
+  to an equal model, and writes the same bytes a second time.
+- Our own fixtures are in `fixtures/public/bpmn/` (README there records the provenance: hand-written from the element names of the
+  vocabulary, an invented extension namespace, no file or sample of any other project).
+
+## What is not done yet
+
+Everything past the file layer: the notation stencils and masters, the mapping from a page to the model and back, a "check the diagram"
+validator, layout of BPMN pages, the MCP tools, import and export from the app. The coverage table lists, per element of the vocabulary,
+whether it is read, written, kept as written, drawn, validated and tested.
+
+## Phase 1: pages (2026-12-17)
+
+- **Stencil.** `stencils/src/bpmn` (139 masters, `BPMN` in the Shapes panel) is our own notation art, generated by `tools/make-bpmn-stencil-sources.py`.
+  `layoutcraft-bpmn/src/notation.rs` maps a model element to a master name and back; a test compares it with the stencil sources.
+- **Import.** `Engine::import_bpmn` draws a `.bpmn` file as a new drawing: the bounds of the diagram when the file has one, a layered layout when it has
+  none. Every drawn element carries the Shape Data rows `BPMN_Id` and `BPMN_Type`; the names of events, gateways and data are separate text shapes
+  (`BPMN_LabelOf`), pool and lane titles sit in their band. What was repaired, not understood or not drawn is returned as `losses` (elements the
+  diagram does not show, sub-process content without a diagram, the routes of connections, which are routed again).
+- **Export.** `Engine::export_bpmn` writes a page back: the master of each shape gives its element, pools become participants with a process, lanes
+  take the nodes whose centre they hold, an expanded sub-process holds what lies inside it, a boundary event is attached to the activity whose border
+  it sits on, glued connectors become sequence flows, message flows (between pools), associations. What a drawing cannot say (the message a flow carries,
+  a condition, a timer value, extension content) is not invented by the page itself.
+- **Kept from the file.** A drawing made by `import_bpmn` remembers the model of its file (`BpmnSource`, dropped when another document is opened). An
+  export merges back, by element id, what the page cannot say: conditions, default flows, timer values and message references of event definitions,
+  call targets, loop details, documentation and extension content, the ids of processes and the collaboration, and the root elements the page has
+  no notation for (messages, errors, item definitions, ...). Elements the diagram never showed are carried along; an element that was drawn and
+  deleted by hand stays deleted. A drawing that did not come from a file is written with ids made from its shapes.
+- **MCP.** `import_bpmn` (a `.bpmn` file below the root, drawn on a new page, returns the losses) and `export_bpmn` (writes a `.bpmn` file below the
+  root, returns the notes); both refuse paths outside the roots the server started with (97 tools).
+- **Desktop app.** File > Open takes `.bpmn` (the drawing is not tied to the file, so Ctrl+S never writes a drawing over it; the status line says what
+  was not drawn), and File > Export has "BPMN 2.0" for the current page. Not built: a browser-shell entry (wasm), Save as `.bpmn` as the normal save.
+- **Checks.** `layoutcraft-bpmn/src/check.rs` states the rules by element name, in our own words: start and end events present and used as such,
+  nothing leading to or from a flow node without reason, boundary events with a host and a trigger, gateway ways out with a condition or a default,
+  event-based gateway targets, sequence flows that stay inside their process, message flows between pools, default flows, unique ids. `Engine::check_bpmn`
+  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (98 tools). Passing the checks does not make a model
+  complete or executable, and the checks are not a conformance claim. Not built: a window in the app.
+- **Details as Shape Data.** A drawn element carries rows a person can read and edit: `BPMN_Condition` (a sequence flow, or a conditional event),
+  `BPMN_Default` ("true" on the flow that is the default of its source), `BPMN_Timer` and `BPMN_TimerKind` (timeDate, timeCycle, timeDuration),
+  `BPMN_Ref` (the message, error, escalation or signal an event refers to, by id) and `BPMN_Calls` (the element a call activity calls). An export
+  writes what the rows say, over what the opened file said; a page drawn by hand gets its conditions and default flows this way. Not built: a
+  picker for the references (the root elements are not listed on the page), and the details of elements other than these.
+- **Sub-processes without a diagram.** The automatic layout draws a sub-process that holds elements open, as big as what it holds (the columns of
+  its content inside it, nested sub-processes the same way), and the export writes the content back inside it. Not done yet: compensation and
+  ad-hoc markers on every activity, data associations as such (a data association is drawn as a dotted link and written as an association).
+
+## Bizagi `.bpm` import (2026-12-18)
+
+`layoutcraft-bpmn/src/bizagi.rs` reads Bizagi Process Modeler `.bpm` files (nested ZIPs around XPDL 2.2 with a small dialect) into the same
+BPMN model and diagram interchange, read-only: no `.bpm` is ever written. Detection is by content; pools/lanes, tasks, events, gateways,
+sub-processes, data, conditions, custom extended attributes, plain descriptions and attachments (name only, reported) are mapped, each diagram
+page becomes its own LayoutCraft page, and every skipped part or malformed reference is reported. The desktop app and MCP `import_bpmn` accept
+`.bpm`, and the resulting drawing exports as `.bpmn`. Details, mapping table and limits: [docs/74-bizagi-bpm.md](74-bizagi-bpm.md).
+

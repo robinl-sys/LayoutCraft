@@ -5,7 +5,7 @@ use layoutcraft_engine::stencil_build::build_stencil;
 use std::path::Path;
 
 fn title(folder: &str) -> String {
-    if folder.len() <= 3 {
+    if folder.len() <= 4 {
         return folder.to_uppercase();
     }
     let mut chars = folder.chars();

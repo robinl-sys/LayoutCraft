@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written for LayoutCraft's own tests (docs/72-bpmn.md): a sub-process with content and no diagram, so that it has to be laid out. -->
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Defs" targetNamespace="https://layoutcraft.invalid/fixtures/sub">
+  <process id="P" name="Outer">
+    <startEvent id="S"/>
+    <subProcess id="Sub" name="Handle">
+      <startEvent id="SubStart"/>
+      <task id="SubA" name="Prepare"/>
+      <userTask id="SubB" name="Review"/>
+      <endEvent id="SubEnd"/>
+      <sequenceFlow id="sf1" sourceRef="SubStart" targetRef="SubA"/>
+      <sequenceFlow id="sf2" sourceRef="SubA" targetRef="SubB"/>
+      <sequenceFlow id="sf3" sourceRef="SubB" targetRef="SubEnd"/>
+    </subProcess>
+    <endEvent id="E"/>
+    <sequenceFlow id="f1" sourceRef="S" targetRef="Sub"/>
+    <sequenceFlow id="f2" sourceRef="Sub" targetRef="E"/>
+  </process>
+</definitions>

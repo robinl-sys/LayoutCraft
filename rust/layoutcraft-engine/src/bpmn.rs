@@ -1,0 +1,1929 @@
+//! BPMN 2.0 files drawn as pages (docs/72-bpmn.md). `import_bpmn` reads a `.bpmn` file with `layoutcraft-bpmn` and draws it with the masters of the
+//! shipped BPMN stencil; every drawn element carries Shape Data rows (`BPMN_Id`, `BPMN_Type`) so that the page can be written back as a `.bpmn` file
+//! (`export_bpmn`). What the reader repaired or did not understand, and what the drawing cannot show, is returned as `losses`, never dropped silently.
+//!
+//! Without a diagram in the file the elements are laid out in layers, left to right; with one, the bounds of the diagram shapes are used. The routes
+//! of connectors are not taken from the file: a connector is glued to its two shapes and routed like any other connector of the editor.
+use std::collections::{HashMap, HashSet};
+
+use layoutcraft_bpmn::model::*;
+use layoutcraft_bpmn::notation::{self, DataKind, Spec};
+use layoutcraft_bpmn::{FindingKind, Report};
+use serde_json::{json, Value};
+
+use crate::Engine;
+
+const PX: f64 = 96.0;
+const MARGIN_IN: f64 = 0.6;
+
+/// What an import made.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BpmnImport {
+    /// The first page the import made (always 0 for a new drawing).
+    pub page: usize,
+    /// How many pages were made (one for each diagram of the file, or one when it has none).
+    pub pages: usize,
+    pub shapes: usize,
+    pub connectors: usize,
+    /// What the reader repaired or did not understand and what the drawing cannot show: for the person.
+    pub losses: Vec<String>,
+}
+
+impl BpmnImport {
+    pub fn to_json(&self) -> Value {
+        json!({"page": self.page, "pages": self.pages, "shapes": self.shapes, "connectors": self.connectors, "losses": self.losses})
+    }
+}
+
+/// The model of the file a drawing was made from, and the ids of what was drawn of it. An export merges back what the page cannot say
+/// (conditions, timer values, message references, extension content) and carries what was never drawn; what was drawn and then deleted from the
+/// page stays deleted.
+pub(crate) struct BpmnSource {
+    defs: Definitions,
+    drawn: HashSet<String>,
+}
+
+/// One thing to draw: a shape in pixels, y down, absolute on the page.
+struct Item {
+    id: String,
+    type_name: String,
+    spec: Spec,
+    rect: (f64, f64, f64, f64),
+    name: String,
+    /// The label sits in its own text shape (events, gateways, data) at this place when the file gives one.
+    label_rect: Option<(f64, f64, f64, f64)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinkKind {
+    Sequence,
+    Message,
+    Association,
+    DataAssociation,
+}
+
+struct Link {
+    id: String,
+    kind: LinkKind,
+    /// The id of the element at each end (a shape's `BPMN` id).
+    from: String,
+    to: String,
+    name: String,
+}
+
+#[derive(Default)]
+struct Plan {
+    items: Vec<Item>,
+    links: Vec<Link>,
+    notes: Vec<String>,
+    /// Shape Data rows (beyond the id and type) of an element or connection, by BPMN id: what a person can read and edit on the page.
+    details: HashMap<String, Vec<(&'static str, String)>>,
+    /// Shape Data rows carried beside the BPMN model by an importer of another format (Bizagi custom attributes, descriptions).
+    shape_data: HashMap<String, Vec<(String, String)>>,
+}
+
+/// The Shape Data rows an importer put beside the elements of `defs` (`Common::properties`).
+fn properties_of(defs: &Definitions) -> HashMap<String, Vec<(String, String)>> {
+    fn add(common: &Common, id: &str, out: &mut HashMap<String, Vec<(String, String)>>) {
+        if !common.properties.is_empty() {
+            out.entry(id.to_string()).or_default().extend(common.properties.iter().cloned());
+        }
+    }
+    fn lane_set(set: &LaneSet, out: &mut HashMap<String, Vec<(String, String)>>) {
+        for lane in &set.lanes {
+            add(&lane.common, &lane.id, out);
+            if let Some(child) = &lane.child_lane_set {
+                lane_set(child, out);
+            }
+        }
+    }
+    fn walk(content: &FlowContent, out: &mut HashMap<String, Vec<(String, String)>>) {
+        for set in &content.lane_sets {
+            lane_set(set, out);
+        }
+        for item in &content.items {
+            match item {
+                FlowItem::Node(node) => {
+                    add(&node.common, &node.id, out);
+                    if let NodeKind::SubProcess(sub) = &node.kind {
+                        walk(&sub.content, out);
+                    }
+                }
+                FlowItem::Flow(flow) => add(&flow.common, &flow.id, out),
+                FlowItem::DataObject(object) => add(&object.common, &object.id, out),
+                FlowItem::DataObjectReference(reference) | FlowItem::DataStoreReference(reference) => add(&reference.common, &reference.id, out),
+                FlowItem::Artifact(Artifact::TextAnnotation { id, common, .. } | Artifact::Association { id, common, .. } | Artifact::Group { id, common, .. }) => add(common, id, out),
+                FlowItem::Other(_) => {}
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for process in defs.processes() {
+        walk(&process.content, &mut out);
+    }
+    for collaboration in defs.collaborations() {
+        for participant in &collaboration.participants {
+            add(&participant.common, &participant.id, &mut out);
+        }
+        for flow in &collaboration.message_flows {
+            add(&flow.common, &flow.id, &mut out);
+        }
+        for artifact in &collaboration.artifacts {
+            match artifact {
+                Artifact::TextAnnotation { id, common, .. } | Artifact::Association { id, common, .. } | Artifact::Group { id, common, .. } => add(common, id, &mut out),
+            }
+        }
+    }
+    out
+}
+
+/// The details of the elements of `defs` that go into Shape Data rows (docs/72-bpmn.md): conditions, default flows, event triggers.
+fn details_of(defs: &Definitions) -> HashMap<String, Vec<(&'static str, String)>> {
+    fn walk(content: &FlowContent, out: &mut HashMap<String, Vec<(&'static str, String)>>, defaults: &mut Vec<String>) {
+        for item in &content.items {
+            match item {
+                FlowItem::Flow(flow) => {
+                    if let Some(condition) = &flow.condition {
+                        out.entry(flow.id.clone()).or_default().push(("BPMN_Condition", condition.text.trim().to_string()));
+                    }
+                }
+                FlowItem::Node(node) => {
+                    let rows = out.entry(node.id.clone()).or_default();
+                    match &node.kind {
+                        NodeKind::Event(event) => {
+                            if let Some(definition) = event.definitions.first().filter(|_| event.definitions.len() == 1) {
+                                match &definition.kind {
+                                    EventDefinitionKind::Message { message_ref: Some(r) } | EventDefinitionKind::Error { error_ref: Some(r) } | EventDefinitionKind::Escalation { escalation_ref: Some(r) } | EventDefinitionKind::Signal { signal_ref: Some(r) } => rows.push(("BPMN_Ref", r.clone())),
+                                    EventDefinitionKind::Timer { kind, value } => {
+                                        if let Some(kind) = kind {
+                                            rows.push(("BPMN_TimerKind", kind.xml_name().to_string()));
+                                        }
+                                        if let Some(value) = value {
+                                            rows.push(("BPMN_Timer", value.text.trim().to_string()));
+                                        }
+                                    }
+                                    EventDefinitionKind::Conditional { condition: Some(c) } => rows.push(("BPMN_Condition", c.text.trim().to_string())),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        NodeKind::CallActivity { called_element: Some(called), .. } => rows.push(("BPMN_Calls", called.clone())),
+                        _ => {}
+                    }
+                    match &node.kind {
+                        NodeKind::Gateway(Gateway { default_flow: Some(f), .. }) => defaults.push(f.clone()),
+                        other => defaults.extend(other.activity().and_then(|a| a.default_flow.clone())),
+                    }
+                    if let NodeKind::SubProcess(sub) = &node.kind {
+                        walk(&sub.content, out, defaults);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    let mut defaults = Vec::new();
+    for process in defs.processes() {
+        walk(&process.content, &mut out, &mut defaults);
+    }
+    for flow in defaults {
+        out.entry(flow).or_default().push(("BPMN_Default", "true".to_string()));
+    }
+    out.retain(|_, rows| !rows.is_empty());
+    out
+}
+
+fn expression(text: &str) -> Option<Expression> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| Expression { text: text.to_string(), language: None, formal: true })
+}
+
+/// Put what a person typed in the Shape Data rows into the model (`rows`: BPMN id to row name to value, only the `BPMN_` rows of the page).
+fn apply_details(defs: &mut Definitions, rows: &HashMap<String, HashMap<String, String>>) {
+    fn flows_of(content: &FlowContent, out: &mut Vec<(String, String)>) {
+        for item in &content.items {
+            match item {
+                FlowItem::Flow(f) => out.push((f.id.clone(), f.source_ref.clone())),
+                FlowItem::Node(n) => {
+                    if let NodeKind::SubProcess(sub) = &n.kind {
+                        flows_of(&sub.content, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn walk(content: &mut FlowContent, rows: &HashMap<String, HashMap<String, String>>, defaults: &HashMap<String, String>) {
+        for item in &mut content.items {
+            match item {
+                FlowItem::Flow(flow) => {
+                    if let Some(text) = rows.get(&flow.id).and_then(|r| r.get("BPMN_Condition")) {
+                        flow.condition = expression(text).map(|mut e| {
+                            e.language = flow.condition.as_ref().and_then(|old| old.language.clone());
+                            e
+                        });
+                    }
+                }
+                FlowItem::Node(node) => {
+                    let own = rows.get(&node.id);
+                    let default = defaults.get(&node.id).cloned();
+                    match &mut node.kind {
+                        NodeKind::Event(event) => {
+                            if let (Some(own), true) = (own, event.definitions.len() == 1) {
+                                let value = |name: &str| own.get(name).map(|v| v.trim().to_string());
+                                match &mut event.definitions[0].kind {
+                                    EventDefinitionKind::Message { message_ref } => set_ref(message_ref, value("BPMN_Ref")),
+                                    EventDefinitionKind::Error { error_ref } => set_ref(error_ref, value("BPMN_Ref")),
+                                    EventDefinitionKind::Escalation { escalation_ref } => set_ref(escalation_ref, value("BPMN_Ref")),
+                                    EventDefinitionKind::Signal { signal_ref } => set_ref(signal_ref, value("BPMN_Ref")),
+                                    EventDefinitionKind::Timer { kind, value: timer } => {
+                                        if let Some(text) = value("BPMN_Timer") {
+                                            *timer = expression(&text);
+                                        }
+                                        match value("BPMN_TimerKind").as_deref() {
+                                            Some("timeDate") => *kind = Some(TimerKind::Date),
+                                            Some("timeCycle") => *kind = Some(TimerKind::Cycle),
+                                            Some("timeDuration") => *kind = Some(TimerKind::Duration),
+                                            _ => {}
+                                        }
+                                    }
+                                    EventDefinitionKind::Conditional { condition } => {
+                                        if let Some(text) = value("BPMN_Condition") {
+                                            *condition = expression(&text).or_else(|| Some(Expression { text: String::new(), language: None, formal: true }));
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        NodeKind::CallActivity { called_element, .. } => {
+                            if let Some(text) = own.and_then(|o| o.get("BPMN_Calls")) {
+                                set_ref(called_element, Some(text.trim().to_string()));
+                            }
+                        }
+                        NodeKind::Gateway(gateway) if !matches!(gateway.kind, GatewayKind::Parallel | GatewayKind::EventBased) => gateway.default_flow = default,
+                        NodeKind::Task(_, activity) => activity.default_flow = default,
+                        NodeKind::SubProcess(sub) => {
+                            sub.activity.default_flow = default;
+                            walk(&mut sub.content, rows, defaults);
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn set_ref(target: &mut Option<String>, value: Option<String>) {
+        if let Some(value) = value {
+            *target = (!value.is_empty()).then_some(value);
+        }
+    }
+    // a flow marked as the default of its source says so on the source (a flow whose row says "false" no longer does)
+    let mut all = Vec::new();
+    for process in defs.processes() {
+        flows_of(&process.content, &mut all);
+    }
+    let mut defaults: HashMap<String, String> = HashMap::new();
+    let mut explicit_off: HashSet<String> = HashSet::new();
+    for (flow, source) in &all {
+        match rows.get(flow).and_then(|r| r.get("BPMN_Default")).map(|v| v.trim().eq_ignore_ascii_case("true")) {
+            Some(true) => {
+                defaults.insert(source.clone(), flow.clone());
+            }
+            Some(false) => {
+                explicit_off.insert(flow.clone());
+            }
+            None => {}
+        }
+    }
+    // a default the file has and the page does not contradict stays
+    for root in &defs.roots {
+        if let Root::Process(process) = root {
+            fn keep(content: &FlowContent, off: &HashSet<String>, defaults: &mut HashMap<String, String>) {
+                for node in content.nodes() {
+                    let existing = match &node.kind {
+                        NodeKind::Gateway(g) => g.default_flow.clone(),
+                        other => other.activity().and_then(|a| a.default_flow.clone()),
+                    };
+                    if let Some(flow) = existing.filter(|f| !off.contains(f)) {
+                        defaults.entry(node.id.clone()).or_insert(flow);
+                    }
+                    if let NodeKind::SubProcess(sub) = &node.kind {
+                        keep(&sub.content, off, defaults);
+                    }
+                }
+            }
+            keep(&process.content, &explicit_off, &mut defaults);
+        }
+    }
+    for root in &mut defs.roots {
+        if let Root::Process(process) = root {
+            walk(&mut process.content, rows, &defaults);
+        }
+    }
+}
+
+fn node_type(node: &FlowNode) -> String {
+    match &node.kind {
+        NodeKind::Task(kind, _) => kind.xml_name().to_string(),
+        NodeKind::SubProcess(sub) => match sub.kind {
+            SubProcessKind::Embedded => "subProcess",
+            SubProcessKind::AdHoc => "adHocSubProcess",
+            SubProcessKind::Transaction => "transaction",
+        }
+        .to_string(),
+        NodeKind::CallActivity { .. } => "callActivity".to_string(),
+        NodeKind::Event(event) => event.position.xml_name().to_string(),
+        NodeKind::Gateway(gateway) => gateway.kind.xml_name().to_string(),
+    }
+}
+
+/// Everything the drawing can hold, by the id of the BPMN element, in the order of the file.
+#[derive(Default)]
+struct Index<'a> {
+    nodes: HashMap<&'a str, &'a FlowNode>,
+    participants: HashMap<&'a str, &'a Participant>,
+    lanes: HashMap<&'a str, &'a Lane>,
+    data: HashMap<&'a str, (&'a str, Option<&'a str>, DataKind, bool)>,
+    stores: HashMap<&'a str, Option<&'a str>>,
+    artifacts: HashMap<&'a str, &'a Artifact>,
+    flows: Vec<(&'a str, &'a SequenceFlow)>,
+}
+
+fn collect_content<'a>(content: &'a FlowContent, index: &mut Index<'a>, process_of: &mut HashMap<&'a str, &'a str>, owner: &'a str) {
+    for item in &content.items {
+        match item {
+            FlowItem::Node(node) => {
+                index.nodes.insert(&node.id, node);
+                process_of.insert(&node.id, owner);
+                if let NodeKind::SubProcess(sub) = &node.kind {
+                    collect_content(&sub.content, index, process_of, owner);
+                }
+            }
+            FlowItem::Flow(flow) => index.flows.push((owner, flow)),
+            FlowItem::DataObjectReference(reference) => {
+                index.data.insert(&reference.id, (&reference.id, reference.name.as_deref(), DataKind::Object, false));
+            }
+            FlowItem::DataObject(object) => {
+                let collection = object.common.attr("isCollection") == Some("true");
+                index.data.insert(&object.id, (&object.id, object.name.as_deref(), DataKind::Object, collection));
+            }
+            FlowItem::DataStoreReference(reference) => {
+                index.stores.insert(&reference.id, reference.name.as_deref());
+            }
+            FlowItem::Artifact(artifact) => {
+                let id = match artifact {
+                    Artifact::TextAnnotation { id, .. } | Artifact::Association { id, .. } | Artifact::Group { id, .. } => id.as_str(),
+                };
+                index.artifacts.insert(id, artifact);
+            }
+            FlowItem::Other(_) => {}
+        }
+    }
+    fn lanes<'a>(set: &'a LaneSet, index: &mut Index<'a>) {
+        for lane in &set.lanes {
+            index.lanes.insert(&lane.id, lane);
+            if let Some(child) = &lane.child_lane_set {
+                lanes(child, index);
+            }
+        }
+    }
+    for set in &content.lane_sets {
+        lanes(set, index);
+    }
+}
+
+fn spec_name(spec: &Spec) -> String {
+    notation::master_name(spec)
+}
+
+/// The drawing of a file with a diagram: the shapes in the order of the diagram, each at its bounds.
+fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&str, &str>, diagram: &Diagram) -> Plan {
+    let mut plan = Plan::default();
+    let mut drawn: HashSet<String> = HashSet::new();
+    for item in &diagram.plane.items {
+        let DiItem::Shape(shape) = item else { continue };
+        let Some(target) = shape.bpmn_element.as_deref() else {
+            plan.notes.push(format!("The diagram shape {} points at no element and is not drawn.", shape.id));
+            continue;
+        };
+        let rect = (shape.bounds.x, shape.bounds.y, shape.bounds.width.max(1.0), shape.bounds.height.max(1.0));
+        let label_rect = shape.label.as_ref().and_then(|label| label.bounds).filter(|b| b.width > 0.0 && b.height > 0.0).map(|b| (b.x, b.y, b.width, b.height));
+        let made = if let Some(node) = index.nodes.get(target) {
+            let (spec, notes) = notation::spec_of(node, shape.is_expanded, shape.is_marker_visible);
+            plan.notes.extend(notes);
+            Some((spec, node.name.clone().unwrap_or_default(), node_type(node)))
+        } else if let Some(participant) = index.participants.get(target) {
+            let horizontal = shape.is_horizontal != Some(false);
+            Some((Spec::Pool { horizontal }, participant.name.clone().unwrap_or_default(), "participant".to_string()))
+        } else if let Some(lane) = index.lanes.get(target) {
+            let horizontal = shape.is_horizontal != Some(false);
+            Some((Spec::Lane { horizontal }, lane.name.clone().unwrap_or_default(), "lane".to_string()))
+        } else if let Some((_, name, kind, collection)) = index.data.get(target) {
+            Some((Spec::Data { kind: *kind, collection: *collection }, name.unwrap_or_default().to_string(), "dataObject".to_string()))
+        } else if let Some(name) = index.stores.get(target) {
+            Some((Spec::DataStore, name.unwrap_or_default().to_string(), "dataStoreReference".to_string()))
+        } else if let Some(artifact) = index.artifacts.get(target) {
+            match artifact {
+                Artifact::TextAnnotation { text, .. } => Some((Spec::TextAnnotation, text.clone(), "textAnnotation".to_string())),
+                Artifact::Group { .. } => Some((Spec::Group, String::new(), "group".to_string())),
+                Artifact::Association { .. } => None,
+            }
+        } else {
+            plan.notes.push(format!("The diagram shape {} shows \"{target}\", which this drawing has no notation for; it is not drawn.", shape.id));
+            continue;
+        };
+        if let Some((spec, name, type_name)) = made {
+            drawn.insert(target.to_string());
+            plan.items.push(Item { id: target.to_string(), type_name, spec, rect, name, label_rect });
+        }
+    }
+    // what the diagram does not show is not drawn: say which (only the processes of this diagram's collaboration)
+    let diagram_processes: HashSet<&str> = defs
+        .collaborations()
+        .filter(|collaboration| diagram.plane.bpmn_element.as_deref() == Some(collaboration.id.as_str()))
+        .flat_map(|collaboration| collaboration.participants.iter())
+        .filter_map(|participant| participant.process_ref.as_deref())
+        .collect();
+    let mut hidden: Vec<&str> = index
+        .nodes
+        .keys()
+        .copied()
+        .filter(|id| diagram_processes.is_empty() || process_of.get(*id).is_some_and(|owner| diagram_processes.contains(owner)))
+        .filter(|id| !drawn.contains(*id))
+        .collect();
+    hidden.sort_unstable();
+    if !hidden.is_empty() {
+        let shown: Vec<&str> = hidden.iter().copied().take(8).collect();
+        plan.notes.push(format!("The diagram does not show {} element(s) of the process ({}{}); they are not drawn.", hidden.len(), shown.join(", "), if hidden.len() > shown.len() { ", ..." } else { "" }));
+    }
+    // links: the edges of the diagram, between the elements their ends point at
+    let shape_element: HashMap<&str, &str> = diagram
+        .plane
+        .items
+        .iter()
+        .filter_map(|item| if let DiItem::Shape(shape) = item { shape.bpmn_element.as_deref().map(|element| (shape.id.as_str(), element)) } else { None })
+        .collect();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for item in &diagram.plane.items {
+        let DiItem::Edge(edge) = item else { continue };
+        let Some(target) = edge.bpmn_element.as_deref() else { continue };
+        let ends = |from: &str, to: &str| -> (String, String) { (from.to_string(), to.to_string()) };
+        let found = if let Some((_, flow)) = index.flows.iter().find(|(_, flow)| flow.id == target) {
+            Some((LinkKind::Sequence, ends(&flow.source_ref, &flow.target_ref), flow.name.clone().unwrap_or_default()))
+        } else if let Some(flow) = defs.collaborations().flat_map(|c| c.message_flows.iter()).find(|flow| flow.id == target) {
+            Some((LinkKind::Message, ends(&flow.source_ref, &flow.target_ref), flow.name.clone().unwrap_or_default()))
+        } else if let Some(Artifact::Association { source_ref, target_ref, .. }) = index.artifacts.get(target) {
+            Some((LinkKind::Association, ends(source_ref, target_ref), String::new()))
+        } else {
+            // a data association (or a conversation or choreography link): its ends are the diagram shapes the edge names
+            let from = edge.source_element.as_deref().and_then(|id| shape_element.get(id)).copied();
+            let to = edge.target_element.as_deref().and_then(|id| shape_element.get(id)).copied();
+            match (from, to) {
+                (Some(from), Some(to)) => Some((LinkKind::DataAssociation, ends(from, to), String::new())),
+                _ => None,
+            }
+        };
+        match found {
+            Some((kind, (from, to), name)) if drawn.contains(&from) && drawn.contains(&to) && seen.insert(target) => plan.links.push(Link { id: target.to_string(), kind, from, to, name }),
+            Some(_) => plan.notes.push(format!("The connection {target} joins something that is not drawn and is left out.")),
+            None => plan.notes.push(format!("The diagram edge {} shows \"{target}\", which this drawing has no notation for; it is not drawn.", edge.id)),
+        }
+    }
+    plan
+}
+
+/// The activity a boundary event is attached to.
+fn host_of(node: &FlowNode) -> Option<&str> {
+    if let NodeKind::Event(event) = &node.kind { event.attached_to.as_deref() } else { None }
+}
+
+/// Layered placement for a file without a diagram: every process is a row of columns, left to right.
+/// A flow laid out without a diagram: columns by the longest path, a sub-process with content as big as what it holds.
+struct Laid<'a> {
+    content: &'a FlowContent,
+    placed: Vec<Placed<'a>>,
+    width: f64,
+    height: f64,
+    columns: usize,
+}
+
+struct Placed<'a> {
+    node: &'a FlowNode,
+    spec: Spec,
+    /// Relative to the origin of the flow.
+    rect: (f64, f64, f64, f64),
+    inner: Option<Laid<'a>>,
+}
+
+const GAP_X: f64 = 50.0;
+const GAP_Y: f64 = 30.0;
+const INNER_PAD: (f64, f64) = (20.0, 40.0);
+
+fn lay_out<'a>(content: &'a FlowContent, notes: &mut Vec<String>) -> Laid<'a> {
+    let top_nodes: Vec<&FlowNode> = content.nodes().collect();
+    // boundary events sit on their host: only the other nodes take part in the layers
+    let main: Vec<&FlowNode> = top_nodes.iter().copied().filter(|node| host_of(node).is_none()).collect();
+    let at: HashMap<&str, usize> = main.iter().enumerate().map(|(k, node)| (node.id.as_str(), k)).collect();
+    let resolve = |id: &str| -> Option<usize> { at.get(id).copied().or_else(|| top_nodes.iter().find(|node| node.id == id).and_then(|node| host_of(node)).and_then(|host| at.get(host).copied())) };
+    let edges: Vec<(usize, usize)> = content.flows().filter_map(|flow| Some((resolve(&flow.source_ref)?, resolve(&flow.target_ref)?))).filter(|(a, b)| a != b).collect();
+    let layer = layers(main.len(), &edges);
+    let depth = layer.iter().copied().max().map_or(0, |m| m + 1);
+    // sizes first: what a sub-process holds decides how big it is
+    let mut sized: Vec<(Spec, (f64, f64), Option<Laid<'a>>)> = Vec::new();
+    for node in &main {
+        let holds = matches!(&node.kind, NodeKind::SubProcess(sub) if sub.content.nodes().next().is_some());
+        let (spec, extra) = notation::spec_of(node, Some(holds), None);
+        notes.extend(extra);
+        let (mut w, mut h) = notation::size(&spec);
+        let inner = match &node.kind {
+            NodeKind::SubProcess(sub) if holds => {
+                let inner = lay_out(&sub.content, notes);
+                w = w.max(inner.width + 2.0 * INNER_PAD.0);
+                h = h.max(inner.height + INNER_PAD.1 + INNER_PAD.0);
+                Some(inner)
+            }
+            _ => None,
+        };
+        sized.push((spec, (w, h), inner));
+    }
+    let mut column_width = vec![0.0f64; depth];
+    let mut column_height = vec![0.0f64; depth];
+    let mut count = vec![0usize; depth];
+    for (k, (_, (w, h), _)) in sized.iter().enumerate() {
+        column_width[layer[k]] = column_width[layer[k]].max(*w);
+        column_height[layer[k]] += h + if count[layer[k]] > 0 { GAP_Y } else { 0.0 };
+        count[layer[k]] += 1;
+    }
+    let total_height = column_height.iter().copied().fold(0.0, f64::max);
+    let mut column_x = vec![0.0f64; depth];
+    for c in 1..depth {
+        column_x[c] = column_x[c - 1] + column_width[c - 1] + GAP_X;
+    }
+    let mut cursor: Vec<f64> = (0..depth).map(|c| (total_height - column_height[c]) / 2.0).collect();
+    let mut rects: HashMap<&str, (f64, f64, f64, f64)> = HashMap::new();
+    let mut placed: Vec<Placed<'a>> = Vec::new();
+    for (k, (node, (spec, (w, h), inner))) in main.iter().zip(sized).enumerate() {
+        let c = layer[k];
+        let rect = (column_x[c] + (column_width[c] - w) / 2.0, cursor[c], w, h);
+        cursor[c] += h + GAP_Y;
+        rects.insert(&node.id, rect);
+        placed.push(Placed { node, spec, rect, inner });
+    }
+    for node in &top_nodes {
+        let Some(host) = host_of(node) else { continue };
+        let Some(host_rect) = rects.get(host).copied() else {
+            notes.push(format!("The boundary event {} is attached to something that is not drawn.", node.id));
+            continue;
+        };
+        let (spec, extra) = notation::spec_of(node, None, None);
+        notes.extend(extra);
+        let (w, h) = notation::size(&spec);
+        placed.push(Placed { node, spec, rect: (host_rect.0 + host_rect.2 * 0.7 - w / 2.0, host_rect.1 + host_rect.3 - h / 2.0, w, h), inner: None });
+    }
+    let width = placed.iter().map(|p| p.rect.0 + p.rect.2).fold(0.0, f64::max);
+    let height = placed.iter().map(|p| p.rect.1 + p.rect.3).fold(0.0, f64::max);
+    Laid { content, placed, width, height, columns: depth }
+}
+
+fn emit_laid(laid: &Laid, ox: f64, oy: f64, plan: &mut Plan, drawn: &mut HashSet<String>, placed: &mut HashMap<String, (f64, f64, f64, f64)>) {
+    for item in &laid.placed {
+        let rect = (ox + item.rect.0, oy + item.rect.1, item.rect.2, item.rect.3);
+        drawn.insert(item.node.id.clone());
+        placed.insert(item.node.id.clone(), rect);
+        plan.items.push(Item { id: item.node.id.clone(), type_name: node_type(item.node), spec: item.spec, rect, name: item.node.name.clone().unwrap_or_default(), label_rect: None });
+        if let Some(inner) = &item.inner {
+            emit_laid(inner, rect.0 + INNER_PAD.0, rect.1 + INNER_PAD.1, plan, drawn, placed);
+        }
+    }
+    for flow in laid.content.flows() {
+        if drawn.contains(&flow.source_ref) && drawn.contains(&flow.target_ref) {
+            plan.links.push(Link { id: flow.id.clone(), kind: LinkKind::Sequence, from: flow.source_ref.clone(), to: flow.target_ref.clone(), name: flow.name.clone().unwrap_or_default() });
+        }
+    }
+}
+
+fn plan_without_diagram(defs: &Definitions) -> Plan {
+    let mut plan = Plan::default();
+    plan.notes.push("The file has no diagram; the elements were laid out automatically.".to_string());
+    let mut row_top = 40.0;
+    let mut drawn: HashSet<String> = HashSet::new();
+    let pools: Vec<(&Participant, Option<&Process>)> = defs
+        .collaborations()
+        .flat_map(|c| c.participants.iter())
+        .map(|participant| (participant, defs.processes().find(|process| Some(process.id.as_str()) == participant.process_ref.as_deref())))
+        .collect();
+    let mut rows: Vec<(Option<&Participant>, &Process)> = pools.iter().filter_map(|(participant, process)| process.map(|process| (Some(*participant), process))).collect();
+    for process in defs.processes() {
+        if !rows.iter().any(|(_, row)| row.id == process.id) {
+            rows.push((None, process));
+        }
+    }
+    for (participant, process) in rows {
+        let left = if participant.is_some() { 70.0 } else { 40.0 };
+        let laid = lay_out(&process.content, &mut plan.notes);
+        let mut placed: HashMap<String, (f64, f64, f64, f64)> = HashMap::new();
+        emit_laid(&laid, left, row_top + 20.0, &mut plan, &mut drawn, &mut placed);
+        let depth = laid.columns;
+        let tallest = laid.height + 20.0;
+        let pool_height = (tallest + 60.0).max(120.0);
+        if let Some(participant) = participant {
+            let width = (laid.width.max(depth as f64 * 20.0)) + left + 20.0;
+            plan.items.push(Item {
+                id: participant.id.clone(),
+                type_name: "participant".into(),
+                spec: Spec::Pool { horizontal: true },
+                rect: (20.0, row_top, width, pool_height),
+                name: participant.name.clone().unwrap_or_default(),
+                label_rect: None,
+            });
+        }
+        // data and annotations: a strip under the row, or next to what they are tied to
+        let mut strip = left;
+        for item in &process.content.items {
+            match item {
+                FlowItem::DataObjectReference(reference) => {
+                    plan.items.push(Item {
+                        id: reference.id.clone(),
+                        type_name: "dataObjectReference".into(),
+                        spec: Spec::Data { kind: DataKind::Object, collection: false },
+                        rect: (strip, row_top + pool_height + 10.0, 36.0, 50.0),
+                        name: reference.name.clone().unwrap_or_default(),
+                        label_rect: None,
+                    });
+                    drawn.insert(reference.id.clone());
+                    strip += 90.0;
+                }
+                FlowItem::DataStoreReference(reference) => {
+                    plan.items.push(Item {
+                        id: reference.id.clone(),
+                        type_name: "dataStoreReference".into(),
+                        spec: Spec::DataStore,
+                        rect: (strip, row_top + pool_height + 10.0, 50.0, 50.0),
+                        name: reference.name.clone().unwrap_or_default(),
+                        label_rect: None,
+                    });
+                    drawn.insert(reference.id.clone());
+                    strip += 90.0;
+                }
+                FlowItem::Artifact(Artifact::TextAnnotation { id, text, .. }) => {
+                    let near = process.content.items.iter().find_map(|other| match other {
+                        FlowItem::Artifact(Artifact::Association { source_ref, target_ref, .. }) if source_ref == id => placed.get(target_ref.as_str()),
+                        FlowItem::Artifact(Artifact::Association { source_ref, target_ref, .. }) if target_ref == id => placed.get(source_ref.as_str()),
+                        _ => None,
+                    });
+                    let rect = near.map_or((strip, row_top + pool_height + 10.0, 100.0, 30.0), |r| (r.0 + r.2 + 30.0, r.1 - 40.0, 100.0, 30.0));
+                    plan.items.push(Item { id: id.clone(), type_name: "textAnnotation".into(), spec: Spec::TextAnnotation, rect, name: text.clone(), label_rect: None });
+                    drawn.insert(id.clone());
+                    strip += 130.0;
+                }
+                _ => {}
+            }
+        }
+        for item in &process.content.items {
+            if let FlowItem::Artifact(Artifact::Association { id, source_ref, target_ref, .. }) = item {
+                if drawn.contains(source_ref) && drawn.contains(target_ref) {
+                    plan.links.push(Link { id: id.clone(), kind: LinkKind::Association, from: source_ref.clone(), to: target_ref.clone(), name: String::new() });
+                }
+            }
+        }
+        row_top += pool_height + if strip > left { 80.0 } else { 20.0 } + 30.0;
+    }
+    for flow in defs.collaborations().flat_map(|c| c.message_flows.iter()) {
+        if drawn.contains(&flow.source_ref) && drawn.contains(&flow.target_ref) {
+            plan.links.push(Link { id: flow.id.clone(), kind: LinkKind::Message, from: flow.source_ref.clone(), to: flow.target_ref.clone(), name: flow.name.clone().unwrap_or_default() });
+        }
+    }
+    plan
+}
+
+/// The column of each node: the longest path to it, links back to an earlier node ignored.
+fn layers(count: usize, edges: &[(usize, usize)]) -> Vec<usize> {
+    // drop the edges that close a cycle, found by a walk that follows the edges in the order given
+    let mut state = vec![0u8; count]; // 0 new, 1 on the path, 2 done
+    let mut forward: Vec<(usize, usize)> = Vec::new();
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for &(a, b) in edges {
+        out[a].push(b);
+    }
+    let has_incoming: HashSet<usize> = edges.iter().map(|&(_, b)| b).collect();
+    let mut order: Vec<usize> = (0..count).filter(|k| !has_incoming.contains(k)).collect();
+    order.extend((0..count).filter(|k| has_incoming.contains(k)));
+    for start in order {
+        if state[start] != 0 {
+            continue;
+        }
+        let mut stack = vec![(start, 0usize)];
+        state[start] = 1;
+        while let Some((node, at)) = stack.pop() {
+            if at < out[node].len() {
+                stack.push((node, at + 1));
+                let next = out[node][at];
+                match state[next] {
+                    0 => {
+                        forward.push((node, next));
+                        state[next] = 1;
+                        stack.push((next, 0));
+                    }
+                    2 => forward.push((node, next)),
+                    _ => {} // a link back
+                }
+            } else {
+                state[node] = 2;
+            }
+        }
+    }
+    let mut layer = vec![0usize; count];
+    for _ in 0..count {
+        let mut changed = false;
+        for &(a, b) in &forward {
+            if layer[b] < layer[a] + 1 {
+                layer[b] = layer[a] + 1;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    layer
+}
+
+impl Engine {
+    /// Draw the BPMN 2.0 file `bytes` as a NEW drawing (a page called `name`) and say what was repaired, not understood or not drawn.
+    /// A Bizagi `.bpm` file is recognised by its content (a ZIP with ModelInfo.xml and a `.diag` archive) and read with the read-only
+    /// `.bpm` reader into the same model, so it is drawn and exported as `.bpmn` like any BPMN file; no `.bpm` is ever written.
+    pub fn import_bpmn(&mut self, bytes: &[u8], name: &str) -> Result<BpmnImport, String> {
+        let (defs, report) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
+            layoutcraft_bpmn::bizagi::read_bpm(bytes).map_err(|e| e.to_string())?
+        } else {
+            layoutcraft_bpmn::read(bytes).map_err(|e| e.to_string())?
+        };
+        let mut index = Index::default();
+        let mut process_of: HashMap<&str, &str> = HashMap::new();
+        for process in defs.processes() {
+            collect_content(&process.content, &mut index, &mut process_of, &process.id);
+        }
+        for collaboration in defs.collaborations() {
+            for participant in &collaboration.participants {
+                index.participants.insert(&participant.id, participant);
+            }
+        }
+        let details = details_of(&defs);
+        let shape_data = properties_of(&defs);
+        let mut base_losses = report_lines(&report);
+        let multiple = defs.diagrams.len() > 1;
+        let plans: Vec<(String, Plan)> = if defs.diagrams.is_empty() {
+            let mut plan = plan_without_diagram(&defs);
+            plan.details = details;
+            plan.shape_data = shape_data;
+            vec![(name.to_string(), plan)]
+        } else {
+            let mut plans = Vec::new();
+            for (number, diagram) in defs.diagrams.iter().enumerate() {
+                let mut plan = plan_from_diagram(&defs, &index, &process_of, diagram);
+                if plan.items.is_empty() {
+                    let page_name = diagram.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("Diagram {}", number + 1));
+                    base_losses.push(format!("The diagram page \"{page_name}\" has nothing to draw; no page was made for it."));
+                    continue;
+                }
+                let page_name = if multiple {
+                    diagram.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("{name} {}", number + 1))
+                } else {
+                    name.to_string()
+                };
+                plan.details = details.clone();
+                plan.shape_data = shape_data.clone();
+                plans.push((page_name, plan));
+            }
+            plans
+        };
+        if plans.is_empty() || plans.iter().any(|(_, plan)| plan.items.is_empty()) {
+            for (_, plan) in &plans {
+                base_losses.extend(plan.notes.iter().cloned());
+            }
+            return Err(format!("The file has nothing to draw.{}", if base_losses.is_empty() { String::new() } else { format!(" ({})", base_losses.join(" ")) }));
+        }
+        let mut drawn: HashSet<String> = HashSet::new();
+        let mut shapes = 0usize;
+        let mut connectors = 0usize;
+        let mut made_pages = 0usize;
+        let mut losses = Vec::new();
+        for (page_index, (page_name, plan)) in plans.iter().enumerate() {
+            drawn.extend(plan.items.iter().map(|item| item.id.clone()));
+            drawn.extend(plan.links.iter().map(|link| link.id.clone()));
+            let mut page_losses = if page_index == 0 { std::mem::take(&mut base_losses) } else { Vec::new() };
+            let page_name = if made_pages == 0 { page_name.clone() } else { self.unique_page_name(page_name) };
+            let page_notes: Vec<String> = if multiple { plan.notes.iter().map(|note| format!("Page \"{page_name}\": {note}")).collect() } else { plan.notes.clone() };
+            page_losses.extend(page_notes);
+            let (_, page_shapes, page_connectors) = self.draw_plan(plan, &page_name, &mut page_losses, made_pages == 0)?;
+            shapes += page_shapes;
+            connectors += page_connectors;
+            losses.extend(page_losses);
+            made_pages += 1;
+        }
+        if made_pages > 1 {
+            losses.push(format!("The file has {made_pages} diagram pages; each was drawn on its own page."));
+        }
+        self.bpmn_source = Some(BpmnSource { defs, drawn });
+        Ok(BpmnImport { page: 0, pages: made_pages, shapes, connectors, losses })
+    }
+
+    fn unique_page_name(&self, base: &str) -> String {
+        let existing: Vec<String> = self
+            .page_names_json()
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let base = if base.trim().is_empty() { "BPMN" } else { base.trim() };
+        let taken = |candidate: &str| existing.iter().any(|name| name.eq_ignore_ascii_case(candidate));
+        if !taken(base) {
+            return base.to_string();
+        }
+        for n in 2..10_000 {
+            let candidate = format!("{base} ({n})");
+            if !taken(&candidate) {
+                return candidate;
+            }
+        }
+        base.to_string()
+    }
+
+    fn draw_plan(&mut self, plan: &Plan, name: &str, losses: &mut Vec<String>, first_page: bool) -> Result<(usize, usize, usize), String> {
+        let (mut right, mut bottom) = (0.0f64, 0.0f64);
+        let (mut left, mut top) = (f64::MAX, f64::MAX);
+        for item in &plan.items {
+            left = left.min(item.rect.0);
+            top = top.min(item.rect.1);
+            right = right.max(item.rect.0 + item.rect.2);
+            bottom = bottom.max(item.rect.1 + item.rect.3 + if item.label_rect.is_some() { 0.0 } else { 24.0 });
+        }
+        // the whole drawing moves so that its top left corner is a margin from the page's
+        let (shift_x, shift_y) = (MARGIN_IN * PX - left, MARGIN_IN * PX - top);
+        let page_w = ((right - left) / PX + 2.0 * MARGIN_IN).max(4.0);
+        let page_h = ((bottom - top) / PX + 2.0 * MARGIN_IN).max(3.0);
+        let (page_w, page_h) = ((page_w * 4.0).ceil() / 4.0, (page_h * 4.0).ceil() / 4.0);
+        let page = if first_page {
+            self.new_blank(page_w, page_h, false, name)?;
+            0
+        } else {
+            let after = self.page_count().ok_or("no document")?.checked_sub(1).ok_or("no page to add one after")?;
+            let page: usize = self.page_op(1, after, 0, name)?.parse().map_err(|_| "the new page number is not a number".to_string())?;
+            let size: Value = self.page_size_json(page).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
+            let same_size = (size["w"].as_f64().unwrap_or(0.0) - page_w).abs() < 0.01 && (size["h"].as_f64().unwrap_or(0.0) - page_h).abs() < 0.01;
+            if !same_size {
+                self.page_op(6, page, 0, &format!("{page_w},{page_h}"))?;
+            }
+            page
+        };
+        let stencil: Value = serde_json::from_str(&self.stencil_bundled("BPMN")?).map_err(|e| e.to_string())?;
+        let stencil_index = stencil["index"].as_u64().ok_or("no stencil index")? as usize;
+        let master_ids: HashMap<String, String> = stencil["masters"]
+            .as_array()
+            .map(|list| list.iter().filter_map(|m| Some((m["name"].as_str()?.to_string(), m["id"].as_str()?.to_string()))).collect())
+            .unwrap_or_default();
+        let to_inches = |x: f64, y: f64| (x / PX, page_h - y / PX);
+        let mut drawn: HashMap<String, String> = HashMap::new();
+        let mut shapes = 0usize;
+        for item in &plan.items {
+            let master = spec_name(&item.spec);
+            let Some(master_id) = master_ids.get(&master) else {
+                losses.push(format!("The master \"{master}\" is not in the BPMN stencil; {} is not drawn.", item.id));
+                continue;
+            };
+            let (x, y, w, h) = (item.rect.0 + shift_x, item.rect.1 + shift_y, item.rect.2, item.rect.3);
+            let (cx, cy) = to_inches(x + w / 2.0, y + h / 2.0);
+            let shape = self.stencil_drop(page, stencil_index, master_id, cx, cy)?;
+            // the master's own frame is a little smaller than its drawing box (the strokes): resize from what was dropped, about the centre
+            let dropped = self.document().and_then(|doc| doc.pages.get(page)?.shapes.iter().find(|s| s.visio_id.as_deref() == Some(shape.as_str())).map(|s| (s.w, s.h)));
+            if let Some((dropped_w, dropped_h)) = dropped {
+                if (dropped_w - w).abs() > 0.5 || (dropped_h - h).abs() > 0.5 {
+                    self.edit(page, 3, &shape, w / PX, h / PX, 0.5, 0.5, 0)?;
+                }
+            }
+            self.data_row(page, &shape, "BPMN_Id", &item.id)?;
+            self.data_row(page, &shape, "BPMN_Type", &item.type_name)?;
+            for (name, value) in plan.details.get(&item.id).into_iter().flatten() {
+                self.data_row(page, &shape, name, value)?;
+            }
+            for (name, value) in plan.shape_data.get(&item.id).into_iter().flatten() {
+                if !name.trim().is_empty() {
+                    self.data_row(page, &shape, name, value)?;
+                }
+            }
+            let inside = matches!(item.spec, Spec::Task { .. } | Spec::Collapsed { .. } | Spec::CallActivity { .. } | Spec::TextAnnotation | Spec::Expanded { .. });
+            if !item.name.is_empty() {
+                if let Spec::Pool { horizontal } | Spec::Lane { horizontal } = item.spec {
+                    // the title sits in the band at the edge of the pool, turned to read along it
+                    let band = 32.0 * if horizontal { w / notation::size(&item.spec).0 } else { h / notation::size(&item.spec).1 };
+                    let (box_w, box_h, centre) = if horizontal { (h, 26.0, (x + band / 2.0, y + h / 2.0)) } else { (w, 26.0, (x + w / 2.0, y + band / 2.0)) };
+                    let (x0, y1) = to_inches(centre.0 - box_w / 2.0, centre.1 - box_h / 2.0);
+                    let (x1, y0) = to_inches(centre.0 + box_w / 2.0, centre.1 + box_h / 2.0);
+                    let label = self.draw(page, 5, x0, y0, x1, y1)?;
+                    self.edit(page, 10, &format!("{label}\n{}", json!({"fill": "none", "line": "none", "fontPt": 9.0, "bold": true})), 0.0, 0.0, 0.0, 0.0, 0)?;
+                    self.edit(page, 8, &format!("{label}\n{}", item.name), 0.0, 0.0, 0.0, 0.0, 0)?;
+                    if horizontal {
+                        self.edit(page, 7, &label, std::f64::consts::FRAC_PI_2, 0.0, 0.0, 0.0, 0)?;
+                    }
+                    self.data_row(page, &label, "BPMN_LabelOf", &item.id)?;
+                    shapes += 1;
+                } else if inside {
+                    self.edit(page, 8, &format!("{shape}\n{}", item.name), 0.0, 0.0, 0.0, 0.0, 0)?;
+                } else {
+                    // the label is a text shape of its own: under the shape, or where the diagram puts it
+                    let (lx, ly, lw, lh) = match item.label_rect {
+                        Some((lx, ly, lw, lh)) => {
+                            // a label box from a file is often just wide enough for its text in another font: widen it about its centre
+                            let wide = lw.max(80.0);
+                            (lx + shift_x - (wide - lw) / 2.0, ly + shift_y, wide, lh.max(16.0))
+                        }
+                        None => {
+                            let lw = (w + 60.0).max(90.0);
+                            (x + w / 2.0 - lw / 2.0, y + h + 2.0, lw, 28.0)
+                        }
+                    };
+                    let (x0, y1) = to_inches(lx, ly);
+                    let (x1, y0) = to_inches(lx + lw, ly + lh);
+                    let label = self.draw(page, 5, x0, y0, x1, y1)?;
+                    self.edit(page, 10, &format!("{label}\n{}", json!({"fill": "none", "line": "none", "fontPt": 8.0})), 0.0, 0.0, 0.0, 0.0, 0)?;
+                    self.edit(page, 8, &format!("{label}\n{}", item.name), 0.0, 0.0, 0.0, 0.0, 0)?;
+                    self.data_row(page, &label, "BPMN_LabelOf", &item.id)?;
+                    shapes += 1;
+                }
+            }
+            drawn.insert(item.id.clone(), shape);
+            shapes += 1;
+        }
+        let mut connectors = 0usize;
+        for link in &plan.links {
+            let (Some(from), Some(to)) = (drawn.get(&link.from), drawn.get(&link.to)) else { continue };
+            let id = match self.add_connector(page, from, None, to, None) {
+                Ok(id) => id,
+                Err(error) => {
+                    losses.push(format!("The connection {} could not be drawn: {error}", link.id));
+                    continue;
+                }
+            };
+            let style = match link.kind {
+                LinkKind::Sequence => json!({"endArrow": 4}),
+                LinkKind::Message => json!({"pattern": 2, "beginArrow": 20, "endArrow": 14}),
+                LinkKind::Association => json!({"pattern": 3, "endArrow": 0}),
+                LinkKind::DataAssociation => json!({"pattern": 3, "endArrow": 1}),
+            };
+            self.edit(page, 10, &format!("{id}\n{style}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+            self.data_row(page, &id, "BPMN_Id", &link.id)?;
+            self.data_row(page, &id, "BPMN_Type", match link.kind {
+                LinkKind::Sequence => "sequenceFlow",
+                LinkKind::Message => "messageFlow",
+                LinkKind::Association => "association",
+                LinkKind::DataAssociation => "dataAssociation",
+            })?;
+            for (name, value) in plan.details.get(&link.id).into_iter().flatten() {
+                self.data_row(page, &id, name, value)?;
+            }
+            for (name, value) in plan.shape_data.get(&link.id).into_iter().flatten() {
+                if !name.trim().is_empty() {
+                    self.data_row(page, &id, name, value)?;
+                }
+            }
+            if !link.name.is_empty() {
+                self.edit(page, 8, &format!("{id}\n{}", link.name), 0.0, 0.0, 0.0, 0.0, 0)?;
+            }
+            connectors += 1;
+        }
+        if connectors > 0 {
+            losses.push("The routes of the connections are not taken from the file: each connection is routed again.".to_string());
+        }
+        Ok((page, shapes, connectors))
+    }
+
+    /// The Shape Data rows of a shape (a connector's are not in the model): name to value, read from its sheet.
+    fn shape_data(&self, page: usize, shape: &str) -> HashMap<String, String> {
+        let mut rows = HashMap::new();
+        let Ok(sheet) = self.shape_sheet_json(page, shape) else { return rows };
+        let Ok(sheet) = serde_json::from_str::<Value>(&sheet) else { return rows };
+        for section in sheet["sections"].as_array().into_iter().flatten().filter(|s| s["name"] == "Property") {
+            for row in section["rows"].as_array().into_iter().flatten() {
+                let value = row["cells"].as_array().and_then(|cells| cells.iter().find(|c| c["name"] == "Value")).and_then(|c| c["value"].as_str());
+                if let (Some(name), Some(value)) = (row["name"].as_str(), value) {
+                    rows.insert(name.to_string(), value.to_string());
+                }
+            }
+        }
+        rows
+    }
+
+    fn data_row(&mut self, page: usize, shape: &str, name: &str, value: &str) -> Result<(), String> {
+        let row = json!({"name": name, "label": name, "value": value, "type": 0, "invisible": true});
+        self.edit(page, 17, &format!("{shape}\n{row}"), 0.0, 0.0, 0.0, 0.0, 0)
+    }
+}
+
+// ---- the page as a BPMN file ----------------------------------------------------------------------------------------------------------------
+
+/// What an export made.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BpmnExport {
+    pub text: String,
+    /// What the file does not say about the drawing, or says differently.
+    pub notes: Vec<String>,
+}
+
+/// One finding of `check_bpmn`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BpmnIssue {
+    /// "error", "warning" or "note".
+    pub severity: &'static str,
+    pub rule: &'static str,
+    pub message: String,
+    /// The shape or connector on the page the finding is about, when there is one.
+    pub shape: Option<String>,
+}
+
+impl BpmnIssue {
+    pub fn to_json(&self) -> Value {
+        json!({"severity": self.severity, "rule": self.rule, "message": self.message, "shape": self.shape})
+    }
+}
+
+/// A shape of the page that shows a BPMN element.
+struct Drawn {
+    visio: String,
+    id: String,
+    spec: Spec,
+    rect: (f64, f64, f64, f64),
+    name: String,
+    label_rect: Option<(f64, f64, f64, f64)>,
+    z: f64,
+}
+
+impl Drawn {
+    fn centre(&self) -> (f64, f64) {
+        (self.rect.0 + self.rect.2 / 2.0, self.rect.1 + self.rect.3 / 2.0)
+    }
+    fn contains(&self, point: (f64, f64)) -> bool {
+        point.0 >= self.rect.0 && point.0 <= self.rect.0 + self.rect.2 && point.1 >= self.rect.1 && point.1 <= self.rect.1 + self.rect.3
+    }
+    fn area(&self) -> f64 {
+        self.rect.2 * self.rect.3
+    }
+}
+
+// ---- what the page cannot say: merged back from the model of the file ------------------------------------------------------------------------
+
+/// What a model holds, found by id.
+#[derive(Default)]
+struct SourceIndex<'a> {
+    nodes: HashMap<&'a str, &'a FlowNode>,
+    flows: HashMap<&'a str, &'a SequenceFlow>,
+    items: HashMap<&'a str, &'a FlowItem>,
+    lane_sets: Vec<&'a LaneSet>,
+}
+
+fn index_source<'a>(content: &'a FlowContent, index: &mut SourceIndex<'a>) {
+    index.lane_sets.extend(content.lane_sets.iter());
+    for item in &content.items {
+        match item {
+            FlowItem::Node(node) => {
+                index.nodes.insert(&node.id, node);
+                if let NodeKind::SubProcess(sub) = &node.kind {
+                    index_source(&sub.content, index);
+                }
+            }
+            FlowItem::Flow(flow) => {
+                index.flows.insert(&flow.id, flow);
+            }
+            FlowItem::DataObjectReference(r) | FlowItem::DataStoreReference(r) => {
+                index.items.insert(&r.id, item);
+            }
+            FlowItem::Artifact(a) => {
+                index.items.insert(a.id(), item);
+            }
+            FlowItem::DataObject(o) => {
+                index.items.insert(&o.id, item);
+            }
+            FlowItem::Other(_) => {}
+        }
+    }
+}
+
+fn kinds_of(definitions: &[EventDefinition]) -> Vec<std::mem::Discriminant<EventDefinitionKind>> {
+    definitions.iter().map(|d| std::mem::discriminant(&d.kind)).collect()
+}
+
+fn merge_activity(activity: &mut Activity, from: &Activity) {
+    activity.default_flow = from.default_flow.clone();
+    activity.io = from.io.clone();
+    activity.data_inputs = from.data_inputs.clone();
+    activity.data_outputs = from.data_outputs.clone();
+    activity.resources = from.resources.clone();
+    // the page shows the kind of repetition; the file knows its details (cardinality, completion condition)
+    if let (Some(new), Some(old)) = (&activity.loop_characteristics, &from.loop_characteristics) {
+        if new.kind == old.kind {
+            activity.loop_characteristics = Some(old.clone());
+        }
+    }
+}
+
+fn merge_node(node: &mut FlowNode, from: &FlowNode) {
+    node.common = from.common.clone();
+    match (&mut node.kind, &from.kind) {
+        (NodeKind::Task(_, activity), NodeKind::Task(_, old)) => merge_activity(activity, old),
+        (NodeKind::SubProcess(sub), NodeKind::SubProcess(old)) => merge_activity(&mut sub.activity, &old.activity),
+        (NodeKind::CallActivity { called_element, activity }, NodeKind::CallActivity { called_element: old_called, activity: old }) => {
+            *called_element = old_called.clone();
+            merge_activity(activity, old);
+        }
+        (NodeKind::Event(event), NodeKind::Event(old)) => {
+            event.io = old.io.clone();
+            // the page draws the sign of the definition; several definitions are one "multiple" sign
+            if kinds_of(&event.definitions) == kinds_of(&old.definitions) || (event.definitions.is_empty() && old.definitions.len() > 1) {
+                event.definitions = old.definitions.clone();
+            }
+            if event.parallel_multiple.is_none() && event.definitions.len() > 1 {
+                event.parallel_multiple = old.parallel_multiple;
+            }
+        }
+        (NodeKind::Gateway(gateway), NodeKind::Gateway(old)) if gateway.kind == old.kind => {
+            gateway.default_flow = old.default_flow.clone();
+            gateway.instantiate = old.instantiate;
+        }
+        _ => {}
+    }
+}
+
+fn merge_content(content: &mut FlowContent, from: Option<&FlowContent>, index: &SourceIndex, drawn: &HashSet<String>) {
+    if let Some(from) = from {
+        content.head = from.head.clone();
+        content.tail = from.tail.clone();
+    }
+    for item in &mut content.items {
+        match item {
+            FlowItem::Node(node) => {
+                let old = index.nodes.get(node.id.as_str()).copied();
+                if let Some(old) = old {
+                    merge_node(node, old);
+                }
+                if let NodeKind::SubProcess(sub) = &mut node.kind {
+                    let old_content = old.and_then(|o| if let NodeKind::SubProcess(s) = &o.kind { Some(&s.content) } else { None });
+                    merge_content(&mut sub.content, old_content, index, drawn);
+                }
+            }
+            FlowItem::Flow(flow) => {
+                if let Some(old) = index.flows.get(flow.id.as_str()) {
+                    flow.condition = old.condition.clone();
+                    flow.is_immediate = old.is_immediate;
+                    flow.common = old.common.clone();
+                }
+            }
+            FlowItem::DataObjectReference(r) | FlowItem::DataStoreReference(r) => {
+                if let Some(FlowItem::DataObjectReference(old) | FlowItem::DataStoreReference(old)) = index.items.get(r.id.as_str()).copied() {
+                    r.target_ref = old.target_ref.clone();
+                    r.common = old.common.clone();
+                }
+            }
+            FlowItem::Artifact(artifact) => {
+                if let Some(FlowItem::Artifact(old)) = index.items.get(artifact.id()).copied() {
+                    match (artifact, old) {
+                        (Artifact::TextAnnotation { common, text_format, .. }, Artifact::TextAnnotation { common: old_common, text_format: old_format, .. }) => {
+                            *common = old_common.clone();
+                            *text_format = old_format.clone();
+                        }
+                        (Artifact::Group { common, category_value_ref, .. }, Artifact::Group { common: old_common, category_value_ref: old_ref, .. }) => {
+                            *common = old_common.clone();
+                            *category_value_ref = old_ref.clone();
+                        }
+                        (Artifact::Association { common, .. }, Artifact::Association { common: old_common, .. }) => *common = old_common.clone(),
+                        _ => {}
+                    }
+                }
+            }
+            FlowItem::DataObject(_) | FlowItem::Other(_) => {}
+        }
+    }
+    // a data object of the file is drawn like a reference to it on the page: keep it as the data object it was
+    let mut as_object: Vec<(String, Simple)> = Vec::new();
+    for item in &content.items {
+        if let FlowItem::DataObjectReference(r) = item {
+            if let Some(FlowItem::DataObject(old)) = index.items.get(r.id.as_str()).copied() {
+                as_object.push((r.id.clone(), old.clone()));
+            }
+        }
+    }
+    for item in &mut content.items {
+        if let FlowItem::DataObjectReference(r) = item {
+            if let Some((_, old)) = as_object.iter().find(|(id, _)| id == &r.id) {
+                *item = FlowItem::DataObject(old.clone());
+            }
+        }
+    }
+    // what the file has and the page never showed comes along (what was drawn and is gone now was deleted by hand)
+    let Some(from) = from else { return };
+    let present: HashSet<String> = content
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            FlowItem::Node(n) => Some(n.id.clone()),
+            FlowItem::Flow(f) => Some(f.id.clone()),
+            FlowItem::DataObjectReference(r) | FlowItem::DataStoreReference(r) => Some(r.id.clone()),
+            FlowItem::Artifact(a) => Some(a.id().to_string()),
+            FlowItem::DataObject(o) => Some(o.id.clone()),
+            FlowItem::Other(_) => None,
+        })
+        .collect();
+    let referenced: HashSet<String> = content
+        .items
+        .iter()
+        .filter_map(|item| if let FlowItem::DataObjectReference(r) | FlowItem::DataStoreReference(r) = item { r.target_ref.clone() } else { None })
+        .collect();
+    // an object made for a reference whose target is the file's own is not needed
+    content.items.retain(|item| !matches!(item, FlowItem::DataObject(o) if o.id.starts_with("DataObject_") && !referenced.contains(&o.id)));
+    for item in &from.items {
+        match item {
+            FlowItem::Node(n) if !drawn.contains(&n.id) && !present.contains(&n.id) => {
+                content.items.push(item.clone());
+            }
+            FlowItem::DataObject(o) if !present.contains(&o.id) && !content.items.iter().any(|i| matches!(i, FlowItem::DataObject(x) if x.id == o.id)) => content.items.push(item.clone()),
+            FlowItem::Artifact(a) if !drawn.contains(a.id()) && !present.contains(a.id()) => content.items.push(item.clone()),
+            FlowItem::Other(_) => content.items.push(item.clone()),
+            _ => {}
+        }
+    }
+    let node_ids: HashSet<String> = content.nodes().map(|n| n.id.clone()).collect();
+    for item in &from.items {
+        if let FlowItem::Flow(f) = item {
+            let source_ok = f.source_ref.is_empty() || node_ids.contains(&f.source_ref);
+            let target_ok = f.target_ref.is_empty() || node_ids.contains(&f.target_ref);
+            if !drawn.contains(&f.id) && !present.contains(&f.id) && source_ok && target_ok {
+                content.items.push(item.clone());
+                for entry in &mut content.items {
+                    if let FlowItem::Node(n) = entry {
+                        if n.id == f.source_ref && !n.outgoing.contains(&f.id) {
+                            n.outgoing.push(f.id.clone());
+                        }
+                        if n.id == f.target_ref && !n.incoming.contains(&f.id) {
+                            n.incoming.push(f.id.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // lanes and lane sets keep what the file says of them
+    for set in &mut content.lane_sets {
+        if let Some(old) = from.lane_sets.first() {
+            set.id = old.id.clone().or(set.id.take());
+            set.common = old.common.clone();
+        }
+        for lane in &mut set.lanes {
+            if let Some(old) = from.lane_sets.iter().flat_map(|s| &s.lanes).find(|l| l.id == lane.id) {
+                lane.common = old.common.clone();
+            }
+        }
+    }
+}
+
+fn clear_dangling_defaults(content: &mut FlowContent, flows: &HashSet<String>) {
+    for item in &mut content.items {
+        if let FlowItem::Node(node) = item {
+            match &mut node.kind {
+                NodeKind::Task(_, a) | NodeKind::CallActivity { activity: a, .. } => a.default_flow = a.default_flow.take().filter(|f| flows.contains(f)),
+                NodeKind::SubProcess(sub) => {
+                    sub.activity.default_flow = sub.activity.default_flow.take().filter(|f| flows.contains(f));
+                    clear_dangling_defaults(&mut sub.content, flows);
+                }
+                NodeKind::Gateway(g) => g.default_flow = g.default_flow.take().filter(|f| flows.contains(f)),
+                NodeKind::Event(_) => {}
+            }
+        }
+    }
+}
+
+fn all_flow_ids(content: &FlowContent, ids: &mut HashSet<String>) {
+    for item in &content.items {
+        match item {
+            FlowItem::Flow(f) => {
+                ids.insert(f.id.clone());
+            }
+            FlowItem::Node(n) => {
+                if let NodeKind::SubProcess(sub) = &n.kind {
+                    all_flow_ids(&sub.content, ids);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Put what the opened file said and the page does not back into `defs`.
+fn merge_source(defs: &mut Definitions, src: &Definitions, drawn: &HashSet<String>, notes: &mut Vec<String>) {
+    defs.id = src.id.clone().or(defs.id.take());
+    defs.name = src.name.clone();
+    if !src.target_namespace.is_empty() {
+        defs.target_namespace = src.target_namespace.clone();
+    }
+    defs.expression_language = src.expression_language.clone();
+    defs.type_language = src.type_language.clone();
+    defs.imports = src.imports.clone();
+    defs.extensions = src.extensions.clone();
+    defs.relationships = src.relationships.clone();
+    defs.common = src.common.clone();
+    for (prefix, address) in &src.namespaces {
+        if !defs.namespaces.iter().any(|(known, _)| known == prefix) {
+            defs.namespaces.push((prefix.clone(), address.clone()));
+        }
+    }
+    let mut index = SourceIndex::default();
+    for process in src.processes() {
+        index_source(&process.content, &mut index);
+    }
+    let old_processes: HashMap<&str, &Process> = src.processes().map(|p| (p.id.as_str(), p)).collect();
+    for root in &mut defs.roots {
+        match root {
+            Root::Process(process) => {
+                let old = old_processes.get(process.id.as_str()).copied();
+                if let Some(old) = old {
+                    process.common = old.common.clone();
+                    process.is_executable = old.is_executable;
+                    if process.name.is_none() {
+                        process.name = old.name.clone();
+                    }
+                }
+                merge_content(&mut process.content, old.map(|o| &o.content), &index, drawn);
+            }
+            Root::Collaboration(collaboration) => {
+                // a drawing made from one diagram page of a multi-page file matches the collaboration that holds its participants
+                let old = src
+                    .collaborations()
+                    .find(|old| old.participants.iter().any(|p| collaboration.participants.iter().any(|now| now.id == p.id)))
+                    .or_else(|| src.collaborations().next());
+                if let Some(old) = old {
+                    collaboration.id = old.id.clone();
+                    collaboration.name = old.name.clone();
+                    collaboration.common = old.common.clone();
+                    collaboration.rest = old.rest.clone();
+                    for participant in &mut collaboration.participants {
+                        if let Some(known) = old.participants.iter().find(|p| p.id == participant.id) {
+                            participant.common = known.common.clone();
+                        }
+                    }
+                    for flow in &mut collaboration.message_flows {
+                        if let Some(known) = old.message_flows.iter().find(|f| f.id == flow.id) {
+                            flow.message_ref = known.message_ref.clone();
+                            flow.common = known.common.clone();
+                        }
+                    }
+                    for participant in &old.participants {
+                        if !drawn.contains(&participant.id) && !collaboration.participants.iter().any(|p| p.id == participant.id) {
+                            collaboration.participants.push(participant.clone());
+                        }
+                    }
+                }
+            }
+            Root::Simple(..) | Root::Other(_) => {}
+        }
+    }
+    // processes of undrawn participants, and the roots the page has no notation for (messages, errors, signals, item definitions, ...)
+    let have: HashSet<String> = defs.processes().map(|p| p.id.clone()).collect();
+    let wanted: Vec<String> = defs.collaborations().flat_map(|c| c.participants.iter().filter_map(|p| p.process_ref.clone())).collect();
+    fn node_ids(content: &FlowContent, out: &mut Vec<String>) {
+        for node in content.nodes() {
+            out.push(node.id.clone());
+            if let NodeKind::SubProcess(sub) = &node.kind {
+                node_ids(&sub.content, out);
+            }
+        }
+    }
+    let drawn_pools: HashSet<&str> = src.collaborations().flat_map(|c| &c.participants).filter(|p| drawn.contains(&p.id)).filter_map(|p| p.process_ref.as_deref()).collect();
+    for process in src.processes() {
+        if have.contains(&process.id) {
+            continue;
+        }
+        let mut ids = Vec::new();
+        node_ids(&process.content, &mut ids);
+        // a process the page never showed comes along (its pool, when it has one, is carried with it); one whose pool or elements were drawn and deleted stays gone
+        let was_drawn = ids.iter().any(|id| drawn.contains(id)) || drawn_pools.contains(process.id.as_str());
+        if wanted.contains(&process.id) || !was_drawn {
+            defs.roots.push(Root::Process(process.clone()));
+        }
+    }
+    let have_simple: HashSet<(String, String)> = defs.roots.iter().filter_map(|r| if let Root::Simple(k, s) = r { Some((k.xml_name().to_string(), s.id.clone())) } else { None }).collect();
+    let used_stores: HashSet<String> = defs
+        .processes()
+        .flat_map(|p| p.content.items.iter())
+        .filter_map(|i| if let FlowItem::DataStoreReference(r) = i { r.target_ref.clone() } else { None })
+        .collect();
+    defs.roots.retain(|r| !matches!(r, Root::Simple(SimpleKind::DataStore, s) if s.id.starts_with("DataStore_") && !used_stores.contains(&s.id)));
+    for root in &src.roots {
+        match root {
+            Root::Simple(kind, simple) if !have_simple.contains(&(kind.xml_name().to_string(), simple.id.clone())) => defs.roots.insert(0, root.clone()),
+            Root::Other(_) => defs.roots.insert(0, root.clone()),
+            _ => {}
+        }
+    }
+    let mut flows = HashSet::new();
+    for process in defs.processes() {
+        all_flow_ids(&process.content, &mut flows);
+    }
+    for root in &mut defs.roots {
+        if let Root::Process(process) = root {
+            clear_dangling_defaults(&mut process.content, &flows);
+        }
+    }
+    notes.push("The file's own details (conditions, timer values, message references, extension content, elements the page does not show) were kept from the file the drawing was opened from.".to_string());
+}
+
+fn data_value<'a>(shape: &'a layoutcraft_model::Shape, name: &str) -> Option<&'a str> {
+    shape.data.iter().find(|row| row.name == name).map(|row| row.value.as_str())
+}
+
+fn event_definition(sign: notation::Sign) -> Option<EventDefinitionKind> {
+    use notation::Sign;
+    Some(match sign {
+        Sign::None | Sign::Multiple | Sign::ParallelMultiple => return None,
+        Sign::Message => EventDefinitionKind::Message { message_ref: None },
+        Sign::Timer => EventDefinitionKind::Timer { kind: None, value: None },
+        Sign::Error => EventDefinitionKind::Error { error_ref: None },
+        Sign::Escalation => EventDefinitionKind::Escalation { escalation_ref: None },
+        Sign::Signal => EventDefinitionKind::Signal { signal_ref: None },
+        // the schema asks for a condition element; an empty one says "not stated yet"
+        Sign::Conditional => EventDefinitionKind::Conditional { condition: Some(Expression { text: String::new(), language: None, formal: true }) },
+        Sign::Link => EventDefinitionKind::Link { name: None },
+        Sign::Terminate => EventDefinitionKind::Terminate,
+        Sign::Cancel => EventDefinitionKind::Cancel,
+        Sign::Compensation => EventDefinitionKind::Compensate { activity_ref: None, wait_for_completion: None },
+    })
+}
+
+fn loop_element(repeat: notation::Repeat) -> Option<Loop> {
+    use layoutcraft_bpmn::xml::Element;
+    let (kind, local, sequential) = match repeat {
+        notation::Repeat::None => return None,
+        notation::Repeat::Loop => (LoopKind::Standard, "standardLoopCharacteristics", false),
+        notation::Repeat::Parallel => (LoopKind::MultiInstanceParallel, "multiInstanceLoopCharacteristics", false),
+        notation::Repeat::Sequential => (LoopKind::MultiInstanceSequential, "multiInstanceLoopCharacteristics", true),
+    };
+    let mut element = Element::new(MODEL, local);
+    if sequential {
+        element.set_attr("isSequential", "true");
+    }
+    Some(Loop { kind, element })
+}
+
+fn is_activity(spec: &Spec) -> bool {
+    matches!(spec, Spec::Task { .. } | Spec::Collapsed { .. } | Spec::CallActivity { .. } | Spec::Expanded { .. })
+}
+
+fn flow_node_of(drawn: &Drawn, attached_to: Option<String>, notes: &mut Vec<String>) -> Option<FlowNode> {
+    let name = (!drawn.name.is_empty()).then(|| drawn.name.clone());
+    let kind = match drawn.spec {
+        Spec::Event { position, interrupting, sign } => {
+            let definitions: Vec<EventDefinition> = event_definition(sign).map(|kind| EventDefinition { id: None, kind, common: Common::default() }).into_iter().collect();
+            if matches!(sign, notation::Sign::Multiple | notation::Sign::ParallelMultiple) {
+                notes.push(format!("The event {} shows several definitions; the page does not say which, so none is written.", drawn.id));
+            }
+            NodeKind::Event(Event {
+                position,
+                definitions,
+                attached_to,
+                cancel_activity: (position == EventPosition::Boundary && !interrupting).then_some(false),
+                is_interrupting: (position == EventPosition::Start && !interrupting).then_some(false),
+                parallel_multiple: (sign == notation::Sign::ParallelMultiple).then_some(true),
+                io: Vec::new(),
+            })
+        }
+        Spec::Gateway { kind, parallel_event, .. } => NodeKind::Gateway(Gateway {
+            kind,
+            default_flow: None,
+            instantiate: None,
+            event_gateway_type: (kind == GatewayKind::EventBased && parallel_event).then(|| "Parallel".to_string()),
+        }),
+        Spec::Task { kind, repeat } => NodeKind::Task(kind, Activity { loop_characteristics: loop_element(repeat), ..Activity::default() }),
+        Spec::CallActivity { repeat } => NodeKind::CallActivity { called_element: None, activity: Activity { loop_characteristics: loop_element(repeat), ..Activity::default() } },
+        Spec::Collapsed { kind, repeat } => {
+            let activity = Activity { loop_characteristics: loop_element(repeat), ..Activity::default() };
+            if kind == notation::SubKind::CallActivity {
+                NodeKind::CallActivity { called_element: None, activity }
+            } else {
+                NodeKind::SubProcess(sub_process(kind, activity))
+            }
+        }
+        Spec::Expanded { kind } => NodeKind::SubProcess(sub_process(kind, Activity::default())),
+        _ => return None,
+    };
+    Some(FlowNode { id: drawn.id.clone(), name, kind, incoming: Vec::new(), outgoing: Vec::new(), common: Common::default() })
+}
+
+fn sub_process(kind: notation::SubKind, activity: Activity) -> SubProcess {
+    SubProcess {
+        kind: match kind {
+            notation::SubKind::AdHoc => SubProcessKind::AdHoc,
+            notation::SubKind::Transaction => SubProcessKind::Transaction,
+            _ => SubProcessKind::Embedded,
+        },
+        triggered_by_event: kind == notation::SubKind::Event,
+        activity,
+        content: FlowContent::default(),
+    }
+}
+
+impl Engine {
+    /// Check the process `page` shows (what `export_bpmn` would write) and say what is wrong, in words, with the shape each finding is about.
+    pub fn check_bpmn(&self, page: usize) -> Result<Vec<BpmnIssue>, String> {
+        let exported = self.export_bpmn(page)?;
+        let (defs, _) = layoutcraft_bpmn::read(exported.text.as_bytes()).map_err(|e| e.to_string())?;
+        let document = self.document().ok_or("no document")?;
+        let page_data = document.pages.get(page).ok_or("no such page")?;
+        let connector_ids: Vec<String> = page_data.connectors.iter().filter_map(|c| c.visio_id.clone()).collect();
+        let connector_by_bpmn: HashMap<String, String> = connector_ids.iter().filter_map(|id| Some((self.shape_data(page, id).remove("BPMN_Id")?, id.clone()))).collect();
+        let shape_of = |element: &str| -> Option<String> {
+            if let Some(shape) = page_data.shapes.iter().find(|s| data_value(s, "BPMN_Id") == Some(element) && data_value(s, "BPMN_LabelOf").is_none()) {
+                return shape.visio_id.clone();
+            }
+            if let Some(id) = connector_by_bpmn.get(element) {
+                return Some(id.clone());
+            }
+            let visio = element.strip_prefix("Shape_").or_else(|| element.strip_prefix("Flow_"))?;
+            (page_data.shapes.iter().any(|s| s.visio_id.as_deref() == Some(visio)) || connector_ids.iter().any(|c| c == visio)).then(|| visio.to_string())
+        };
+        Ok(layoutcraft_bpmn::check::check(&defs)
+            .into_iter()
+            .map(|issue| BpmnIssue { severity: issue.severity.word(), rule: issue.rule, shape: shape_of(&issue.element), message: issue.message })
+            .collect())
+    }
+
+    /// The drawing on `page` as a BPMN 2.0 file: what the page shows (shapes of the BPMN stencil, glued connectors) written as the elements and
+    /// the diagram they stand for. What a drawing cannot say (the message a flow carries, a condition) is not invented.
+    pub fn export_bpmn(&self, page: usize) -> Result<BpmnExport, String> {
+        let document = self.document().ok_or("no document")?;
+        let page_data = document.pages.get(page).ok_or("no such page")?;
+        let size: Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
+        let page_height = size["h"].as_f64().ok_or("the page has no height")? * PX;
+        let mut notes: Vec<String> = Vec::new();
+        // which master each shape was made from
+        let masters: Vec<Value> = serde_json::from_str(&self.page_masters_json(page)?).map_err(|e| e.to_string())?;
+        let mut spec_of_shape: HashMap<String, Spec> = HashMap::new();
+        for master in &masters {
+            let (Some(id), Some(name)) = (master["id"].as_str(), master["name"].as_str()) else { continue };
+            let Some(spec) = notation::spec_of_name(name) else { continue };
+            for shape in self.shapes_by(page, Some(id), None)? {
+                spec_of_shape.insert(shape, spec);
+            }
+        }
+        // text shapes that are the label of another shape
+        let mut label_of: HashMap<String, &layoutcraft_model::Shape> = HashMap::new();
+        for shape in &page_data.shapes {
+            if let Some(owner) = data_value(shape, "BPMN_LabelOf") {
+                label_of.insert(owner.to_string(), shape);
+            }
+        }
+        let mut drawn: Vec<Drawn> = Vec::new();
+        let mut detail_rows: HashMap<String, HashMap<String, String>> = HashMap::new();
+        let mut used: HashSet<String> = HashSet::new();
+        for shape in &page_data.shapes {
+            let Some(visio) = shape.visio_id.as_deref() else { continue };
+            let Some(spec) = spec_of_shape.get(visio).copied() else { continue };
+            let mut id = data_value(shape, "BPMN_Id").map(str::to_string).filter(|id| !id.is_empty()).unwrap_or_else(|| format!("Shape_{visio}"));
+            if !used.insert(id.clone()) {
+                id = format!("{id}_{visio}");
+                used.insert(id.clone());
+            }
+            let extra: HashMap<String, String> = shape.data.iter().filter(|r| r.name.starts_with("BPMN_") && !matches!(r.name.as_str(), "BPMN_Id" | "BPMN_Type" | "BPMN_LabelOf")).map(|r| (r.name.clone(), r.value.clone())).collect();
+            if !extra.is_empty() {
+                detail_rows.insert(id.clone(), extra);
+            }
+            let label = label_of.get(&id).or_else(|| label_of.get(data_value(shape, "BPMN_Id").unwrap_or("")));
+            let name = label.map(|l| l.label.clone()).filter(|text| !text.is_empty()).unwrap_or_else(|| shape.label.clone());
+            let label_rect = label.filter(|_| !matches!(spec, Spec::Pool { .. } | Spec::Lane { .. })).map(|l| (l.x, l.y, l.w, l.h));
+            drawn.push(Drawn { visio: visio.to_string(), id, spec, rect: (shape.x, shape.y, shape.w, shape.h), name: name.trim().to_string(), label_rect, z: shape.z.unwrap_or(0.0) });
+        }
+        if drawn.is_empty() {
+            return Err("The page has no shapes of the BPMN stencil to write.".to_string());
+        }
+        drawn.sort_by(|a, b| a.z.partial_cmp(&b.z).unwrap_or(std::cmp::Ordering::Equal));
+        let by_id: HashMap<&str, usize> = drawn.iter().enumerate().map(|(k, d)| (d.id.as_str(), k)).collect();
+
+        // pools, and the process each element belongs to (the smallest pool that holds its centre)
+        let pools: Vec<usize> = drawn.iter().enumerate().filter(|(_, d)| matches!(d.spec, Spec::Pool { .. })).map(|(k, _)| k).collect();
+        let lanes: Vec<usize> = drawn.iter().enumerate().filter(|(_, d)| matches!(d.spec, Spec::Lane { .. })).map(|(k, _)| k).collect();
+        let pool_of = |k: usize| -> Option<usize> { pools.iter().copied().filter(|&p| p != k && drawn[p].contains(drawn[k].centre())).min_by(|&a, &b| drawn[a].area().partial_cmp(&drawn[b].area()).unwrap_or(std::cmp::Ordering::Equal)) };
+        let source = self.bpmn_source.as_ref();
+        let process_id = |pool: Option<usize>| -> String {
+            match pool {
+                Some(p) => source
+                    .and_then(|s| s.defs.collaborations().flat_map(|c| &c.participants).find(|part| part.id == drawn[p].id))
+                    .and_then(|part| part.process_ref.clone())
+                    .unwrap_or_else(|| format!("Process_{}", drawn[p].id)),
+                None => source
+                    .and_then(|s| {
+                        let used: HashSet<&str> = s.defs.collaborations().flat_map(|c| &c.participants).filter_map(|part| part.process_ref.as_deref()).collect();
+                        s.defs.processes().find(|process| !used.contains(process.id.as_str())).map(|process| process.id.clone())
+                    })
+                    .unwrap_or_else(|| "Process_1".to_string()),
+            }
+        };
+        // an expanded sub-process holds what lies inside it (the innermost one)
+        let expanded: Vec<usize> = drawn.iter().enumerate().filter(|(_, d)| matches!(d.spec, Spec::Expanded { .. })).map(|(k, _)| k).collect();
+        let parent_sub = |k: usize| -> Option<usize> { expanded.iter().copied().filter(|&e| e != k && drawn[e].contains(drawn[k].centre()) && drawn[e].area() > drawn[k].area()).min_by(|&a, &b| drawn[a].area().partial_cmp(&drawn[b].area()).unwrap_or(std::cmp::Ordering::Equal)) };
+        // a boundary event is attached to the activity whose border its centre is on
+        let host_of = |k: usize| -> Option<usize> {
+            let (cx, cy) = drawn[k].centre();
+            drawn
+                .iter()
+                .enumerate()
+                .filter(|(h, d)| *h != k && is_activity(&d.spec))
+                .map(|(h, d)| {
+                    let (x, y, w, hgt) = d.rect;
+                    let inside_x = cx >= x - 12.0 && cx <= x + w + 12.0;
+                    let inside_y = cy >= y - 12.0 && cy <= y + hgt + 12.0;
+                    let border = [(cx - x).abs(), (cx - (x + w)).abs(), (cy - y).abs(), (cy - (y + hgt)).abs()].into_iter().fold(f64::MAX, f64::min);
+                    (h, if inside_x && inside_y { border } else { f64::MAX })
+                })
+                .filter(|(_, distance)| *distance <= 14.0)
+                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|(h, _)| h)
+        };
+
+        let mut defs = Definitions { target_namespace: "https://layoutcraft.invalid/bpmn".into(), exporter: Some("LayoutCraft".into()), exporter_version: Some(env!("CARGO_PKG_VERSION").into()), ..Definitions::default() };
+        defs.id = Some("Definitions_1".into());
+        // processes in the order of the page: pools first, a process for what is in no pool last
+        let mut processes: Vec<(String, Option<usize>, FlowContent, Vec<LaneSet>)> = Vec::new();
+        let ensure = |processes: &mut Vec<(String, Option<usize>, FlowContent, Vec<LaneSet>)>, pool: Option<usize>| -> usize {
+            let id = process_id(pool);
+            if let Some(at) = processes.iter().position(|(known, ..)| *known == id) {
+                return at;
+            }
+            processes.push((id, pool, FlowContent::default(), Vec::new()));
+            processes.len() - 1
+        };
+        for &p in &pools {
+            ensure(&mut processes, Some(p));
+        }
+        // nodes and artifacts, each in its process or in the sub-process that holds it
+        let mut node_process: HashMap<usize, usize> = HashMap::new();
+        let mut flow_nodes: HashMap<usize, FlowNode> = HashMap::new();
+        for k in 0..drawn.len() {
+            let spec = drawn[k].spec;
+            if matches!(spec, Spec::Pool { .. } | Spec::Lane { .. } | Spec::Message) {
+                continue;
+            }
+            let at = ensure(&mut processes, pool_of(k));
+            node_process.insert(k, at);
+            let attached = if matches!(spec, Spec::Event { position: EventPosition::Boundary, .. }) { host_of(k).map(|h| drawn[h].id.clone()) } else { None };
+            if matches!(spec, Spec::Event { position: EventPosition::Boundary, .. }) && attached.is_none() {
+                notes.push(format!("The boundary event {} is not on the border of an activity; it is written as an intermediate catch event.", drawn[k].id));
+            }
+            if let Some(node) = flow_node_of(&drawn[k], attached.clone(), &mut notes) {
+                let node = if let (NodeKind::Event(event), None) = (&node.kind, &attached) {
+                    if event.position == EventPosition::Boundary {
+                        let mut event = event.clone();
+                        event.position = EventPosition::IntermediateCatch;
+                        FlowNode { kind: NodeKind::Event(event), ..node }
+                    } else {
+                        node
+                    }
+                } else {
+                    node
+                };
+                flow_nodes.insert(k, node);
+            }
+        }
+        // connectors
+        let connectors: Vec<Value> = serde_json::from_str(&self.connectors_json(page)?).map_err(|e| e.to_string())?;
+        let index_of_visio: HashMap<&str, usize> = drawn.iter().enumerate().map(|(k, d)| (d.visio.as_str(), k)).collect();
+        struct Out {
+            id: String,
+            kind: LinkKind,
+            from: usize,
+            to: usize,
+            name: String,
+            route: Vec<(f64, f64)>,
+        }
+        let mut outs: Vec<Out> = Vec::new();
+        for connector in &connectors {
+            let Some(visio) = connector["id"].as_str() else { continue };
+            let glued = |end: &str| connector[end]["glue"]["sheet"].as_str().and_then(|sheet| index_of_visio.get(sheet).copied());
+            let (Some(from), Some(to)) = (glued("begin"), glued("end")) else {
+                notes.push(format!("A connector (shape {visio}) is not glued to two BPMN shapes and is not written."));
+                continue;
+            };
+            let rows = self.shape_data(page, visio);
+            let declared = rows.get("BPMN_Type").map(String::as_str).unwrap_or("");
+            let label = page_data.connectors.iter().find(|c| c.visio_id.as_deref() == Some(visio)).map(|c| c.label.trim().to_string()).unwrap_or_default();
+            let (from_spec, to_spec) = (drawn[from].spec, drawn[to].spec);
+            let is_artifact = |spec: Spec| matches!(spec, Spec::TextAnnotation | Spec::Group);
+            let is_data = |spec: Spec| matches!(spec, Spec::Data { .. } | Spec::DataStore);
+            let kind = match declared {
+                "sequenceFlow" => LinkKind::Sequence,
+                "messageFlow" => LinkKind::Message,
+                "association" => LinkKind::Association,
+                "dataAssociation" => LinkKind::DataAssociation,
+                _ if is_artifact(from_spec) || is_artifact(to_spec) => LinkKind::Association,
+                _ if is_data(from_spec) || is_data(to_spec) => LinkKind::DataAssociation,
+                _ if pool_of(from) != pool_of(to) && pool_of(from).is_some() && pool_of(to).is_some() => LinkKind::Message,
+                _ => LinkKind::Sequence,
+            };
+            let route: Vec<(f64, f64)> = connector["route"].as_array().map(|points| points.iter().filter_map(|p| Some((p[0].as_f64()? * PX, page_height - p[1].as_f64()? * PX))).collect()).unwrap_or_default();
+            let id = rows.get("BPMN_Id").cloned().filter(|id| !id.is_empty()).unwrap_or_else(|| format!("Flow_{visio}"));
+            let id = if used.insert(id.clone()) { id } else { format!("{id}_{visio}") };
+            let extra: HashMap<String, String> = rows.iter().filter(|(k, _)| k.starts_with("BPMN_") && !matches!(k.as_str(), "BPMN_Id" | "BPMN_Type")).map(|(k, v)| (k.clone(), v.clone())).collect();
+            if !extra.is_empty() {
+                detail_rows.insert(id.clone(), extra);
+            }
+            outs.push(Out { id, kind, from, to, name: label, route });
+        }
+        // lanes
+        for &lane in &lanes {
+            // a lane lies in the smallest pool that holds it; lanes of a process without a pool belong to the process of no pool
+            let pool = drawn.iter().enumerate().filter(|(p, d)| pools.contains(p) && d.contains(drawn[lane].centre())).min_by(|a, b| a.1.area().partial_cmp(&b.1.area()).unwrap_or(std::cmp::Ordering::Equal)).map(|(p, _)| p);
+            let at = ensure(&mut processes, pool);
+            let members: Vec<String> = flow_nodes.keys().copied().filter(|k| node_process.get(k) == Some(&at) && drawn[lane].contains(drawn[*k].centre())).map(|k| drawn[k].id.clone()).collect();
+            let mut members = members;
+            members.sort_by_key(|id| by_id.get(id.as_str()).copied().unwrap_or(0));
+            let entry = Lane { id: drawn[lane].id.clone(), name: (!drawn[lane].name.is_empty()).then(|| drawn[lane].name.clone()), flow_node_refs: members, child_lane_set: None, common: Common::default() };
+            if processes[at].3.is_empty() {
+                processes[at].3.push(LaneSet { id: Some(format!("LaneSet_{}", pool.map_or("1", |p| drawn[p].id.as_str()))), name: None, lanes: Vec::new(), common: Common::default() });
+            }
+            processes[at].3[0].lanes.push(entry);
+        }
+        let mut sequence_ids: Vec<usize> = Vec::new();
+        for (n, out) in outs.iter().enumerate() {
+            if out.kind == LinkKind::Sequence && flow_nodes.contains_key(&out.from) && flow_nodes.contains_key(&out.to) {
+                sequence_ids.push(n);
+            }
+        }
+        // place nodes, flows and artifacts into their containers (a sub-process holds what lies inside it)
+        let mut sub_content: HashMap<usize, FlowContent> = HashMap::new();
+        let add_item = |k: usize, item: FlowItem, processes: &mut Vec<(String, Option<usize>, FlowContent, Vec<LaneSet>)>, sub_content: &mut HashMap<usize, FlowContent>| {
+            match parent_sub(k) {
+                Some(sub) => sub_content.entry(sub).or_default().items.push(item),
+                _ => processes[node_process[&k]].2.items.push(item),
+            }
+        };
+        // incoming/outgoing
+        for &n in &sequence_ids {
+            let out = &outs[n];
+            if let Some(node) = flow_nodes.get_mut(&out.from) {
+                node.outgoing.push(out.id.clone());
+            }
+            if let Some(node) = flow_nodes.get_mut(&out.to) {
+                node.incoming.push(out.id.clone());
+            }
+        }
+        let mut keyed: Vec<(usize, FlowItem)> = Vec::new();
+        for (k, d) in drawn.iter().enumerate() {
+            if !node_process.contains_key(&k) {
+                continue;
+            }
+            let item = match d.spec {
+                Spec::Data { .. } => {
+                    let object = Simple { id: format!("DataObject_{}", drawn[k].id), name: (!drawn[k].name.is_empty()).then(|| drawn[k].name.clone()), common: Common::default() };
+                    keyed.push((k, FlowItem::DataObject(object.clone())));
+                    FlowItem::DataObjectReference(DataReference { id: drawn[k].id.clone(), name: object.name.clone(), target_ref: Some(object.id), common: Common::default() })
+                }
+                Spec::DataStore => {
+                    let store = Simple { id: format!("DataStore_{}", drawn[k].id), name: (!drawn[k].name.is_empty()).then(|| drawn[k].name.clone()), common: Common::default() };
+                    defs.roots.push(Root::Simple(SimpleKind::DataStore, store.clone()));
+                    FlowItem::DataStoreReference(DataReference { id: drawn[k].id.clone(), name: store.name.clone(), target_ref: Some(store.id), common: Common::default() })
+                }
+                Spec::TextAnnotation => FlowItem::Artifact(Artifact::TextAnnotation { id: drawn[k].id.clone(), text_format: None, text: drawn[k].name.clone(), common: Common::default() }),
+                Spec::Group => FlowItem::Artifact(Artifact::Group { id: drawn[k].id.clone(), category_value_ref: None, common: Common::default() }),
+                _ => match flow_nodes.remove(&k) {
+                    Some(node) => FlowItem::Node(Box::new(node)),
+                    None => continue,
+                },
+            };
+            keyed.push((k, item));
+        }
+        for (k, item) in keyed {
+            add_item(k, item, &mut processes, &mut sub_content);
+        }
+        // the flows
+        for &n in &sequence_ids {
+            let out = &outs[n];
+            let flow = SequenceFlow { id: out.id.clone(), name: (!out.name.is_empty()).then(|| out.name.clone()), source_ref: drawn[out.from].id.clone(), target_ref: drawn[out.to].id.clone(), is_immediate: None, condition: None, common: Common::default() };
+            add_item(out.from, FlowItem::Flow(flow), &mut processes, &mut sub_content);
+        }
+        let mut collaboration = Collaboration { id: "Collaboration_1".into(), name: None, participants: Vec::new(), message_flows: Vec::new(), artifacts: Vec::new(), rest: Vec::new(), common: Common::default() };
+        for out in &outs {
+            match out.kind {
+                LinkKind::Message => collaboration.message_flows.push(MessageFlow { id: out.id.clone(), name: (!out.name.is_empty()).then(|| out.name.clone()), source_ref: drawn[out.from].id.clone(), target_ref: drawn[out.to].id.clone(), message_ref: None, common: Common::default() }),
+                LinkKind::Association | LinkKind::DataAssociation => {
+                    if out.kind == LinkKind::DataAssociation {
+                        notes.push(format!("The data association {} is written as an association: the page does not say which input or output it feeds.", out.id));
+                    }
+                    let artifact = Artifact::Association { id: out.id.clone(), source_ref: drawn[out.from].id.clone(), target_ref: drawn[out.to].id.clone(), direction: Some(if out.kind == LinkKind::DataAssociation { AssociationDirection::One } else { AssociationDirection::None }), common: Common::default() };
+                    match node_process.get(&out.from) {
+                        Some(&at) => processes[at].2.items.push(FlowItem::Artifact(artifact)),
+                        None => collaboration.artifacts.push(artifact),
+                    }
+                }
+                LinkKind::Sequence if !sequence_ids.iter().any(|&n| outs[n].id == out.id) => {
+                    notes.push(format!("The connection {} joins something that is not a flow node and is left out.", out.id));
+                }
+                LinkKind::Sequence => {}
+            }
+        }
+        // put the sub-process content in and the processes into the definitions
+        fn nest(items: &mut [FlowItem], sub_content: &mut HashMap<String, FlowContent>) {
+            for item in items.iter_mut() {
+                if let FlowItem::Node(node) = item {
+                    if let NodeKind::SubProcess(sub) = &mut node.kind {
+                        if let Some(mut content) = sub_content.remove(&node.id) {
+                            nest(&mut content.items, sub_content);
+                            sub.content = content;
+                        }
+                    }
+                }
+            }
+        }
+        let mut sub_by_id: HashMap<String, FlowContent> = sub_content.into_iter().map(|(k, content)| (drawn[k].id.clone(), content)).collect();
+        for (id, pool, mut content, lane_sets) in processes {
+            nest(&mut content.items, &mut sub_by_id);
+            content.lane_sets = lane_sets;
+            let name = pool.map(|p| drawn[p].name.clone()).filter(|name| !name.is_empty());
+            if let Some(p) = pool {
+                collaboration.participants.push(Participant { id: drawn[p].id.clone(), name: name.clone(), process_ref: Some(id.clone()), common: Common::default() });
+            }
+            if content.items.is_empty() && pool.is_none() {
+                continue;
+            }
+            defs.roots.push(Root::Process(Process { id, name, is_executable: Some(false), content, common: Common::default() }));
+        }
+        if !collaboration.participants.is_empty() {
+            defs.roots.insert(0, Root::Collaboration(collaboration));
+        }
+        if let Some(source) = &self.bpmn_source {
+            merge_source(&mut defs, &source.defs, &source.drawn, &mut notes);
+        }
+        apply_details(&mut defs, &detail_rows);
+        // the diagram: shapes in the order of the page, then the edges
+        let mut items: Vec<DiItem> = Vec::new();
+        for d in &drawn {
+            let horizontal = !matches!(d.spec, Spec::Pool { horizontal: false } | Spec::Lane { horizontal: false });
+            items.push(DiItem::Shape(Shape {
+                id: format!("Shape_{}", d.id),
+                bpmn_element: Some(d.id.clone()),
+                bounds: Bounds { x: d.rect.0, y: d.rect.1, width: d.rect.2, height: d.rect.3 },
+                label: d.label_rect.map(|(x, y, w, h)| Label { label_style: None, bounds: Some(Bounds { x, y, width: w, height: h }), common: Common::default() }),
+                is_horizontal: matches!(d.spec, Spec::Pool { .. } | Spec::Lane { .. }).then_some(horizontal),
+                is_expanded: match d.spec {
+                    Spec::Expanded { .. } => Some(true),
+                    Spec::Collapsed { .. } => Some(false),
+                    _ => None,
+                },
+                is_marker_visible: match d.spec {
+                    Spec::Gateway { kind: GatewayKind::Exclusive, sign_shown, .. } => Some(sign_shown),
+                    _ => None,
+                },
+                common: Common::default(),
+            }));
+        }
+        for out in &outs {
+            let written = match out.kind {
+                LinkKind::Sequence => sequence_ids.iter().any(|&n| outs[n].id == out.id),
+                _ => true,
+            };
+            if !written {
+                continue;
+            }
+            items.push(DiItem::Edge(Edge {
+                id: format!("Edge_{}", out.id),
+                bpmn_element: Some(out.id.clone()),
+                source_element: Some(format!("Shape_{}", drawn[out.from].id)),
+                target_element: Some(format!("Shape_{}", drawn[out.to].id)),
+                waypoints: out.route.iter().map(|&(x, y)| Point { x, y }).collect(),
+                label: None,
+                common: Common::default(),
+            }));
+        }
+        let root_element = defs.collaborations().next().map(|c| c.id.clone()).or_else(|| defs.processes().next().map(|p| p.id.clone()));
+        defs.diagrams.push(Diagram { id: Some("Diagram_1".into()), name: None, plane: Plane { id: Some("Plane_1".into()), bpmn_element: root_element, items, common: Common::default() }, label_styles: Vec::new(), common: Common::default() });
+        Ok(BpmnExport { text: layoutcraft_bpmn::write(&defs), notes })
+    }
+}
+
+/// The reader's findings as plain sentences.
+fn report_lines(report: &Report) -> Vec<String> {
+    report
+        .findings
+        .iter()
+        .map(|finding| match finding.kind {
+            FindingKind::Repaired | FindingKind::Dangling | FindingKind::NotUnderstood | FindingKind::Extension | FindingKind::Note => finding.message.clone(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layers_follow_the_longest_path_and_ignore_a_link_back() {
+        assert_eq!(layers(3, &[(0, 1), (1, 2), (0, 2), (2, 0)]), [0, 1, 2]);
+        assert_eq!(layers(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]), [0, 1, 1, 2]);
+        assert_eq!(layers(2, &[(0, 1), (1, 0)]), [0, 1], "a cycle still ends");
+    }
+}

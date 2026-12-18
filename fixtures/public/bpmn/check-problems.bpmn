@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written for LayoutCraft's own tests (docs/72-bpmn.md): a small process with the faults the checks look for. -->
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Defs" targetNamespace="https://layoutcraft.invalid/fixtures/check">
+  <collaboration id="Collab">
+    <participant id="PoolA" name="A" processRef="ProcA"/>
+    <participant id="PoolB" name="B" processRef="ProcB"/>
+    <messageFlow id="MsgSame" sourceRef="TaskA1" targetRef="TaskA2"/>
+    <messageFlow id="MsgOk" sourceRef="TaskA1" targetRef="TaskB1"/>
+  </collaboration>
+  <process id="ProcA" name="Faulty">
+    <startEvent id="StartA"/>
+    <task id="TaskA1" name="First"/>
+    <task id="TaskA2" name="Second"/>
+    <exclusiveGateway id="GwA" name="Choose"/>
+    <task id="Lonely" name="Nobody calls me"/>
+    <boundaryEvent id="BoundA" attachedToRef="TaskA1"/>
+    <eventBasedGateway id="EvGw"/>
+    <task id="NotEvent" name="Plain task"/>
+    <endEvent id="EndA"/>
+    <sequenceFlow id="F1" sourceRef="StartA" targetRef="TaskA1"/>
+    <sequenceFlow id="F2" sourceRef="TaskA1" targetRef="GwA"/>
+    <sequenceFlow id="F3" sourceRef="GwA" targetRef="TaskA2"/>
+    <sequenceFlow id="F4" sourceRef="GwA" targetRef="EvGw"/>
+    <sequenceFlow id="F5" sourceRef="EvGw" targetRef="NotEvent"/>
+    <sequenceFlow id="F6" sourceRef="TaskA2" targetRef="EndA"/>
+    <sequenceFlow id="F7" sourceRef="EndA" targetRef="Lonely"/>
+    <sequenceFlow id="F8" sourceRef="TaskA2" targetRef="TaskB1"/>
+  </process>
+  <process id="ProcB" name="Fine">
+    <startEvent id="StartB"/>
+    <task id="TaskB1" name="Do"/>
+    <endEvent id="EndB"/>
+    <sequenceFlow id="G1" sourceRef="StartB" targetRef="TaskB1"/>
+    <sequenceFlow id="G2" sourceRef="TaskB1" targetRef="EndB"/>
+  </process>
+</definitions>

@@ -1,0 +1,140 @@
+# the order of the BPMN masters in the Shapes panel (written by tools/make-bpmn-stencil-sources.py)
+Start event
+Start event message
+Start event timer
+Start event conditional
+Start event signal
+Start event multiple
+Start event parallel multiple
+Start event error
+Start event escalation
+Start event compensation
+Start event (non-interrupting) message
+Start event (non-interrupting) timer
+Start event (non-interrupting) conditional
+Start event (non-interrupting) signal
+Start event (non-interrupting) escalation
+Start event (non-interrupting) multiple
+Start event (non-interrupting) parallel multiple
+Intermediate catch event
+Intermediate catch event message
+Intermediate catch event timer
+Intermediate catch event conditional
+Intermediate catch event link
+Intermediate catch event signal
+Intermediate catch event multiple
+Intermediate catch event parallel multiple
+Intermediate throw event
+Intermediate throw event message
+Intermediate throw event escalation
+Intermediate throw event link
+Intermediate throw event compensation
+Intermediate throw event signal
+Intermediate throw event multiple
+End event
+End event message
+End event escalation
+End event error
+End event cancel
+End event compensation
+End event signal
+End event terminate
+End event multiple
+Boundary event message
+Boundary event timer
+Boundary event escalation
+Boundary event error
+Boundary event cancel
+Boundary event compensation
+Boundary event conditional
+Boundary event signal
+Boundary event multiple
+Boundary event parallel multiple
+Boundary event (non-interrupting) message
+Boundary event (non-interrupting) timer
+Boundary event (non-interrupting) escalation
+Boundary event (non-interrupting) conditional
+Boundary event (non-interrupting) signal
+Boundary event (non-interrupting) multiple
+Boundary event (non-interrupting) parallel multiple
+Exclusive gateway
+Exclusive gateway (no sign)
+Inclusive gateway
+Parallel gateway
+Complex gateway
+Event-based gateway
+Parallel event-based gateway
+Task
+Task, loop
+Task, parallel multi-instance
+Task, sequential multi-instance
+User task
+User task, loop
+User task, parallel multi-instance
+User task, sequential multi-instance
+Service task
+Service task, loop
+Service task, parallel multi-instance
+Service task, sequential multi-instance
+Send task
+Send task, loop
+Send task, parallel multi-instance
+Send task, sequential multi-instance
+Receive task
+Receive task, loop
+Receive task, parallel multi-instance
+Receive task, sequential multi-instance
+Manual task
+Manual task, loop
+Manual task, parallel multi-instance
+Manual task, sequential multi-instance
+Script task
+Script task, loop
+Script task, parallel multi-instance
+Script task, sequential multi-instance
+Business rule task
+Business rule task, loop
+Business rule task, parallel multi-instance
+Business rule task, sequential multi-instance
+Collapsed sub-process
+Collapsed sub-process, loop
+Collapsed sub-process, parallel multi-instance
+Collapsed sub-process, sequential multi-instance
+Collapsed event sub-process
+Collapsed event sub-process, loop
+Collapsed event sub-process, parallel multi-instance
+Collapsed event sub-process, sequential multi-instance
+Collapsed transaction
+Collapsed transaction, loop
+Collapsed transaction, parallel multi-instance
+Collapsed transaction, sequential multi-instance
+Collapsed call activity
+Collapsed call activity, loop
+Collapsed call activity, parallel multi-instance
+Collapsed call activity, sequential multi-instance
+Collapsed ad-hoc sub-process
+Collapsed ad-hoc sub-process, loop
+Collapsed ad-hoc sub-process, parallel multi-instance
+Collapsed ad-hoc sub-process, sequential multi-instance
+Call activity
+Call activity, loop
+Call activity, parallel multi-instance
+Call activity, sequential multi-instance
+Expanded sub-process
+Expanded event sub-process
+Expanded transaction
+Expanded ad-hoc sub-process
+Data object
+Data object collection
+Data input
+Data input collection
+Data output
+Data output collection
+Data store
+Text annotation
+Group
+Horizontal pool
+Horizontal lane
+Vertical pool
+Vertical lane
+Message

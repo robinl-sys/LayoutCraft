@@ -26,6 +26,7 @@ mod painter;
 pub mod pdf;
 pub mod review;
 pub mod sharefile;
+pub mod bpmn;
 pub mod mermaid;
 pub mod dot;
 pub mod pptx;
@@ -133,6 +134,8 @@ pub struct Engine {
     pub package: Option<Package>,
     /// The package bytes behind `package` (what `export` returns).
     pub bytes: Vec<u8>,
+    /// The model of the BPMN file the drawing was made from (`bpmn.rs`); an export merges what the page cannot say back in.
+    pub(crate) bpmn_source: Option<bpmn::BpmnSource>,
     /// A review of a batch of changes that is going on (`review.rs`).
     pub(crate) review: Option<review::ReviewState>,
     /// Earlier package bytes, most recent last (`undo`).
@@ -338,6 +341,7 @@ impl Engine {
         self.package = Some(package);
         self.bytes = bytes;
         self.history.clear();
+        self.bpmn_source = None;
         self.review = None;
         self.redo.clear();
         self.clipboard.clear();

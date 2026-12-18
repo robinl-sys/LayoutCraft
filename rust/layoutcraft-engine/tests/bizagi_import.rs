@@ -66,6 +66,24 @@ fn all_items(defs: &Definitions) -> Vec<(String, String)> {
 }
 
 #[test]
+fn the_public_bpm_fixture_is_drawn_and_exported_without_the_private_corpus() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpm/minimal.bpm");
+    let bytes = std::fs::read(&path).expect("the self-authored public .bpm fixture is in the repository");
+    let mut engine = Engine::new();
+    let made = engine.import_bpmn(&bytes, "Minimal BPM").expect("the public fixture imports");
+    assert_eq!(made.pages, 1);
+    assert_eq!(engine.page_count(), Some(1));
+    assert!(made.shapes >= 4 && made.connectors == 2, "{made:?}");
+    let task = engine.document().unwrap().pages[0].shapes.iter().find(|s| s.data.iter().any(|r| r.name == "BPMN_Id" && r.value == "Id_55555555-5555-4555-8555-555555555552")).expect("the task is drawn");
+    assert!(task.data.iter().any(|r| r.name == "Owner" && r.value == "Team & Co"), "{:?}", task.data);
+    assert!(task.data.iter().any(|r| r.name == "Description" && r.value == "Fixture ü task"), "{:?}", task.data);
+    let exported = engine.export_bpmn(0).expect("exports as .bpmn");
+    let (written, report) = layoutcraft_bpmn::read(exported.text.as_bytes()).expect("the exported .bpmn reads");
+    assert_eq!(report.count(layoutcraft_bpmn::FindingKind::Dangling), 0);
+    assert!(written.processes().flat_map(|p| p.content.nodes()).any(|n| n.name.as_deref() == Some("Do the work")));
+}
+
+#[test]
 fn every_corpus_bpm_is_drawn_and_written_back_without_losing_an_element() {
     let Ok(entries) = std::fs::read_dir(corpus()) else { return };
     let mut files: Vec<_> = entries.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "bpm")).collect();

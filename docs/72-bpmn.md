@@ -101,3 +101,11 @@ whether it is read, written, kept as written, drawn, validated and tested.
   its content inside it, nested sub-processes the same way), and the export writes the content back inside it. Not done yet: compensation and
   ad-hoc markers on every activity, data associations as such (a data association is drawn as a dotted link and written as an association).
 
+## Bizagi `.bpm` import (2026-12-18)
+
+`layoutcraft-bpmn/src/bizagi.rs` reads Bizagi Process Modeler `.bpm` files (nested ZIPs around XPDL 2.2 with a small dialect) into the same
+BPMN model and diagram interchange, read-only: no `.bpm` is ever written. Detection is by content; pools/lanes, tasks, events, gateways,
+sub-processes, data, conditions, custom extended attributes, plain descriptions and attachments (name only, reported) are mapped, each diagram
+page becomes its own LayoutCraft page, and every skipped part or malformed reference is reported. The desktop app and MCP `import_bpmn` accept
+`.bpm`, and the resulting drawing exports as `.bpmn`. Details, mapping table and limits: [docs/74-bizagi-bpm.md](74-bizagi-bpm.md).
+

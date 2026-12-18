@@ -29,6 +29,7 @@ and the reader and writer handle its attributes. "Kept" means it is read and wri
 | Dangling | a reference (flow end, default flow, attached activity, lane member, process of a participant, diagram element) points at no id in the file; references with a prefix are not checked |
 | NotUnderstood | a BPMN element the reader has no place for, or an unknown event definition; kept as written |
 | Extension | content of a vocabulary other than the BPMN model, the diagram interchange and the shared types |
+| Note | information for the person: the other tool's version, a skipped hidden pool, empty conditions, kept data associations or attachments (`.bpm` reader) |
 
 ## Conformance claim
 

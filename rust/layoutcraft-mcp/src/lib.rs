@@ -1639,6 +1639,26 @@ mod tests {
     }
 
     #[test]
+    fn a_bizagi_bpm_file_is_drawn_through_import_bpmn() {
+        let dir = std::env::temp_dir().join(format!("lc-bpm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/public/bpm/minimal.bpm"), dir.join("in.bpm")).unwrap();
+        let mut s = Server::new(dir.clone());
+        let (err, out) = call(&mut s, "import_bpmn", json!({"path":"in.bpm"}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["pages"].as_u64(), Some(1), "{out}");
+        assert!(out["shapes"].as_u64().unwrap() >= 4 && out["connectors"].as_u64() == Some(2), "{out}");
+        assert!(out["losses"].as_array().is_some_and(|l| l.iter().any(|line| line.as_str().is_some_and(|t| t.contains("Bizagi")))), "the version note is in losses: {out}");
+        let (err, out) = call(&mut s, "export_bpmn", json!({"path":"out/from-bpm.bpmn"}));
+        assert!(!err, "{out}");
+        let text = std::fs::read_to_string(dir.join("out/from-bpm.bpmn")).unwrap();
+        assert!(text.contains("Do the work"), "the task name is in the exported .bpmn");
+        assert!(call(&mut s, "import_bpmn", json!({"path":"../in.bpm"})).0, "outside the root");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn import_dot_draws_a_new_page_reports_losses_and_stays_below_the_root() {
         let mut s = Server::new(std::env::temp_dir());
         let (err, out) = call(&mut s, "import_dot", json!({"text":"digraph { a -> b [color=red]; b -> c }","name":"G"}));

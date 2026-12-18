@@ -82,6 +82,28 @@ fn flows_of(defs: &Definitions) -> BTreeMap<String, (String, String, Option<Stri
 }
 
 #[test]
+fn the_public_fixture_reads_without_the_private_corpus() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpm/minimal.bpm");
+    let bytes = std::fs::read(&path).expect("the self-authored public .bpm fixture is in the repository");
+    let (defs, report) = bizagi::read_bpm(&bytes).expect("the public fixture reads");
+    assert_eq!(defs.diagrams.len(), 1);
+    assert_eq!(defs.processes().count(), 2, "hidden default process and visible process");
+    let visible = defs.processes().find(|p| p.content.nodes().next().is_some()).unwrap();
+    assert_eq!(visible.name.as_deref(), Some("Fixture Pool"));
+    let names: Vec<&str> = visible.content.nodes().filter_map(|n| n.name.as_deref()).collect();
+    assert!(names.contains(&"Do the work") && names.contains(&"Done"), "{names:?}");
+    assert_eq!(visible.content.flows().count(), 2);
+    let task = visible.content.nodes().find(|n| n.name.as_deref() == Some("Do the work")).unwrap();
+    assert!(matches!(&task.kind, NodeKind::Task(TaskKind::User, _)));
+    assert!(task.common.documentation.iter().any(|d| d.text == "Fixture ü task"));
+    assert!(task.common.properties.iter().any(|(name, value)| name == "Owner" && value == "Team & Co"), "{:?}", task.common.properties);
+    assert!(report.findings.iter().any(|f| f.kind == FindingKind::Note && f.message.contains("4.3.0.008")));
+    assert!(report.findings.iter().any(|f| f.kind == FindingKind::Note && f.message.contains("hidden default pool")));
+    assert_eq!(report.count(FindingKind::Dangling), 0);
+    assert_eq!(report.count(FindingKind::Repaired), 0);
+}
+
+#[test]
 fn a_non_bizagi_zip_is_refused_in_words() {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     writer.start_file("hello.txt", zip::write::SimpleFileOptions::default()).unwrap();

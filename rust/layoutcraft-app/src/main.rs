@@ -6809,6 +6809,18 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn opening_a_bizagi_bpm_file_draws_it_and_does_not_make_it_the_save_target() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpm/minimal.bpm");
+        driver.app.load(&ctx, &file);
+        assert!(driver.app.status.contains("BPMN") && driver.app.status.contains("Bizagi"), "{}", driver.app.status);
+        assert!(driver.app.loaded_path.is_none(), "Ctrl+S must not write a drawing over the .bpm file");
+        assert!(driver.app.engine.document().is_some_and(|d| d.pages[0].shapes.len() >= 4), "the process is drawn");
+        assert!(driver.app.engine.export_bpmn(0).is_ok(), "the drawing can be exported as .bpmn");
+    }
+
+    #[test]
     fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
         assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
         for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.bpmn", "plan.bpm", "plan.dxf", "plan"] {

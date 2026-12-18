@@ -9,7 +9,7 @@ Written 2026-12-16 (todo T2-09). What was checked, what was found, what was fixe
 | Tab and Shift+Tab between shapes, Enter | `take_shape_tab`, `next_in_cycle` and their tests, `docs/67` | Works: Tab selects the next shape, Shift+Tab the previous, F2 edits its text |
 | Keyboard-only path: save, edit text | `docs/67`, Ctrl+S, F2 | Works |
 | Keyboard-only path: create a shape, connect two shapes | Reading `docs/67` and the draw and connector tools | **Gap, filed (#327).** Draw tools (Ctrl+4..9) and the connector tool (Ctrl+3) need a pointer drag |
-| Shapes on the page for a screen reader | Reading the canvas code: the page is one picture | **Gap, filed (#328).** Not tested with a screen reader |
+| Shapes on the page for a screen reader | Automated test `shapes_of_the_page_are_in_the_accessibility_tree_with_text_and_selection` over the accesskit tree | **Partly fixed (#328).** Shapes and connectors are published as nodes beside the page picture (text or alt text, bounds, selected state, connector named from its ends); Tab selection updates the selected state. Real screen reader reading (Narrator/NVDA) is still unverified |
 | Focus visible | Not examined | Unverified: the toolkit draws a focus outline on its own controls; the canvas and the shape selection by Tab show the selection handles. Not measured |
 | Colour as the only signal | Not examined beyond the existing rule in `AGENTS.md` | Unverified: toggles show a box (`ribbon::is_check`), the Draw tools show their state to assistive technology |
 | Dialogs not in the test (File page, Options, Print Preview, export and repair dialogs, menus and ribbon popups) | Not reached by the test | Unverified: extend the test state list; each new window should be added to it |

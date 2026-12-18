@@ -6875,6 +6875,41 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn shapes_of_the_page_are_in_the_accessibility_tree_with_text_and_selection() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.engine.edit(0, 8, &format!("{}\nAlpha shape", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 8, &format!("{}\nBeta shape", ids[1]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), true);
+        driver.app.selected = Some(ids[0].clone());
+        driver.frames(4);
+        let alpha = driver.named("Alpha shape");
+        assert_eq!(alpha.len(), 1, "the first shape is in the tree: {:?}", driver.named.iter().filter(|(name, ..)| name.contains("shape")).collect::<Vec<_>>());
+        assert!(driver.app.last_viewport.contains(alpha[0].0.center()) && alpha[0].1, "it is on the page and selected: {:?}", alpha[0]);
+        let beta = driver.named("Beta shape");
+        assert_eq!(beta.len(), 1, "the second shape is in the tree");
+        assert!(driver.app.last_viewport.contains(beta[0].0.center()) && !beta[0].1, "it is on the page and not selected: {:?}", beta[0]);
+        // Tab selects the next shape by keyboard, and the tree says which one is selected
+        driver.app.selected = Some(ids[1].clone());
+        driver.app.extra_selected.clear();
+        driver.app.canvas_keys = true;
+        driver.frames(2);
+        driver.key(Key::Tab, Modifiers::NONE);
+        driver.frames(2);
+        let selected = driver.app.selected.clone().expect("Tab selected a shape");
+        assert_ne!(selected, ids[1], "Tab moved the selection");
+        let wanted = driver.app.doc_shape(&selected).unwrap().label.trim().to_string();
+        assert!(driver.named(&wanted).iter().any(|(_, chosen)| *chosen), "the selected shape is marked in the tree: {wanted}");
+        // a connector is listed with the shapes at its ends
+        driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), true);
+        driver.frames(4);
+        let connector = driver.named("Connector from Alpha shape to Beta shape");
+        assert_eq!(connector.len(), 1, "the connector names its ends");
+        assert!(driver.app.last_viewport.contains(connector[0].0.center()), "the connector has bounds on the page");
+    }
+
+    #[test]
     fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
         assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
         for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.dxf", "plan"] {
@@ -15278,6 +15313,115 @@ impl LayoutCraftApp {
         });
     }
 
+    /// Publish the page and its shapes and connectors in the accessibility tree: a screen reader can list the shapes with
+    /// their text or alt text, bounds and selected state beside the page picture.
+    fn publish_canvas_accessibility(&self, ui: &egui::Ui, response: &egui::Response, image_rect: egui::Rect) {
+        let bounds_of = |rect: egui::Rect| egui::accesskit::Rect {
+            x0: f64::from(rect.min.x),
+            y0: f64::from(rect.min.y),
+            x1: f64::from(rect.max.x),
+            y1: f64::from(rect.max.y),
+        };
+        let page_name = self.page_names().get(self.page_index).cloned().unwrap_or_else(|| format!("Page {}", self.page_index + 1));
+        let canvas = ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_role(egui::Role::Canvas);
+            node.set_label(format!("{page_name} page"));
+            node.set_bounds(bounds_of(response.rect));
+        });
+        if canvas.is_none() {
+            return;
+        }
+        let Some(scene) = self.scene.as_ref() else { return };
+        let selected = self.whole(&self.all_selected());
+        let mut seen: Vec<String> = Vec::new();
+        for item in &scene.items {
+            match item {
+                SceneItem::Shape(shape) => {
+                    let Some(id) = shape.visio_id.as_deref() else { continue };
+                    let root = self.group_root(id);
+                    if seen.contains(&root) {
+                        continue;
+                    }
+                    seen.push(root.clone());
+                    if self.doc_shape(&root).is_some_and(|shape| shape.layer_hidden) {
+                        continue;
+                    }
+                    let rect = self.selection_rect(&root).unwrap_or_else(|| Self::selection_scene_rect(shape));
+                    let screen = self.scene_rect_to_screen(rect, image_rect);
+                    let name = self.shape_accessibility_name(&root);
+                    let role = if self.doc_shape(id).is_some_and(|shape| shape.image.is_some()) { egui::Role::Image } else { egui::Role::ListItem };
+                    let is_selected = selected.iter().any(|one| one == &root || one == id);
+                    let node_id = egui::Id::unique(("canvas-shape", self.page_index, root.as_str()));
+                    ui.ctx().accesskit_node_builder(node_id, |node| {
+                        node.set_role(role);
+                        node.set_label(name);
+                        node.set_bounds(bounds_of(screen));
+                        if is_selected {
+                            node.set_selected(true);
+                        } else {
+                            node.clear_selected();
+                        }
+                    });
+                }
+                SceneItem::Connector(conn) => {
+                    let Some(id) = conn.visio_id.as_deref() else { continue };
+                    let name = self.connector_accessibility_name(id, conn.label.trim());
+                    let (mut min_x, mut max_x) = (conn.from.x.min(conn.to.x), conn.from.x.max(conn.to.x));
+                    let (mut min_y, mut max_y) = (conn.from.y.min(conn.to.y), conn.from.y.max(conn.to.y));
+                    for point in &conn.waypoints {
+                        min_x = min_x.min(point.x);
+                        max_x = max_x.max(point.x);
+                        min_y = min_y.min(point.y);
+                        max_y = max_y.max(point.y);
+                    }
+                    let rect = egui::Rect::from_min_max(egui::pos2(min_x as f32, min_y as f32), egui::pos2(max_x.max(min_x + 1.0) as f32, max_y.max(min_y + 1.0) as f32));
+                    let screen = self.scene_rect_to_screen(rect, image_rect);
+                    let is_selected = selected.iter().any(|one| one == id);
+                    let node_id = egui::Id::unique(("canvas-connector", self.page_index, id));
+                    ui.ctx().accesskit_node_builder(node_id, |node| {
+                        node.set_role(egui::Role::ListItem);
+                        node.set_label(name);
+                        node.set_bounds(bounds_of(screen));
+                        if is_selected {
+                            node.set_selected(true);
+                        } else {
+                            node.clear_selected();
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    /// The accessible name of a shape: its text, else its alt text, else its kind.
+    fn shape_accessibility_name(&self, visio_id: &str) -> String {
+        let visio_id = visio_id.strip_prefix("shape:visio:").unwrap_or(visio_id);
+        let Some(shape) = self.doc_shape(visio_id) else { return "Shape".to_string() };
+        let text = shape.label.trim();
+        if !text.is_empty() {
+            return text.to_string();
+        }
+        if let Some(alt) = shape.alt_text.as_deref().map(str::trim).filter(|alt| !alt.is_empty()) {
+            return alt.to_string();
+        }
+        let kind = shape.shape_type.trim();
+        if kind.is_empty() { "Unnamed shape".to_string() } else { format!("{kind} shape") }
+    }
+
+    /// The accessible name of a connector: its own label, else the shapes at its ends ("from A to B").
+    fn connector_accessibility_name(&self, visio_id: &str, label: &str) -> String {
+        if !label.is_empty() {
+            return label.to_string();
+        }
+        let model = self.engine.document().and_then(|document| document.pages.get(self.page_index)).and_then(|page| page.connectors.iter().find(|connector| connector.visio_id.as_deref() == Some(visio_id)));
+        if let Some(model) = model {
+            if let (Some(from), Some(to)) = (model.from.shape_id.as_deref(), model.to.shape_id.as_deref()) {
+                return format!("Connector from {} to {}", self.shape_accessibility_name(from), self.shape_accessibility_name(to));
+            }
+        }
+        "Connector".to_string()
+    }
+
     /// The shapes Tab steps through: the shapes of the page (a group as one shape), in drawing order.
     fn shape_cycle_ids(&self) -> Vec<String> {
         let Some(scene) = self.scene.as_ref() else {
@@ -16872,6 +17016,7 @@ impl eframe::App for LayoutCraftApp {
                 }
                 self.last_viewport = viewport;
                 let image_rect = self.image_rect(viewport);
+                self.publish_canvas_accessibility(ui, &response, image_rect);
                 painter.image(
                     texture_id,
                     image_rect,

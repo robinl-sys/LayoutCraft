@@ -11,6 +11,7 @@ the GitHub releases page.
 
 - On a narrow window the ribbon scrolls sideways as soon as its commands no longer fit, and keeps one height: the menu names stay on one line
   instead of wrapping letter by letter (#338).
+- For screen readers, the page and its shapes and connectors are exposed in the accessibility tree with their text or alt text, bounds and selected state, and Tab selection updates it (automated tree check; real screen reader reading not yet verified) (#328).
 - The browser build opens a `.layoutcraft.json` model file with File > Open model JSON (and saves it as a download) (#296).
 - Shapes and connectors can be made with the keyboard only: with a draw tool chosen, Enter places its shape at the centre of the view (or beside the selected shape, connected); Ctrl+Shift+Enter connects the selected shape to the next one, or two selected shapes (#327).
 - The browser version is now the desktop app itself, compiled to WebAssembly (it replaces the separate JavaScript page, which is removed). It opens

@@ -34,6 +34,12 @@ pub(super) fn bold_width(ui: &egui::Ui, text: &str) -> f32 {
     ui.painter().layout_no_wrap(text.to_string(), font, ui.visuals().text_color()).size().x
 }
 
+/// How wide a label is in the button text face (for laying out ribbon buttons of one width).
+pub(super) fn text_width(ui: &egui::Ui, text: &str) -> f32 {
+    let font = TextStyle::Button.resolve(ui.style());
+    ui.painter().layout_no_wrap(text.to_string(), font, ui.visuals().text_color()).size().x
+}
+
 /// The toolkit's fonts, with the bold family standing for the regular one.
 fn fallback() -> FontDefinitions {
     let mut definitions = FontDefinitions::default();

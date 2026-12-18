@@ -6922,6 +6922,39 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(exported.text.contains("<bpmn:process") || exported.text.contains("<process"));
     }
 
+    /// Process > Check Process shows the BPMN check's findings of the shown page in words (severity and rule first, so colour is not
+    /// the only signal), explains a page that is not a process, and selects the shape a finding is about.
+    #[test]
+    fn process_check_shows_bpmn_findings_in_words_and_selects_the_shape() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::CheckProcess));
+        driver.frames(3);
+        assert!(driver.app.check_bpmn_open, "the window is shown");
+        assert!(!driver.texts("The page has no shapes of the BPMN stencil to write.").is_empty(), "a page without BPMN shapes is explained, not reported clean");
+        assert!(driver.texts("No problems found.").is_empty());
+
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/check-problems.bpmn");
+        driver.app.load(&ctx, &file);
+        driver.app.run_action(&ctx, None, Some(crate::Action::CheckProcess));
+        driver.frames(3);
+        assert!(driver.app.check_bpmn_error.is_none(), "{:?}", driver.app.check_bpmn_error);
+        let issues = driver.app.check_bpmn_issues.clone();
+        assert!(issues.iter().any(|issue| issue.rule == "end-event-outgoing"), "{issues:?}");
+        let count = |severity: &str| issues.iter().filter(|issue| issue.severity == severity).count();
+        let summary = format!("{} finding(s): {} error(s), {} warning(s), {} note(s).", issues.len(), count("error"), count("warning"), count("note"));
+        assert!(!driver.texts(&summary).is_empty(), "the count is in words: {summary}");
+        let target = issues.iter().find(|issue| issue.shape.is_some()).expect("a finding names its shape");
+        assert!(!driver.texts(&format!("{} ({})", target.severity, target.rule)).is_empty(), "each finding reads its severity and rule");
+        driver.ctx.enable_accesskit();
+        driver.frames(2);
+        let link = driver.named(&format!("Select shape {}", target.shape.as_deref().unwrap()));
+        assert_eq!(link.len(), 1, "the finding offers to select its shape by a named control");
+        driver.click(link[0].0.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.selected, target.shape, "the shape of the finding is selected");
+    }
+
     #[test]
     fn opening_a_bizagi_bpm_file_draws_it_and_does_not_make_it_the_save_target() {
         let (mut driver, _) = Driver::new();
@@ -9498,6 +9531,11 @@ struct LayoutCraftApp {
     compare_diffs: Vec<layoutcraft_engine::compare::Diff>,
     check_alt: bool,
     check_issues: Vec<layoutcraft_engine::check::Issue>,
+    /// The Process > Check Process window, the page its findings are about, the findings, and why the page could not be checked.
+    check_bpmn_open: bool,
+    check_bpmn_page: Option<usize>,
+    check_bpmn_issues: Vec<layoutcraft_engine::bpmn::BpmnIssue>,
+    check_bpmn_error: Option<String>,
     page_setup_size: (f64, f64),
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
@@ -9753,6 +9791,10 @@ impl LayoutCraftApp {
             compare_diffs: Vec::new(),
             check_alt: false,
             check_issues: Vec::new(),
+            check_bpmn_open: false,
+            check_bpmn_page: None,
+            check_bpmn_issues: Vec::new(),
+            check_bpmn_error: None,
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             comments_open: false,
@@ -13731,6 +13773,7 @@ impl LayoutCraftApp {
             N::PageSetup => Action::PageSetup,
             N::Comments => Action::Comments,
             N::CheckDiagram => Action::CheckDiagram,
+            N::CheckProcess => Action::CheckProcess,
             N::Compare => Action::Compare,
             N::Reports => Action::Reports,
             N::Borders => Action::Borders,
@@ -14061,6 +14104,21 @@ impl LayoutCraftApp {
     /// Run Check Diagram on every page (`Engine::check_diagram`) and keep the list for the window.
     fn refresh_check(&mut self) {
         self.check_issues = self.engine.check_diagram(self.check_alt).unwrap_or_default();
+    }
+
+    /// Run Check Process on the shown page (`Engine::check_bpmn`) and keep the findings, or the reason the page cannot be checked.
+    fn refresh_bpmn_check(&mut self) {
+        self.check_bpmn_page = Some(self.page_index);
+        match self.engine.check_bpmn(self.page_index) {
+            Ok(issues) => {
+                self.check_bpmn_issues = issues;
+                self.check_bpmn_error = None;
+            }
+            Err(error) => {
+                self.check_bpmn_issues.clear();
+                self.check_bpmn_error = Some(error);
+            }
+        }
     }
 
     /// Repair one problem like the web (one undo step): "Delete connector" removes the connector, "Move into page" moves the shape just far enough in.
@@ -18209,6 +18267,77 @@ impl eframe::App for LayoutCraftApp {
             }
             self.check_open = open;
         }
+        if self.check_bpmn_open {
+            // the findings are about one page: showing another page checks that page
+            if self.check_bpmn_page != Some(self.page_index) {
+                self.refresh_bpmn_check();
+            }
+            let mut open = true;
+            let mut recheck = false;
+            let mut goto: Option<String> = None;
+            let mut save_csv = false;
+            let page_name = self
+                .engine
+                .document()
+                .and_then(|document| document.pages.get(self.page_index))
+                .map(|page| page.name.clone())
+                .unwrap_or_default();
+            egui::Window::new("Check Process").open(&mut open).collapsible(false).default_width(560.0).default_height(360.0).show(&ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(format!("Page: {page_name}"));
+                    if ui.button("Check again").clicked() {
+                        recheck = true;
+                    }
+                    if ui.add_enabled(!self.check_bpmn_issues.is_empty(), egui::Button::new("Save list…")).clicked() {
+                        save_csv = true;
+                    }
+                });
+                if let Some(error) = &self.check_bpmn_error {
+                    ui.label(error);
+                } else if self.check_bpmn_issues.is_empty() {
+                    ui.label("No problems found.");
+                } else {
+                    let count = |severity: &str| self.check_bpmn_issues.iter().filter(|issue| issue.severity == severity).count();
+                    ui.label(format!(
+                        "{} finding(s): {} error(s), {} warning(s), {} note(s).",
+                        self.check_bpmn_issues.len(),
+                        count("error"),
+                        count("warning"),
+                        count("note")
+                    ));
+                }
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for issue in &self.check_bpmn_issues {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(format!("{} ({})", issue.severity, issue.rule));
+                            if let Some(id) = &issue.shape {
+                                if ui.link(format!("Select shape {id}")).clicked() {
+                                    goto = Some(id.clone());
+                                }
+                            }
+                            ui.label(&issue.message);
+                        });
+                    }
+                });
+            });
+            if recheck {
+                self.refresh_bpmn_check();
+            }
+            if let Some(id) = goto {
+                self.selected = Some(id);
+            }
+            if save_csv {
+                let csv = layoutcraft_engine::bpmn::issues_to_csv(&self.check_bpmn_issues, &page_name);
+                match file_dialog::save_csv("check-process.csv") {
+                    Some(path) => match host::write_file(&path, csv.as_bytes()) {
+                        Ok(()) => self.status = format!("Saved the list to {}", path.display()),
+                        Err(error) => self.status = format!("Could not save {}: {error}", path.display()),
+                    },
+                    None => {}
+                }
+            }
+            self.check_bpmn_open = open;
+        }
         if self.page_setup_open {
             let mut open = true;
             let mut apply = false;
@@ -19331,6 +19460,10 @@ impl LayoutCraftApp {
                 self.check_open = true;
                 self.refresh_check();
             }
+            Some(Action::CheckProcess) => {
+                self.check_bpmn_open = true;
+                self.refresh_bpmn_check();
+            }
             Some(Action::ZoomIn) => {
                 self.zoom = (self.zoom * 1.25).min(16.0);
                 self.fit_pending = false;
@@ -19587,6 +19720,8 @@ enum Action {
     PageSetup,
     Comments,
     CheckDiagram,
+    /// Process > Check Process: the BPMN check of the shown page.
+    CheckProcess,
     Compare,
     Reports,
     Borders,

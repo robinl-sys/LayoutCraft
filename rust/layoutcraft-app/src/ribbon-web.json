@@ -343,6 +343,9 @@
      "items": [
       {
        "id": "checkDiagram"
+      },
+      {
+       "id": "checkProcess"
       }
      ]
     }
@@ -595,6 +598,7 @@
   "insertHyperlink": "hyperlink",
   "insertPicture": "picture",
   "checkDiagram": "check",
+  "checkProcess": "check",
   "compareBtn": "compare",
   "insertTextBox": "text-box",
   "pageSetup": "page-setup",

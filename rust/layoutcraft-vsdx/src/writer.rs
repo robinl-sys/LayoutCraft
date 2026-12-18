@@ -842,7 +842,14 @@ fn entry_options(name: &str) -> zip::write::SimpleFileOptions {
     let lower = name.to_ascii_lowercase();
     let packed = [".png", ".jpg", ".jpeg", ".gif"].iter().any(|ext| lower.ends_with(ext));
     // the zip "made by" host defaults to the build OS; pin it so the same model gives the same bytes everywhere
-    zip::write::SimpleFileOptions::default().compression_method(if packed { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated }).system(zip::System::Dos)
+    let options = zip::write::SimpleFileOptions::default().compression_method(if packed { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated }).system(zip::System::Dos);
+    // The page XML is rewritten on every edit, and it is the largest part: a quick deflate level keeps an edit fast while the
+    // other parts (copied from the source zip untouched) keep the default compression. The page is still deflated, deterministically.
+    if !packed && lower.starts_with("visio/pages/page") && lower.ends_with(".xml") {
+        options.compression_level(Some(1))
+    } else {
+        options
+    }
 }
 
 pub(crate) fn write_package(package: &Package, extras: BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
@@ -1091,7 +1098,7 @@ fn patch_shapes_in_text(xml: &str, patches: &[ShapeCellPatch]) -> Result<String>
     let mut groups: BTreeMap<usize, (usize, Vec<usize>)> = BTreeMap::new();
     for (index, patch) in patches.iter().enumerate() {
         let (start, end) = ranges
-            .get(&patch.visio_id)
+            .get(patch.visio_id.as_str())
             .copied()
             .ok_or_else(|| Error(format!("shape {} not found", patch.visio_id)))?;
         let (outer_start, outer_end) = all
@@ -1115,10 +1122,10 @@ fn patch_shapes_in_text(xml: &str, patches: &[ShapeCellPatch]) -> Result<String>
 
 /// The `(start, end)` byte range of every `Shape` element in `xml`, by its `ID` (the first one when an ID repeats, as
 /// `find_shape_range` takes the first), and all the ranges.
-fn shape_ranges(xml: &str) -> (std::collections::HashMap<String, (usize, usize)>, Vec<(usize, usize)>) {
+fn shape_ranges(xml: &str) -> (std::collections::HashMap<&str, (usize, usize)>, Vec<(usize, usize)>) {
     let mut ranges = std::collections::HashMap::new();
     let mut all = Vec::new();
-    let mut stack: Vec<(Option<String>, usize)> = Vec::new();
+    let mut stack: Vec<(Option<&str>, usize)> = Vec::new();
     let mut at = 0usize;
     while let Some(relative) = xml[at..].find('<') {
         let pos = at + relative;
@@ -1135,7 +1142,7 @@ fn shape_ranges(xml: &str) -> (std::collections::HashMap<String, (usize, usize)>
             let Some(close) = xml[pos..].find('>') else { break };
             let end = pos + close + 1;
             let tag = &xml[pos..end];
-            let id = attr(tag, "ID");
+            let id = attr_ref(tag, "ID");
             if tag.trim_end().ends_with("/>") {
                 let range = (pos, end);
                 all.push(range);
@@ -3020,16 +3027,31 @@ fn property_row(name: &str, value: &str) -> String {
     )
 }
 
-pub(crate) fn attr(tag: &str, name: &str) -> Option<String> {
+pub(crate) fn attr_ref<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    // IDs are read for every shape of a page in the scans of an edit: no pattern allocation for the common name.
+    if name == "ID" {
+        for (pattern, quote) in [(" ID='", '\''), (" ID=\"", '"')] {
+            if let Some(start) = tag.find(pattern) {
+                let value_start = start + pattern.len();
+                let value_end = tag[value_start..].find(quote)? + value_start;
+                return Some(&tag[value_start..value_end]);
+            }
+        }
+        return None;
+    }
     for quote in ['\'', '"'] {
         let pattern = format!(" {name}={quote}");
         if let Some(start) = tag.find(&pattern) {
             let value_start = start + pattern.len();
             let value_end = tag[value_start..].find(quote)? + value_start;
-            return Some(tag[value_start..value_end].to_string());
+            return Some(&tag[value_start..value_end]);
         }
     }
     None
+}
+
+pub(crate) fn attr(tag: &str, name: &str) -> Option<String> {
+    attr_ref(tag, name).map(str::to_string)
 }
 
 pub(crate) fn set_attr(tag: &str, name: &str, value: &str) -> String {

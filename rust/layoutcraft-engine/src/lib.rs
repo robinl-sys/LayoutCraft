@@ -726,10 +726,12 @@ impl Engine {
                 return Err("a container cannot be turned; turn its members instead".to_string());
             }
         }
+        // a page with no Relationships cell and no container row has neither containers to settle nor callouts to follow
+        let page_links = self.import_state.as_ref().and_then(|state| state.page_has_links(page));
         // where everything is before a move or an arrangement: it can take a shape into a container or out of it
-        let before = matches!(op, 2 | 5 | 14 | 15).then(|| self.boxes(page));
+        let before = (page_links != Some(false) && matches!(op, 2 | 5 | 14 | 15)).then(|| self.boxes(page));
         // a callout's tail follows its target after anything that can change a frame
-        let callout_before = matches!(op, 2 | 3 | 5 | 7 | 11 | 12 | 14 | 15 | 45).then(|| self.boxes(page));
+        let callout_before = (page_links != Some(false) && matches!(op, 2 | 3 | 5 | 7 | 11 | 12 | 14 | 15 | 45)).then(|| self.boxes(page));
         let package = self.package.as_ref().ok_or("no document")?;
         let cached_connects = self.import_state.as_ref().and_then(|state| state.cached_connects(page));
         let mut editor = match &self.import_state {
@@ -1012,62 +1014,81 @@ impl Engine {
             _ => return Err(format!("unknown edit operation {op}")),
         }
         .map_err(|e| e.to_string())?;
-        let mut bytes = patch_page(package, page, &patches, &[], &removed).map_err(|e| e.to_string())?;
         // the shapes this edit wrote: only the connectors glued to them (or written themselves) are routed again below
         let changed: Vec<String> = patches.iter().map(|patch| patch.visio_id.clone()).collect();
         let mut adopt_changed = changed.clone();
         adopt_changed.extend(removed.iter().cloned());
-        if let Some(font) = new_font {
-            // A font the document does not list yet is added to its font list, as Visio does.
-            let styled = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
-            bytes = layoutcraft_vsdx::writer::ensure_face_names(&styled, &[font]).map_err(|e| e.to_string())?;
-        }
-        // Connectors glued to connection points follow the shapes that moved. The result is parsed once: the package is kept
-        // when nothing is rerouted.
-        let mut moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
-        {
-            // the glue rows do not change in a move, resize, turn or style edit: reuse the ones the import read when it has them
-            let connects_owned;
-            let connects: &[layoutcraft_vsdx::Connect] = match &cached_connects {
+        // Only an operation that can change a shape's frame reroutes the glued connectors; text, format, layer and shape data edits and
+        // deletes (4, 6: glued ends stay where they are) leave every route alone.
+        let reroute = !matches!(op, 4 | 6 | 8 | 10 | 13 | 16 | 17 | 18 | 39 | 43 | 44);
+        let empty_connects: Vec<layoutcraft_vsdx::Connect> = Vec::new();
+        let connects_owned;
+        // the glue rows do not change in a move, resize, turn or style edit: reuse the ones the import read when it has them
+        let connects: &[layoutcraft_vsdx::Connect] = if reroute {
+            match &cached_connects {
                 Some(connects) => connects.as_slice(),
                 None => {
-                    let part = moved.pages().map_err(|e| e.to_string())?[page].part.clone();
-                    connects_owned = moved.connects(&part).map_err(|e| e.to_string())?;
+                    let part = package.pages().map_err(|e| e.to_string())?[page].part.clone();
+                    connects_owned = package.connects(&part).map_err(|e| e.to_string())?;
                     &connects_owned
                 }
-            };
-            // Only an operation that can change a shape's frame reroutes the glued connectors; text, format, layer and shape data edits and
-            // deletes (4, 6: glued ends stay where they are) leave every route alone.
-            let reroute = !matches!(op, 4 | 6 | 8 | 10 | 13 | 16 | 17 | 18 | 39 | 43 | 44);
-            // nothing is glued to a shape this edit wrote (or to one inside it) and no connector is one of them: no route can change, so the page
-            // is not opened again for it
-            let touched = || {
-                let mut touched: Vec<String> = changed.clone();
-                for id in &changed {
-                    match editor.subtree_ids(id) {
-                        Ok(inside) => touched.extend(inside),
-                        // a shape the editor does not know (written new by this edit): cannot tell
-                        Err(_) => return Some(touched),
-                    }
+            }
+        } else {
+            empty_connects.as_slice()
+        };
+        // nothing is glued to a shape this edit wrote (or to one inside it) and no connector is one of them: no route can change, so the page
+        // is not opened again for it
+        let touched = || {
+            let mut touched: Vec<String> = changed.clone();
+            for id in &changed {
+                match editor.subtree_ids(id) {
+                    Ok(inside) => touched.extend(inside),
+                    // a shape the editor does not know (written new by this edit): cannot tell
+                    Err(_) => return true,
                 }
-                connects.iter().any(|connect| touched.contains(&connect.from_sheet) || touched.contains(&connect.to_sheet)).then_some(touched)
-            };
-            if reroute && !connects.is_empty() && touched().is_some() {
-                // Bring the editor the edit was made from up to date with the cells it wrote: then the connectors can be routed
-                // from it without parsing and resolving the page a second time. Any other kind of patch opens the page again.
-                let updated_in_place = editor.apply_cell_patches(&patches);
-                let (editor, jump) = if updated_in_place {
-                    let jump = self.document.as_ref().and_then(|document| document.pages.get(page)).and_then(|page| page.line_jump.clone()).unwrap_or_default();
-                    (editor, jump)
-                } else {
-                    let editor = match &self.import_state {
-                        Some(state) => state.open_editor(package, &moved, page),
-                        None => GroupEditor::open(&moved, page),
-                    }
-                    .map_err(|e| e.to_string())?;
-                    let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
-                    (editor, jump)
-                };
+            }
+            connects.iter().any(|connect| touched.contains(&connect.from_sheet) || touched.contains(&connect.to_sheet))
+        };
+        let need_reroute = reroute && !connects.is_empty() && touched();
+        let mut bytes;
+        let mut moved;
+        // Bring the editor the edit was made from up to date with the cells it wrote: then the connectors can be routed from it,
+        // and their patches go in the same page write as the edit's own patches instead of writing, inflating and parsing the page
+        // twice. Any other kind of patch writes the page first and opens it again.
+        let in_place = need_reroute && editor.apply_cell_patches(&patches);
+        if in_place {
+            let jump = self.document.as_ref().and_then(|document| document.pages.get(page)).and_then(|page| page.line_jump.clone()).unwrap_or_default();
+            editor.set_avoid_shapes(self.avoid_shapes);
+            let reroutes = editor.reroute_connectors_after(connects, &jump, &changed);
+            if !reroutes.is_empty() {
+                adopt_changed.extend(reroutes.iter().map(|patch| patch.visio_id.clone()));
+            }
+            let mut all_patches = patches;
+            all_patches.extend(reroutes);
+            bytes = patch_page(package, page, &all_patches, &[], &removed).map_err(|e| e.to_string())?;
+            if let Some(font) = new_font {
+                // A font the document does not list yet is added to its font list, as Visio does.
+                let styled = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+                bytes = layoutcraft_vsdx::writer::ensure_face_names(&styled, &[font]).map_err(|e| e.to_string())?;
+            }
+            moved = Package::from_written_bytes(&bytes).map_err(|e| e.to_string())?;
+        } else {
+            bytes = patch_page(package, page, &patches, &[], &removed).map_err(|e| e.to_string())?;
+            if let Some(font) = new_font {
+                // A font the document does not list yet is added to its font list, as Visio does.
+                let styled = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+                bytes = layoutcraft_vsdx::writer::ensure_face_names(&styled, &[font]).map_err(|e| e.to_string())?;
+            }
+            // Connectors glued to connection points follow the shapes that moved. The result is parsed once: the package is kept
+            // when nothing is rerouted.
+            moved = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+            if need_reroute {
+                let editor = match &self.import_state {
+                    Some(state) => state.open_editor(package, &moved, page),
+                    None => GroupEditor::open(&moved, page),
+                }
+                .map_err(|e| e.to_string())?;
+                let jump = moved.pages().map_err(|e| e.to_string())?[page].line_jump.clone().unwrap_or_default();
                 editor.set_avoid_shapes(self.avoid_shapes);
                 let reroutes = editor.reroute_connectors_after(connects, &jump, &changed);
                 if !reroutes.is_empty() {
@@ -1127,6 +1148,9 @@ impl Engine {
     /// After an edit: the tail of every callout whose own frame or whose target's frame changed (`before`: the boxes before the edit). A
     /// callout stays where it is when its target moves, and only its tail follows (measured, `docs/45-containers.md`). Part of the edit's undo step.
     fn settle_callouts(&mut self, page: usize, before: &BTreeMap<String, Bounds>) -> Result<(), String> {
+        if self.import_state.as_ref().and_then(|state| state.page_has_links(page)) == Some(false) {
+            return Ok(());
+        }
         let links = self.callout_links(page)?;
         if links.is_empty() {
             return Ok(());
@@ -1443,6 +1467,9 @@ impl Engine {
     /// measured, and its help says dropping a shape into a container adds it: `docs/45-containers.md`.)
     fn settle_membership(&mut self, page: usize, moved: &[String], before: &BTreeMap<String, Bounds>) -> Result<(), String> {
         use layoutcraft_vsdx::containers::{page_membership, with_membership};
+        if self.import_state.as_ref().and_then(|state| state.page_has_links(page)) == Some(false) {
+            return Ok(());
+        }
         let after = self.boxes(page);
         let package = self.package.as_ref().ok_or("no document")?;
         let part = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.part.clone();

@@ -977,6 +977,43 @@ fn route_ends(from_sites: &[Site], a: Rect, to_sites: &[Site], b: Rect, others: 
     Some((f, t, route_right_angle(f, t, &[a, b], origin), true))
 }
 
+/// The changed shapes and all the shapes inside them (a connector inside a changed group is touched too); IDs the editor does
+/// not know contribute nothing.
+fn touched_set(editor: &GroupEditor, ids: &[String]) -> std::collections::HashSet<String> {
+    let mut set = std::collections::HashSet::new();
+    for id in ids {
+        if let Ok(subtree) = editor.subtree_ids(id) {
+            set.extend(subtree);
+        }
+    }
+    set
+}
+
+/// The glue rows of one page by the connector sheet they start from, for BeginX and EndX (the first row wins, as the linear
+/// search did): a reroute of the page looks each connector's glue up without walking every row.
+struct GlueIndex<'a> {
+    begin: std::collections::HashMap<&'a str, &'a Connect>,
+    end: std::collections::HashMap<&'a str, &'a Connect>,
+}
+
+impl<'a> GlueIndex<'a> {
+    fn new(connects: &'a [Connect]) -> Self {
+        let (mut begin, mut end) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+        for connect in connects {
+            if connect.from_cell == "BeginX" {
+                begin.entry(connect.from_sheet.as_str()).or_insert(connect);
+            } else if connect.from_cell == "EndX" {
+                end.entry(connect.from_sheet.as_str()).or_insert(connect);
+            }
+        }
+        Self { begin, end }
+    }
+
+    fn of(&self, connector: &str, begin: bool) -> Option<&'a Connect> {
+        if begin { self.begin.get(connector).copied() } else { self.end.get(connector).copied() }
+    }
+}
+
 impl GroupEditor {
     /// Route connectors round the other shapes of the page too (default: only round the two they are glued to). Visio does (docs/66).
     pub fn set_avoid_shapes(&self, avoid: bool) {
@@ -1354,14 +1391,16 @@ impl GroupEditor {
     /// left out (it moves with its group); so is one that no moved shape touches. Same router as `reroute_connectors`.
     pub fn preview_connector_routes(&self, connects: &[Connect], moved: &[String], delta: (f64, f64)) -> Vec<(String, Vec<(f64, f64)>)> {
         *self.shift.borrow_mut() = Some((moved.to_vec(), delta));
-        let touched = |id: &str| self.chain(id).is_some_and(|chain| chain.iter().any(|node| moved.contains(&node.id)));
+        let touched = touched_set(self, moved);
+        let glues = GlueIndex::new(connects);
         let mut out = Vec::new();
         for (node, off) in self.connector_nodes() {
-            if is_group(node) || num(node, "Angle").unwrap_or(0.0).abs() > EPS || touched(&node.id) {
+            if is_group(node) || num(node, "Angle").unwrap_or(0.0).abs() > EPS || touched.contains(node.id.as_str()) {
                 continue;
             }
-            let (Some((from_id, from_n)), Some((to_id, to_n))) = (self.glued_point(connects, &node.id, "Begin"), self.glued_point(connects, &node.id, "End")) else { continue };
-            if !touched(from_id) && !touched(to_id) {
+            let glued = |begin: bool| glues.of(&node.id, begin).and_then(|glue| self.glued_from_connect(glue));
+            let (Some((from_id, from_n)), Some((to_id, to_n))) = (glued(true), glued(false)) else { continue };
+            if !touched.contains(from_id) && !touched.contains(to_id) {
                 continue;
             }
             let (Some(from_end), Some(to_end)) = (self.end_sites(from_id, from_n), self.end_sites(to_id, to_n)) else { continue };
@@ -1378,8 +1417,7 @@ impl GroupEditor {
     /// Where the `prefix` end ("Begin" / "End") of connector `id` is glued: the shape, and the 1-based connection point or
     /// `None` for the whole shape. A point with a name of its own (`Connections.<name>.X`) is looked up by that name. No
     /// answer when the end is loose or glued to something not understood: such a connector must be left as it is.
-    fn glued_point<'a>(&self, connects: &'a [Connect], id: &str, prefix: &str) -> Option<(&'a str, Option<usize>)> {
-        let glue = connects.iter().find(|c| c.from_sheet == id && c.from_cell == format!("{prefix}X"))?;
+    fn glued_from_connect<'a>(&self, glue: &'a Connect) -> Option<(&'a str, Option<usize>)> {
         let (sheet, cell) = (glue.to_sheet.as_str(), glue.to_cell.as_str());
         if matches!(cell, "PinX" | "PinY") {
             return Some((sheet, None));
@@ -1614,21 +1652,25 @@ impl GroupEditor {
     }
 
     fn reroute(&self, connects: &[Connect], jump: &LineJump, changed: Option<&[String]>) -> Vec<ShapeCellPatch> {
-        // checking the direct ID first keeps the connectors the edit did not touch out of `chain`, which walks the page's roots
-        let changed_set: Option<std::collections::HashSet<&str>> = changed.map(|ids| ids.iter().map(String::as_str).collect());
-        let touched = |id: &str| match &changed_set {
-            None => true,
-            Some(set) => set.contains(id) || self.chain(id).is_some_and(|chain| chain.iter().any(|node| set.contains(node.id.as_str()))),
+        // The shapes the edit changed and everything inside them; a connector is touched when it or either shape it is glued to
+        // is in this set. Building the set once (from the changed shapes' subtrees) keeps every connector lookup out of `chain`,
+        // which walks the page's roots.
+        let touched = match changed {
+            None => None,
+            Some(ids) => Some(touched_set(self, ids)),
         };
+        let touched = |id: &str| touched.as_ref().is_none_or(|set| set.contains(id));
         let mut patches = Vec::new();
         // New hop-free routes (page inches) of the connectors rerouted below, with their frame origin.
         let mut rerouted: BTreeMap<String, (Vec<(f64, f64)>, (f64, f64))> = BTreeMap::new();
+        let glues = GlueIndex::new(connects);
         for (node, off) in self.connector_nodes() {
             // A group with end points (a cable or shelf symbol) draws its members: a route written into it would destroy it.
             if is_group(node) || num(node, "Angle").unwrap_or(0.0).abs() > EPS {
                 continue;
             }
-            let (from_glue, to_glue) = (self.glued_point(connects, &node.id, "Begin"), self.glued_point(connects, &node.id, "End"));
+            let glued = |begin: bool| glues.of(&node.id, begin).and_then(|glue| self.glued_from_connect(glue));
+            let (from_glue, to_glue) = (glued(true), glued(false));
             // One end glued, the other loose: the glued end follows its shape and the loose end stays where it is, as when such a
             // connector is drawn (`add_connector_between`). Before, such a connector was skipped and its glued end stayed behind.
             // Only after an edit that names what it changed: a reroute of the whole page leaves such connectors as they were.
@@ -1872,11 +1914,17 @@ impl GroupEditor {
         let crossed_before = |route: &Vec<(f64, f64)>| {
             old_routes.iter().any(|old| compute_hops(&[route.clone(), old.clone()], jump).iter().any(|hops| !hops.is_empty()))
         };
+        // Which connectors a rerouted connector crosses now: read from the rerouted connectors' own hops instead of
+        // scanning every pair of connectors again (that was quadratic on a page of 2000 connectors).
+        let rerouted_indices: std::collections::HashSet<usize> = entries.iter().enumerate().filter(|(_, e)| rerouted.contains_key(e.id)).map(|(i, _)| i).collect();
+        let mut crossed_by_rerouted: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        for &j in &rerouted_indices {
+            for hop in &hops[j] {
+                crossed_by_rerouted.insert(hop.other);
+            }
+        }
         for (index, entry) in entries.iter().enumerate() {
-            let crosses_rerouted = hops[index].iter().any(|h| rerouted.contains_key(entries[h.other].id))
-                || entries.iter().enumerate().any(|(j, other)| {
-                    rerouted.contains_key(other.id) && hops[j].iter().any(|h| h.other == index)
-                });
+            let crosses_rerouted = hops[index].iter().any(|h| rerouted_indices.contains(&h.other)) || crossed_by_rerouted.contains(&index);
             let is_rerouted = rerouted.contains_key(entry.id);
             // a connector with hops that no rerouted connector crosses, now or before, keeps the hops it has (Visio keeps them as stored)
             if !(is_rerouted || crosses_rerouted || (entry.stored_hops && crossed_before(&entry.route))) {
@@ -3379,41 +3427,64 @@ fn compute_hops(routes: &[Vec<(f64, f64)>], jump: &LineJump) -> Vec<Vec<Hop>> {
     }
     let width = HOP_WIDTH * jump.factor_x;
     let eps = 0.005;
-    for (i, a) in routes.iter().enumerate() {
-        for (j, b) in routes.iter().enumerate() {
-            if i == j {
+    // A hop needs a horizontal segment of one route to cross a vertical segment of another. Only those segments are
+    // kept, the vertical ones sorted by x, so a page of many parallel connectors costs about as much as its segments
+    // instead of every pair of routes (that was quadratic: 2000 connectors cost about 100 ms on every edit).
+    struct Horizontal {
+        route: usize,
+        segment: usize,
+        x0: f64,
+        x1: f64,
+        y: f64,
+    }
+    struct Vertical {
+        route: usize,
+        x: f64,
+        y0: f64,
+        y1: f64,
+    }
+    let mut horizontals: Vec<Horizontal> = Vec::new();
+    let mut verticals: Vec<Vertical> = Vec::new();
+    for (route, path) in routes.iter().enumerate() {
+        for (segment, pair) in path.windows(2).enumerate() {
+            let (a, b) = (pair[0], pair[1]);
+            if (a.1 - b.1).abs() <= 1e-9 && (a.0 - b.0).abs() > 1e-9 {
+                horizontals.push(Horizontal { route, segment, x0: a.0, x1: b.0, y: a.1 });
+            } else if (a.0 - b.0).abs() <= 1e-9 && (a.1 - b.1).abs() > 1e-9 {
+                verticals.push(Vertical { route, x: a.0, y0: a.1, y1: b.1 });
+            }
+        }
+    }
+    if horizontals.is_empty() || verticals.is_empty() {
+        return out;
+    }
+    verticals.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let between = |lo: f64, hi: f64, v: f64, margin: f64| v > lo.min(hi) + margin && v < lo.max(hi) - margin;
+    for h in &horizontals {
+        let (lo_x, hi_x) = (h.x0.min(h.x1), h.x0.max(h.x1));
+        // A crossing point's x is the vertical segment's x and must be strictly between the horizontal ends.
+        let from = verticals.partition_point(|v| v.x <= lo_x);
+        let to = verticals.partition_point(|v| v.x < hi_x);
+        for v in &verticals[from..to] {
+            if v.route == h.route {
                 continue;
             }
-            for (si, sa) in a.windows(2).enumerate() {
-                // `a`'s horizontal segment against `b`'s vertical one.
-                if (sa[0].1 - sa[1].1).abs() > 1e-9 || (sa[0].0 - sa[1].0).abs() < 1e-9 {
-                    continue;
-                }
-                for sb in b.windows(2) {
-                    if (sb[0].0 - sb[1].0).abs() > 1e-9 || (sb[0].1 - sb[1].1).abs() < 1e-9 {
-                        continue;
-                    }
-                    let (x, y) = (sb[0].0, sa[0].1);
-                    let h_jumps = match jump.code {
-                        1 | 7 => true,
-                        2 => false,
-                        3 | 4 => i > j,
-                        _ => i < j,
-                    };
-                    let between = |lo: f64, hi: f64, v: f64, margin: f64| v > lo.min(hi) + margin && v < lo.max(hi) - margin;
-                    let (h_margin, v_margin) = if h_jumps { (width / 2.0 + eps, eps) } else { (eps, width / 2.0 + eps) };
-                    if !between(sa[0].0, sa[1].0, x, h_margin) || !between(sb[0].1, sb[1].1, y, v_margin) {
-                        continue;
-                    }
-                    if h_jumps {
-                        out[i].push(Hop { segment: si, along: (x - sa[0].0).abs(), horizontal: true, other: j });
-                    } else {
-                        // The vertical segment of `b` hops over `a`: find its index in `b`.
-                        if let Some(sj) = b.windows(2).position(|w| w[0] == sb[0] && w[1] == sb[1]) {
-                            out[j].push(Hop { segment: sj, along: (y - sb[0].1).abs(), horizontal: false, other: i });
-                        }
-                    }
-                }
+            let (i, j) = (h.route, v.route);
+            let h_jumps = match jump.code {
+                1 | 7 => true,
+                2 => false,
+                3 | 4 => i > j,
+                _ => i < j,
+            };
+            let (h_margin, v_margin) = if h_jumps { (width / 2.0 + eps, eps) } else { (eps, width / 2.0 + eps) };
+            if !between(h.x0, h.x1, v.x, h_margin) || !between(v.y0, v.y1, h.y, v_margin) {
+                continue;
+            }
+            if h_jumps {
+                out[i].push(Hop { segment: h.segment, along: (v.x - h.x0).abs(), horizontal: true, other: j });
+            } else if let Some(segment) = routes[j].windows(2).position(|w| w[0].0 == v.x && w[1].0 == v.x && w[0].1 == v.y0 && w[1].1 == v.y1) {
+                // The vertical segment of route j hops over route i: find its index as the scan did.
+                out[j].push(Hop { segment, along: (h.y - v.y0).abs(), horizontal: false, other: i });
             }
         }
     }

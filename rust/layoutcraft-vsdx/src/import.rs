@@ -64,10 +64,15 @@ impl ImportState {
     pub fn cached_connects(&self, page: usize) -> Option<std::sync::Arc<Vec<crate::Connect>>> {
         self.connects.get(page).cloned().flatten()
     }
+
+    /// Whether the page's XML has a `Relationships` cell or a container row, when the page cache knows the page.
+    pub fn page_has_links(&self, page: usize) -> Option<bool> {
+        self.pages.get(page)?.as_ref().map(|cache| cache.has_links)
+    }
 }
 
 /// Pages with more top-level shapes than this do not keep the flattened output of their shapes.
-const MAX_CACHED_NODES: usize = 1500;
+const MAX_CACHED_NODES: usize = 5000;
 
 #[derive(Debug)]
 struct PageCache {
@@ -76,6 +81,9 @@ struct PageCache {
     /// The `source` roots are exactly the page's resolved shapes (no unread shape, no line box turned positive): an editor can be
     /// opened on them without parsing and resolving the page again.
     editor_ready: bool,
+    /// The page XML has a `Relationships` cell or a container `User` row: an edit of a page without either need not parse the
+    /// page for membership or callouts.
+    has_links: bool,
     nodes: Vec<std::sync::Arc<NodeCache>>,
 }
 
@@ -163,14 +171,17 @@ struct FastPage {
     resolved: Vec<std::sync::Arc<ResolvedShape>>,
     shapes: Vec<Shape>,
     node_caches: Vec<std::sync::Arc<NodeCache>>,
+    /// Every shape ID inside a changed top-level shape (the changed ones themselves included).
+    changed_ids: std::collections::HashSet<String>,
+    has_links: bool,
 }
 
 /// Take the page's top-level `Shape` ranges from `xml` (a quick scan of the tags, not an XML parse), and map each sheet ID
 /// in `changed` to the top-level shape that holds it. `None` when the scan cannot be trusted (unbalanced tags, no such ID).
-fn top_level_shapes(xml: &str, changed: &[String]) -> Option<(Vec<(String, usize, usize)>, std::collections::HashMap<String, usize>)> {
+fn top_level_shapes<'a>(xml: &'a str, changed: &[String]) -> Option<(Vec<(&'a str, usize, usize)>, std::collections::HashMap<&'a str, usize>)> {
     let wanted: std::collections::HashSet<&str> = changed.iter().map(String::as_str).collect();
-    let mut tops: Vec<(String, usize, usize)> = Vec::new();
-    let mut stack: Vec<(usize, Option<String>)> = Vec::new();
+    let mut tops: Vec<(&'a str, usize, usize)> = Vec::new();
+    let mut stack: Vec<(usize, Option<&'a str>)> = Vec::new();
     let mut map = std::collections::HashMap::new();
     let mut at = 0usize;
     while let Some(relative) = xml[at..].find('<') {
@@ -188,7 +199,7 @@ fn top_level_shapes(xml: &str, changed: &[String]) -> Option<(Vec<(String, usize
                 tops.get_mut(top)?.2 = end;
             }
             if let Some(id) = id {
-                if wanted.contains(id.as_str()) {
+                if wanted.contains(id) {
                     map.insert(id, top);
                 }
             }
@@ -199,17 +210,15 @@ fn top_level_shapes(xml: &str, changed: &[String]) -> Option<(Vec<(String, usize
             let close = xml[pos..].find('>')?;
             let end = pos + close + 1;
             let tag = &xml[pos..end];
-            let id = crate::writer::attr(tag, "ID");
+            let id = crate::writer::attr_ref(tag, "ID");
             let self_closing = tag.trim_end().ends_with("/>");
             if stack.is_empty() {
                 let top = tops.len();
-                let name = id.clone().unwrap_or_default();
+                let name = id.unwrap_or("");
                 if self_closing {
                     tops.push((name, pos, end));
-                    if let Some(id) = id {
-                        if wanted.contains(id.as_str()) {
-                            map.insert(id, top);
-                        }
+                    if id.is_some_and(|id| wanted.contains(id)) {
+                        map.insert(name, top);
                     }
                 } else {
                     tops.push((name, pos, 0));
@@ -217,7 +226,7 @@ fn top_level_shapes(xml: &str, changed: &[String]) -> Option<(Vec<(String, usize
                 }
             } else if self_closing {
                 if let Some(id) = id {
-                    if wanted.contains(id.as_str()) {
+                    if wanted.contains(id) {
                         map.insert(id, stack.last()?.0);
                     }
                 }
@@ -265,12 +274,12 @@ fn import_edited_page(
     }
     let xml = package.text(&page.part).ok()?;
     let (tops, id_to_top) = top_level_shapes(xml, hint.changed_shapes)?;
-    if tops.len() != cache.nodes.len() || tops.iter().enumerate().any(|(index, top)| top.0 != cache.nodes[index].source.id) {
+    if tops.len() != cache.nodes.len() || tops.iter().enumerate().any(|(index, top)| top.0 != cache.nodes[index].source.id.as_str()) {
         return None;
     }
     let mut changed_tops: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
     for id in hint.changed_shapes {
-        changed_tops.insert(*id_to_top.get(id)?);
+        changed_tops.insert(*id_to_top.get(id.as_str())?);
     }
     let mut parsed: BTreeMap<usize, std::sync::Arc<ResolvedShape>> = BTreeMap::new();
     for &index in &changed_tops {
@@ -288,6 +297,12 @@ fn import_edited_page(
             return None;
         }
         parsed.insert(index, std::sync::Arc::new(root));
+    }
+    let mut changed_ids = std::collections::HashSet::new();
+    for root in parsed.values() {
+        root.walk(&mut |node| {
+            changed_ids.insert(node.id.clone());
+        });
     }
     let mut resolved = Vec::with_capacity(cache.nodes.len());
     for index in 0..cache.nodes.len() {
@@ -313,7 +328,7 @@ fn import_edited_page(
         flatten_node(&drawn_node, IDENTITY, page_height, &mut stack, &mut shapes, &mut z, styles, theme, None, false);
         node_caches.push(std::sync::Arc::new(NodeCache { source: node.clone(), drawn: drawn_node.as_ref().clone(), z_start, z_end: z, shapes: shapes[first..].to_vec() }));
     }
-    Some(FastPage { resolved, shapes, node_caches })
+    Some(FastPage { resolved, shapes, node_caches, changed_ids, has_links: xml.contains("Relationships") || xml.contains("msvStructureType") })
 }
 
 /// What an edit changed on one page: the sheet IDs of the shapes whose page XML the edit wrote. Other top-level shapes
@@ -457,8 +472,8 @@ pub fn import_document_with_edit(
             }),
             _ => None,
         };
-        let (is_fast, resolved, mut shapes, unread, pristine, editor_ready, foreign, foreground_start, node_caches, keep_cache) = if let Some(fast) = edited {
-            (true, fast.resolved, fast.shapes, Vec::new(), None, true, BTreeMap::new(), 0, fast.node_caches, true)
+        let (is_fast, resolved, mut shapes, unread, pristine, editor_ready, foreign, foreground_start, node_caches, keep_cache, mut fast_changed_ids, has_links) = if let Some(fast) = edited {
+            (true, fast.resolved, fast.shapes, Vec::new(), None, true, BTreeMap::new(), 0, fast.node_caches, true, Some(fast.changed_ids), fast.has_links)
         } else {
             let tree = package.page_shapes(&page.part)?;
             let (mut resolved_owned, unread) = catalog.resolve_readable(&tree);
@@ -558,10 +573,11 @@ pub fn import_document_with_edit(
             }
             let foreign = collect_foreign(&drawn);
             drop(drawn);
-            (false, resolved, shapes, unread, pristine, editor_ready, foreign, foreground_start, node_caches, keep_cache)
+            let has_links = package.text(&page.part).is_ok_and(|text| text.contains("Relationships") || text.contains("msvStructureType"));
+            (false, resolved, shapes, unread, pristine, editor_ready, foreign, foreground_start, node_caches, keep_cache, None, has_links)
         };
         left_out.push(unread.into_iter().map(|reason| format!("page \"{}\": {reason}", page.name)).collect());
-        new_page_caches.push(keep_cache.then(|| std::sync::Arc::new(PageCache { key: cache_key, editor_ready, nodes: node_caches })));
+        new_page_caches.push(keep_cache.then(|| std::sync::Arc::new(PageCache { key: cache_key, editor_ready, has_links, nodes: node_caches })));
         let page_connects = if is_fast && edit.is_some_and(|hint| hint.connects_unchanged) {
             match reuse.as_ref().and_then(|(_, _, state, _)| state.cached_connects(page_index)) {
                 Some(connects) => connects,
@@ -572,6 +588,24 @@ pub fn import_document_with_edit(
         };
         new_connects.push(Some(page_connects.clone()));
         let sites = glued_sites(pristine.as_deref().unwrap_or(&resolved), page_connects.as_slice());
+        // An unchanged connector stays as the previous import converted it, unless it is glued to a changed shape (its ends may
+        // have moved or a connection point changed): then its conversion is redone. On a big page this skips most connectors.
+        if let Some(changed) = fast_changed_ids.as_mut() {
+            for connect in page_connects.as_slice() {
+                if changed.contains(&connect.to_sheet) {
+                    changed.insert(connect.from_sheet.clone());
+                }
+            }
+        }
+        let previous_connectors: BTreeMap<&str, &layoutcraft_model::Connector> = match (&reuse, &fast_changed_ids) {
+            (Some((_, old_document, _, _)), Some(_)) => old_document
+                .pages
+                .get(page_index)
+                .map(|old_page| old_page.connectors.iter().filter_map(|connector| Some((connector.visio_id.as_deref()?, connector))).collect())
+                .unwrap_or_default(),
+            _ => BTreeMap::new(),
+        };
+        let connector_reuse = fast_changed_ids.as_ref().map(|changed| (&previous_connectors, changed));
         let mut connectors = convert_connectors(
             &resolved,
             page_height,
@@ -580,6 +614,7 @@ pub fn import_document_with_edit(
             &shapes,
             &styles,
             &theme,
+            connector_reuse,
         );
         let page_rels = package.relationships(&page.part)?;
         attach_images(
@@ -595,13 +630,15 @@ pub fn import_document_with_edit(
                 shape.visio_id = Some(owner);
             }
         }
-        resolve_callout_links(&mut shapes);
+        if has_links {
+            resolve_callout_links(&mut shapes);
+        }
         let layers = page.layers.clone();
         apply_layer_visibility(&mut shapes[foreground_start..], &resolved, &layers);
         apply_layer_colors(&mut shapes[foreground_start..], &resolved, &layers);
         let guides = collect_guides(&resolved);
         let groups = collect_groups(&resolved, &shapes, page_height);
-        let containers = crate::containers::apply(&resolved, &mut shapes, &mut connectors);
+        let containers = if has_links { crate::containers::apply(&resolved, &mut shapes, &mut connectors) } else { Vec::new() };
         metafile_widths.push(media_collector.take_page_widths());
         out.push(Page {
             id: page.id.clone(),
@@ -3557,6 +3594,7 @@ fn convert_connectors<T: Borrow<ResolvedShape>>(
     shapes: &[Shape],
     styles: &DocumentStyles,
     theme: &Theme,
+    reuse: Option<(&BTreeMap<&str, &Connector>, &std::collections::HashSet<String>)>,
 ) -> Vec<Connector> {
     let targets: BTreeMap<&str, &Shape> = shapes
         .iter()
@@ -3601,6 +3639,7 @@ fn convert_connectors<T: Borrow<ResolvedShape>>(
         z: &mut f64,
         order: &mut f64,
         out: &mut Vec<Connector>,
+        reuse: Option<(&BTreeMap<&str, &Connector>, &std::collections::HashSet<String>)>,
     ) {
         for node in nodes {
             let node = node.borrow();
@@ -3617,6 +3656,18 @@ fn convert_connectors<T: Borrow<ResolvedShape>>(
                 }
             }
             if is_connector(node) {
+                if let Some((cache, dirty)) = reuse {
+                    if !dirty.contains(&node.id) {
+                        if let Some(previous) = cache.get(node.id.as_str()) {
+                            let mut connector = (*previous).clone();
+                            connector.z = Some(current);
+                            connector.order_z = Some(order_z);
+                            connector.containers.clear();
+                            out.push(connector);
+                            continue;
+                        }
+                    }
+                }
                 // A connector inside a group keeps its cells in the group's own
                 // coordinates; `parent` brings its points onto the page.
                 let mut connector = convert_connector(
@@ -3652,6 +3703,7 @@ fn convert_connectors<T: Borrow<ResolvedShape>>(
                 z,
                 order,
                 out,
+                reuse,
             );
         }
     }
@@ -3669,6 +3721,7 @@ fn convert_connectors<T: Borrow<ResolvedShape>>(
         &mut z,
         &mut order,
         &mut out,
+        reuse,
     );
     out
 }

@@ -432,7 +432,19 @@ impl Package {
         Ok(package)
     }
 
+    /// Read package bytes just written by this crate's writer: the same as `from_bytes` without the shape-nesting check
+    /// on the page and master parts the writer itself just produced (an opened file was checked when it was opened).
+    pub fn from_written_bytes(bytes: &[u8]) -> Result<Self> {
+        let mut package = Self::from_zip_bytes_with(bytes, false)?;
+        package.source = Some(std::sync::Arc::new(bytes.to_vec()));
+        Ok(package)
+    }
+
     fn from_zip_bytes(bytes: &[u8]) -> Result<Self> {
+        Self::from_zip_bytes_with(bytes, true)
+    }
+
+    fn from_zip_bytes_with(bytes: &[u8], check_shape_depth: bool) -> Result<Self> {
         // craft-zip checks the entry count on the raw bytes before the directory is indexed, refuses an entry that expands past
         // MAX_ENTRY_BYTES or past the size it declares, and keeps the running total under MAX_TOTAL_BYTES while it reads.
         let limits = craft_zip::Limits { max_entries: MAX_ENTRIES, max_total_bytes: MAX_TOTAL_BYTES };
@@ -449,7 +461,7 @@ impl Package {
                 .read_index(index, MAX_ENTRY_BYTES)
                 .map_err(zip_error)?
                 .ok_or_else(|| Error(format!("unsafe ZIP entry name: {name}")))?;
-            if name.ends_with(".xml") && (name.starts_with("visio/pages/") || name.starts_with("visio/masters/")) && shape_depth_exceeds(&bytes, MAX_SHAPE_DEPTH) {
+            if check_shape_depth && name.ends_with(".xml") && (name.starts_with("visio/pages/") || name.starts_with("visio/masters/")) && shape_depth_exceeds(&bytes, MAX_SHAPE_DEPTH) {
                 return Err(Error(format!("{name}: shapes are nested more than {MAX_SHAPE_DEPTH} levels deep")));
             }
             entries.insert(name, bytes);

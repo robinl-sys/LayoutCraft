@@ -130,6 +130,25 @@ impl GeometryRow {
 }
 
 impl ShapeCellPatch {
+    /// True when the patch only sets cell values (a frame move, resize, turn or a connector route), with no text, section,
+    /// shape data or child shapes: the kinds of patch an editor's resolved shapes can take without the page XML.
+    pub fn cells_only(&self) -> bool {
+        self.text.is_none()
+            && self.text_edit.is_none()
+            && self.char_size.is_none()
+            && self.char_cells.is_empty()
+            && self.char_style.is_none()
+            && self.geometry_flags.is_empty()
+            && self.rich.is_none()
+            && self.data.is_empty()
+            && self.section_cells.is_empty()
+            && self.geometry_rows.is_none()
+            && self.text_range.is_none()
+            && self.row_overrides.is_empty()
+            && self.append_children.is_none()
+            && self.data_edits.is_empty()
+    }
+
     pub fn new(visio_id: impl Into<String>) -> Self {
         Self {
             visio_id: visio_id.into(),
@@ -638,9 +657,7 @@ pub fn patch_page_with_media(
         xml.insert_str(insert, &shape_xml);
         let _ = (media_part, rel_id);
     }
-    for patch in patches {
-        xml = patch_shape_in_text(&xml, patch)?;
-    }
+    xml = patch_shapes_in_text(&xml, patches)?;
     extras.insert(page.part.clone(), xml.into_bytes());
     write_package(package, extras)
 }
@@ -1058,10 +1075,97 @@ pub(crate) fn num_text(value: f64) -> String {
     }
 }
 
+fn patch_shapes_in_text(xml: &str, patches: &[ShapeCellPatch]) -> Result<String> {
+    if patches.len() <= 1 {
+        let mut out = xml.to_string();
+        for patch in patches {
+            out = patch_shape_in_text(&out, patch)?;
+        }
+        return Ok(out);
+    }
+    // Find every shape's range once, then patch each outermost shape from the end of the page backwards so the earlier
+    // ranges stay valid: scanning the whole page again for each patch made an edit of several shapes cost patches x
+    // page size. Patches to shapes inside one group are applied together on that group's range (nested ranges would
+    // otherwise shift under each other).
+    let (ranges, all) = shape_ranges(xml);
+    let mut groups: BTreeMap<usize, (usize, Vec<usize>)> = BTreeMap::new();
+    for (index, patch) in patches.iter().enumerate() {
+        let (start, end) = ranges
+            .get(&patch.visio_id)
+            .copied()
+            .ok_or_else(|| Error(format!("shape {} not found", patch.visio_id)))?;
+        let (outer_start, outer_end) = all
+            .iter()
+            .filter(|(os, oe)| *os <= start && end <= *oe)
+            .min_by_key(|(os, oe)| (*os, usize::MAX - *oe))
+            .copied()
+            .unwrap_or((start, end));
+        groups.entry(outer_start).or_insert((outer_end, Vec::new())).1.push(index);
+    }
+    let mut out = xml.to_string();
+    for (start, (end, indices)) in groups.into_iter().rev() {
+        let mut shape = out[start..end].to_string();
+        for index in indices {
+            shape = patch_shape_in_text(&shape, &patches[index])?;
+        }
+        out.replace_range(start..end, &shape);
+    }
+    Ok(out)
+}
+
+/// The `(start, end)` byte range of every `Shape` element in `xml`, by its `ID` (the first one when an ID repeats, as
+/// `find_shape_range` takes the first), and all the ranges.
+fn shape_ranges(xml: &str) -> (std::collections::HashMap<String, (usize, usize)>, Vec<(usize, usize)>) {
+    let mut ranges = std::collections::HashMap::new();
+    let mut all = Vec::new();
+    let mut stack: Vec<(Option<String>, usize)> = Vec::new();
+    let mut at = 0usize;
+    while let Some(relative) = xml[at..].find('<') {
+        let pos = at + relative;
+        if xml[pos..].starts_with("</Shape>") {
+            if let Some((id, start)) = stack.pop() {
+                let range = (start, pos + "</Shape>".len());
+                all.push(range);
+                if let Some(id) = id {
+                    ranges.entry(id).or_insert(range);
+                }
+            }
+            at = pos + "</Shape>".len();
+        } else if is_shape_open(xml, pos) {
+            let Some(close) = xml[pos..].find('>') else { break };
+            let end = pos + close + 1;
+            let tag = &xml[pos..end];
+            let id = attr(tag, "ID");
+            if tag.trim_end().ends_with("/>") {
+                let range = (pos, end);
+                all.push(range);
+                if let Some(id) = id {
+                    ranges.entry(id).or_insert(range);
+                }
+            } else {
+                stack.push((id, pos));
+            }
+            at = end;
+        } else {
+            at = pos + 1;
+        }
+    }
+    (ranges, all)
+}
+
 fn patch_shape_in_text(xml: &str, patch: &ShapeCellPatch) -> Result<String> {
     let (start, end) = find_shape_range(xml, &patch.visio_id)
         .ok_or_else(|| Error(format!("shape {} not found", patch.visio_id)))?;
-    let mut shape = xml[start..end].to_string();
+    let shape = apply_patch_to_shape(&xml[start..end], patch)?;
+    let mut out = String::with_capacity(xml.len() + shape.len());
+    out.push_str(&xml[..start]);
+    out.push_str(&shape);
+    out.push_str(&xml[end..]);
+    Ok(out)
+}
+
+fn apply_patch_to_shape(xml_shape: &str, patch: &ShapeCellPatch) -> Result<String> {
+    let mut shape = xml_shape.to_string();
     // A self-closing `<Shape .../>` (an empty master-instance override) has no
     // body to hold cells; expand it first or the cells land outside the shape.
     if shape.trim_end().ends_with("/>") {
@@ -1136,11 +1240,7 @@ fn patch_shape_in_text(xml: &str, patch: &ShapeCellPatch) -> Result<String> {
     for edit in &patch.data_edits {
         shape = apply_data_edit(&shape, edit)?;
     }
-    let mut out = String::with_capacity(xml.len() + shape.len());
-    out.push_str(&xml[..start]);
-    out.push_str(&shape);
-    out.push_str(&xml[end..]);
-    Ok(out)
+    Ok(shape)
 }
 
 pub(crate) fn find_shape_range(xml: &str, id: &str) -> Option<(usize, usize)> {
@@ -3703,6 +3803,21 @@ mod tests {
 
         assert!(find_shape_range(NESTED, "4").is_some());
         assert!(find_shape_range(NESTED, "2").is_some());
+    }
+
+    #[test]
+    fn several_shape_patches_apply_like_one_at_a_time_and_reach_nested_shapes() {
+        let patches = vec![
+            ShapeCellPatch::new("1").set("PinX", "1.5"),
+            ShapeCellPatch::new("12").set("PinX", "2.5"),
+            ShapeCellPatch::new("4").set("PinX", "4.5"),
+            ShapeCellPatch::new("12").set("PinY", "3"),
+        ];
+        let one_by_one = patches.iter().fold(NESTED.to_string(), |xml, patch| patch_shape_in_text(&xml, patch).unwrap());
+        let at_once = patch_shapes_in_text(NESTED, &patches).unwrap();
+        assert_eq!(at_once, one_by_one);
+        assert!(at_once.contains("<Cell N='PinX' V='4.5'/>"), "a self-closing nested shape gets its cell");
+        assert!(at_once.contains("<Cell N='PinX' V='2.5'/>") && at_once.contains("<Cell N='PinY' V='3'/>"));
     }
 
     #[test]

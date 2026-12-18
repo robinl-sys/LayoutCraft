@@ -3,6 +3,7 @@
 //! The cell's formula is a sum of terms `DEPENDSON(kind,Sheet.7!SheetRef(),...)` (`docs/04-visio-import.md`): on a container
 //! its members (kind 1), on a list its items (2), on a member its containers (4), on a list item its list (5), and between
 //! lists that belong together (11). Both ends of a membership state it; either one is enough here.
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use layoutcraft_model::{Connector, Shape};
@@ -141,6 +142,11 @@ pub fn with_membership(formula: Option<&str>, kind: u32, id: &str, present: bool
 /// shapes that call themselves containers, each with whether it is locked against changes of membership.
 pub fn page_membership(page_xml: &str) -> (BTreeMap<String, String>, BTreeMap<String, bool>) {
     let (mut formulas, mut declared) = (BTreeMap::new(), BTreeMap::new());
+    // only a `Relationships` formula or a `User` section can state a link or a container: most pages have neither, and
+    // parsing the whole page for them cost an edit of a drawing without containers about 20 ms
+    if !page_xml.contains("Relationships") && !page_xml.contains("msvStructureType") {
+        return (formulas, declared);
+    }
     let Ok(tree) = roxmltree::Document::parse(page_xml) else { return (formulas, declared) };
     for shape in tree.descendants().filter(|node| node.tag_name().name() == "Shape") {
         let Some(id) = shape.attribute("ID") else { continue };
@@ -367,8 +373,9 @@ fn add(into: &mut Vec<String>, id: &str) {
     }
 }
 
-fn every<'a>(nodes: &'a [ResolvedShape], out: &mut Vec<&'a ResolvedShape>) {
+fn every<'a, T: Borrow<ResolvedShape>>(nodes: &'a [T], out: &mut Vec<&'a ResolvedShape>) {
     for node in nodes {
+        let node = node.borrow();
         out.push(node);
         every(&node.children, out);
     }
@@ -376,7 +383,7 @@ fn every<'a>(nodes: &'a [ResolvedShape], out: &mut Vec<&'a ResolvedShape>) {
 
 /// Mark the shapes and connectors of a page with the containers and lists they belong to, and return the page's records:
 /// `{visioId, kind: "container" | "list", members, items, related}`. A reference to a shape the page does not have is left out.
-pub(crate) fn apply(resolved: &[ResolvedShape], shapes: &mut [Shape], connectors: &mut [Connector]) -> Vec<Value> {
+pub(crate) fn apply<T: Borrow<ResolvedShape>>(resolved: &[T], shapes: &mut [Shape], connectors: &mut [Connector]) -> Vec<Value> {
     let mut nodes = Vec::new();
     every(resolved, &mut nodes);
     let ids: BTreeSet<&str> = nodes.iter().map(|node| node.id.as_str()).collect();
@@ -444,6 +451,12 @@ mod tests {
         let gone = with_membership(Some(&with_membership(Some(&both), 4, "1", false)), 4, "9", false);
         assert!(gone.contains("DEPENDSON(4)") && gone.contains("Sheet.7!"), "{gone}");
         assert_eq!(with_membership(Some(&one), 1, "5", false), one);
+    }
+
+    #[test]
+    fn a_page_with_no_relationship_cells_or_container_rows_has_no_membership() {
+        let (formulas, declared) = super::page_membership("<PageContents><Shapes><Shape ID='1'><Cell N='PinX' V='1'/></Shape></Shapes></PageContents>");
+        assert!(formulas.is_empty() && declared.is_empty());
     }
 
     #[test]

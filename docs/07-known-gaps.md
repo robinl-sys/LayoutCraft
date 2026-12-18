@@ -203,7 +203,7 @@ What it says:
 - **An edit is incremental and stays under about 100 ms up to 2000 shapes**: moving ten shapes takes 11 ms at 100 shapes, 26 ms at 500
   and 92 ms at 2000 (was 70 ms, 345 ms and 1984 ms), and undo of that move 6 ms, 16 ms and 62 ms (was 22 ms, 101 ms and 632 ms). Peak
   memory rose at 2000 shapes from 813 MB to 1349 MB: the node cache keeps the page's resolved shapes up to `MAX_CACHED_NODES = 5000`, and
-  page XML is written with a quick deflate level after each edit. Pages with more than 5000 top-level shapes fall back to the full import.
+  page XML larger than 64 KB is written with a quick deflate level after each edit. Pages with more than 5000 top-level shapes fall back to the full import.
 - **Building a drawing one command at a time still grows with the square of its size**: 4.0 s at 100 shapes, 92 s at 500 and 26
   minutes at 2000 shapes (#325).
 - Not measured: a drag with the pointer in the app (the engine is called once per drop, not per mouse move), zoom and pan, drawings with

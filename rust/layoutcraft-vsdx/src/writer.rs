@@ -814,7 +814,7 @@ pub fn write_package_edit(package: &Package, extras: BTreeMap<String, Vec<u8>>, 
             continue;
         }
         if let Some(bytes) = extras.get(name) {
-            writer.start_file(name, entry_options(name))?;
+            writer.start_file(name, entry_options(name, bytes.len()))?;
             writer.write_all(bytes)?;
             continue;
         }
@@ -823,14 +823,14 @@ pub fn write_package_edit(package: &Package, extras: BTreeMap<String, Vec<u8>>, 
             writer.raw_copy_file(file)?;
             continue;
         }
-        writer.start_file(name, entry_options(name))?;
+        writer.start_file(name, entry_options(name, package.entry(name).map_or(0, <[u8]>::len)))?;
         writer.write_all(package.entry(name).unwrap_or(&[]))?;
     }
     for (name, bytes) in extras {
         if package.contains(&name) || remove.contains(&name) {
             continue;
         }
-        writer.start_file(&name, entry_options(&name))?;
+        writer.start_file(&name, entry_options(&name, bytes.len()))?;
         writer.write_all(&bytes)?;
     }
     Ok(writer.finish()?.into_inner())
@@ -838,19 +838,22 @@ pub fn write_package_edit(package: &Package, extras: BTreeMap<String, Vec<u8>>, 
 
 /// How a part is stored: pictures that are compressed already (PNG, JPEG, GIF) are stored as they are - deflating a 40 MB
 /// stencil's media on every edit costs seconds and saves nothing - everything else is deflated.
-fn entry_options(name: &str) -> zip::write::SimpleFileOptions {
+fn entry_options(name: &str, size: usize) -> zip::write::SimpleFileOptions {
     let lower = name.to_ascii_lowercase();
     let packed = [".png", ".jpg", ".jpeg", ".gif"].iter().any(|ext| lower.ends_with(ext));
     // the zip "made by" host defaults to the build OS; pin it so the same model gives the same bytes everywhere
     let options = zip::write::SimpleFileOptions::default().compression_method(if packed { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated }).system(zip::System::Dos);
-    // The page XML is rewritten on every edit, and it is the largest part: a quick deflate level keeps an edit fast while the
-    // other parts (copied from the source zip untouched) keep the default compression. The page is still deflated, deterministically.
-    if !packed && lower.starts_with("visio/pages/page") && lower.ends_with(".xml") {
+    // A large page XML is rewritten on every edit and is the largest part: a quick deflate level keeps an edit fast there. Small
+    // pages keep the default compression (and the committed public fixture packages stay byte-identical).
+    if !packed && size > QUICK_COMPRESSION_ABOVE && lower.starts_with("visio/pages/page") && lower.ends_with(".xml") {
         options.compression_level(Some(1))
     } else {
         options
     }
 }
+
+/// Page XML larger than this (bytes) is deflated at a quick level when the package is written.
+const QUICK_COMPRESSION_ABOVE: usize = 64 * 1024;
 
 pub(crate) fn write_package(package: &Package, extras: BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
     write_package_edit(package, extras, &[])

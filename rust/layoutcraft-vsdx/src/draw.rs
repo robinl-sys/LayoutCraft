@@ -238,7 +238,7 @@ pub(crate) fn line_shape_xml(id: u64, name: &str, x0: f64, y0: f64, x1: f64, y1:
 
 /// Draw a shape of `kind` on page `page_index`: the box from (`x0`, `y0`) to (`x1`, `y1`) in page inches (y up);
 /// a line goes from the first point to the second. Returns the new package bytes and the new shape's ID.
-pub fn draw_shape(package: &Package, page_index: usize, kind: DrawKind, x0: f64, y0: f64, x1: f64, y1: f64) -> Result<(Vec<u8>, String)> {
+pub(crate) fn check_draw(kind: DrawKind, x0: f64, y0: f64, x1: f64, y1: f64) -> Result<()> {
     if ![x0, y0, x1, y1].iter().all(|v| v.is_finite() && v.abs() < 10_000.0) {
         return Err(Error("the shape's position is not a usable number".to_string()));
     }
@@ -253,11 +253,21 @@ pub fn draw_shape(package: &Package, page_index: usize, kind: DrawKind, x0: f64,
     if dx > 200.0 || dy > 200.0 {
         return Err(Error("a shape can be at most 200 in wide and high".to_string()));
     }
+    Ok(())
+}
+
+/// The XML of a drawn shape with the given ID (for a batch that appends several shapes to the page once).
+pub(crate) fn draw_shape_xml(package: &Package, id: u64, kind: DrawKind, x0: f64, y0: f64, x1: f64, y1: f64) -> String {
+    shape_xml(id, kind, x0, y0, x1, y1, themed_style(package))
+}
+
+pub fn draw_shape(package: &Package, page_index: usize, kind: DrawKind, x0: f64, y0: f64, x1: f64, y1: f64) -> Result<(Vec<u8>, String)> {
+    check_draw(kind, x0, y0, x1, y1)?;
     let id = next_shape_id(package, page_index)?;
     let pages = package.pages()?;
     let page = pages.get(page_index).ok_or_else(|| Error(format!("page {page_index} is out of range")))?;
     let xml = package.text(&page.part)?.to_string();
-    let shape = shape_xml(id, kind, x0, y0, x1, y1, themed_style(package));
+    let shape = draw_shape_xml(package, id, kind, x0, y0, x1, y1);
     insert_shape(package, &page.part, xml, &shape, id)
 }
 

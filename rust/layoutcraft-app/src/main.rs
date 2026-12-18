@@ -4538,6 +4538,75 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(end, Some(serde_json::json!({ "sheet": group, "n": number })), "{}", driver.app.status);
     }
 
+    /// Pulling a connector with the Connector tool, or pulling an end of a connector, marks the connection point of the
+    /// target shape the engine's own plan will use before the release, snaps the preview line to it, and says which point
+    /// in words (colour alone is not the signal).
+    #[test]
+    fn pulling_a_connector_shows_the_connection_point_it_would_land_on() {
+        let (mut driver, ids) = Driver::new();
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let target_sites = driver.app.sites_of(&ids[1]);
+        let (left_site, left_at) = *target_sites.iter().min_by(|a, b| a.1.x.total_cmp(&b.1.x)).expect("the target has connection points");
+        let button = |at, pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let pull = |driver: &mut Driver, from: egui::Pos2, to: egui::Pos2| {
+            driver.run(vec![Event::PointerMoved(from)]);
+            driver.run(vec![button(from, true)]);
+            for step in 1..=6 {
+                driver.run(vec![Event::PointerMoved(from + (to - from) * (step as f32 / 6.0))]);
+            }
+        };
+        // the Connector tool: press on the left rectangle, drag to the middle of the right one (well away from its X marks)
+        driver.key(Key::Num3, CTRL);
+        let source = driver.middle_of(&ids[0]);
+        let target = driver.middle_of(&ids[1]);
+        pull(&mut driver, source, target);
+        let preview = driver.app.connector_preview.clone().expect("a preview while pulling a connector");
+        assert_eq!(preview.target.as_deref(), Some(ids[1].as_str()), "the target shape is marked");
+        assert_eq!(preview.site, Some(left_site), "the point facing the source is the one it lands on");
+        assert!(preview.end.distance(left_at) < 1.0, "the preview ends at that point: {:?} vs {left_at:?}", preview.end);
+        assert!(preview.route.len() >= 2 && preview.route.last().is_some_and(|end| end.distance(left_at) < 1.0), "the preview route ends at that point: {:?}", preview.route);
+        assert!(driver.app.status.contains(&format!("connection point {left_site}")), "the status says which point: {}", driver.app.status);
+        let mark = driver.app.scene_to_screen(left_at, image);
+        assert!(
+            driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Circle(circle) if circle.center.distance(mark) < 1.0 && circle.stroke.color == super::appearance::mark::SNAP && circle.radius >= 8.0)),
+            "a ring is drawn round the point it will land on"
+        );
+        driver.run(vec![button(target, false)]);
+        driver.frames(3);
+        driver.wait_for_the_page();
+        let all: serde_json::Value = serde_json::from_str(&driver.app.engine.connectors_json(0).unwrap()).unwrap();
+        let made = all.as_array().unwrap().iter().find(|c| c["begin"]["glue"]["sheet"] == ids[0].as_str()).expect("a connector was drawn");
+        assert_eq!(made["end"]["glue"]["sheet"], ids[1], "the end glues to the target shape: {}", driver.app.status);
+        // dropped on the middle of the shape, the glue is to the whole shape and the route leaves from the point the preview marked
+        let (left_x, left_y) = driver.app.scene_to_page(left_at);
+        assert!((made["end"]["x"].as_f64().unwrap() - left_x).abs() < 0.02 && (made["end"]["y"].as_f64().unwrap() - left_y).abs() < 0.02, "the connector ends at the point the preview marked: {:?} vs ({left_x}, {left_y})", made["end"]);
+
+        // pulling the loose end of a connector to a connection point marks that X and glues to it
+        let (top_site, top_at) = *target_sites.iter().min_by(|a, b| a.1.y.total_cmp(&b.1.y)).expect("the target has connection points");
+        let loose = (5.0, 4.0);
+        let connector = driver.app.engine.add_connector_between(0, &layoutcraft_engine::EndTarget::Glue(ids[0].clone(), None), &layoutcraft_engine::EndTarget::Free(loose.0, loose.1)).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, true);
+        driver.app.selected = Some(connector.clone());
+        driver.frames(3);
+        let (_, end) = driver.app.connector_end_points(&connector).expect("the connector's ends");
+        let (_, loose_y) = driver.app.scene_to_page(end);
+        assert!((loose_y - loose.1).abs() < 0.01, "the loose end is where it was put: {loose_y}");
+        let handle = driver.app.scene_to_screen(end, image);
+        let top = driver.app.scene_to_screen(top_at, image);
+        pull(&mut driver, handle, top);
+        let preview = driver.app.connector_preview.clone().expect("a preview while pulling the connector end");
+        assert_eq!(preview.target.as_deref(), Some(ids[1].as_str()), "the target shape is marked");
+        assert_eq!(preview.site, Some(top_site), "the X under the pointer is the one it lands on");
+        assert!(preview.end.distance(top_at) < 1.0, "the end previews at that point: {:?} vs {top_at:?}", preview.end);
+        driver.run(vec![button(top, false)]);
+        driver.frames(3);
+        driver.wait_for_the_page();
+        let all: serde_json::Value = serde_json::from_str(&driver.app.engine.connectors_json(0).unwrap()).unwrap();
+        let glued = all.as_array().unwrap().iter().find(|c| c["id"] == connector.as_str()).expect("the connector");
+        assert_eq!(glued["end"]["glue"], serde_json::json!({ "sheet": ids[1], "n": top_site }), "the released end glues to the X the preview marked: {}", driver.app.status);
+    }
+
     #[test]
     fn the_connection_point_tool_places_points_on_a_turned_flipped_shape() {
         let (mut driver, ids) = Driver::new();
@@ -8903,10 +8972,25 @@ enum DragMode {
     Segment(usize),
 }
 
-/// A connector end being dragged: which end, and where the other end stays (scene px).
+/// A connector end being dragged: which end, where the other end stays (scene px), and what that other end is glued to.
 struct ConnEndState {
     begin: bool,
     fixed: egui::Pos2,
+    fixed_target: layoutcraft_engine::EndTarget,
+}
+
+/// Where the end of a connector being pulled would land right now (scene px, y down), the target shape whose connection
+/// point is marked, and the preview route from the fixed end to it.
+#[derive(Clone, Debug, PartialEq)]
+struct ConnectorPreview {
+    /// The shape the dragged end would glue to (None when it would stay loose).
+    target: Option<String>,
+    /// Where the dragged end would land.
+    end: egui::Pos2,
+    /// The connection point number of `target` at `end`, when known.
+    site: Option<usize>,
+    /// The preview route in scene px, first = fixed end, last = `end`.
+    route: Vec<egui::Pos2>,
 }
 
 /// The rotation in progress: the shape, the pointer angle at the press (screen, y down), the shape's angle then (`Shape::rot` is in degrees, clockwise; here radians)
@@ -9537,6 +9621,8 @@ struct LayoutCraftApp {
     ruler_grid_draft: Option<[String; 6]>,
     snap_guide: (Option<f32>, Option<f32>),
     conn_end: Option<ConnEndState>,
+    /// While a connector is pulled: where its dragged end would land (target shape, connection point, route).
+    connector_preview: Option<ConnectorPreview>,
     live_routes: Vec<(String, Vec<egui::Pos2>)>,
     /// While shapes are dragged: the containers that releasing here would add to, with their boxes (scene pixels).
     joining: Vec<(String, egui::Rect)>,
@@ -9816,6 +9902,7 @@ impl LayoutCraftApp {
             ruler_grid_draft: None,
             snap_guide: (None, None),
             conn_end: None,
+            connector_preview: None,
             live_routes: Vec::new(),
             joining: Vec::new(),
             last_live_delta: egui::Vec2::ZERO,
@@ -11414,6 +11501,18 @@ impl LayoutCraftApp {
         chain
     }
 
+    /// What the `end_is_begin` end of connector `id` glues to now: its shape and connection point, or its loose position (inches).
+    fn connector_end_target(&self, id: &str, end_is_begin: bool) -> Option<layoutcraft_engine::EndTarget> {
+        let list: serde_json::Value = serde_json::from_str(&self.engine.connectors_json(self.page_index).ok()?).ok()?;
+        let connector = list.as_array()?.iter().find(|connector| connector["id"].as_str() == Some(id))?;
+        let end = &connector[if end_is_begin { "begin" } else { "end" }];
+        let (x, y) = (end["x"].as_f64()?, end["y"].as_f64()?);
+        Some(match end["glue"]["sheet"].as_str() {
+            Some(sheet) => layoutcraft_engine::EndTarget::Glue(sheet.to_string(), end["glue"]["n"].as_u64().map(|n| n as usize)),
+            None => layoutcraft_engine::EndTarget::Free(x, y),
+        })
+    }
+
     /// What a connector end at the scene point `at` glues to: the topmost shape under it (a group member included) at its connection
     /// point within reach; when that shape has none there, the nearest group around it that has one (the ports of a switch module are
     /// points of the module, under a member that holds its picture). Without a point in reach: the topmost shape as a whole, at `at`.
@@ -11516,6 +11615,7 @@ impl LayoutCraftApp {
             return;
         }
         if self.tool == Tool::Connector {
+            self.connector_preview = None;
             match self.connect_target(scene_pointer) {
                 Some((id, start_at, site)) => {
                     self.connect_from_site = site;
@@ -11584,10 +11684,13 @@ impl LayoutCraftApp {
             if let Some((begin, end)) = self.connector_end_points(&selected_id) {
                 for (is_begin, at, other) in [(true, begin, end), (false, end, begin)] {
                     if (self.scene_to_screen(at, image_rect) - pointer).length() <= 10.0 {
-                        self.conn_end = Some(ConnEndState { begin: is_begin, fixed: other });
+                        let (fx, fy) = self.scene_to_page(other);
+                        let fixed_target = self.connector_end_target(&selected_id, !is_begin).unwrap_or(layoutcraft_engine::EndTarget::Free(fx, fy));
+                        self.conn_end = Some(ConnEndState { begin: is_begin, fixed: other, fixed_target });
                         let start = egui::Rect::from_min_size(at, egui::Vec2::ZERO);
                         self.drag = Some(DragState { visio_id: selected_id.clone(), mode: DragMode::ConnEnd, start_pointer: at, end_pointer: at, start_rect: start });
                         self.preview = Some(start);
+                        self.connector_preview = None;
                         self.status = format!("Dragging the {} of connector {selected_id}: release on a shape or connection point to glue it, elsewhere to leave it loose.", if is_begin { "start" } else { "end" });
                         return;
                     }
@@ -11683,6 +11786,89 @@ impl LayoutCraftApp {
             self.panning = false;
             self.status = "Drag to select the shapes inside the rectangle (Space + drag, middle button or the Pan tool move the view).".to_string();
         }
+    }
+
+    /// While a connector is pulled (the Connector tool or a connector end handle), find from the engine where its dragged
+    /// end would land and the route to it, so the target shape's connection point is marked before the release.
+    fn update_connector_preview(&mut self) {
+        let Some((mode, visio_id, start_pointer, end_pointer)) = self.drag.as_ref().map(|drag| (drag.mode, drag.visio_id.clone(), drag.start_pointer, drag.end_pointer)) else {
+            self.connector_preview = None;
+            return;
+        };
+        if !matches!(mode, DragMode::Connect | DragMode::ConnEnd) {
+            self.connector_preview = None;
+            return;
+        }
+        let (start, from, begin) = match mode {
+            DragMode::Connect => {
+                let from = if visio_id.is_empty() {
+                    let (x, y) = self.scene_to_page(start_pointer);
+                    layoutcraft_engine::EndTarget::Free(x, y)
+                } else {
+                    layoutcraft_engine::EndTarget::Glue(visio_id.clone(), self.connect_from_site)
+                };
+                (start_pointer, from, None)
+            }
+            DragMode::ConnEnd => {
+                let Some(state) = self.conn_end.as_ref() else {
+                    self.connector_preview = None;
+                    return;
+                };
+                (state.fixed, state.fixed_target.clone(), Some(state.begin))
+            }
+            _ => unreachable!(),
+        };
+        let target = self.connect_target(end_pointer);
+        // a new connector's loose end goes where the release snaps this point; a pulled connector end stays where it is released
+        let loose_end = if mode == DragMode::Connect { self.snapped_point(end_pointer) } else { end_pointer };
+        let (to, target_id) = match &target {
+            Some((id, _, site)) => (layoutcraft_engine::EndTarget::Glue(id.clone(), *site), Some(id.clone())),
+            None => {
+                let (x, y) = self.scene_to_page(loose_end);
+                (layoutcraft_engine::EndTarget::Free(x, y), None)
+            }
+        };
+        let mut preview = ConnectorPreview { target: None, end: loose_end, site: None, route: vec![start, loose_end] };
+        // With the dragged end loose there is no target to show; a loose end of a new connector still snaps its start to
+        // the source shape's nearest point, which the engine plans, while a dragged end of a connector keeps its other
+        // end where it already sits (Engine::move_connector_end).
+        let plan = target_id.is_some() || (mode == DragMode::Connect && matches!(from, layoutcraft_engine::EndTarget::Glue(..)));
+        if plan {
+            if let Ok(text) = self.engine.preview_connector(self.page_index, &from, &to) {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if let (Some(x), Some(y)) = (value["end"]["x"].as_f64(), value["end"]["y"].as_f64()) {
+                        let end = self.page_to_scene((x, y));
+                        let site = value["end"]["n"].as_u64().map(|n| n as usize);
+                        let route: Vec<egui::Pos2> = value["route"]
+                            .as_array()
+                            .map(|points| points.iter().filter_map(|point| Some(self.page_to_scene((point.get(0)?.as_f64()?, point.get(1)?.as_f64()?)))).collect())
+                            .unwrap_or_default();
+                        preview = ConnectorPreview { target: target_id.clone(), end, site, route: if route.len() >= 2 { route } else { vec![start, end] } };
+                    }
+                }
+            }
+        }
+        // colour is not the only signal: the status bar says the shape and connection point the end would glue to
+        if let Some(id) = &preview.target {
+            let where_to = preview.site.map_or_else(|| "its nearest connection point".to_string(), |n| format!("connection point {n}"));
+            self.status = match mode {
+                DragMode::Connect => format!("Release on shape {id} to glue the connector there ({where_to})."),
+                DragMode::ConnEnd => format!("Release to glue the {} of the connector to shape {id} ({where_to}).", if begin == Some(true) { "start" } else { "end" }),
+                _ => self.status.clone(),
+            };
+        } else if mode == DragMode::Connect {
+            self.status = if visio_id.is_empty() {
+                "Release on a shape to connect to it, or on the empty page.".to_string()
+            } else {
+                format!("Connector from shape {visio_id}{}: release on another shape (on a connection point to glue it there).", self.connect_from_site.map_or(String::new(), |n| format!(" point {n}")))
+            };
+        } else if mode == DragMode::ConnEnd {
+            self.status = format!(
+                "Dragging the {} of connector {visio_id}: release on a shape or connection point to glue it, elsewhere to leave it loose.",
+                if begin == Some(true) { "start" } else { "end" }
+            );
+        }
+        self.connector_preview = Some(preview);
     }
 
     fn update_drag(&mut self, pointer: egui::Pos2, image_rect: egui::Rect) {
@@ -11782,10 +11968,12 @@ impl LayoutCraftApp {
         if let Some(drag) = &mut self.drag {
             drag.end_pointer = pointer;
         }
+        self.update_connector_preview();
     }
 
     fn finish_drag(&mut self, ctx: &egui::Context) {
         self.panning = false;
+        self.connector_preview = None;
         self.live_routes.clear();
         self.joining.clear();
         self.last_live_delta = egui::Vec2::ZERO;
@@ -17673,10 +17861,22 @@ impl eframe::App for LayoutCraftApp {
                         painter.add(egui::Shape::line(screen, egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED)));
                     }
                 }
-                // a connector end being dragged: a line from the other end to the pointer; connectors of moved shapes follow live
-                if let (Some(state), Some(DragState { mode: DragMode::ConnEnd | DragMode::ShapeEnd, end_pointer, .. })) = (&self.conn_end, &self.drag) {
+                // a connector end being dragged: a line from the other end to the pointer (or the engine's planned route);
+                // connectors of moved shapes follow live
+                let drag_stroke = egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED);
+                if let (Some(state), Some(DragState { mode: DragMode::ShapeEnd, end_pointer, .. })) = (&self.conn_end, &self.drag) {
                     let (from, to) = (self.scene_to_screen(state.fixed, image_rect), self.scene_to_screen(*end_pointer, image_rect));
-                    painter.line_segment([from, to], egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED));
+                    painter.line_segment([from, to], drag_stroke);
+                } else if matches!(&self.drag, Some(DragState { mode: DragMode::ConnEnd, .. })) {
+                    if let Some(preview) = &self.connector_preview {
+                        let screen: Vec<egui::Pos2> = preview.route.iter().map(|point| self.scene_to_screen(*point, image_rect)).collect();
+                        if screen.len() >= 2 {
+                            painter.add(egui::Shape::line(screen, drag_stroke));
+                        }
+                    } else if let (Some(state), Some(DragState { end_pointer, .. })) = (&self.conn_end, &self.drag) {
+                        let (from, to) = (self.scene_to_screen(state.fixed, image_rect), self.scene_to_screen(*end_pointer, image_rect));
+                        painter.line_segment([from, to], drag_stroke);
+                    }
                 }
                 // the snap guides (thin orange lines through the snapped position)
                 if let Some(x) = self.snap_guide.0 {
@@ -17872,6 +18072,7 @@ impl eframe::App for LayoutCraftApp {
                 }
                 // connection points: of the selected shape, and with the connector tool of the shape under the pointer and the shapes of the drag
                 {
+                    let preview = self.connector_preview.clone();
                     let mut site_ids: Vec<String> = Vec::new();
                     if let Some(selected) = &self.selected {
                         if self.scene_shape(selected).is_some() {
@@ -17897,16 +18098,42 @@ impl eframe::App for LayoutCraftApp {
                             }
                         }
                     }
+                    if let Some(target) = preview.as_ref().and_then(|preview| preview.target.clone()) {
+                        for id in self.group_chain(&target) {
+                            if !site_ids.contains(&id) {
+                                site_ids.push(id);
+                            }
+                        }
+                    }
+                    let mut marked_landing = false;
                     for id in site_ids {
                         let sites = self.sites_of(&id);
                         let reach = SITE_HIT_PX / self.view_scale().max(0.01);
-                        for (_, site) in sites {
+                        for (n, site) in sites {
                             let at = self.scene_rect_to_screen(egui::Rect::from_min_size(site, egui::Vec2::ZERO), image_rect).min;
+                            let landing = preview.as_ref().is_some_and(|preview| preview.target.as_deref() == Some(id.as_str()) && preview.site == Some(n));
+                            if landing {
+                                marked_landing = true;
+                            }
                             let hot = pointer_scene.is_some_and(|p| (p - site).length() <= reach);
-                            let colour = if hot { appearance::mark::SNAP } else { appearance::mark::SITE };
-                            let arm = if hot { 5.0 } else { 3.5 };
-                            painter.line_segment([at + egui::vec2(-arm, -arm), at + egui::vec2(arm, arm)], egui::Stroke::new(1.6, colour));
-                            painter.line_segment([at + egui::vec2(-arm, arm), at + egui::vec2(arm, -arm)], egui::Stroke::new(1.6, colour));
+                            let colour = if landing || hot { appearance::mark::SNAP } else { appearance::mark::SITE };
+                            let arm = if landing { 6.0 } else if hot { 5.0 } else { 3.5 };
+                            let stroke = egui::Stroke::new(if landing { 2.6 } else { 1.6 }, colour);
+                            painter.line_segment([at + egui::vec2(-arm, -arm), at + egui::vec2(arm, arm)], stroke);
+                            painter.line_segment([at + egui::vec2(-arm, arm), at + egui::vec2(arm, -arm)], stroke);
+                            if landing {
+                                // a ring round the point too: its position, not the colour alone, says where the end will land
+                                painter.circle_stroke(at, 8.5, egui::Stroke::new(1.8, colour));
+                            }
+                        }
+                    }
+                    // a target whose chosen point is not one of its listed X marks (the default side midpoints of a shape without
+                    // connection points): still mark exactly where the end would land
+                    if !marked_landing {
+                        if let Some(preview) = preview.as_ref().filter(|preview| preview.target.is_some()) {
+                            let at = self.scene_to_screen(preview.end, image_rect);
+                            painter.circle_stroke(at, 8.5, egui::Stroke::new(1.8, appearance::mark::SNAP));
+                            painter.circle_filled(at, 3.0, appearance::mark::SNAP);
                         }
                     }
                 }
@@ -17946,7 +18173,12 @@ impl eframe::App for LayoutCraftApp {
                 }
                 if let Some(DragState { mode: DragMode::Connect, start_pointer, end_pointer, .. }) = &self.drag {
                     let at = |p: egui::Pos2| self.scene_rect_to_screen(egui::Rect::from_min_size(p, egui::Vec2::ZERO), image_rect).min;
-                    painter.line_segment([at(*start_pointer), at(*end_pointer)], egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED));
+                    if let Some(preview) = self.connector_preview.as_ref().filter(|preview| preview.route.len() >= 2) {
+                        let screen: Vec<egui::Pos2> = preview.route.iter().map(|point| at(*point)).collect();
+                        painter.add(egui::Shape::line(screen, egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED)));
+                    } else {
+                        painter.line_segment([at(*start_pointer), at(*end_pointer)], egui::Stroke::new(2.0, appearance::mark::ALSO_SELECTED));
+                    }
                 }
                 if magnifier && response.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);

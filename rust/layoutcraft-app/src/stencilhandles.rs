@@ -70,7 +70,8 @@ impl LayoutCraftApp {
             return false;
         };
         let (at, fixed) = if begin { (scene[0], scene[1]) } else { (scene[1], scene[0]) };
-        self.conn_end = Some(ConnEndState { begin, fixed });
+        let (fx, fy) = self.scene_to_page(fixed);
+        self.conn_end = Some(ConnEndState { begin, fixed, fixed_target: layoutcraft_engine::EndTarget::Free(fx, fy) });
         let start = egui::Rect::from_min_size(at, egui::Vec2::ZERO);
         self.drag = Some(DragState { visio_id: id.clone(), mode: DragMode::ShapeEnd, start_pointer: at, end_pointer: at, start_rect: start });
         self.preview = None;

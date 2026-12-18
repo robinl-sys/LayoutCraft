@@ -16,6 +16,7 @@
 //! Not supported (returned as errors, never written wrongly): flipped groups or
 //! members. A member turned by any angle in a non-uniformly resized group keeps its
 //! angle and takes the factors Visio gives it (`own_scale`, measured on Visio).
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 use crate::router::{route_between_shapes, route_between_shapes_round, route_right_angle, Rect, Site};
@@ -832,7 +833,9 @@ fn escape_xml_attr(value: &str) -> String {
 
 /// Edits one page of a package. Holds the resolved shape tree.
 pub struct GroupEditor {
-    roots: Vec<ResolvedShape>,
+    /// The page's top-level resolved shapes, shared with the import cache (`Arc`): an editor opened from the cache clones
+    /// only the pointers, and a cell edit clones only the shapes it changes.
+    roots: Vec<std::sync::Arc<ResolvedShape>>,
     /// Shapes that are taken to be moved by a page delta while a preview is computed (`preview_connector_routes`); `None` otherwise.
     shift: std::cell::RefCell<Option<(Vec<String>, (f64, f64))>>,
     /// Route a connector round the other shapes of the page as well, not only round the two it is glued to (`set_avoid_shapes`, docs/66).
@@ -974,6 +977,43 @@ fn route_ends(from_sites: &[Site], a: Rect, to_sites: &[Site], b: Rect, others: 
     Some((f, t, route_right_angle(f, t, &[a, b], origin), true))
 }
 
+/// The changed shapes and all the shapes inside them (a connector inside a changed group is touched too); IDs the editor does
+/// not know contribute nothing.
+fn touched_set(editor: &GroupEditor, ids: &[String]) -> std::collections::HashSet<String> {
+    let mut set = std::collections::HashSet::new();
+    for id in ids {
+        if let Ok(subtree) = editor.subtree_ids(id) {
+            set.extend(subtree);
+        }
+    }
+    set
+}
+
+/// The glue rows of one page by the connector sheet they start from, for BeginX and EndX (the first row wins, as the linear
+/// search did): a reroute of the page looks each connector's glue up without walking every row.
+struct GlueIndex<'a> {
+    begin: std::collections::HashMap<&'a str, &'a Connect>,
+    end: std::collections::HashMap<&'a str, &'a Connect>,
+}
+
+impl<'a> GlueIndex<'a> {
+    fn new(connects: &'a [Connect]) -> Self {
+        let (mut begin, mut end) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+        for connect in connects {
+            if connect.from_cell == "BeginX" {
+                begin.entry(connect.from_sheet.as_str()).or_insert(connect);
+            } else if connect.from_cell == "EndX" {
+                end.entry(connect.from_sheet.as_str()).or_insert(connect);
+            }
+        }
+        Self { begin, end }
+    }
+
+    fn of(&self, connector: &str, begin: bool) -> Option<&'a Connect> {
+        if begin { self.begin.get(connector).copied() } else { self.end.get(connector).copied() }
+    }
+}
+
 impl GroupEditor {
     /// Route connectors round the other shapes of the page too (default: only round the two they are glued to). Visio does (docs/66).
     pub fn set_avoid_shapes(&self, avoid: bool) {
@@ -991,7 +1031,8 @@ impl GroupEditor {
         let ends: Vec<&str> = [from_id, to_id].iter().filter_map(|id| self.chain(id).map(|chain| chain[0].id.as_str())).collect();
         let holds = |outer: &Rect, inner: &Rect| outer.x0 <= inner.x0 && outer.y0 <= inner.y0 && outer.x1 >= inner.x1 && outer.y1 >= inner.y1;
         let mut out = Vec::new();
-        for node in &self.roots {
+        for node in self.roots.iter() {
+            let node: &ResolvedShape = node;
             if connectors.contains(&node.id.as_str()) || ends.contains(&node.id.as_str()) {
                 continue;
             }
@@ -1023,14 +1064,9 @@ impl GroupEditor {
         Self::open_with_catalog(package, page_index, &catalog)
     }
 
-    /// An editor over page shapes that were resolved already (the import has them: resolving the page again took 0.6 s on a page of 426 shapes).
-    pub(crate) fn from_roots(roots: Vec<ResolvedShape>) -> Self {
+    /// An editor over page shapes resolved already, shared with the import cache: opening it clones no shape.
+    pub(crate) fn from_shared_roots(roots: Vec<std::sync::Arc<ResolvedShape>>) -> Self {
         Self { roots, shift: Default::default(), avoid: Default::default() }
-    }
-
-    /// The resolved page shapes the editor was made from.
-    pub(crate) fn into_roots(self) -> Vec<ResolvedShape> {
-        self.roots
     }
 
     /// Like `open` with a master catalog that was loaded from the same masters already (loading it is ~30 ms on a drawing with many masters).
@@ -1040,14 +1076,72 @@ impl GroupEditor {
             .get(page_index)
             .ok_or_else(|| Error(format!("page {page_index} does not exist")))?;
         let tree = package.page_shapes(&page.part)?;
-        Ok(Self { roots: catalog.resolve(&tree)?, shift: Default::default(), avoid: Default::default() })
+        Ok(Self { roots: catalog.resolve(&tree)?.into_iter().map(std::sync::Arc::new).collect(), shift: Default::default(), avoid: Default::default() })
+    }
+
+    /// Bring the resolved page shapes the editor works from up to date with `patches`, when every patch only sets cell values
+    /// and names a shape the editor has. Returns `false` (the caller then opens the page again from the written XML) for any
+    /// other patch or an unknown shape.
+    pub fn apply_cell_patches(&mut self, patches: &[ShapeCellPatch]) -> bool {
+        if !patches.iter().all(ShapeCellPatch::cells_only) {
+            return false;
+        }
+        fn find_mut<'a>(nodes: &'a mut [ResolvedShape], id: &str) -> Option<&'a mut ResolvedShape> {
+            for node in nodes {
+                if node.id == id {
+                    return Some(node);
+                }
+                if let Some(found) = find_mut(&mut node.children, id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        fn has(nodes: &[ResolvedShape], id: &str) -> bool {
+            nodes.iter().any(|node| node.id == id || has(&node.children, id))
+        }
+        fn find_root<'a>(nodes: &'a mut [std::sync::Arc<ResolvedShape>], id: &str) -> Option<&'a mut ResolvedShape> {
+            for node in nodes {
+                if node.id == id {
+                    return Some(std::sync::Arc::make_mut(node));
+                }
+                if has(&node.children, id) {
+                    let node = std::sync::Arc::make_mut(node);
+                    return find_mut(&mut node.children, id);
+                }
+            }
+            None
+        }
+        if !patches.iter().all(|patch| self.roots.iter().any(|root| root.id == patch.visio_id || has(&root.children, &patch.visio_id))) {
+            return false;
+        }
+        for patch in patches {
+            let Some(node) = find_root(&mut self.roots, &patch.visio_id) else { return false };
+            let set = |node: &mut ResolvedShape, name: &str, value: &str, formula: Option<Option<String>>| {
+                let cell = node.cells.entry(name.to_string()).or_insert_with(|| crate::shapes::Cell { value: None, formula: None, unit: None });
+                cell.value = Some(value.to_string());
+                if let Some(formula) = formula {
+                    cell.formula = formula;
+                }
+            };
+            for (name, value) in &patch.cells {
+                set(node, name, value, Some(None));
+            }
+            for (name, value) in &patch.cached_cells {
+                set(node, name, value, None);
+            }
+            for (name, value, formula) in &patch.formula_cells {
+                set(node, name, value, Some(Some(formula.clone())));
+            }
+        }
+        true
     }
 
     /// What a UI draws on a selected or hovered shape of the page besides its frame: the Begin / End points of a
     /// one-dimensional group that is stretched and turned by them (`ends`, else null), and the named control handles
     /// (`ports`: a stencil switch names each port this way). Page inches, y up.
     pub fn shape_handles(&self, id: &str) -> serde_json::Value {
-        let root = self.roots.iter().find(|node| node.id == id);
+        let root = self.roots.iter().find(|node| node.id == id).map(|node| node.as_ref() as &ResolvedShape);
         let ends = root.filter(|node| turnable_one_d(node)).map(|node| [[num(node, "BeginX"), num(node, "BeginY")], [num(node, "EndX"), num(node, "EndY")]]);
         let rows = self.chain(id).and_then(|chain| chain.last().copied()).map_or(&[][..], |node| node.sections.as_slice());
         let ports: Vec<serde_json::Value> = rows
@@ -1070,8 +1164,9 @@ impl GroupEditor {
     /// the frame in its parent's coordinates (inches, y up) and whether it can be edited
     /// (flipped shapes cannot). `angle` is in radians.
     pub fn describe(&self) -> serde_json::Value {
-        fn walk(nodes: &[ResolvedShape], parent: Option<&str>, out: &mut Vec<serde_json::Value>) {
+        fn walk<T: Borrow<ResolvedShape>>(nodes: &[T], parent: Option<&str>, out: &mut Vec<serde_json::Value>) {
             for node in nodes {
+                let node = node.borrow();
                 let (frame, editable) = match frame_of(node) {
                     Ok(frame) => (Some(frame), true),
                     // A flipped group on the page itself can still be moved, turned and flipped back.
@@ -1133,8 +1228,9 @@ impl GroupEditor {
     /// Every connector the editor can follow and edit: the page's own (offset 0) and those inside groups that only
     /// translate (offset = page position of the group's origin; their cells are in the group's coordinates).
     fn connector_nodes(&self) -> Vec<(&ResolvedShape, (f64, f64))> {
-        fn walk<'a>(editor: &GroupEditor, nodes: &'a [ResolvedShape], parent: Option<&str>, out: &mut Vec<(&'a ResolvedShape, (f64, f64))>) {
+        fn walk<'a, T: Borrow<ResolvedShape>>(editor: &GroupEditor, nodes: &'a [T], parent: Option<&str>, out: &mut Vec<(&'a ResolvedShape, (f64, f64))>) {
             for node in nodes {
+                let node = node.borrow();
                 // A one-dimensional GROUP whose frame has a real height (the CyberPower / APC rack PDUs: 2.2 x 72 in) is a symbol with a box,
                 // not a connector. One with a flat frame (the Dell / HPE servers, height ~ 0) keeps its end handles: only those make sense for it.
                 let symbol = (!node.children.is_empty() || !node.master_children.is_empty()) && num(node, "Height").is_some_and(|h| h.abs() > 0.05);
@@ -1295,14 +1391,16 @@ impl GroupEditor {
     /// left out (it moves with its group); so is one that no moved shape touches. Same router as `reroute_connectors`.
     pub fn preview_connector_routes(&self, connects: &[Connect], moved: &[String], delta: (f64, f64)) -> Vec<(String, Vec<(f64, f64)>)> {
         *self.shift.borrow_mut() = Some((moved.to_vec(), delta));
-        let touched = |id: &str| self.chain(id).is_some_and(|chain| chain.iter().any(|node| moved.contains(&node.id)));
+        let touched = touched_set(self, moved);
+        let glues = GlueIndex::new(connects);
         let mut out = Vec::new();
         for (node, off) in self.connector_nodes() {
-            if is_group(node) || num(node, "Angle").unwrap_or(0.0).abs() > EPS || touched(&node.id) {
+            if is_group(node) || num(node, "Angle").unwrap_or(0.0).abs() > EPS || touched.contains(node.id.as_str()) {
                 continue;
             }
-            let (Some((from_id, from_n)), Some((to_id, to_n))) = (self.glued_point(connects, &node.id, "Begin"), self.glued_point(connects, &node.id, "End")) else { continue };
-            if !touched(from_id) && !touched(to_id) {
+            let glued = |begin: bool| glues.of(&node.id, begin).and_then(|glue| self.glued_from_connect(glue));
+            let (Some((from_id, from_n)), Some((to_id, to_n))) = (glued(true), glued(false)) else { continue };
+            if !touched.contains(from_id) && !touched.contains(to_id) {
                 continue;
             }
             let (Some(from_end), Some(to_end)) = (self.end_sites(from_id, from_n), self.end_sites(to_id, to_n)) else { continue };
@@ -1319,8 +1417,7 @@ impl GroupEditor {
     /// Where the `prefix` end ("Begin" / "End") of connector `id` is glued: the shape, and the 1-based connection point or
     /// `None` for the whole shape. A point with a name of its own (`Connections.<name>.X`) is looked up by that name. No
     /// answer when the end is loose or glued to something not understood: such a connector must be left as it is.
-    fn glued_point<'a>(&self, connects: &'a [Connect], id: &str, prefix: &str) -> Option<(&'a str, Option<usize>)> {
-        let glue = connects.iter().find(|c| c.from_sheet == id && c.from_cell == format!("{prefix}X"))?;
+    fn glued_from_connect<'a>(&self, glue: &'a Connect) -> Option<(&'a str, Option<usize>)> {
         let (sheet, cell) = (glue.to_sheet.as_str(), glue.to_cell.as_str());
         if matches!(cell, "PinX" | "PinY") {
             return Some((sheet, None));
@@ -1367,7 +1464,7 @@ impl GroupEditor {
 
     /// The own frame of page-level shape `id` when it can be replaced by another master (`replace::replace_shape`): not a connector, not a member of a group.
     pub(crate) fn replaceable_frame(&self, id: &str) -> Option<Frame> {
-        let node = self.roots.iter().find(|n| n.id == id)?;
+        let node = self.roots.iter().find(|n| n.id == id).map(|n| n.as_ref())?;
         if self.connector_nodes().iter().any(|(n, _)| n.id == id) {
             return None;
         }
@@ -1555,16 +1652,25 @@ impl GroupEditor {
     }
 
     fn reroute(&self, connects: &[Connect], jump: &LineJump, changed: Option<&[String]>) -> Vec<ShapeCellPatch> {
-        let touched = |id: &str| changed.is_none_or(|changed| self.chain(id).is_some_and(|chain| chain.iter().any(|node| changed.contains(&node.id))));
+        // The shapes the edit changed and everything inside them; a connector is touched when it or either shape it is glued to
+        // is in this set. Building the set once (from the changed shapes' subtrees) keeps every connector lookup out of `chain`,
+        // which walks the page's roots.
+        let touched = match changed {
+            None => None,
+            Some(ids) => Some(touched_set(self, ids)),
+        };
+        let touched = |id: &str| touched.as_ref().is_none_or(|set| set.contains(id));
         let mut patches = Vec::new();
         // New hop-free routes (page inches) of the connectors rerouted below, with their frame origin.
         let mut rerouted: BTreeMap<String, (Vec<(f64, f64)>, (f64, f64))> = BTreeMap::new();
+        let glues = GlueIndex::new(connects);
         for (node, off) in self.connector_nodes() {
             // A group with end points (a cable or shelf symbol) draws its members: a route written into it would destroy it.
             if is_group(node) || num(node, "Angle").unwrap_or(0.0).abs() > EPS {
                 continue;
             }
-            let (from_glue, to_glue) = (self.glued_point(connects, &node.id, "Begin"), self.glued_point(connects, &node.id, "End"));
+            let glued = |begin: bool| glues.of(&node.id, begin).and_then(|glue| self.glued_from_connect(glue));
+            let (from_glue, to_glue) = (glued(true), glued(false));
             // One end glued, the other loose: the glued end follows its shape and the loose end stays where it is, as when such a
             // connector is drawn (`add_connector_between`). Before, such a connector was skipped and its glued end stayed behind.
             // Only after an edit that names what it changed: a reroute of the whole page leaves such connectors as they were.
@@ -1788,7 +1894,8 @@ impl GroupEditor {
             stored_hops: bool,
         }
         let mut entries: Vec<Entry> = Vec::new();
-        for node in &self.roots {
+        for node in self.roots.iter() {
+            let node: &ResolvedShape = node;
             if ["BeginX", "BeginY", "EndX", "EndY"].iter().any(|name| num(node, name).is_none())
                 || num(node, "Angle").unwrap_or(0.0).abs() > EPS
             {
@@ -1807,11 +1914,17 @@ impl GroupEditor {
         let crossed_before = |route: &Vec<(f64, f64)>| {
             old_routes.iter().any(|old| compute_hops(&[route.clone(), old.clone()], jump).iter().any(|hops| !hops.is_empty()))
         };
+        // Which connectors a rerouted connector crosses now: read from the rerouted connectors' own hops instead of
+        // scanning every pair of connectors again (that was quadratic on a page of 2000 connectors).
+        let rerouted_indices: std::collections::HashSet<usize> = entries.iter().enumerate().filter(|(_, e)| rerouted.contains_key(e.id)).map(|(i, _)| i).collect();
+        let mut crossed_by_rerouted: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        for &j in &rerouted_indices {
+            for hop in &hops[j] {
+                crossed_by_rerouted.insert(hop.other);
+            }
+        }
         for (index, entry) in entries.iter().enumerate() {
-            let crosses_rerouted = hops[index].iter().any(|h| rerouted.contains_key(entries[h.other].id))
-                || entries.iter().enumerate().any(|(j, other)| {
-                    rerouted.contains_key(other.id) && hops[j].iter().any(|h| h.other == index)
-                });
+            let crosses_rerouted = hops[index].iter().any(|h| rerouted_indices.contains(&h.other)) || crossed_by_rerouted.contains(&index);
             let is_rerouted = rerouted.contains_key(entry.id);
             // a connector with hops that no rerouted connector crosses, now or before, keeps the hops it has (Visio keeps them as stored)
             if !(is_rerouted || crosses_rerouted || (entry.stored_hops && crossed_before(&entry.route))) {
@@ -1834,7 +1947,8 @@ impl GroupEditor {
     /// their hops again, so a bump does not stay on a line that nothing crosses any more and a new crossing gets its bump. Only rows that change are written.
     pub fn rehop_after_edit(&self, jump: &LineJump, edited: &str, old_route: Option<&[(f64, f64)]>) -> Vec<ShapeCellPatch> {
         let mut entries: Vec<(&ResolvedShape, Vec<(f64, f64)>, (f64, f64), bool)> = Vec::new();
-        for node in &self.roots {
+        for node in self.roots.iter() {
+            let node: &ResolvedShape = node;
             if ["BeginX", "BeginY", "EndX", "EndY"].iter().any(|name| num(node, name).is_none()) || num(node, "Angle").unwrap_or(0.0).abs() > EPS {
                 continue;
             }
@@ -1863,7 +1977,8 @@ impl GroupEditor {
     /// gets the hops `jump` asks for where it crosses another one (none when the code says so). Only a connector whose rows change gets a patch.
     pub fn rehop_connectors(&self, jump: &LineJump) -> Vec<ShapeCellPatch> {
         let mut entries: Vec<(&ResolvedShape, Vec<(f64, f64)>, (f64, f64))> = Vec::new();
-        for node in &self.roots {
+        for node in self.roots.iter() {
+            let node: &ResolvedShape = node;
             if ["BeginX", "BeginY", "EndX", "EndY"].iter().any(|name| num(node, name).is_none()) || num(node, "Angle").unwrap_or(0.0).abs() > EPS {
                 continue;
             }
@@ -1884,8 +1999,9 @@ impl GroupEditor {
 
     /// Ancestor chain `[root, ..., node]` for a Visio shape ID.
     fn chain(&self, id: &str) -> Option<Vec<&ResolvedShape>> {
-        fn walk<'a>(nodes: &'a [ResolvedShape], id: &str, path: &mut Vec<&'a ResolvedShape>) -> bool {
+        fn walk<'a, T: Borrow<ResolvedShape>>(nodes: &'a [T], id: &str, path: &mut Vec<&'a ResolvedShape>) -> bool {
             for node in nodes {
+                let node = node.borrow();
                 path.push(node);
                 if node.id == id || walk(&node.children, id, path) {
                     return true;
@@ -2452,7 +2568,8 @@ impl GroupEditor {
     /// current value (the matching `Connects` rows are dropped by the writer).
     pub fn detach_patches(&self, removed: &[String], connects: &[Connect]) -> Vec<ShapeCellPatch> {
         let mut patches = Vec::new();
-        for node in &self.roots {
+        for node in self.roots.iter() {
+            let node: &ResolvedShape = node;
             if removed.contains(&node.id) {
                 continue;
             }
@@ -2492,6 +2609,7 @@ impl GroupEditor {
                 .roots
                 .iter()
                 .find(|n| n.id == *id)
+                .map(|n| &**n)
                 .ok_or_else(|| Error(format!("shape {id} is not a shape of the page itself (members of groups cannot be turned or flipped together)")))?;
             if ["BeginX", "BeginY", "EndX", "EndY"].iter().all(|name| num(node, name).is_some()) {
                 return Err(Error(format!("shape {id} is a connector; its ends follow the shapes it is glued to")));
@@ -3309,41 +3427,64 @@ fn compute_hops(routes: &[Vec<(f64, f64)>], jump: &LineJump) -> Vec<Vec<Hop>> {
     }
     let width = HOP_WIDTH * jump.factor_x;
     let eps = 0.005;
-    for (i, a) in routes.iter().enumerate() {
-        for (j, b) in routes.iter().enumerate() {
-            if i == j {
+    // A hop needs a horizontal segment of one route to cross a vertical segment of another. Only those segments are
+    // kept, the vertical ones sorted by x, so a page of many parallel connectors costs about as much as its segments
+    // instead of every pair of routes (that was quadratic: 2000 connectors cost about 100 ms on every edit).
+    struct Horizontal {
+        route: usize,
+        segment: usize,
+        x0: f64,
+        x1: f64,
+        y: f64,
+    }
+    struct Vertical {
+        route: usize,
+        x: f64,
+        y0: f64,
+        y1: f64,
+    }
+    let mut horizontals: Vec<Horizontal> = Vec::new();
+    let mut verticals: Vec<Vertical> = Vec::new();
+    for (route, path) in routes.iter().enumerate() {
+        for (segment, pair) in path.windows(2).enumerate() {
+            let (a, b) = (pair[0], pair[1]);
+            if (a.1 - b.1).abs() <= 1e-9 && (a.0 - b.0).abs() > 1e-9 {
+                horizontals.push(Horizontal { route, segment, x0: a.0, x1: b.0, y: a.1 });
+            } else if (a.0 - b.0).abs() <= 1e-9 && (a.1 - b.1).abs() > 1e-9 {
+                verticals.push(Vertical { route, x: a.0, y0: a.1, y1: b.1 });
+            }
+        }
+    }
+    if horizontals.is_empty() || verticals.is_empty() {
+        return out;
+    }
+    verticals.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let between = |lo: f64, hi: f64, v: f64, margin: f64| v > lo.min(hi) + margin && v < lo.max(hi) - margin;
+    for h in &horizontals {
+        let (lo_x, hi_x) = (h.x0.min(h.x1), h.x0.max(h.x1));
+        // A crossing point's x is the vertical segment's x and must be strictly between the horizontal ends.
+        let from = verticals.partition_point(|v| v.x <= lo_x);
+        let to = verticals.partition_point(|v| v.x < hi_x);
+        for v in &verticals[from..to] {
+            if v.route == h.route {
                 continue;
             }
-            for (si, sa) in a.windows(2).enumerate() {
-                // `a`'s horizontal segment against `b`'s vertical one.
-                if (sa[0].1 - sa[1].1).abs() > 1e-9 || (sa[0].0 - sa[1].0).abs() < 1e-9 {
-                    continue;
-                }
-                for sb in b.windows(2) {
-                    if (sb[0].0 - sb[1].0).abs() > 1e-9 || (sb[0].1 - sb[1].1).abs() < 1e-9 {
-                        continue;
-                    }
-                    let (x, y) = (sb[0].0, sa[0].1);
-                    let h_jumps = match jump.code {
-                        1 | 7 => true,
-                        2 => false,
-                        3 | 4 => i > j,
-                        _ => i < j,
-                    };
-                    let between = |lo: f64, hi: f64, v: f64, margin: f64| v > lo.min(hi) + margin && v < lo.max(hi) - margin;
-                    let (h_margin, v_margin) = if h_jumps { (width / 2.0 + eps, eps) } else { (eps, width / 2.0 + eps) };
-                    if !between(sa[0].0, sa[1].0, x, h_margin) || !between(sb[0].1, sb[1].1, y, v_margin) {
-                        continue;
-                    }
-                    if h_jumps {
-                        out[i].push(Hop { segment: si, along: (x - sa[0].0).abs(), horizontal: true, other: j });
-                    } else {
-                        // The vertical segment of `b` hops over `a`: find its index in `b`.
-                        if let Some(sj) = b.windows(2).position(|w| w[0] == sb[0] && w[1] == sb[1]) {
-                            out[j].push(Hop { segment: sj, along: (y - sb[0].1).abs(), horizontal: false, other: i });
-                        }
-                    }
-                }
+            let (i, j) = (h.route, v.route);
+            let h_jumps = match jump.code {
+                1 | 7 => true,
+                2 => false,
+                3 | 4 => i > j,
+                _ => i < j,
+            };
+            let (h_margin, v_margin) = if h_jumps { (width / 2.0 + eps, eps) } else { (eps, width / 2.0 + eps) };
+            if !between(h.x0, h.x1, v.x, h_margin) || !between(v.y0, v.y1, h.y, v_margin) {
+                continue;
+            }
+            if h_jumps {
+                out[i].push(Hop { segment: h.segment, along: (v.x - h.x0).abs(), horizontal: true, other: j });
+            } else if let Some(segment) = routes[j].windows(2).position(|w| w[0].0 == v.x && w[1].0 == v.x && w[0].1 == v.y0 && w[1].1 == v.y1) {
+                // The vertical segment of route j hops over route i: find its index as the scan did.
+                out[j].push(Hop { segment, along: (h.y - v.y0).abs(), horizontal: false, other: i });
             }
         }
     }
@@ -3552,6 +3693,7 @@ mod hop_tests {
                 .roots
                 .iter()
                 .filter(|n| num(n, "BeginX").is_some() && num(n, "EndX").is_some())
+                .map(|n| n.as_ref())
                 .collect();
             assert_eq!(connectors.len(), 2, "style {style}");
             let bases: Vec<_> = connectors.iter().map(|n| stored_base_route(n).unwrap()).collect();
@@ -3621,6 +3763,7 @@ mod hop_code_tests {
                 .roots
                 .iter()
                 .filter(|n| num(n, "BeginX").is_some() && num(n, "EndX").is_some())
+                .map(|n| n.as_ref())
                 .collect();
             let bases: Vec<_> = connectors.iter().map(|n| stored_base_route(n).unwrap()).collect();
             let routes: Vec<Vec<(f64, f64)>> = bases.iter().map(|b| b.0.clone()).collect();
@@ -3650,7 +3793,7 @@ mod hop_acceptance {
         for style in [0usize, 2, 3, 4, 5, 6, 7, 8] {
             let editor = GroupEditor::open(&package, style).unwrap();
             let jump = LineJump { code: 1, style: style as i32, ..LineJump::default() };
-            let connectors: Vec<&ResolvedShape> = editor.roots.iter().filter(|n| num(n, "BeginX").is_some()).collect();
+            let connectors: Vec<&ResolvedShape> = editor.roots.iter().filter(|n| num(n, "BeginX").is_some()).map(|n| n.as_ref()).collect();
             let bases: Vec<_> = connectors.iter().map(|n| stored_base_route(n).unwrap()).collect();
             let routes: Vec<Vec<(f64, f64)>> = bases.iter().map(|b| b.0.clone()).collect();
             let hops = compute_hops(&routes, &jump);

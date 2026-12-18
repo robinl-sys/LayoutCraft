@@ -5,7 +5,7 @@
 //! Full rich-text layout, rotated-group label placement and native Visio data
 //! graphics are later slices; this module deliberately produces a partial
 //! document for comparison.
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -41,6 +41,8 @@ pub struct ImportState {
     without_height: Vec<Option<String>>,
     /// Per page: the display widths its shapes give to converted metafiles (see `MediaCollector::settle_display_widths`).
     metafile_widths: Vec<BTreeMap<String, f64>>,
+    /// Per page: the page's glue rows (`Connects`), kept so that a move does not parse the page XML again to find them.
+    connects: Vec<Option<std::sync::Arc<Vec<crate::Connect>>>>,
 }
 
 /// The height in inches taken for a page that states none (the same the writers assume).
@@ -56,22 +58,39 @@ impl ImportState {
     pub fn pages_without_height(&self) -> Vec<String> {
         self.without_height.iter().flatten().cloned().collect()
     }
+
+    /// The glue rows of `page` as the import read them: valid while the page's `Connects` have not changed (the cache is
+    /// dropped when the page is imported again).
+    pub fn cached_connects(&self, page: usize) -> Option<std::sync::Arc<Vec<crate::Connect>>> {
+        self.connects.get(page).cloned().flatten()
+    }
+
+    /// Whether the page's XML has a `Relationships` cell or a container row, when the page cache knows the page.
+    pub fn page_has_links(&self, page: usize) -> Option<bool> {
+        self.pages.get(page)?.as_ref().map(|cache| cache.has_links)
+    }
 }
 
 /// Pages with more top-level shapes than this do not keep the flattened output of their shapes.
-const MAX_CACHED_NODES: usize = 1500;
+const MAX_CACHED_NODES: usize = 5000;
 
 #[derive(Debug)]
 struct PageCache {
     /// Everything besides the shapes that the flattened output depends on (page height, theme choice of the page): equal key = same inputs.
     key: String,
+    /// The `source` roots are exactly the page's resolved shapes (no unread shape, no line box turned positive): an editor can be
+    /// opened on them without parsing and resolving the page again.
+    editor_ready: bool,
+    /// The page XML has a `Relationships` cell or a container `User` row: an edit of a page without either need not parse the
+    /// page for membership or callouts.
+    has_links: bool,
     nodes: Vec<std::sync::Arc<NodeCache>>,
 }
 
 #[derive(Debug)]
 struct NodeCache {
     /// The resolved top-level shape this output came from (the input of the flattening).
-    source: ResolvedShape,
+    source: std::sync::Arc<ResolvedShape>,
     /// `source` with the master pictures added (`add_master_pictures`), which `collect_foreign` reads later.
     drawn: ResolvedShape,
     /// The stacking counter before and after the node (the output carries it in each shape).
@@ -84,6 +103,14 @@ impl ImportState {
     /// A group editor on page `page` of `package`, an edited version of `from` (the package this state was made from): the master catalog of the
     /// import is reused when the parts no page owns are the same, else it is loaded again.
     pub fn open_editor(&self, from: &Package, package: &Package, page: usize) -> Result<crate::groupedit::GroupEditor> {
+        // an edit of the page the state was made from: the resolved shapes are still the ones the import kept
+        if std::ptr::eq(from, package) {
+            if let Some(Some(cache)) = self.pages.get(page) {
+                if cache.editor_ready {
+                    return Ok(crate::groupedit::GroupEditor::from_shared_roots(cache.nodes.iter().map(|node| node.source.clone()).collect()));
+                }
+            }
+        }
         match &self.shared {
             Some(shared) if shared_parts_unchanged(from, package) => crate::groupedit::GroupEditor::open_with_catalog(package, page, &shared.catalog),
             _ => crate::groupedit::GroupEditor::open(package, page),
@@ -137,9 +164,195 @@ pub fn import_document(package: &Package) -> Result<Document> {
 /// a page is taken over as it was when its own parts, its background page's parts and all shared parts are unchanged. Pages
 /// that changed are imported again, with the same media numbering. The result equals a full import except that media ids
 /// keep the numbers of the earlier import.
+
+/// The result of the fast path for an edited page: all top-level shapes resolved (unchanged ones taken from the previous
+/// import) and the model shapes and node caches built from them.
+struct FastPage {
+    resolved: Vec<std::sync::Arc<ResolvedShape>>,
+    shapes: Vec<Shape>,
+    node_caches: Vec<std::sync::Arc<NodeCache>>,
+    /// Every shape ID inside a changed top-level shape (the changed ones themselves included).
+    changed_ids: std::collections::HashSet<String>,
+    has_links: bool,
+}
+
+/// Take the page's top-level `Shape` ranges from `xml` (a quick scan of the tags, not an XML parse), and map each sheet ID
+/// in `changed` to the top-level shape that holds it. `None` when the scan cannot be trusted (unbalanced tags, no such ID).
+fn top_level_shapes<'a>(xml: &'a str, changed: &[String]) -> Option<(Vec<(&'a str, usize, usize)>, std::collections::HashMap<&'a str, usize>)> {
+    let wanted: std::collections::HashSet<&str> = changed.iter().map(String::as_str).collect();
+    let mut tops: Vec<(&'a str, usize, usize)> = Vec::new();
+    let mut stack: Vec<(usize, Option<&'a str>)> = Vec::new();
+    let mut map = std::collections::HashMap::new();
+    let mut at = 0usize;
+    while let Some(relative) = xml[at..].find('<') {
+        let pos = at + relative;
+        if let Some(rest) = xml[pos..].strip_prefix("<!--") {
+            at = pos + "<!--".len() + rest.find("-->")? + "-->".len();
+        } else if let Some(rest) = xml[pos..].strip_prefix("<![CDATA[") {
+            at = pos + "<![CDATA[".len() + rest.find("]]>")? + "]]>".len();
+        } else if let Some(rest) = xml[pos..].strip_prefix("<?") {
+            at = pos + "<?".len() + rest.find("?>")? + "?>".len();
+        } else if xml[pos..].starts_with("</Shape>") {
+            let (top, id) = stack.pop()?;
+            let end = pos + "</Shape>".len();
+            if stack.is_empty() {
+                tops.get_mut(top)?.2 = end;
+            }
+            if let Some(id) = id {
+                if wanted.contains(id) {
+                    map.insert(id, top);
+                }
+            }
+            at = end;
+        } else if xml[pos..].starts_with("<Shape")
+            && xml[pos + "<Shape".len()..].chars().next().is_some_and(|c| c.is_whitespace() || c == '>' || c == '/')
+        {
+            let close = xml[pos..].find('>')?;
+            let end = pos + close + 1;
+            let tag = &xml[pos..end];
+            let id = crate::writer::attr_ref(tag, "ID");
+            let self_closing = tag.trim_end().ends_with("/>");
+            if stack.is_empty() {
+                let top = tops.len();
+                let name = id.unwrap_or("");
+                if self_closing {
+                    tops.push((name, pos, end));
+                    if id.is_some_and(|id| wanted.contains(id)) {
+                        map.insert(name, top);
+                    }
+                } else {
+                    tops.push((name, pos, 0));
+                    stack.push((top, id));
+                }
+            } else if self_closing {
+                if let Some(id) = id {
+                    if wanted.contains(id) {
+                        map.insert(id, stack.last()?.0);
+                    }
+                }
+            } else {
+                stack.push((stack.last()?.0, id));
+            }
+            at = end;
+        } else {
+            at = pos + 1;
+        }
+    }
+    if !stack.is_empty() {
+        return None;
+    }
+    Some((tops, map))
+}
+
+/// Import the page an edit changed without parsing and resolving the shapes the edit did not touch: only the top-level
+/// shapes holding a changed ID are parsed from the page XML, the rest come from the previous import's node cache.
+#[allow(clippy::too_many_arguments)]
+fn import_edited_page(
+    package: &Package,
+    page: &crate::PageRef,
+    page_index: usize,
+    page_height: f64,
+    cache: &PageCache,
+    old_state: &ImportState,
+    old_document: &Document,
+    hint: &EditHint,
+    catalog: &crate::MasterCatalog,
+    styles: &DocumentStyles,
+    theme: &Theme,
+    cache_key: &str,
+) -> Option<FastPage> {
+    if !cache.editor_ready || cache.key != cache_key || page.back_part.is_some() {
+        return None;
+    }
+    // media and shapes the import could not read keep the full path (their bookkeeping is per page, not per shape)
+    if !old_document.media.is_empty()
+        || old_state.left_out.get(page_index).is_some_and(|left| !left.is_empty())
+        || old_state.metafile_widths.get(page_index).is_some_and(|widths| !widths.is_empty())
+        || cache.nodes.iter().any(|node| node.source.foreign.is_some() || node.drawn.foreign.is_some())
+    {
+        return None;
+    }
+    let xml = package.text(&page.part).ok()?;
+    let (tops, id_to_top) = top_level_shapes(xml, hint.changed_shapes)?;
+    if tops.len() != cache.nodes.len() || tops.iter().enumerate().any(|(index, top)| top.0 != cache.nodes[index].source.id.as_str()) {
+        return None;
+    }
+    let mut changed_tops: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    for id in hint.changed_shapes {
+        changed_tops.insert(*id_to_top.get(id.as_str())?);
+    }
+    let mut parsed: BTreeMap<usize, std::sync::Arc<ResolvedShape>> = BTreeMap::new();
+    for &index in &changed_tops {
+        let (_, start, end) = *tops.get(index)?;
+        if end <= start {
+            return None;
+        }
+        let node = crate::shapes::parse_shape_xml(&xml[start..end]).ok()?;
+        let (mut roots, unread) = catalog.resolve_readable(std::slice::from_ref(&node));
+        if !unread.is_empty() || roots.len() != 1 {
+            return None;
+        }
+        let root = roots.pop()?;
+        if has_negative_line_box(std::slice::from_ref(&root)) || root.foreign.is_some() {
+            return None;
+        }
+        parsed.insert(index, std::sync::Arc::new(root));
+    }
+    let mut changed_ids = std::collections::HashSet::new();
+    for root in parsed.values() {
+        root.walk(&mut |node| {
+            changed_ids.insert(node.id.clone());
+        });
+    }
+    let mut resolved = Vec::with_capacity(cache.nodes.len());
+    for index in 0..cache.nodes.len() {
+        resolved.push(match parsed.remove(&index) {
+            Some(root) => root,
+            None => cache.nodes[index].source.clone(),
+        });
+    }
+    let mut shapes = Vec::new();
+    let mut z = 0i64;
+    let mut stack = Vec::new();
+    let mut node_caches = Vec::with_capacity(resolved.len());
+    for (index, node) in resolved.iter().enumerate() {
+        let previous = &cache.nodes[index];
+        if !changed_tops.contains(&index) && previous.z_start == z {
+            shapes.extend(previous.shapes.iter().cloned());
+            z = previous.z_end;
+            node_caches.push(previous.clone());
+            continue;
+        }
+        let drawn_node = add_master_pictures(node.as_ref());
+        let (z_start, first) = (z, shapes.len());
+        flatten_node(&drawn_node, IDENTITY, page_height, &mut stack, &mut shapes, &mut z, styles, theme, None, false);
+        node_caches.push(std::sync::Arc::new(NodeCache { source: node.clone(), drawn: drawn_node.as_ref().clone(), z_start, z_end: z, shapes: shapes[first..].to_vec() }));
+    }
+    Some(FastPage { resolved, shapes, node_caches, changed_ids, has_links: xml.contains("Relationships") || xml.contains("msvStructureType") })
+}
+
+/// What an edit changed on one page: the sheet IDs of the shapes whose page XML the edit wrote. Other top-level shapes
+/// are taken over from the previous import without parsing and resolving the page again. `connects_unchanged` says the edit
+/// did not add or remove glue rows, so the glue rows the previous import read can be used again.
+pub struct EditHint<'a> {
+    pub page: usize,
+    pub changed_shapes: &'a [String],
+    pub connects_unchanged: bool,
+}
+
 pub fn import_document_with(
     package: &Package,
     previous: Option<(&Package, &Document, &ImportState)>,
+) -> Result<(Document, ImportState)> {
+    import_document_with_edit(package, previous, None)
+}
+
+/// `import_document_with`, with `edit` naming the shapes one page's edit changed: the changed top-level shapes are parsed
+/// and resolved from the page XML, the others are taken from the previous import as they were.
+pub fn import_document_with_edit(
+    package: &Package,
+    previous: Option<(&Package, &Document, &ImportState)>,
+    edit: Option<&EditHint>,
 ) -> Result<(Document, ImportState)> {
     let pages = package.pages()?;
     let reuse = previous.and_then(|(old_package, old_document, old_state)| {
@@ -208,6 +421,7 @@ pub fn import_document_with(
     let mut left_out: Vec<Vec<String>> = Vec::new();
     let mut without_height: Vec<Option<String>> = Vec::new();
     let mut metafile_widths: Vec<BTreeMap<String, f64>> = Vec::new();
+    let mut new_connects: Vec<Option<std::sync::Arc<Vec<crate::Connect>>>> = Vec::new();
     for (page_index, page) in pages.into_iter().enumerate() {
         if let Some((old_package, old_document, old_state, old_pages)) = &reuse {
             if old_pages.get(page_index).is_some_and(|before| page_unchanged(old_package, package, before, &page)) {
@@ -216,6 +430,7 @@ pub fn import_document_with(
                 left_out.push(old_state.left_out.get(page_index).cloned().unwrap_or_default());
                 without_height.push(old_state.without_height.get(page_index).cloned().flatten());
                 metafile_widths.push(old_state.metafile_widths.get(page_index).cloned().unwrap_or_default());
+                new_connects.push(old_state.connects.get(page_index).cloned().flatten());
                 continue;
             }
         }
@@ -242,131 +457,164 @@ pub fn import_document_with(
         let stated = page.height.or_else(|| page_height_inches(package, &page.part).ok());
         without_height.push(stated.is_none().then(|| page.name.clone()));
         let page_height = stated.unwrap_or(ASSUMED_PAGE_HEIGHT);
-        let tree = package.page_shapes(&page.part)?;
-        let (mut resolved, unread) = catalog.resolve_readable(&tree);
-        // glued connection points are read from the shapes as resolved, before a line box is made positive
-        let pristine = has_negative_line_box(&resolved).then(|| resolved.clone());
-        positive_line_boxes(&mut resolved);
-        left_out.push(unread.into_iter().map(|reason| format!("page \"{}\": {reason}", page.name)).collect());
-        let mut shapes = Vec::new();
-        let mut z;
-        let mut stack = Vec::new();
         let foreground_scale = page.scale.filter(|scale| *scale > 0.0).unwrap_or(1.0);
-        let background_start = shapes.len();
-        // Composite a referenced background page beneath the foreground.
-        if let Some(back_part) = page.back_part.as_deref() {
-            // A background drawn at another scale keeps its paper size: its lengths are converted from its own drawing units to the
-            // foreground's (paper = length * scale), so a frame drawn 1:10 still fills the sheet of a 1:15 page.
-            let back_factor = page.back_scale.filter(|scale| *scale > 0.0).map_or(1.0, |scale| scale / foreground_scale);
-            {
-                if let Ok(back_tree) = package.page_shapes(back_part) {
-                    if let Ok(mut back_resolved) = catalog.resolve(&back_tree) {
-                        positive_line_boxes(&mut back_resolved);
-                        let back_height = page.back_height.unwrap_or(page_height);
-                        let mut back_z = -1_000_000i64;
-                        for node in &back_resolved {
-                            flatten_node(
-                                node,
-                                IDENTITY,
-                                back_height,
-                                &mut stack,
-                                &mut shapes,
-                                &mut back_z,
-                                &styles,
-                                &theme,
-                                None,
-                                true,
-                            );
-                        }
-                        // Both pages share the origin at their lower left corner: a background of another height is flipped from the foreground's top edge.
-                        if (back_factor - 1.0).abs() > 1e-9 || (page_height - back_height).abs() > 1e-9 {
-                            scale_background_shapes(&mut shapes[background_start..], back_factor, (page_height - back_factor * back_height) * DPI);
-                        }
-                        apply_layer_visibility(&mut shapes[background_start..], &back_resolved, &page.back_layers);
-                        apply_layer_colors(&mut shapes[background_start..], &back_resolved, &page.back_layers);
-                        let back_rels = package.relationships(back_part)?;
-                        attach_images(&mut shapes[background_start..], &collect_foreign(&back_resolved), &back_rels, package, &mut media_collector);
-                    }
-                }
-            }
-        }
-        // from here on the page's own shapes: their IDs may be those of shapes on the background page
-        let foreground_start = shapes.len();
-        for shape in &mut shapes[background_start..] {
-            if shape.label.trim().parse::<u32>().is_ok() {
-                shape.label = (page_index + 1).to_string();
-                shape.rich = None;
-            }
-            // the page number of a title block is a sub-shape of the group body, which holds the number the file cached
-            for sub in &mut shape.sub_texts {
-                if sub.text.trim().parse::<u32>().is_ok() {
-                    sub.text = (page_index + 1).to_string();
-                }
-            }
-        }
-        z = 0;
         // Pictures that are part of a master's group body (a rack unit that is one EMF picture) are drawn as children of the group.
         // A page without a background page whose inputs are those of the previous import takes over the output of the top-level shapes that did not change.
-        let cache_key = format!("{page_height:?}|{:?}|{:?}|{:?}|{any_page_themed}|{several_themes}|{}", (page.theme_index, page.format_index), (page.variation, page.variation_style), page.shadow_offset, background_start);
+        let cache_key = format!("{page_height:?}|{:?}|{:?}|{:?}|{any_page_themed}|{several_themes}|0", (page.theme_index, page.format_index), (page.variation, page.variation_style), page.shadow_offset);
         let old_cache = reuse
             .as_ref()
             .and_then(|(_, _, state, _)| state.pages.get(page_index))
             .and_then(|cache| cache.as_ref())
             .filter(|cache| page.back_part.is_none() && cache.key == cache_key);
-        // Keeping the output costs copies of every node: only for pages of a size one edits by hand (a 35 MB page with thousands of shapes opened
-        // three times slower with it, and nobody drags those shapes around).
-        // It is only built by an import that has a previous one (an edit): opening a file stays as cheap as it was, the first edit of a page pays for
-        // the copies and the following ones profit.
-        let keep_cache = reuse.is_some() && page.back_part.is_none() && resolved.len() <= MAX_CACHED_NODES;
-        let mut drawn: Vec<Cow<'_, ResolvedShape>> = Vec::with_capacity(resolved.len());
-        let mut node_caches: Vec<std::sync::Arc<NodeCache>> = Vec::with_capacity(resolved.len());
-        for (index, node) in resolved.iter().enumerate() {
-            if let Some(previous) = old_cache.and_then(|cache| cache.nodes.get(index)).filter(|previous| previous.z_start == z && previous.source == *node) {
-                shapes.extend(previous.shapes.iter().cloned());
-                z = previous.z_end;
-                drawn.push(Cow::Borrowed(&previous.drawn));
-                node_caches.push(previous.clone());
-                continue;
-            }
-            let drawn_node = add_master_pictures(node);
-            let (z_start, first) = (z, shapes.len());
-            flatten_node(
-                &drawn_node,
-                IDENTITY,
-                page_height,
-                &mut stack,
-                &mut shapes,
-                &mut z,
-                &styles,
-                &theme,
-                None,
-                false,
-            );
-            if keep_cache {
-                node_caches.push(std::sync::Arc::new(NodeCache { source: node.clone(), drawn: drawn_node.as_ref().clone(), z_start, z_end: z, shapes: shapes[first..].to_vec() }));
-            }
-            drawn.push(drawn_node);
-        }
-        let foreign = collect_foreign(&drawn);
-        drop(drawn);
-        new_page_caches.push(keep_cache.then(|| std::sync::Arc::new(PageCache { key: cache_key, nodes: node_caches })));
-        let page_connects = package.connects(&page.part)?;
-        let sites = match pristine {
-            Some(roots) => glued_sites(roots, &page_connects).1,
-            None => {
-                let (roots, sites) = glued_sites(std::mem::take(&mut resolved), &page_connects);
-                resolved = roots;
-                sites
-            }
+        let edited = match (&reuse, edit) {
+            (Some((_, old_document, old_state, _)), Some(hint)) if hint.page == page_index => old_cache.and_then(|cache| {
+                import_edited_page(package, &page, page_index, page_height, cache, old_state, old_document, hint, catalog, &styles, &theme, &cache_key)
+            }),
+            _ => None,
         };
+        let (is_fast, resolved, mut shapes, unread, pristine, editor_ready, foreign, foreground_start, node_caches, keep_cache, mut fast_changed_ids, has_links) = if let Some(fast) = edited {
+            (true, fast.resolved, fast.shapes, Vec::new(), None, true, BTreeMap::new(), 0, fast.node_caches, true, Some(fast.changed_ids), fast.has_links)
+        } else {
+            let tree = package.page_shapes(&page.part)?;
+            let (mut resolved_owned, unread) = catalog.resolve_readable(&tree);
+            // glued connection points are read from the shapes as resolved, before a line box is made positive
+            let pristine = has_negative_line_box(&resolved_owned).then(|| resolved_owned.clone().into_iter().map(std::sync::Arc::new).collect::<Vec<_>>());
+            positive_line_boxes(&mut resolved_owned);
+            let editor_ready = pristine.is_none() && unread.is_empty();
+            let resolved: Vec<std::sync::Arc<ResolvedShape>> = resolved_owned.into_iter().map(std::sync::Arc::new).collect();
+            let mut shapes = Vec::new();
+            let mut stack = Vec::new();
+            let background_start = shapes.len();
+            // Composite a referenced background page beneath the foreground.
+            if let Some(back_part) = page.back_part.as_deref() {
+                // A background drawn at another scale keeps its paper size: its lengths are converted from its own drawing units to the
+                // foreground's (paper = length * scale), so a frame drawn 1:10 still fills the sheet of a 1:15 page.
+                let back_factor = page.back_scale.filter(|scale| *scale > 0.0).map_or(1.0, |scale| scale / foreground_scale);
+                {
+                    if let Ok(back_tree) = package.page_shapes(back_part) {
+                        if let Ok(mut back_resolved) = catalog.resolve(&back_tree) {
+                            positive_line_boxes(&mut back_resolved);
+                            let back_height = page.back_height.unwrap_or(page_height);
+                            let mut back_z = -1_000_000i64;
+                            for node in &back_resolved {
+                                flatten_node(
+                                    node,
+                                    IDENTITY,
+                                    back_height,
+                                    &mut stack,
+                                    &mut shapes,
+                                    &mut back_z,
+                                    &styles,
+                                    &theme,
+                                    None,
+                                    true,
+                                );
+                            }
+                            // Both pages share the origin at their lower left corner: a background of another height is flipped from the foreground's top edge.
+                            if (back_factor - 1.0).abs() > 1e-9 || (page_height - back_height).abs() > 1e-9 {
+                                scale_background_shapes(&mut shapes[background_start..], back_factor, (page_height - back_factor * back_height) * DPI);
+                            }
+                            apply_layer_visibility(&mut shapes[background_start..], &back_resolved, &page.back_layers);
+                            apply_layer_colors(&mut shapes[background_start..], &back_resolved, &page.back_layers);
+                            let back_rels = package.relationships(back_part)?;
+                            attach_images(&mut shapes[background_start..], &collect_foreign(&back_resolved), &back_rels, package, &mut media_collector);
+                        }
+                    }
+                }
+            }
+            // from here on the page's own shapes: their IDs may be those of shapes on the background page
+            let foreground_start = shapes.len();
+            for shape in &mut shapes[background_start..] {
+                if shape.label.trim().parse::<u32>().is_ok() {
+                    shape.label = (page_index + 1).to_string();
+                    shape.rich = None;
+                }
+                // the page number of a title block is a sub-shape of the group body, which holds the number the file cached
+                for sub in &mut shape.sub_texts {
+                    if sub.text.trim().parse::<u32>().is_ok() {
+                        sub.text = (page_index + 1).to_string();
+                    }
+                }
+            }
+            let mut z = 0;
+            // Keeping the output costs copies of every node: only for pages of a size one edits by hand (a 35 MB page with thousands of shapes opened
+            // three times slower with it, and nobody drags those shapes around).
+            // It is only built by an import that has a previous one (an edit): opening a file stays as cheap as it was, the first edit of a page pays for
+            // the copies and the following ones profit.
+            let keep_cache = reuse.is_some() && page.back_part.is_none() && resolved.len() <= MAX_CACHED_NODES;
+            let mut drawn: Vec<Cow<'_, ResolvedShape>> = Vec::with_capacity(resolved.len());
+            let mut node_caches: Vec<std::sync::Arc<NodeCache>> = Vec::with_capacity(resolved.len());
+            for (index, node) in resolved.iter().enumerate() {
+                if let Some(previous) = old_cache.and_then(|cache| cache.nodes.get(index)).filter(|previous| previous.z_start == z && previous.source.as_ref() == node.as_ref()) {
+                    shapes.extend(previous.shapes.iter().cloned());
+                    z = previous.z_end;
+                    drawn.push(Cow::Borrowed(&previous.drawn));
+                    node_caches.push(previous.clone());
+                    continue;
+                }
+                let drawn_node = add_master_pictures(node.as_ref());
+                let (z_start, first) = (z, shapes.len());
+                flatten_node(
+                    &drawn_node,
+                    IDENTITY,
+                    page_height,
+                    &mut stack,
+                    &mut shapes,
+                    &mut z,
+                    &styles,
+                    &theme,
+                    None,
+                    false,
+                );
+                if keep_cache {
+                    node_caches.push(std::sync::Arc::new(NodeCache { source: node.clone(), drawn: drawn_node.as_ref().clone(), z_start, z_end: z, shapes: shapes[first..].to_vec() }));
+                }
+                drawn.push(drawn_node);
+            }
+            let foreign = collect_foreign(&drawn);
+            drop(drawn);
+            let has_links = package.text(&page.part).is_ok_and(|text| text.contains("Relationships") || text.contains("msvStructureType"));
+            (false, resolved, shapes, unread, pristine, editor_ready, foreign, foreground_start, node_caches, keep_cache, None, has_links)
+        };
+        left_out.push(unread.into_iter().map(|reason| format!("page \"{}\": {reason}", page.name)).collect());
+        new_page_caches.push(keep_cache.then(|| std::sync::Arc::new(PageCache { key: cache_key, editor_ready, has_links, nodes: node_caches })));
+        let page_connects = if is_fast && edit.is_some_and(|hint| hint.connects_unchanged) {
+            match reuse.as_ref().and_then(|(_, _, state, _)| state.cached_connects(page_index)) {
+                Some(connects) => connects,
+                None => std::sync::Arc::new(package.connects(&page.part)?),
+            }
+        } else {
+            std::sync::Arc::new(package.connects(&page.part)?)
+        };
+        new_connects.push(Some(page_connects.clone()));
+        let sites = glued_sites(pristine.as_deref().unwrap_or(&resolved), page_connects.as_slice());
+        // An unchanged connector stays as the previous import converted it, unless it is glued to a changed shape (its ends may
+        // have moved or a connection point changed): then its conversion is redone. On a big page this skips most connectors.
+        if let Some(changed) = fast_changed_ids.as_mut() {
+            for connect in page_connects.as_slice() {
+                if changed.contains(&connect.to_sheet) {
+                    changed.insert(connect.from_sheet.clone());
+                }
+            }
+        }
+        let previous_connectors: BTreeMap<&str, &layoutcraft_model::Connector> = match (&reuse, &fast_changed_ids) {
+            (Some((_, old_document, _, _)), Some(_)) => old_document
+                .pages
+                .get(page_index)
+                .map(|old_page| old_page.connectors.iter().filter_map(|connector| Some((connector.visio_id.as_deref()?, connector))).collect())
+                .unwrap_or_default(),
+            _ => BTreeMap::new(),
+        };
+        let connector_reuse = fast_changed_ids.as_ref().map(|changed| (&previous_connectors, changed));
         let mut connectors = convert_connectors(
             &resolved,
             page_height,
-            &page_connects,
+            page_connects.as_slice(),
             &sites,
             &shapes,
             &styles,
             &theme,
+            connector_reuse,
         );
         let page_rels = package.relationships(&page.part)?;
         attach_images(
@@ -382,13 +630,15 @@ pub fn import_document_with(
                 shape.visio_id = Some(owner);
             }
         }
-        resolve_callout_links(&mut shapes);
+        if has_links {
+            resolve_callout_links(&mut shapes);
+        }
         let layers = page.layers.clone();
         apply_layer_visibility(&mut shapes[foreground_start..], &resolved, &layers);
         apply_layer_colors(&mut shapes[foreground_start..], &resolved, &layers);
         let guides = collect_guides(&resolved);
         let groups = collect_groups(&resolved, &shapes, page_height);
-        let containers = crate::containers::apply(&resolved, &mut shapes, &mut connectors);
+        let containers = if has_links { crate::containers::apply(&resolved, &mut shapes, &mut connectors) } else { Vec::new() };
         metafile_widths.push(media_collector.take_page_widths());
         out.push(Page {
             id: page.id.clone(),
@@ -416,7 +666,7 @@ pub fn import_document_with(
         media: media_collector.records.clone(),
         extra: Default::default(),
     };
-    Ok((document, ImportState { media: media_collector, shared: Some(shared), pages: new_page_caches, left_out, without_height, metafile_widths }))
+    Ok((document, ImportState { media: media_collector, shared: Some(shared), pages: new_page_caches, left_out, without_height, metafile_widths, connects: new_connects }))
 }
 
 /// Layer indices from a shape's `LayerMember` cell (`"0;2"`).
@@ -447,13 +697,14 @@ fn layers_hide(members: &[u32], layers: &[layoutcraft_model::Layer]) -> bool {
 }
 
 /// Visio IDs of every node hidden by its own layers or an ancestor group's.
-fn hidden_node_ids(
-    nodes: &[ResolvedShape],
+fn hidden_node_ids<T: Borrow<ResolvedShape>>(
+    nodes: &[T],
     layers: &[layoutcraft_model::Layer],
     inherited: bool,
     out: &mut std::collections::HashSet<String>,
 ) {
     for node in nodes {
+        let node = node.borrow();
         let hidden = inherited || layers_hide(&layer_members(node), layers);
         if hidden {
             out.insert(node.id.clone());
@@ -463,8 +714,9 @@ fn hidden_node_ids(
 }
 
 /// The colour of the first layer with a colour that each node is on (a group's members take their group's).
-fn colored_node_ids(nodes: &[ResolvedShape], layers: &[layoutcraft_model::Layer], inherited: Option<&str>, out: &mut std::collections::HashMap<String, String>) {
+fn colored_node_ids<T: Borrow<ResolvedShape>>(nodes: &[T], layers: &[layoutcraft_model::Layer], inherited: Option<&str>, out: &mut std::collections::HashMap<String, String>) {
     for node in nodes {
+        let node = node.borrow();
         let own = layer_members(node)
             .iter()
             .find_map(|index| layers.iter().find(|layer| layer.index == *index).and_then(|layer| layer.color.as_deref()));
@@ -476,7 +728,7 @@ fn colored_node_ids(nodes: &[ResolvedShape], layers: &[layoutcraft_model::Layer]
     }
 }
 
-fn apply_layer_colors(shapes: &mut [Shape], resolved: &[ResolvedShape], layers: &[layoutcraft_model::Layer]) {
+fn apply_layer_colors<T: Borrow<ResolvedShape>>(shapes: &mut [Shape], resolved: &[T], layers: &[layoutcraft_model::Layer]) {
     if !layers.iter().any(|layer| layer.color.is_some()) {
         return;
     }
@@ -490,9 +742,9 @@ fn apply_layer_colors(shapes: &mut [Shape], resolved: &[ResolvedShape], layers: 
 }
 
 /// Mark shapes on hidden layers (and members of a group on a hidden layer).
-fn apply_layer_visibility(
+fn apply_layer_visibility<T: Borrow<ResolvedShape>>(
     shapes: &mut [Shape],
-    resolved: &[ResolvedShape],
+    resolved: &[T],
     layers: &[layoutcraft_model::Layer],
 ) {
     if !layers.iter().all(|layer| layer.visible) {
@@ -633,7 +885,7 @@ fn scale_path_lengths(path: &str, factor: f64) -> String {
     out
 }
 
-fn collect_groups(resolved: &[ResolvedShape], shapes: &[Shape], page_height: f64) -> Vec<Value> {
+fn collect_groups<T: Borrow<ResolvedShape>>(resolved: &[T], shapes: &[Shape], page_height: f64) -> Vec<Value> {
     fn descendants(node: &ResolvedShape, out: &mut std::collections::HashSet<String>) {
         for child in &node.children {
             out.insert(child.id.clone());
@@ -647,8 +899,8 @@ fn collect_groups(resolved: &[ResolvedShape], shapes: &[Shape], page_height: f64
         by_id: std::collections::HashMap<&'a str, Vec<&'a Shape>>,
     }
     #[allow(clippy::too_many_arguments)]
-    fn walk(
-        nodes: &[ResolvedShape],
+    fn walk<T: Borrow<ResolvedShape>>(
+        nodes: &[T],
         parent_transform: Transform,
         parent: Option<&str>,
         root: Option<&str>,
@@ -658,6 +910,7 @@ fn collect_groups(resolved: &[ResolvedShape], shapes: &[Shape], page_height: f64
         out: &mut Vec<Value>,
     ) {
         for node in nodes {
+            let node = node.borrow();
             let is_group = node.shape_type.as_deref() == Some("Group");
             let flattened = is_group && is_drawn_from_members(node);
             if !flattened {
@@ -746,9 +999,10 @@ fn collect_groups(resolved: &[ResolvedShape], shapes: &[Shape], page_height: f64
 }
 
 /// Ruler guides: `Type="Guide"` page shapes.
-fn collect_guides(resolved: &[ResolvedShape]) -> Vec<layoutcraft_model::Guide> {
+fn collect_guides<T: Borrow<ResolvedShape>>(resolved: &[T]) -> Vec<layoutcraft_model::Guide> {
     resolved
         .iter()
+        .map(|node| node.borrow())
         .filter(|node| node.shape_type.as_deref() == Some("Guide"))
         .map(|node| layoutcraft_model::Guide {
             visio_id: Some(node.id.clone()),
@@ -3308,7 +3562,7 @@ struct ConnectorEnds {
 
 /// The page positions (inches, y up) of the connection points connectors are glued to, from the editor's geometry
 /// (`GroupEditor::connection_points`). Empty when nothing is glued to a numbered connection point.
-fn glued_sites(roots: Vec<ResolvedShape>, connects: &[crate::Connect]) -> (Vec<ResolvedShape>, BTreeMap<(String, usize), (f64, f64)>) {
+fn glued_sites(roots: &[std::sync::Arc<ResolvedShape>], connects: &[crate::Connect]) -> BTreeMap<(String, usize), (f64, f64)> {
     let mut wanted: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for connect in connects {
         if let Some(n) = connect.to_cell.strip_prefix("Connections.X").and_then(|n| n.parse::<usize>().ok()) {
@@ -3317,10 +3571,10 @@ fn glued_sites(roots: Vec<ResolvedShape>, connects: &[crate::Connect]) -> (Vec<R
     }
     let mut out = BTreeMap::new();
     if wanted.is_empty() {
-        return (roots, out);
+        return out;
     }
     // over the shapes the import resolved already: resolving the page again for every page with glue was a large part of an edit of a big page
-    let editor = crate::groupedit::GroupEditor::from_roots(roots);
+    let editor = crate::groupedit::GroupEditor::from_shared_roots(roots.to_vec());
     for (sheet, ns) in wanted {
         let points = editor.connection_points(&sheet);
         for n in ns {
@@ -3329,17 +3583,18 @@ fn glued_sites(roots: Vec<ResolvedShape>, connects: &[crate::Connect]) -> (Vec<R
             }
         }
     }
-    (editor.into_roots(), out)
+    out
 }
 
-fn convert_connectors(
-    nodes: &[ResolvedShape],
+fn convert_connectors<T: Borrow<ResolvedShape>>(
+    nodes: &[T],
     page_height: f64,
     connects: &[crate::Connect],
     sites: &BTreeMap<(String, usize), (f64, f64)>,
     shapes: &[Shape],
     styles: &DocumentStyles,
     theme: &Theme,
+    reuse: Option<(&BTreeMap<&str, &Connector>, &std::collections::HashSet<String>)>,
 ) -> Vec<Connector> {
     let targets: BTreeMap<&str, &Shape> = shapes
         .iter()
@@ -3373,8 +3628,8 @@ fn convert_connectors(
         }
     }
     #[allow(clippy::too_many_arguments)]
-    fn walk(
-        nodes: &[ResolvedShape],
+    fn walk<T: Borrow<ResolvedShape>>(
+        nodes: &[T],
         parent: Transform,
         page_height: f64,
         ends: &BTreeMap<String, ConnectorEnds>,
@@ -3384,8 +3639,10 @@ fn convert_connectors(
         z: &mut f64,
         order: &mut f64,
         out: &mut Vec<Connector>,
+        reuse: Option<(&BTreeMap<&str, &Connector>, &std::collections::HashSet<String>)>,
     ) {
         for node in nodes {
+            let node = node.borrow();
             let current = *z;
             *z += 1.0;
             // One drawing order for shapes and connectors: Visio draws in shape-tree order. A connector's `order_z` is just above
@@ -3399,6 +3656,18 @@ fn convert_connectors(
                 }
             }
             if is_connector(node) {
+                if let Some((cache, dirty)) = reuse {
+                    if !dirty.contains(&node.id) {
+                        if let Some(previous) = cache.get(node.id.as_str()) {
+                            let mut connector = (*previous).clone();
+                            connector.z = Some(current);
+                            connector.order_z = Some(order_z);
+                            connector.containers.clear();
+                            out.push(connector);
+                            continue;
+                        }
+                    }
+                }
                 // A connector inside a group keeps its cells in the group's own
                 // coordinates; `parent` brings its points onto the page.
                 let mut connector = convert_connector(
@@ -3434,6 +3703,7 @@ fn convert_connectors(
                 z,
                 order,
                 out,
+                reuse,
             );
         }
     }
@@ -3451,6 +3721,7 @@ fn convert_connectors(
         &mut z,
         &mut order,
         &mut out,
+        reuse,
     );
     out
 }
@@ -5137,8 +5408,9 @@ mod fit_line_tests {
 }
 
 /// Whether `positive_line_boxes` would change a shape of `nodes`.
-fn has_negative_line_box(nodes: &[ResolvedShape]) -> bool {
+fn has_negative_line_box<T: Borrow<ResolvedShape>>(nodes: &[T]) -> bool {
     nodes.iter().any(|node| {
+        let node = node.borrow();
         has_negative_line_box(&node.children)
             || ((is_line_shape(node) || is_line_group(node)) && !is_connector(node) && ["Width", "Height"].iter().any(|name| cell_num(node, name).is_some_and(|size| size < 0.0)))
     })

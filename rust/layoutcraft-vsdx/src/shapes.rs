@@ -375,6 +375,16 @@ impl Package {
     }
 }
 
+/// Parse one `Shape` element (a top-level shape cut out of a page's XML) into a node tree.
+pub(crate) fn parse_shape_xml(xml: &str) -> Result<ShapeNode> {
+    let doc = roxmltree::Document::parse(xml)?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "Shape" {
+        return Err(Error("not a Shape element".into()));
+    }
+    Ok(parse_shape_node(root, None, 0))
+}
+
 fn parse_shape_node(node: Node<'_, '_>, parent: Option<&str>, depth: usize) -> ShapeNode {
     let id = node.attribute("ID").unwrap_or("").to_string();
     let mut children = Vec::new();

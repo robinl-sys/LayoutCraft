@@ -9,6 +9,9 @@ the GitHub releases page.
 
 ## Not released yet
 
+- **Faster edits on large drawings.** Moving shapes patches and re-imports only the shapes that changed instead of the whole page:
+  moving ten shapes takes about 26 ms on a 500-shape drawing and 92 ms on a 2000-shape drawing (was 345 ms and 1.98 s), and undo of that
+  move 16 ms and 62 ms (was 101 ms and 632 ms) (#342, fixes #324). Building a drawing one command at a time is still quadratic (#325).
 - **BPMN 2.0 files (based on BPMN 2.0, in progress).** Open a `.bpmn` file as a drawing with a BPMN stencil of our own (139 shapes: events, gateways,
   tasks, sub-processes, data, pools and lanes), export the page back as a `.bpmn` file that keeps what the file said, check a process for common
   mistakes (Check diagram in the MCP server: `check_bpmn`), and use `import_bpmn` and `export_bpmn` from AI assistants (#339).

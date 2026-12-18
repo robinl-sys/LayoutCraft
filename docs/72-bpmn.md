@@ -90,7 +90,7 @@ whether it is read, written, kept as written, drawn, validated and tested.
 - **Checks.** `layoutcraft-bpmn/src/check.rs` states the rules by element name, in our own words: start and end events present and used as such,
   nothing leading to or from a flow node without reason, boundary events with a host and a trigger, gateway ways out with a condition or a default,
   event-based gateway targets, sequence flows that stay inside their process, message flows between pools, default flows, unique ids. `Engine::check_bpmn`
-  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (98 tools). Passing the checks does not make a model
+  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (101 tools). Passing the checks does not make a model
   complete or executable, and the checks are not a conformance claim. Not built: a window in the app.
 - **Details as Shape Data.** A drawn element carries rows a person can read and edit: `BPMN_Condition` (a sequence flow, or a conditional event),
   `BPMN_Default` ("true" on the flow that is the default of its source), `BPMN_Timer` and `BPMN_TimerKind` (timeDate, timeCycle, timeDuration),

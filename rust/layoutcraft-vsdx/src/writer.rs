@@ -1085,7 +1085,7 @@ pub(crate) fn num_text(value: f64) -> String {
     }
 }
 
-fn patch_shapes_in_text(xml: &str, patches: &[ShapeCellPatch]) -> Result<String> {
+pub(crate) fn patch_shapes_in_text(xml: &str, patches: &[ShapeCellPatch]) -> Result<String> {
     if patches.len() <= 1 {
         let mut out = xml.to_string();
         for patch in patches {

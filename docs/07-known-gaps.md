@@ -177,39 +177,39 @@ what is drawn, not a pixel comparison; look at a pair by eye where it flags one.
 
 Not covered: connection points, shape data and text of these shapes; only what is drawn. Each further failure would be its own issue.
 
-## Large drawings (todo T1-11), measured 2026-12-16, edits re-measured 2026-12-18
+## Large drawings (todo T1-11), measured 2026-12-16, edits and building re-measured 2026-12-18
 
 `cargo run --release -p layoutcraft-engine --example large_drawing_bench -- --runs 3 100 500 2000` builds a drawing of N boxes with a label
 each and a glued connector from every box to the next (made by the engine's own commands, no third-party file), then times: save, open,
-draw the page as SVG and as PNG at half size, move ten shapes, undo. Median of three runs; peak memory is the process's peak working set.
-Machine: Intel Core i5-8250U (4 cores, 1.6 GHz), 16 GB, Windows 11, release build. Nothing else was run on purpose, but the 500 row was
-measured while the machine was also compiling, so read it as a rough upper bound. The editor (egui window) and the browser build were not
+draw the page as SVG and as PNG at half size, move ten shapes, undo. The drawing is built inside one page batch (`begin_batch`/`end_batch`,
+one undo step); `--commands` builds it one command at a time instead. Median of three runs; peak memory is the process's peak working set.
+Machine: Intel Core i5-8250U (4 cores, 1.6 GHz), 16 GB, Windows 11, release build. The editor (egui window) and the browser build were not
 timed: these are engine and renderer steps only.
 
-The 100 and 500 rows are the median of three runs measured on 2026-12-18 after #324 (an edit patches and imports only the shapes it changed,
-keeps the node cache up to 5000 top-level shapes, indexes glue and hops, reuses converted connectors and writes the page once); the 2000 row
-is one run on the same machine, as its build takes about 26 minutes.
+All three rows are the median of three runs measured on 2026-12-18 after #324 (an edit patches and imports only the shapes it changed,
+keeps the node cache up to 5000 top-level shapes, indexes glue and hops, reuses converted connectors and writes the page once) and #325
+(a page batch writes many new shapes and connectors once, as one undo step).
 
-| Shapes | Build (N edits) | Save | Open | SVG | PNG (0.5x) | Move 10 | Undo | Peak memory |
+| Shapes | Build (batch) | Save | Open | SVG | PNG (0.5x) | Move 10 | Undo | Peak memory |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 3.9 s | cached | 25 ms | 3 ms | 19 ms | 12 ms | 6 ms | 44 MB |
-| 500 | 91.7 s | cached | 123 ms | 16 ms | 100 ms | 26 ms | 16 ms | 205 MB |
-| 2000 | 1559 s | cached | 498 ms | 88 ms | 423 ms | 92 ms | 62 ms | 1349 MB |
+| 100 | 0.1 s | cached | 29 ms | 3 ms | 19 ms | 12 ms | 7 ms | 36 MB |
+| 500 | 0.4 s | cached | 140 ms | 16 ms | 102 ms | 26 ms | 16 ms | 125 MB |
+| 2000 | 2.1 s | cached | 541 ms | 64 ms | 370 ms | 81 ms | 55 ms | 478 MB |
 
 What it says:
 
 - **Opening, drawing and saving scale roughly with the size** and stay under a second at 2000 shapes (save returns the bytes kept after the
   last edit, so its time is not a measure).
-- **An edit is incremental and stays under about 100 ms up to 2000 shapes**: moving ten shapes takes 11 ms at 100 shapes, 26 ms at 500
-  and 92 ms at 2000 (was 70 ms, 345 ms and 1984 ms), and undo of that move 6 ms, 16 ms and 62 ms (was 22 ms, 101 ms and 632 ms). Peak
-  memory rose at 2000 shapes from 813 MB to 1349 MB: the node cache keeps the page's resolved shapes up to `MAX_CACHED_NODES = 5000`, and
-  page XML larger than 64 KB is written with a quick deflate level after each edit. Pages with more than 5000 top-level shapes fall back to the full import.
-- **Building a drawing one command at a time still grows with the square of its size**: 4.0 s at 100 shapes, 92 s at 500 and 26
-  minutes at 2000 shapes (#325).
+- **An edit is incremental and stays under about 100 ms up to 2000 shapes**: moving ten shapes takes 12 ms at 100 shapes, 26 ms at 500
+  and 81 ms at 2000 (was 70 ms, 345 ms and 1984 ms), and undo of that move 7 ms, 16 ms and 55 ms (was 22 ms, 101 ms and 632 ms). The
+  node cache keeps the page's resolved shapes up to `MAX_CACHED_NODES = 5000`, and page XML larger than 64 KB is written with a quick
+  deflate level after each edit; pages with more than 5000 top-level shapes fall back to the full import.
+- **Building with a page batch is quick**: 0.1 s at 100 shapes, 0.4 s at 500 and 2.1 s at 2000 (one undo step for the whole drawing);
+  building the same drawing one command at a time (`--commands`) is still quadratic (26 minutes at 2000 shapes with the node cache).
+  MCP has `begin_batch`, `end_batch` and `cancel_batch` for the same session.
 - Not measured: a drag with the pointer in the app (the engine is called once per drop, not per mouse move), zoom and pan, drawings with
   many pictures, the browser build, and Visio on the same drawings, so there is no claim against Visio here.
-- Filed as issues #324 (edit cost; fixed for the cached pages) and #325 (the quadratic cost of building a drawing by commands, MCP and
-  scripted use).
+- Filed as issues #324 (edit cost) and #325 (the quadratic cost of building a drawing by commands, MCP and scripted use); both are fixed.
 
 ## Browser preferences between visits (todo T2-12), checked 2026-12-16
 

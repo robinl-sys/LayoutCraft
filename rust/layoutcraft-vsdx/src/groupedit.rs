@@ -307,6 +307,10 @@ fn hex_colour(value: &str) -> Result<String> {
 pub struct ConnectorPlan {
     pub begin: (f64, f64),
     pub end: (f64, f64),
+    /// The connection point the begin / end glues to, when the shape has one at that point (None for a loose end or a
+    /// default side midpoint of a shape without connection points).
+    pub begin_site: Option<usize>,
+    pub end_site: Option<usize>,
     /// The elbow points in page inches, first = begin, last = end.
     pub route: Vec<(f64, f64)>,
 }
@@ -370,33 +374,7 @@ pub(crate) fn connector_between_parts(
         EndTarget::Free(..) => None,
     };
     let (from_glue, to_glue) = (glue(from), glue(to));
-    let plan = match (&from_glue, &to_glue) {
-        (Some(a), Some(b)) => editor.plan_connector((&a.0, a.1), (&b.0, b.1))?,
-        _ => {
-            for (shape, site) in [&from_glue, &to_glue].into_iter().flatten() {
-                if editor.chain(shape).is_none() {
-                    return Err(Error(format!("no shape {shape}")));
-                }
-                if let Some(n) = site {
-                    if editor.site(shape, *n).is_none() {
-                        return Err(Error(format!("shape {shape} has no connection point {n}")));
-                    }
-                }
-            }
-            // A glued end takes the connection point nearest to the loose one.
-            let (begin, end) = match (from, to) {
-                (EndTarget::Free(ax, ay), EndTarget::Free(bx, by)) => ((*ax, *ay), (*bx, *by)),
-                (EndTarget::Free(x, y), glued) => ((*x, *y), editor.end_point(glued, (*x, *y))?),
-                (glued, EndTarget::Free(x, y)) => (editor.end_point(glued, (*x, *y))?, (*x, *y)),
-                _ => return Err(Error("a connector needs two ends".to_string())),
-            };
-            let length = (end.0 - begin.0).hypot(end.1 - begin.1);
-            if !length.is_finite() || length < MIN_LOOSE_LENGTH {
-                return Err(Error("the two ends of the connector are too close together".to_string()));
-            }
-            ConnectorPlan { begin, end, route: vec![begin, end] }
-        }
-    };
+    let plan = editor.plan_between(from, to)?;
     let master = catalog
         .masters
         .values()
@@ -1548,27 +1526,84 @@ impl GroupEditor {
         let ((from_sites, a), (to_sites, b)) = settle_ends(ends(from.0, from.1)?, ends(to.0, to.1)?);
         let others = self.obstacle_boxes(from.0, to.0, a, b);
         let (begin, end, route, _) = route_ends(&from_sites, a, &to_sites, b, &others).ok_or_else(|| Error("no route between these shapes".to_string()))?;
-        Ok(ConnectorPlan { begin: begin.point, end: end.point, route })
+        let begin_site = from.1.or_else(|| self.site_number_at(from.0, begin.point));
+        let end_site = to.1.or_else(|| self.site_number_at(to.0, end.point));
+        Ok(ConnectorPlan { begin: begin.point, end: end.point, begin_site, end_site, route })
+    }
+
+    /// The connection point number of shape `id` at page point `point`, when it has a Connection row there (None for the
+    /// four default side midpoints).
+    fn site_number_at(&self, id: &str, point: (f64, f64)) -> Option<usize> {
+        self.connection_points(id)
+            .into_iter()
+            .find(|(_, x, y)| (x - point.0).abs() <= 1e-6 && (y - point.1).abs() <= 1e-6)
+            .map(|(n, _, _)| n)
+    }
+
+    /// Where a connector between two ends would land and run, the same plan [`add_connector_between`] writes: both glued
+    /// ends are routed between their shapes; a loose end goes to the connection point of a glued end nearest to it (or the
+    /// whole-shape glue picks its point nearest to the loose one). No change to the drawing.
+    pub fn plan_between(&self, from: &EndTarget, to: &EndTarget) -> Result<ConnectorPlan> {
+        if let (EndTarget::Glue(a, sa), EndTarget::Glue(b, sb)) = (from, to) {
+            return self.plan_connector((a.as_str(), *sa), (b.as_str(), *sb));
+        }
+        for end in [from, to] {
+            if let EndTarget::Glue(shape, site) = end {
+                if self.chain(shape).is_none() {
+                    return Err(Error(format!("no shape {shape}")));
+                }
+                if let Some(n) = site {
+                    if self.site(shape, *n).is_none() {
+                        return Err(Error(format!("shape {shape} has no connection point {n}")));
+                    }
+                }
+            }
+        }
+        let (begin, end, begin_site, end_site) = match (from, to) {
+            (EndTarget::Free(ax, ay), EndTarget::Free(bx, by)) => ((*ax, *ay), (*bx, *by), None, None),
+            (EndTarget::Free(x, y), glued) => {
+                let (end, site) = self.end_point_and_site(glued, (*x, *y))?;
+                ((*x, *y), end, None, site)
+            }
+            (glued, EndTarget::Free(x, y)) => {
+                let (begin, site) = self.end_point_and_site(glued, (*x, *y))?;
+                (begin, (*x, *y), site, None)
+            }
+            _ => return Err(Error("a connector needs two ends".to_string())),
+        };
+        let length = (end.0 - begin.0).hypot(end.1 - begin.1);
+        if !length.is_finite() || length < MIN_LOOSE_LENGTH {
+            return Err(Error("the two ends of the connector are too close together".to_string()));
+        }
+        Ok(ConnectorPlan { begin, end, begin_site, end_site, route: vec![begin, end] })
     }
 
     /// Where a connector end `target` lies when the other end is loose at `toward`: the position, the connection point, or the
-    /// point of the shape's connection points nearest to `toward`.
-    fn end_point(&self, target: &EndTarget, toward: (f64, f64)) -> Result<(f64, f64)> {
+    /// point of the shape's connection points nearest to `toward`; and the connection point number there, when the shape
+    /// defines one at that point.
+    fn end_point_and_site(&self, target: &EndTarget, toward: (f64, f64)) -> Result<((f64, f64), Option<usize>)> {
         Ok(match target {
-            EndTarget::Free(x, y) => (*x, *y),
-            EndTarget::Glue(sheet, Some(n)) => self.site(sheet, *n).map(|s| s.0.point).unwrap_or(toward),
+            EndTarget::Free(x, y) => ((*x, *y), None),
+            EndTarget::Glue(sheet, Some(n)) => (self.site(sheet, *n).map(|s| s.0.point).unwrap_or(toward), Some(*n)),
             EndTarget::Glue(sheet, None) => {
                 let (sites, _) = self.sites_of(sheet).ok_or_else(|| Error(format!("no shape {sheet}")))?;
-                sites
+                let point = sites
                     .iter()
                     .map(|s| s.point)
                     .min_by(|p, q| {
                         let d = |r: &(f64, f64)| (r.0 - toward.0).powi(2) + (r.1 - toward.1).powi(2);
                         d(p).total_cmp(&d(q))
                     })
-                    .unwrap_or(toward)
+                    .unwrap_or(toward);
+                (point, self.site_number_at(sheet, point))
             }
         })
+    }
+
+    /// Where a connector end `target` lies when the other end is loose at `toward`: the position, the connection point, or the
+    /// point of the shape's connection points nearest to `toward`.
+    fn end_point(&self, target: &EndTarget, toward: (f64, f64)) -> Result<(f64, f64)> {
+        Ok(self.end_point_and_site(target, toward)?.0)
     }
 
     /// The box shape `id` covers on the page, `(left, bottom, right, top)` in inches (a turned shape: the box around it).

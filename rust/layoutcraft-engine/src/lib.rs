@@ -1617,9 +1617,8 @@ impl Engine {
 }
 
 impl Engine {
-    /// The new routes of the connectors glued to the shapes `ids` of `page` when they move by `delta` (JSON `[{"id","route":[[x,y]..]}]`). The page's editor is kept between calls while the document does not change.
-    pub fn preview_move(&mut self, page: usize, ids: &[String], delta: (f64, f64)) -> Result<String, String> {
-        let ids = &self.with_contents(page, ids);
+    /// The editor of `page`, kept between preview calls while the drawing does not change.
+    fn ensure_preview(&mut self, page: usize) -> Result<(), String> {
         let print = fingerprint(&self.bytes);
         let fresh = !matches!(&self.preview, Some((p, f, _, _)) if *p == page && *f == print);
         if fresh {
@@ -1629,9 +1628,32 @@ impl Engine {
             let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
             self.preview = Some((page, print, editor, connects));
         }
+        Ok(())
+    }
+
+    /// The new routes of the connectors glued to the shapes `ids` of `page` when they move by `delta` (JSON `[{"id","route":[[x,y]..]}]`). The page's editor is kept between calls while the document does not change.
+    pub fn preview_move(&mut self, page: usize, ids: &[String], delta: (f64, f64)) -> Result<String, String> {
+        let ids = &self.with_contents(page, ids);
+        self.ensure_preview(page)?;
         let (_, _, editor, connects) = self.preview.as_ref().ok_or("no preview")?;
         let routes = editor.preview_connector_routes(connects, ids, delta);
         Ok(serde_json::Value::Array(routes.into_iter().map(|(id, route)| serde_json::json!({"id": id, "route": route.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>()})).collect()).to_string())
+    }
+
+    /// Where a connector between `from` and `to` would land and run right now, the same plan `add_connector_between` writes:
+    /// JSON `{begin: {x, y, n}, end: {x, y, n}, route: [[x, y] ..]}` in page inches, y up, where `n` is the connection point
+    /// number the end glues to (or null). No change to the drawing; the page's editor is kept between calls while the
+    /// document does not change.
+    pub fn preview_connector(&mut self, page: usize, from: &EndTarget, to: &EndTarget) -> Result<String, String> {
+        self.ensure_preview(page)?;
+        let editor = &self.preview.as_ref().ok_or("no preview")?.2;
+        let plan = editor.plan_between(from, to).map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({
+            "begin": { "x": plan.begin.0, "y": plan.begin.1, "n": plan.begin_site },
+            "end": { "x": plan.end.0, "y": plan.end.1, "n": plan.end_site },
+            "route": plan.route.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(),
+        })
+        .to_string())
     }
 }
 

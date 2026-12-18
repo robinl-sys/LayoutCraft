@@ -161,3 +161,6 @@ Further notes (research, working logs, legal and release preparation) are kept i
 - [69 Accessibility review](69-accessibility-review.md) — what was checked in the desktop app, the control-name test, the gaps filed
 - [70 Draft notes for the next release](70-release-draft-next.md) � notes written from the changelog, known limits, what was and was not checked, checklist status (not published)
 - [71 The Rust browser host](71-browser-host.md) — replacing the JavaScript shell with the egui app on wasm: stages, constraints, risks
+- [72 BPMN 2.0](72-bpmn.md) - scope, decisions and evidence of the BPMN file layer; the wording "based on BPMN 2.0"
+- [73 BPMN 2.0 coverage](73-bpmn-coverage.md) - which elements are typed, kept as written, drawn or validated
+- [74 Bizagi .bpm import](74-bizagi-bpm.md) - read-only import of Bizagi Process Modeler `.bpm` files into the BPMN drawing model

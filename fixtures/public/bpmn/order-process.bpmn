@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:lc="https://layoutcraft.invalid/fixture-extension" id="Definitions_1" name="Order process" targetNamespace="https://layoutcraft.invalid/fixtures/order-process" exporter="hand-written fixture" exporterVersion="1">
+  <bpmn:collaboration id="Collaboration_1" name="Order handling">
+    <bpmn:participant id="Participant_Customer" name="Customer" processRef="Process_Customer"/>
+    <bpmn:participant id="Participant_Shop" name="Shop" processRef="Process_Shop"/>
+    <bpmn:messageFlow id="MessageFlow_Order" name="Order" sourceRef="Task_Place" targetRef="Start_Order" messageRef="Message_Order"/>
+    <bpmn:messageFlow id="MessageFlow_Goods" sourceRef="Task_Ship" targetRef="Task_Receive"/>
+  </bpmn:collaboration>
+  <bpmn:message id="Message_Order" name="Order"/>
+  <bpmn:process id="Process_Customer" name="Customer process" isExecutable="false">
+    <bpmn:startEvent id="Start_Customer" name="Needs goods">
+      <bpmn:outgoing>Flow_C1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:task id="Task_Place" name="Place order">
+      <bpmn:incoming>Flow_C1</bpmn:incoming>
+      <bpmn:outgoing>Flow_C2</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:receiveTask id="Task_Receive" name="Receive goods">
+      <bpmn:incoming>Flow_C2</bpmn:incoming>
+      <bpmn:outgoing>Flow_C3</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:endEvent id="End_Customer" name="Done">
+      <bpmn:incoming>Flow_C3</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_C1" sourceRef="Start_Customer" targetRef="Task_Place"/>
+    <bpmn:sequenceFlow id="Flow_C2" sourceRef="Task_Place" targetRef="Task_Receive"/>
+    <bpmn:sequenceFlow id="Flow_C3" sourceRef="Task_Receive" targetRef="End_Customer"/>
+  </bpmn:process>
+  <bpmn:process id="Process_Shop" name="Shop process" isExecutable="false">
+    <bpmn:documentation>Handles one order from the message to the shipment.</bpmn:documentation>
+    <bpmn:extensionElements>
+      <lc:note author="fixture">kept as written</lc:note>
+    </bpmn:extensionElements>
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_Sales" name="Sales">
+        <bpmn:flowNodeRef>Start_Order</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Check</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Stock</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Warehouse" name="Warehouse">
+        <bpmn:flowNodeRef>Task_Pack</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Ship</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Timer_Wait</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Shop</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Rejected</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_Order" name="Order arrives">
+      <bpmn:outgoing>Flow_S1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_1" messageRef="Message_Order"/>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Task_Check" name="Check order">
+      <bpmn:incoming>Flow_S1</bpmn:incoming>
+      <bpmn:outgoing>Flow_S2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_Stock" name="In stock?" default="Flow_S4">
+      <bpmn:incoming>Flow_S2</bpmn:incoming>
+      <bpmn:outgoing>Flow_S3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_S4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_Pack" name="Pack goods">
+      <bpmn:incoming>Flow_S3</bpmn:incoming>
+      <bpmn:outgoing>Flow_S5</bpmn:outgoing>
+      <bpmn:standardLoopCharacteristics/>
+    </bpmn:serviceTask>
+    <bpmn:task id="Task_Ship" name="Ship goods">
+      <bpmn:incoming>Flow_S5</bpmn:incoming>
+      <bpmn:outgoing>Flow_S6</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:boundaryEvent id="Timer_Wait" name="2 days" attachedToRef="Task_Pack" cancelActivity="false">
+      <bpmn:timerEventDefinition id="TimerEventDefinition_1">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">P2D</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="End_Shop" name="Shipped">
+      <bpmn:incoming>Flow_S6</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="End_Rejected" name="Rejected">
+      <bpmn:incoming>Flow_S4</bpmn:incoming>
+      <bpmn:terminateEventDefinition id="TerminateEventDefinition_1"/>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_S1" sourceRef="Start_Order" targetRef="Task_Check"/>
+    <bpmn:sequenceFlow id="Flow_S2" sourceRef="Task_Check" targetRef="Gateway_Stock"/>
+    <bpmn:sequenceFlow id="Flow_S3" name="yes" sourceRef="Gateway_Stock" targetRef="Task_Pack">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="text/plain">stock &gt; 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_S4" name="no" sourceRef="Gateway_Stock" targetRef="End_Rejected"/>
+    <bpmn:sequenceFlow id="Flow_S5" sourceRef="Task_Pack" targetRef="Task_Ship"/>
+    <bpmn:sequenceFlow id="Flow_S6" sourceRef="Task_Ship" targetRef="End_Shop"/>
+    <bpmn:dataObject id="DataObject_Order" name="Order"/>
+    <bpmn:dataObjectReference id="DataObjectReference_Order" name="Order" dataObjectRef="DataObject_Order"/>
+    <bpmn:textAnnotation id="Annotation_1">
+      <bpmn:text>Stock is checked by hand.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Association_1" sourceRef="Task_Check" targetRef="Annotation_1" associationDirection="None"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_1" name="Order handling">
+    <bpmndi:BPMNPlane id="Plane_1" bpmnElement="Collaboration_1">
+      <bpmndi:BPMNShape id="Shape_Customer" bpmnElement="Participant_Customer" isHorizontal="true">
+        <dc:Bounds x="20" y="20" width="720" height="140"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Start_Customer" bpmnElement="Start_Customer">
+        <dc:Bounds x="80" y="75" width="36" height="36"/>
+        <bpmndi:BPMNLabel labelStyle="LabelStyle_1">
+          <dc:Bounds x="60" y="118" width="76" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Place" bpmnElement="Task_Place">
+        <dc:Bounds x="170" y="53" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Receive" bpmnElement="Task_Receive">
+        <dc:Bounds x="560" y="53" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Shop" bpmnElement="Participant_Shop" isHorizontal="true">
+        <dc:Bounds x="20" y="200" width="720" height="360"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Sales" bpmnElement="Lane_Sales" isHorizontal="true">
+        <dc:Bounds x="50" y="200" width="690" height="180"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Warehouse" bpmnElement="Lane_Warehouse" isHorizontal="true">
+        <dc:Bounds x="50" y="380" width="690" height="180"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Start_Order" bpmnElement="Start_Order">
+        <dc:Bounds x="90" y="272" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Check" bpmnElement="Task_Check">
+        <dc:Bounds x="170" y="250" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Gateway_Stock" bpmnElement="Gateway_Stock" isMarkerVisible="true">
+        <dc:Bounds x="320" y="265" width="50" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="324" y="322" width="44" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Pack" bpmnElement="Task_Pack">
+        <dc:Bounds x="420" y="430" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Timer_Wait" bpmnElement="Timer_Wait">
+        <dc:Bounds x="452" y="492" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Ship" bpmnElement="Task_Ship">
+        <dc:Bounds x="570" y="430" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_Shop" bpmnElement="End_Shop">
+        <dc:Bounds x="690" y="452" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_Rejected" bpmnElement="End_Rejected">
+        <dc:Bounds x="326" y="452" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Annotation_1" bpmnElement="Annotation_1">
+        <dc:Bounds x="170" y="360" width="120" height="30"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_C1" bpmnElement="Flow_C1">
+        <di:waypoint x="116" y="93"/>
+        <di:waypoint x="170" y="93"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_C2" bpmnElement="Flow_C2">
+        <di:waypoint x="270" y="93"/>
+        <di:waypoint x="560" y="93"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_S1" bpmnElement="Flow_S1">
+        <di:waypoint x="126" y="290"/>
+        <di:waypoint x="170" y="290"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_S3" bpmnElement="Flow_S3">
+        <di:waypoint x="345" y="315"/>
+        <di:waypoint x="345" y="470"/>
+        <di:waypoint x="420" y="470"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="352" y="380" width="20" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MessageFlow_Order" bpmnElement="MessageFlow_Order">
+        <di:waypoint x="220" y="133"/>
+        <di:waypoint x="220" y="200"/>
+        <di:waypoint x="108" y="200"/>
+        <di:waypoint x="108" y="272"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+    <bpmndi:BPMNLabelStyle id="LabelStyle_1">
+      <dc:Font name="Arial" size="9" isBold="true"/>
+    </bpmndi:BPMNLabelStyle>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

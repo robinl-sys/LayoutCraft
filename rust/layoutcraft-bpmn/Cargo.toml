@@ -1,0 +1,12 @@
+[package]
+name = "layoutcraft-bpmn"
+version = "0.1.0"
+edition = "2021"
+description = "BPMN 2.0 model, XML reader and writer with diagram interchange (docs/72-bpmn.md)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+craft-codepage = { path = "../vendor/craft-codepage" } # MIT OR Apache-2.0: Windows-1252 for files that declare it (vendored from craft-libs, see its PROVENANCE.md)
+roxmltree = "0.21" # MIT OR Apache-2.0: the XML parser (already used by layoutcraft-vsdx)
+zip = { version = "~9.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # MIT: reads the nested ZIPs of a Bizagi .bpm file (already a dependency of layoutcraft-engine)

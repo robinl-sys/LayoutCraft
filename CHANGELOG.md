@@ -9,6 +9,13 @@ the GitHub releases page.
 
 ## Not released yet
 
+- **BPMN 2.0 files (based on BPMN 2.0, in progress).** Open a `.bpmn` file as a drawing with a BPMN stencil of our own (139 shapes: events, gateways,
+  tasks, sub-processes, data, pools and lanes), export the page back as a `.bpmn` file that keeps what the file said, check a process for common
+  mistakes (Check diagram in the MCP server: `check_bpmn`), and use `import_bpmn` and `export_bpmn` from AI assistants (#339).
+- **Bizagi Process Modeler files (`.bpm`), read-only.** Open a `.bpm` file in the desktop app or with MCP `import_bpmn`: each diagram page
+  becomes a page with pools, lanes, tasks, events, gateways, sub-processes, data and associations; descriptions and custom extended attributes
+  become Shape Data, embedded attachments are reported by name and size but not imported, and a `.bpm` file is never written back. The drawing
+  saves as `.vsdx` or exports as `.bpmn` (#339).
 - The browser version is now the desktop app itself, compiled to WebAssembly (it replaces the separate JavaScript page, which is removed). It opens
   drawings by the browser's file chooser or by dropping a file, saves and exports as downloads, and keeps its settings in the browser. It is early:
   some commands (printing, checking a file, pictures, SVG files) say they are not available in the browser yet. See

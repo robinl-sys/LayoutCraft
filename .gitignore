@@ -18,5 +18,8 @@
 # agent tool folders (AGENTS.md rule 28): never part of the product or a release
 /.claude/
 /.cursor/
+
+# downloaded third-party test data (the BPMN interchange reference files, CC BY 3.0): fetched on demand, never committed (docs/72)
+/.cache/
 /web-host/layoutcraft-app.js
 /web-host/layoutcraft-app_bg.wasm

@@ -1970,6 +1970,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "layoutcraft-bpmn"
+version = "0.1.0"
+dependencies = [
+ "craft-codepage",
+ "roxmltree 0.21.2",
+ "zip",
+]
+
+[[package]]
 name = "layoutcraft-conformance"
 version = "0.1.0"
 dependencies = [
@@ -1987,6 +1996,7 @@ dependencies = [
  "craft-dxf",
  "flate2",
  "kurbo",
+ "layoutcraft-bpmn",
  "layoutcraft-model",
  "layoutcraft-render",
  "layoutcraft-vsdx",

@@ -85,7 +85,7 @@ setup are not carried over; connectors keep only their current route; the theme 
 | --- | --- | --- |
 | Not every command of the browser ribbon exists in the desktop app | Code | Ten web commands were not built on 2026-12-12 (`is_built` in `ribbon.rs`); the list is in [43](43-ui-parity.md) section 3. The list in [42](42-javascript-removal.md) is a snapshot |
 | No automatic layout in the engine, app, shell or MCP tools | Code | |
-| ~~No autosave or recovery of unsaved work~~ Built for the desktop app (T2-01, `docs/48`); the browser shell has none | Code | |
+| ~~No autosave or recovery of unsaved work~~ Built for the desktop app (T2-01, `docs/48`); the browser build has none | Code | |
 | Printing on Windows only opens the drawing as a PDF in the system's viewer; on Linux and macOS File > Print hands the PDF to CUPS (`lp`), with a printer and copies and no other settings | Code | `layoutcraft-app/src/print.rs` |
 | The model's own JSON file could not be opened or saved from the hosts | Fixed 2026-12-13 | The desktop app opens and saves `.layoutcraft.json` (File > Open model JSON / Save model JSON). The file is the model, not the package: picture bytes, master definitions and package-only parts are not in it, and the save says so. The browser host opens it with File > Open model JSON and saves it as a download. |
 | Container commands in the desktop app are a menu, not a tab, with one plain container look; no callouts, lists or swimlane editing | Code | Insert > Container and the container's right-click menu (select contents, fit to contents, settings, disband, lock membership) exist since 2026-12-12; [52](52-desktop-todo.md), [45](45-containers.md) |
@@ -108,8 +108,8 @@ setup are not carried over; connectors keep only their current route; the theme 
 | No Visio round trip in CI | Partly | CI has no Visio, so a maintainer records what Visio makes of the public fixtures (`tools/record-visio-roundtrip.ps1` writes `fixtures/public/visio-recorded.json`: Visio opens each file, reports pages, top-level shapes, connectors and texts, and saves a copy) and CI compares our reading with it (`layoutcraft-conformance` test `visio_recorded`). Recorded 2026-12-17 with Visio 16: all 7 fixtures agree. Visio hung when asked to open its own saved copy again under automation, so that step is not recorded. The record must be made again when a fixture is added or changed |
 | No XSD validation against [MS-VSDX] | Code | The package layer of [53](53-package-check.md) exists; required elements and attributes are not checked |
 | Tests that need the private corpus do not run without it | Code | `cfg(private_fixtures)`, [38](38-private-fixtures.md) |
-| Very large documents and memory use | Measured once, 2026-12-16 (section "Large drawings" at the end): one slow step and a slow rebuild | Interactions over 100 ms from 500 shapes up |
-| Accessibility review of the canvas and ribbon | Done by tests and reading on 2026-12-16 ([69](69-accessibility-review.md)); no screen reader tried | Keyboard-only create and connect (#327), shapes for screen readers (#328) |
+| Very large documents and memory use | Measured 2026-12-18 (section "Large drawings" at the end): edits and page batches stay fast at 2000 shapes; opening and drawing take under a second, and a one-command-at-a-time build is still quadratic | The browser build and Visio were not measured |
+| Accessibility review of the canvas and ribbon | Done by tests and reading on 2026-12-16 ([69](69-accessibility-review.md)); no screen reader tried | Keyboard-only create and connect and shapes for screen readers are built (2026-12-18, #340); reading by a real screen reader is still untested |
 | Windows builds are not code-signed | Code | [36](36-packaging.md), [50](50-code-signing-policy.md) |
 
 ## Next steps

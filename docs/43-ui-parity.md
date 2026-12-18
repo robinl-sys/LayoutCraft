@@ -122,8 +122,8 @@ Reading the table:
 - A Visio command carries the source in the Src column; "unverified" means no cited page names it.
 - Prio is the parity priority from section 2. Rows that LayoutCraft has but Visio does not (Compare, AI assistant) are in 3.14.
 
-**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-12):** 126 rows. Desktop: 73 present, 26 partial,
-27 missing (2026-12-13, after the Edit Points insert and bow and the drawing tools; 2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
+**Totals (rows of 3.1 to 3.13, counted by script from the tables, 2026-12-18):** 126 rows. Desktop: 74 present, 25 partial,
+27 missing (recounted 2026-12-18; 2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
 A row can bundle several related commands (for example six drawing tools), so these are row counts, not a count of every Visio
 button. `present` means the command is there, not that it behaves as in Visio: the notes say what a row leaves out, and
 [52](52-desktop-todo.md) lists the partial rows that are being worked on.

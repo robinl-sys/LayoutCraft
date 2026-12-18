@@ -16021,11 +16021,11 @@ impl eframe::App for LayoutCraftApp {
             let name = read.name;
             match (read.kind, read.bytes) {
                 (host::Pick::Stencil, bytes) => self.open_stencil_bytes(name, bytes),
-                (host::Pick::Drawing, Ok(_)) if self.dirty => {
+                (host::Pick::Drawing | host::Pick::Model, Ok(_)) if self.dirty => {
                     self.status = format!("Not opened: {} (the open drawing has unsaved changes; the browser build cannot ask yet)", name.display());
                 }
-                (host::Pick::Drawing, Ok(bytes)) => self.load_bytes(&ctx, &name, bytes),
-                (host::Pick::Drawing, Err(error)) => self.status = format!("Could not read {}: {error}", name.display()),
+                (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) => self.load_bytes(&ctx, &name, bytes),
+                (host::Pick::Drawing | host::Pick::Model, Err(error)) => self.status = format!("Could not read {}: {error}", name.display()),
             }
         }
 
@@ -18982,7 +18982,9 @@ impl LayoutCraftApp {
             Some(Action::Load) => self.load_from_input(&ctx),
             Some(Action::OpenDialog) => self.open_dialog(&ctx),
             Some(Action::OpenModelJson) => {
-                if let Some(path) = file_dialog::open_model_json() {
+                if cfg!(target_arch = "wasm32") {
+                    host::request_pick(ctx, host::Pick::Model);
+                } else if let Some(path) = file_dialog::open_model_json() {
                     self.load(&ctx, &path);
                 }
             }

@@ -179,7 +179,7 @@ the page came back dark after a reload.
 **Limits of stage 3:** the File page still shows the desktop's "Path" box and a Recent list (both useless in the browser); a drawing opened
 from the chooser is saved by download only, so "Save" downloads again instead of writing over something, and there is no way to put a
 name on the open drawing elsewhere; a chosen file while the open drawing has unsaved changes is refused (no discard prompt yet); the
-File System Access API (writing back to a chosen file in Chromium) is not used; the other opens (Check a file, Open and Repair, model JSON,
+File System Access API (writing back to a chosen file in Chromium) is not used; the other opens (Check a file, Open and Repair,
 Compare, pictures, SVG files, stencils from My Shapes) answer "nothing chosen" with no message of their own yet (rule 7: they should say
 "not available in the browser"); IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
 state is per browser profile and per address. The filename a browser gives a download (for example "public-connectors (1).vsdx") is the
@@ -217,7 +217,7 @@ reports it current against `web/ribbon.js` today. The command ids stay as they a
 command the app lacks is left out of the ribbon (`is_built`), which is the "not built" checklist; it is the same on desktop and browser.
 
 **Commands that need a desktop file dialog now say so.** The browser's stand-ins for the file dialogs no longer answer a silent "nothing
-chosen": Compare File, Open model JSON, Check a file, Open and Repair, the template file chooser, adding SVG files to a stencil and Insert
+chosen": Compare File, Check a file, Open and Repair, the template file chooser, adding SVG files to a stencil and Insert
 Picture put "<command> is not available in the browser yet." into the status line (`host::unavailable`, `LayoutCraftApp::show_unavailable`; AGENTS
 rule 7). Print lists no printers in the browser and gives the reason ("printing is not available in the browser yet (save a PDF instead)").
 Checked in headless Edge: File > Check a file... showed "Choosing a package file (check, repair, template) is not available in the browser yet."

@@ -5,8 +5,8 @@
 //! code here yet:
 //! - Settings and recent files (`settings.rs`): `settings::file` answers `None` when there is no folder (no `APPDATA`, no `HOME`, no program
 //!   path, as in the browser); the app then remembers nothing between runs and says so. Stage 3 stores them in the browser instead.
-//! - File dialogs (`main.rs`, `file_dialog`): drawings and stencils come through `request_pick`; the other opens cannot be served in the
-//!   browser yet and say so through `unavailable` (docs/71, stage 5).
+//! - File dialogs (`main.rs`, `file_dialog`): drawings, stencils and model JSON come through `request_pick`; the other opens cannot be
+//!   served in the browser yet and say so through `unavailable` (docs/71, stage 5).
 //! - Clipboard and theme: `egui` and `eframe` provide both in the browser.
 //! - The title bar: the browser draws the page, so there is no window to draw a title bar or window buttons for (`titlebar::own_title_bar`).
 use std::path::PathBuf;
@@ -31,6 +31,8 @@ pub(crate) enum Pick {
     Drawing,
     /// A stencil to open in the Shapes pane.
     Stencil,
+    /// A LayoutCraft model JSON file to open as a new drawing.
+    Model,
 }
 
 impl Pick {
@@ -40,6 +42,7 @@ impl Pick {
         match self {
             Pick::Drawing => ".vsdx,.vstx,.vsdm,.vstm,.vsd,.vss,.vst,.vdx,.vsx,.vtx,.excalidraw,.drawio,.dxf,.json",
             Pick::Stencil => ".vssx,.vss,.vsx",
+            Pick::Model => ".json",
         }
     }
 }

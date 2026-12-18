@@ -6796,6 +6796,25 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_narrow_ribbon_scrolls_sideways_without_growing_tall() {
+        let (mut driver, _) = Driver::new();
+        let home = driver.app.ribbon.tabs.iter().position(|tab| tab.name == "Home").unwrap();
+        driver.app.ribbon_tab = home;
+        driver.width = 1400.0;
+        driver.frames(3);
+        let wide_top = driver.app.last_viewport.top();
+        driver.width = 952.0;
+        driver.frames(4);
+        let narrow_top = driver.app.last_viewport.top();
+        assert!((narrow_top - wide_top).abs() < 16.0, "the ribbon keeps one height when it scrolls sideways (wide {wide_top}, narrow {narrow_top})");
+        let rotate = driver.texts("Rotate \u{25be}");
+        assert_eq!(rotate.len(), 1, "the Rotate menu is drawn: {:?}", rotate);
+        assert!(rotate[0].height() < 28.0 && rotate[0].width() > 40.0, "the menu name stays on one line with its natural width: {:?}", rotate[0]);
+        let operations = driver.texts("Operations \u{25be}");
+        assert!(operations.iter().any(|rect| rect.height() < 28.0 && rect.width() > 70.0), "Operations stays on one line: {:?}", operations);
+    }
+
+    #[test]
     fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
         assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
         for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.dxf", "plan"] {
@@ -12616,6 +12635,8 @@ impl LayoutCraftApp {
     /// The groups of one tab side by side, each with its items in a grid of two rows (column after column, like the web's `grid-auto-flow: column`
     /// over two rows), a thin line between the groups and the group name under the items.
     fn draw_ribbon_groups(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tab: &ribbon::Tab, action: &mut Option<Action>) {
+        // the ribbon scrolls sideways on a narrow window: keep every label on one line instead of wrapping it into a tall column
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         enum Cell {
             Select,
             Command(String),

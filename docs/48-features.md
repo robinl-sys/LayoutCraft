@@ -48,8 +48,20 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - Visio containers and swimlanes are imported and rendered. The desktop app puts a container round the selected shapes
   (Insert > Container); a container's right-click menu selects its contents, fits it to them, sets its margin and whether it
   grows, locks its membership and disbands it. There is one plain container look, and no callouts or lists ([45](45-containers.md)).
-- View > Palette: the window is dark, light or follows the operating system (light when the system does not say; on Linux the desktop portal or the GTK theme settings are read at start, so a later change needs a restart). The drawing
+- View > UI color mode (also in File > Options): the window is dark, light or follows the operating system (light when the system does not say; on Linux the desktop portal or the GTK theme settings are read at start, so a later change needs a restart). The name avoids confusion with the drawing's Design > Themes. The drawing
   keeps its own colours; those are Design > Themes and Variants.
+## Options (todo T3-06)
+
+2026-12-19. File > Options is one scrollable window with sections: **Ribbon and toolbar** (quick access toolbar, hidden ribbon commands, Restore the defaults), **Appearance and language** (UI color mode dark / light / system, language), **Files and folders** (My Shapes folder, template folder, A4 or US Letter for built-in templates, Clear recent list, stencil pairs US/metric), **SVG files** (the remembered answer for dropped SVG files: ask each time, picture, editable shapes or add to the active stencil), **This drawing** (the shown drawing's glue settings from Snap and Attach) and **AutoRecover**. Controls that already exist elsewhere stay there and edit the same setting: the View tab's UI color mode, the template window's A4 check box, the SVG question's remember box, the Snap and Attach window. `UI color mode` replaces the old label `Palette` (the View ribbon group too), so it is not mistaken for the drawing's Design > Themes.
+
+- **Files.** The two folder fields are typed paths (no folder picker yet); empty means the default. In the browser the folder fields are disabled with a note, since the browser build has no folder access. The settings are kept in `myshapes.txt`, `template-folder.txt`, `template-a4.txt` and `recent.txt` (cleared) and the language in `language.txt`.
+- **Language.** Only English is built in so far; the list shows the languages in the language tables, and a second language appears here once one is added and reviewed.
+- **SVG choice.** Choosing "Ask each time" forgets the remembered answer (the same as unticking "Remember my choice" in the SVG question), so the question comes back for dropped files; Insert > Picture always asks.
+- **This drawing.** The same glue controls as Snap and Attach (attach where dropped, connection points, and the four kept-for-other-programs bits); each change is one undo step. Ruler & Grid, container settings and page setup stay in their own windows because they belong to a page or shape.
+- **Not moved here:** view toggles and snap strength (View tab and Snap and Attach), wheel zoom, auto layout or other per-command settings.
+- **Restore the defaults** resets the quick access toolbar and hidden ribbon commands only, as before.
+- Tests: `options_gathers_the_scattered_settings_and_changes_them` (every section and label, UI color mode changes the theme and says its new name, glue change one undo step, template paper, clear recent, language and SVG choices shown); the control-name test opens Options and finds every control named; `options_customise_the_quick_toolbar_and_the_ribbon` still passes.
+
 - Keyboard shortcuts are listed under Help > Keyboard shortcuts.
 
 ## Browser version

@@ -77,7 +77,9 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   (`Engine::print_page_rgba`), which is the same view the PDF export draws.
 - [x] P2 Options: customise the ribbon and the quick toolbar. Built 2026-12-12: File > Options lists the quick access
   toolbar's commands (add, remove, move up or down, up to ten) and a checkbox per ribbon command; the choices are kept
-  in `qat.txt` and `ribbon-hidden.txt` in the settings folder. No Advanced or language settings.
+  in `qat.txt` and `ribbon-hidden.txt` in the settings folder. Consolidated 2026-12-19 (T3-06): UI color mode (renamed
+  from Palette), language, files and folders, SVG choice, This drawing glue settings, AutoRecover and stencil pairs are
+  in the same window, in sections (`docs/48-features.md`, "Options").
 - [x] P2 Ribbon: the Draw tab. Built 2026-12-13: the drawing tools (rectangle to pencil, freeform and arc) moved from
   Home > Tools > Shapes to Draw > Drawing Tools, in `web/ribbon.js` so both hosts show them there; on the desktop Edit
   Points and Fit Curve stay on Home > Tools in a Points drop-down. Each tool's button carries its name and whether it is
@@ -262,7 +264,7 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - **Spell check (F7) is not started and needs a decision:** it needs a word list per language. A list under a licence compatible with MIT OR Apache-2.0
   (AGENTS.md 20) has to be found and recorded in `THIRD-PARTY-NOTICES.txt`, or the app asks the operating system's spell checker (different on each
   platform). Which of the two is the maintainer's call.
-- **Options consolidation is not started:** the settings are spread over File > Options and several right-click menus; which ones move is a design choice.
+- **Options consolidation (2026-12-19):** done per the maintainer's choices: UI color mode (renamed from Palette), Files and folders (My Shapes folder, template folder, built-in template paper, Clear recent list), Language choice, the remembered SVG choice (with Ask each time to forget it), and a This drawing section with the Snap and Attach glue settings; mirrored controls stay where they were. Still not in Options: view toggles and snap strength, wheel zoom, per-page Ruler & Grid, container settings and page setup.
 
 ## Languages: the message table (todo T3-05 step 1)
 

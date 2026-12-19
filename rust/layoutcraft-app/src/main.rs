@@ -6081,6 +6081,65 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.app.hidden_commands.is_empty() && shown(&driver));
     }
 
+    /// T3-06 Options consolidation: the scattered settings sit in one window in sections and edit the same state.
+    #[test]
+    fn options_gathers_the_scattered_settings_and_changes_them() {
+        let (mut driver, _ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
+        driver.frames(3);
+        for wanted in [
+            "Ribbon and toolbar",
+            "Appearance and language",
+            "UI color mode",
+            "Files and folders",
+            "My Shapes folder",
+            "Template folder",
+            "A4 paper for built-in templates (otherwise US Letter)",
+            "Clear recent list",
+            "Language",
+            "SVG files",
+            "Dropped SVG files",
+            "This drawing",
+            "Connector ends attach where they are dropped",
+            "Connection points",
+            "AutoRecover",
+        ] {
+            assert!(!driver.texts(wanted).is_empty(), "Options shows {wanted}");
+        }
+        // the UI color mode is changed from Options, and says it under its new name
+        let system = *driver.texts("System").first().expect("the UI color mode choice");
+        driver.click(system.center(), Modifiers::NONE);
+        driver.frames(3);
+        let dark = *driver.texts("Dark").first().expect("the Dark mode choice");
+        driver.click(dark.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(ctx.options(|options| options.theme_preference), egui::ThemePreference::Dark);
+        assert!(driver.app.status.contains("UI color mode: Dark"), "{}", driver.app.status);
+        // the glue settings of the shown drawing are changed in one undo step
+        let depth = driver.app.engine.undo_depth();
+        let drop = *driver.texts("Connector ends attach where they are dropped").first().expect("the glue check box");
+        driver.click(drop.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.engine.glue_settings().glues(), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1);
+        // built-in template paper
+        let paper = *driver.texts("A4 paper for built-in templates (otherwise US Letter)").first().unwrap();
+        driver.click(paper.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.template_a4);
+        // the recent list can be cleared
+        driver.app.recent_dates = vec![(std::path::PathBuf::from("x.vsdx"), "just now".to_string())];
+        driver.frames(2);
+        let clear = *driver.texts("Clear recent list").first().expect("Clear recent list");
+        driver.click(clear.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.recent_dates.is_empty() && driver.app.status.contains("cleared"), "{}", driver.app.status);
+        // the language and SVG choices show their current values
+        assert!(!driver.texts("English").is_empty());
+        assert!(!driver.texts("Ask each time").is_empty());
+    }
+
     #[test]
     fn print_preview_draws_the_page_and_steps_through_the_pages() {
         let (mut driver, _ids) = Driver::new();
@@ -10048,6 +10107,9 @@ struct LayoutCraftApp {
     print_preview: Option<print::Preview>,
     /// The Options window is open; the quick access toolbar's commands and the ribbon commands left out.
     options_open: bool,
+    /// File > Options text fields, loaded when the window opens: My Shapes folder and template folder.
+    options_my_shapes: Option<String>,
+    options_template_folder: Option<String>,
     hidden_commands: std::collections::BTreeSet<String>,
     qat_commands: Vec<String>,
     print_printers: print::Printers,
@@ -10320,6 +10382,8 @@ impl LayoutCraftApp {
             print_preview_open: false,
             print_preview: None,
             options_open: false,
+            options_my_shapes: None,
+            options_template_folder: None,
             hidden_commands: Default::default(),
             qat_commands: options::default_qat(),
             print_printers: print::Printers::default(),
@@ -10349,7 +10413,7 @@ impl LayoutCraftApp {
             comments_open: false,
             disk_seen: None,
             disk_checked: web_time::Instant::now(),
-            template_a4: false,
+            template_a4: templates::builtin_paper_a4(),
             key_tips: {
                 i18n::init();
                 false
@@ -19917,7 +19981,9 @@ impl eframe::App for LayoutCraftApp {
                             }
                         }
                     });
-                    ui.checkbox(&mut self.template_a4, "A4 paper (otherwise US Letter)");
+                    if ui.checkbox(&mut self.template_a4, "A4 paper (otherwise US Letter)").changed() {
+                        templates::remember_builtin_paper_a4(self.template_a4);
+                    }
                     ui.separator();
                     if window.found.is_empty() {
                         ui.label("No templates found. Choose a folder with .vstx files; the usual Office template folders are looked at too.");
@@ -20632,7 +20698,11 @@ impl LayoutCraftApp {
             Some(Action::Export) => self.export_open = true,
             Some(Action::Print) => self.open_print(),
             Some(Action::PrintPreview) => self.open_print_preview(),
-            Some(Action::Options) => self.options_open = true,
+            Some(Action::Options) => {
+                self.options_open = true;
+                self.options_my_shapes = None;
+                self.options_template_folder = None;
+            }
             Some(Action::Borders) => self.borders_open = true,
             Some(Action::Reports) => {
                 self.report_open = true;

@@ -63,7 +63,7 @@ estimates. What is still missing is listed under [known gaps](docs/07-known-gaps
 - **BPMN and Bizagi:** open and export `.bpmn` process diagrams, open Bizagi `.bpm` files read-only, and check process diagrams
   for common mistakes with Process > Check Process.
 - **Check your work:** find loose connectors and overlapping shapes, compare two files, list the data on your shapes.
-- **Share the result:** save as `.vsdx`, or export to PDF, PNG, SVG, DXF, draw.io, Excalidraw, a web page, or one read-only HTML file with page tabs and comments.
+- **Share the result:** save as `.vsdx`, or export to PDF, PNG, SVG, DXF, draw.io, Excalidraw, a presentation (`.pptx`, one slide per page), a web page, or one read-only HTML file with page tabs and comments.
 - **Bring data in:** a diagram from a CSV table, Mermaid flowcharts and Graphviz graphs (through an AI assistant), AutoCAD drawings, and your table's columns as shape data.
 - **Work safely:** AutoRecover after a crash, version history of each save, an undo history list, and a review of what an assistant changed.
 - **Large drawings:** edits stay quick on pages with thousands of shapes, and an assistant can build a drawing in a batch.
@@ -111,7 +111,7 @@ The downloads are not code-signed yet, so your system will warn you:
 | draw.io (`.drawio`), Excalidraw (`.excalidraw`) | Yes | Yes |
 | SVG (`.svg`) | As a picture or as editable shapes | Yes |
 | BPMN 2.0 process diagrams (`.bpmn`, `.bpm`) | Yes (`.bpm` read-only) | `.bpmn` |
-| PDF, DXF, web page (`.html`) | | Yes |
+| PDF, DXF, web page (`.html`), presentation (`.pptx`, one slide per page, pictures) | | Yes |
 
 Converting an older file leaves some things behind, and the app tells you what to check. Visio 5 and earlier files cannot be
 opened. [Details](docs/47-legacy-formats.md). BPMN support is in progress: not every element of a file is drawn or written back,

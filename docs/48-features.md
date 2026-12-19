@@ -21,8 +21,9 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - Save the drawing's model as `.layoutcraft.json` (desktop app, File > Save model JSON...; MCP `save` with that ending). The
   file is the model, not the package: picture bytes, master definitions and package-only parts are not in it, and the host
   says what it left behind.
-- Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, and a single
-  HTML web page with a tab per page. Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
+- Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, PNG, a
+  presentation (`.pptx`, one slide per page, each a picture of the page), BPMN 2.0 for the current page, and a single
+  HTML web page with a tab per page (or a read-only share file). Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
   relative positions, but not the page origin or size (the drawing is placed from its own box); a custom filled shape can come
   back as an SVG-picture shape (the documented fallback), and some connector and Excalidraw text-frame detail is not kept yet
   (#298). The browser shell also exports PNG (and SVG/PNG per page in a ZIP) and can copy the
@@ -129,7 +130,7 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
 - **Not built:** a desktop window or a File menu entry (the table window is the model), GraphML and BPMN XML readers (the rest of T4-07), HTML-like labels,
   `record` field shapes, edge ports.
 
-## Export to a presentation (todo T4-01, engine and MCP)
+## Export to a presentation (todo T4-01, engine, MCP and desktop)
 
 2026-12-17. `Engine::export_pptx` and `export` with format `pptx` (MCP) write a `.pptx`: one slide per page, each a picture of the page (PNG at 192
 pixels to the inch), the page name as the picture's alternative text. The slide size is the first page's size (at most 56 inches, the format's limit,
@@ -137,5 +138,11 @@ the page scaled down to fit); a page of another size is fitted inside it. **The 
 public Office Open XML layout (one master, one blank layout, a plain theme of our own); the test reads every part back (well formed XML, PNG pictures,
 slide count and size). It was NOT opened in PowerPoint or another presentation program: that check is still to do on a maintainer's machine.
 `zip` (MIT, already used by `layoutcraft-vsdx`) became a dependency of `layoutcraft-engine`.
-Not built: a File > Export entry in the desktop app, speaker notes, editable shapes on the slides, a choice of pages, hyperlinks.
+
+2026-12-19. File > Export in the desktop app offers "Presentation (.pptx: every page as a slide picture, not editable shapes)" and writes the
+same package (`desktop_export` in `layoutcraft-app/src/main.rs`); the status line says how many slides were made and that they are pictures, not
+editable shapes. Test: `the_export_window_offers_a_presentation` (the window lists it and the desktop path writes a presentation package, not the
+SVG fallback).
+
+Not built: speaker notes, editable shapes on the slides, a choice of pages, hyperlinks.
 

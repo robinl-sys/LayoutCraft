@@ -6283,6 +6283,18 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(png.starts_with(b"\x89PNG"), "the engine makes a PNG");
     }
 
+    /// The Export window offers a presentation (.pptx), and the desktop export path writes a presentation package, not the SVG fallback.
+    #[test]
+    fn the_export_window_offers_a_presentation() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.export_open = true;
+        driver.frames(3);
+        assert!(!driver.texts("Presentation (.pptx: every page as a slide picture, not editable shapes)").is_empty(), "the Export window lists the presentation");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pptx", false).expect("the page exports as a presentation");
+        assert!(bytes.starts_with(b"PK"), "the export path writes a presentation package, not the fallback SVG");
+        assert!(what.contains("slide(s)"), "the status line says what was made: {what}");
+    }
+
     /// The right-click menu of a connector offers to keep its route, and once kept, to give it back to the router.
     #[test]
     fn the_context_menu_of_a_connector_keeps_its_route_and_gives_it_back() {
@@ -9353,6 +9365,56 @@ struct LayerCache {
     switches: Vec<layoutcraft_engine::LayerSwitches>,
     no_glue: Vec<String>,
     no_snap: Vec<String>,
+}
+
+/// The bytes of one export from the Export window and a short description for the status line.
+fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool) -> Result<(Vec<u8>, String), String> {
+    if ext == "pdf" {
+        engine.export_pdf(2.0).map(|p| {
+            let what = format!("{} page(s), {} as vector pages{}", p.pages, p.vector_pages, if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) });
+            (p.bytes, what)
+        })
+    } else if ext == "drawio" {
+        engine.export_drawio().map(|xml| {
+            let n = xml.matches("<mxCell ").count();
+            let notice = engine.export_notice("drawio", page).map(|n| format!(" ({n})")).unwrap_or_default();
+            (xml.into_bytes(), format!("{n} cells{notice}"))
+        })
+    } else if ext == "excalidraw" {
+        engine.export_excalidraw(page).and_then(|scene| {
+            let n = scene["elements"].as_array().map_or(0, Vec::len);
+            let notice = engine.export_notice("excalidraw", page).map(|n| format!(" ({n})")).unwrap_or_default();
+            serde_json::to_string_pretty(&scene).map(|text| (text.into_bytes(), format!("{n} elements{notice}"))).map_err(|e| e.to_string())
+        })
+    } else if ext == "bpmn" {
+        engine.export_bpmn(page).map(|made| {
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            (made.text.into_bytes(), format!("the page as a BPMN 2.0 file{notes}"))
+        })
+    } else if ext == "pptx" {
+        engine.export_pptx().map(|bytes| {
+            let pages = engine.page_count().unwrap_or(0);
+            (bytes, format!("a presentation of {pages} slide(s), each a picture of the page, not editable shapes"))
+        })
+    } else if ext == "png" {
+        match engine.png(page, 2.0) {
+            Some(Ok(bytes)) => Ok((bytes, "the page as a picture".to_string())),
+            Some(Err(error)) => Err(error),
+            None => Err("no document".to_string()),
+        }
+    } else if ext == "html" && share_file {
+        engine.export_share_file().map(|s| (s.html.into_bytes(), format!("a read-only share file: {} page(s), {} comment(s)", s.pages, s.comments)))
+    } else if ext == "html" {
+        engine.export_webpage().map(|w| (w.html.clone().into_bytes(), format!("{} link(s) in a web page", w.links)))
+    } else if ext == "dxf" {
+        engine.export_dxf(page).map(|d| (d.dxf.clone().into_bytes(), format!("{} polylines, {} circles, {} texts", d.polylines, d.circles, d.texts)))
+    } else {
+        match engine.svg_described(page, true) {
+            Some(Ok(text)) => Ok((text.into_bytes(), "the page".to_string())),
+            Some(Err(error)) => Err(error),
+            None => Err("no document".to_string()),
+        }
+    }
 }
 
 struct LayoutCraftApp {
@@ -18336,7 +18398,7 @@ impl eframe::App for LayoutCraftApp {
         if self.export_open {
             let mut open = true;
             let mut go = false;
-            const FORMATS: [(&str, &str, &str); 9] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files")];
+            const FORMATS: [(&str, &str, &str); 10] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files")];
             egui::Window::new("Export").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 ui.label("Export the current page as:");
                 for (i, (text, _, _)) in FORMATS.iter().enumerate() {
@@ -18350,47 +18412,7 @@ impl eframe::App for LayoutCraftApp {
                 let (_, ext, label) = FORMATS[self.export_format];
                 let page = self.page_index;
                 let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
-                let made: Result<(Vec<u8>, String), String> = if ext == "pdf" {
-                    self.engine.export_pdf(2.0).map(|p| {
-                        let what = format!("{} page(s), {} as vector pages{}", p.pages, p.vector_pages, if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) });
-                        (p.bytes, what)
-                    })
-                } else if ext == "drawio" {
-                    self.engine.export_drawio().map(|xml| {
-                        let n = xml.matches("<mxCell ").count();
-                        let notice = self.engine.export_notice("drawio", page).map(|n| format!(" ({n})")).unwrap_or_default();
-                        (xml.into_bytes(), format!("{n} cells{notice}"))
-                    })
-                } else if ext == "excalidraw" {
-                    self.engine.export_excalidraw(page).and_then(|scene| {
-                        let n = scene["elements"].as_array().map_or(0, Vec::len);
-                        let notice = self.engine.export_notice("excalidraw", page).map(|n| format!(" ({n})")).unwrap_or_default();
-                        serde_json::to_string_pretty(&scene).map(|text| (text.into_bytes(), format!("{n} elements{notice}"))).map_err(|e| e.to_string())
-                    })
-                } else if ext == "bpmn" {
-                    self.engine.export_bpmn(page).map(|made| {
-                        let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
-                        (made.text.into_bytes(), format!("the page as a BPMN 2.0 file{notes}"))
-                    })
-                } else if ext == "png" {
-                    match self.engine.png(page, 2.0) {
-                        Some(Ok(bytes)) => Ok((bytes, "the page as a picture".to_string())),
-                        Some(Err(error)) => Err(error),
-                        None => Err("no document".to_string()),
-                    }
-                } else if ext == "html" && self.export_format == 7 {
-                    self.engine.export_share_file().map(|s| (s.html.into_bytes(), format!("a read-only share file: {} page(s), {} comment(s)", s.pages, s.comments)))
-                } else if ext == "html" {
-                    self.engine.export_webpage().map(|w| (w.html.clone().into_bytes(), format!("{} link(s) in a web page", w.links)))
-                } else if ext == "dxf" {
-                    self.engine.export_dxf(page).map(|d| (d.dxf.clone().into_bytes(), format!("{} polylines, {} circles, {} texts", d.polylines, d.circles, d.texts)))
-                } else {
-                    match self.engine.svg_described(page, true) {
-                        Some(Ok(text)) => Ok((text.into_bytes(), "the page".to_string())),
-                        Some(Err(error)) => Err(error),
-                        None => Err("no document".to_string()),
-                    }
-                };
+                let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7);
                 match made {
                     Ok((text, what)) => {
                         if let Some(path) = file_dialog::save_ext(&format!("{stem}.{ext}"), label, ext) {

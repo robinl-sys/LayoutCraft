@@ -9,7 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
-Nothing yet.
+- Export a presentation (`.pptx`) from the desktop app: File > Export offers Presentation..., one slide per page, each a picture of the page (not editable shapes).
 
 ## 0.3.0 (18 December 2026)
 

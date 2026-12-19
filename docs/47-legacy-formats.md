@@ -93,13 +93,30 @@ line, the dimension labels show `10'-0"`, `6'-0"` and `5'-0"`, and the room show
 sample's numeric fields are read from their f64 slots (formatted with the approximations in "What is not"). Public test:
 `a_version_5_instance_keeps_its_master_hatch_and_fields`.
 
-Not read in version 5: formula-driven shape data values, formula-driven text block sizes (the dimension shapes keep their saved
-`TxtWidth`, `TxtHeight` and `TxtLocPinX`; Visio recalculates `TEXTWIDTH(TheText)` a few percent differently on load) and field
-picture formats beyond the approximations in "What is not".
+Text transform formulas (2026-12-19): the seven cells of a version 5 text transform (`0x9c`) take 63 bytes; a six-byte header
+`00 00 00 01 00 00` and postfix formula blocks follow: `length u16, 2, cell, tokens..., 0xfe`. Tokens: `75` and a cell code u16
+(`0x6002` Width, `0x6003` Height, `0x6006` Angle, `0x601f` TxtWidth, `0x6020` TxtHeight, `0x604c` TheText), `72` and five bytes
+(Controls.Row_2 and Row_2.Y, Scratch.B3, Scratch.B10, Char.Size), numbers `0x62` u16 or `0x20..0x5f` double (`0x51` is an angle
+written in degrees), operators `0x05` times, `0x06` divided by, `0x0e` not equal, `0x13` unary minus, functions `0x80` u16 id or
+`0x81` byte count and u16 id (TEXTWIDTH, TEXTHEIGHT, IF, GRAVITY, GUARD, MAX). Across the 420 version 5 files of the local corpus the
+size formulas include `TEXTWIDTH(TheText)`, `GUARD(TEXTWIDTH(TheText))`, `TEXTHEIGHT(TheText,TxtWidth)`,
+`GUARD(TEXTHEIGHT(TheText,TxtWidth))`, `Width*1`, `Height*1`, `TxtWidth*0.5` and `MAX(TEXTWIDTH(TheText),5*Char.Size)`; a block
+whose tokens are not known is left as its saved value rather than written wrongly. The formulas are written on the converted shape
+and an instance whose master has one carries `F='Inh'` beside its saved value, as `.vsdx` saves. A version 5 paragraph record also has
+an extra byte between `HorzAlign` and `Bullet`; reading it as `Bullet` set the bullet flag on every style, and Visio then recalculated
+`TEXTWIDTH(TheText)` about a third wider (shape 38: 103.67 against 75.33). Skipping it restores the saved bullet. Evidence: a hidden
+Visio 16 probe of the original `Visio5PlanWithDimensions.vsd` and of our converted copy agrees in formulas and results: shape 38
+`TxtWidth` 75.3275953135, `TxtHeight` 6.4023755859375, `TxtLocPinX` 37.66379765675; shape 42 `TxtWidth` 52.3901563486563,
+`TxtHeight` 6.4023755859375, `TxtLocPinX` 26.1950781743281; the master's formulas are `TEXTWIDTH(TheText)`,
+`TEXTHEIGHT(TheText,TxtWidth)`, `TxtWidth*0.5`, `IF(Scratch.B10<>2,TxtHeight/2,-Scratch.B3/4)` and
+`GRAVITY(Angle,-60DEG,120DEG)`; the two pages export at the same size. Our own importer still uses the saved values (see "No formula
+evaluation during import" in [07](07-known-gaps.md)). Public test: `a_version_5_instance_keeps_its_master_hatch_and_fields`.
+
+Not read in version 5: formula-driven shape data values and field picture formats beyond the approximations in "What is not".
 
 ## What is not
 
-* Binary: **formulas** (only literal strings, curve point lists, connector glue and the size multiples below are read), so edited shapes scale plainly;
+* Binary: **formulas** (only literal strings, curve point lists, connector glue, the size multiples below and the version 5 text transform formulas above are read), so edited shapes scale plainly;
   glue that a connector only inherits from its master, and glue of other cells (control handles, alignment); control handles whose position is not a size multiple, and all of them before version 11; user cells, hyperlinks, actions, guides' behaviour; document properties.
 * Binary: **text fields** become the value saved in the file, formatted here as general or 0-3 decimal numbers, with units, or as
   `yyyy-mm-dd` dates. Other format pictures are approximated.

@@ -1,6 +1,6 @@
 //! Records to drawing: which shape, page, master or style a record belongs to, and at the end the shape trees and the texts.
 use super::glue::{self, Links};
-use super::super::drawing::{Section, Drawing, Master, Page, Picture, Row, Shape, Sheet, Style, TextPiece, MAX_DEPTH};
+use super::super::drawing::{number, Section, Drawing, Master, Page, Picture, Row, Shape, Sheet, Style, TextPiece, MAX_DEPTH};
 use super::records::{block_numbers, block_string, point_formula, shape_data_formula, size_multiple,windows_1252, zero_terminated, Reader, UNIT_STRING};
 use std::collections::{BTreeMap, HashMap};
 
@@ -641,7 +641,12 @@ impl Builder {
                 raw.label.text_block(body);
                 cells(sheet, &mut r, &["TxtPinX", "TxtPinY", "TxtWidth", "TxtHeight", "TxtLocPinX", "TxtLocPinY", "TxtAngle"]);
             }
-            TEXT_TRANSFORM => cells(sheet, &mut r, &["TxtPinX", "TxtPinY", "TxtWidth", "TxtHeight", "TxtLocPinX", "TxtLocPinY", "TxtAngle"]),
+            TEXT_TRANSFORM => {
+                cells(sheet, &mut r, &["TxtPinX", "TxtPinY", "TxtWidth", "TxtHeight", "TxtLocPinX", "TxtLocPinY", "TxtAngle"]);
+                if version == 5 {
+                    text_transform_formulas(sheet, body);
+                }
+            }
             PAGE_PROPERTIES => cells(sheet, &mut r, &["PageWidth", "PageHeight", "ShdwOffsetX", "ShdwOffsetY", "PageScale", "DrawingScale"]),
             // Version 5: the names of this shape's or page sheet's rows: count, then (name index, row id) pairs.
             NAME_INDEX if version == 5 => {
@@ -960,6 +965,141 @@ fn trailer_length(version: u8, record: u32, list: u32, level: u16, extra: u8) ->
     length
 }
 
+/// A version 5 text transform record's cells at byte 63, a six-byte header, then its formula blocks: `length u16, 2, cell,
+/// tokens..., 0xfe` (postfix tokens: cell references `75, code u16` or `72, five bytes`, numbers, operators and functions).
+fn text_transform_formulas(sheet: &mut Sheet, body: &[u8]) {
+    const CELLS: [&str; 7] = ["TxtPinX", "TxtPinY", "TxtWidth", "TxtHeight", "TxtLocPinX", "TxtLocPinY", "TxtAngle"];
+    if body.len() < 69 || body.get(63..69) != Some(&[0, 0, 0, 1, 0, 0]) {
+        return;
+    }
+    let mut at = 69usize;
+    while at + 2 <= body.len() {
+        let length = usize::from(u16::from_le_bytes([body[at], body[at + 1]]));
+        let end = at.saturating_add(length);
+        if length < 5 || end > body.len() {
+            break;
+        }
+        let content = &body[at + 2..end];
+        if content.last() != Some(&0xfe) {
+            break;
+        }
+        if content[0] == 2 && content.len() >= 4 {
+            let cell = content[1] as usize;
+            if let (Some(&name), Some(formula)) = (CELLS.get(cell), text_formula(&content[2..content.len() - 1])) {
+                if let Some(cell) = sheet.cells.iter_mut().find(|cell| cell.name == name) {
+                    cell.formula = Some(formula);
+                }
+            }
+        }
+        at = end;
+    }
+}
+
+/// Runs the postfix tokens of a version 5 text transform formula block.
+fn text_formula(tokens: &[u8]) -> Option<String> {
+    let mut stack: Vec<String> = Vec::new();
+    let mut at = 0usize;
+    let take = |at: &mut usize, count: usize| -> Option<&[u8]> {
+        let end = at.checked_add(count)?;
+        let bytes = tokens.get(*at..end)?;
+        *at = end;
+        Some(bytes)
+    };
+    let u16_at = |at: &mut usize| -> Option<u16> {
+        let bytes = take(at, 2)?;
+        Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+    };
+    let function = |id: u16| -> Option<(&'static str, usize)> {
+        match id {
+            0x402d => Some(("TEXTWIDTH", 1)),
+            0x402e => Some(("TEXTHEIGHT", 2)),
+            0x4016 => Some(("IF", 3)),
+            0x4060 => Some(("GRAVITY", 3)),
+            0x4041 => Some(("GUARD", 1)),
+            0x4009 => Some(("MAX", 2)),
+            _ => None,
+        }
+    };
+    while at < tokens.len() {
+        let tag = tokens[at];
+        at += 1;
+        match tag {
+            // same-shape cell reference
+            0x75 => {
+                let code = u16_at(&mut at)?;
+                let name = match code {
+                    0x6002 => "Width",
+                    0x6003 => "Height",
+                    0x6006 => "Angle",
+                    0x601f => "TxtWidth",
+                    0x6020 => "TxtHeight",
+                    0x604c => "TheText",
+                    _ => return None,
+                };
+                stack.push(name.to_string());
+            }
+            // a cell reference through a section and row
+            0x72 => {
+                let bytes = take(&mut at, 5)?;
+                let name = match bytes {
+                    [0x01, 0x00, 0x09, 0x00, 0xc0] => "Controls.Row_2",
+                    [0x01, 0x00, 0x09, 0x01, 0xc0] => "Controls.Row_2.Y",
+                    [0x02, 0x00, 0x06, 0x03, 0xc0] => "Scratch.B3",
+                    [0x09, 0x00, 0x06, 0x03, 0xc0] => "Scratch.B10",
+                    [0x00, 0x00, 0x03, 0x07, 0xc0] => "Char.Size",
+                    _ => return None,
+                };
+                stack.push(name.to_string());
+            }
+            0x62 => {
+                let value = u16_at(&mut at)?;
+                stack.push(value.to_string());
+            }
+            0x20..=0x5f => {
+                let bytes = take(&mut at, 8)?;
+                let value = f64::from_le_bytes(bytes.try_into().ok()?);
+                if !value.is_finite() {
+                    return None;
+                }
+                if tag == 0x51 {
+                    // an angle written in degrees
+                    stack.push(format!("{}DEG", number(value.to_degrees())));
+                } else {
+                    stack.push(number(value));
+                }
+            }
+            0x05 | 0x06 | 0x0e => {
+                let right = stack.pop()?;
+                let left = stack.pop()?;
+                let op = match tag {
+                    0x05 => "*",
+                    0x06 => "/",
+                    _ => "<>",
+                };
+                stack.push(format!("{left}{op}{right}"));
+            }
+            0x13 => {
+                let value = stack.pop()?;
+                stack.push(format!("-{value}"));
+            }
+            0x80 | 0x81 => {
+                let count = if tag == 0x81 { Some(usize::from(tokens.get(at).copied()?)) } else { None };
+                if tag == 0x81 {
+                    at += 1;
+                }
+                let id = u16_at(&mut at)?;
+                let (name, arity) = function(id)?;
+                let arity = count.unwrap_or(arity);
+                let start = stack.len().checked_sub(arity)?;
+                let args = stack.drain(start..).collect::<Vec<_>>();
+                stack.push(format!("{name}({})", args.join(",")));
+            }
+            _ => return None,
+        }
+    }
+    (stack.len() == 1).then(|| stack.remove(0))
+}
+
 /// The fixed fields of a shape record: the group it sits in, its master and master shape, and its styles.
 fn shape_header(body: &[u8]) -> Raw {
     let word = |at: usize| Reader::at(body, at).u32();
@@ -1073,10 +1213,15 @@ fn paragraph(raw: &mut Raw, id: u32, body: &[u8], version: u8) {
     }
     let mut row = Row { index: Some(index as u32), ..Row::default() };
     row_cells(&mut row, &mut r, &["IndFirst", "IndLeft", "IndRight", "SpLine", "SpBefore", "SpAfter"]);
-    for name in ["HorzAlign", "Bullet"] {
-        if let Some(value) = r.u8() {
-            row.number(name, value as f64);
-        }
+    if let Some(value) = r.u8() {
+        row.number("HorzAlign", value as f64);
+    }
+    // version 5 keeps a byte between the alignment and the bullet flag
+    if version == 5 {
+        r.skip(1);
+    }
+    if let Some(value) = r.u8() {
+        row.number("Bullet", value as f64);
     }
     section.rows.push(row);
     raw.paragraphs.push((id, count));
@@ -1398,6 +1543,12 @@ fn complete_instances(shapes: &mut [Shape], inherited: Option<u32>, masters: &Ha
         if let Some(source) = source {
             follow_row_numbers(shape, source);
             delete_master_sections(shape, source);
+            // A shape that takes a formula from its master carries `Inh` beside its cached value, as `.vsdx` saves it.
+            for cell in &mut shape.sheet.cells {
+                if cell.formula.is_none() && source.sheet.cells.iter().any(|other| other.name == cell.name && other.formula.is_some()) {
+                    cell.formula = Some("Inh".to_string());
+                }
+            }
             for section in &mut shape.sheet.sections {
                 if section.name != "Geometry" || !starts_an_outline(section) {
                     continue;

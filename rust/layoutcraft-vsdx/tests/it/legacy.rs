@@ -607,8 +607,31 @@ fn a_version_5_instance_keeps_its_master_hatch_and_fields() {
     let mut transform = cells(&[60.0, 60.0, 120.0, 120.0, 60.0, 60.0, 0.0]);
     transform.extend([0, 0]);
     let fill = vec![9u8, 1, 2, 0, 1, 0];
-    // the fill record starts at the container's next four-byte boundary, behind the padding the directory names
-    let master_shape = [record_5(0x48, 5, &master_header), holder_5(0x68, &[(0x9b, 0, transform), (0x86, 3, fill)])].concat();
+    /// Text transform cells and formula blocks: `length u16, 2, cell, postfix tokens, 0xfe`.
+    fn text_transform_5(values: &[f64; 7], blocks: &[(u8, Vec<u8>)]) -> Vec<u8> {
+        let mut body = cells(values);
+        body.extend(if blocks.is_empty() { vec![0u8; 6] } else { vec![0, 0, 0, 1, 0, 0] });
+        for (cell, tokens) in blocks {
+            let mut content = vec![2, *cell];
+            content.extend(tokens);
+            content.push(0xfe);
+            body.extend(((content.len() + 2) as u16).to_le_bytes());
+            body.extend(content);
+        }
+        body
+    }
+    let text_width = vec![0x75, 0x4c, 0x60, 0x81, 0x01, 0x2d, 0x40];
+    let text_height = vec![0x75, 0x4c, 0x60, 0x75, 0x1f, 0x60, 0x80, 0x2e, 0x40];
+    let mut half_width = vec![0x75, 0x1f, 0x60, 0x20];
+    half_width.extend(0.5f64.to_le_bytes());
+    half_width.push(0x05);
+    let master_text = text_transform_5(&[0.5, 0.25, 0.1, 0.13, 0.05, -0.02, 0.0], &[(2, text_width), (3, text_height), (4, half_width)]);
+    // the fill and text transform records start at the container's next four-byte boundary, behind the padding the directory names
+    let master_shape = [
+        record_5(0x48, 5, &master_header),
+        holder_5(0x68, &[(0x9b, 0, transform), (0x86, 3, fill), (0x9c, 2, master_text)]),
+    ]
+    .concat();
     let master_shape = short(document.stream(0x48, 0xd0, &master_shape, true));
     let master = pointers_5(0x3c, &[master_shape]);
     let master = short(document.stream(0x1e, 0x50, &master, true));
@@ -638,8 +661,9 @@ fn a_version_5_instance_keeps_its_master_hatch_and_fields() {
     two_fields_data.extend(2u16.to_le_bytes());
     two_fields_data.extend(at.to_le_bytes());
     let text = [&[0u8; 8][..], b"Left \x1e  %\nRight \x1e  $\0"].concat();
+    let shape_text = text_transform_5(&[30.0, 12.0, 58.5, 6.4, 29.25, -1.333333333, 0.0], &[]);
     let shape = record_5(0x48, 1, &header);
-    let holder = holder_5(0x68, &[(0x9b, 0, shape_transform)]);
+    let holder = holder_5(0x68, &[(0x9b, 0, shape_transform), (0x9c, 3, shape_text)]);
     let name_rows = [record_5(0x2d, 0, b"one\0"), record_5(0x2d, 1, b"two\0")].concat();
     let fields = record_5(0x66, u16::MAX, &two_fields_data);
     let page = [record_5(0x46, 0, &[0xff; 32]), shape, holder, name_rows, fields, record_5(0x0e, 1, &text)].concat();
@@ -653,10 +677,14 @@ fn a_version_5_instance_keeps_its_master_hatch_and_fields() {
     let master_xml = package.text("visio/masters/master1.xml").unwrap();
     assert!(master_xml.contains("N='FillPattern' V='2'"), "{master_xml}");
     assert!(master_xml.contains("N='FillForegnd' V='#008000'") && master_xml.contains("N='FillBkgnd' V='#ffffff'"), "{master_xml}");
+    for expected in ["N='TxtWidth'", "F='TEXTWIDTH(TheText)'", "F='TEXTHEIGHT(TheText,TxtWidth)'", "F='TxtWidth*0.5'"] {
+        assert!(master_xml.contains(expected), "no {expected} in {master_xml}");
+    }
     let page_xml = package.text("visio/pages/page1.xml").unwrap();
     assert!(page_xml.contains("<Shape ID='1' Type='Shape' Master='0'>"), "{page_xml}");
     assert!(!page_xml.contains("MasterShape"), "{page_xml}");
     for expected in [
+        "N='TxtWidth' V='58.5' F='Inh'", "N='TxtHeight' V='6.4' F='Inh'", "N='TxtLocPinX' V='29.25' F='Inh'",
         "N='Value' V='one' U='STR'", "N='Value' V='two' U='STR'", "N='Format' V='esc(0)' U='STR'",
         "Left <fld IX='0'>one</fld>", "Right <fld IX='1'>two</fld>",
     ] {

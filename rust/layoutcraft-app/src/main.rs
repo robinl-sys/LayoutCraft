@@ -7261,6 +7261,27 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn opening_mermaid_dot_or_graphml_draws_the_only_page_and_says_what_was_left_out() {
+        let (mut driver, _) = Driver::new();
+        let folder = std::env::temp_dir().join(format!("layoutcraft-diagrams-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let ctx = driver.ctx.clone();
+        let mermaid = "flowchart TD\nsubgraph One\nA[Start] --> B[End]\nend\n";
+        let dot = "digraph G { a [label=\"A\"]; b [label=\"B\"]; a -> b [color=red] }";
+        let graphml = r#"<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><key id="l" for="node" attr.name="label"/><key id="c" for="node" attr.name="colour"/><graph id="G" edgedefault="directed"><node id="a"><data key="l">A</data><data key="c">red</data></node><node id="b"><data key="l">B</data></node><edge source="a" target="b"/></graph></graphml>"#;
+        for (name, text, kind, left_out) in [("flow.mmd", mermaid, "Mermaid", "subgraphs"), ("graph.dot", dot, "DOT", "colours"), ("graph.graphml", graphml, "GraphML", "colour")] {
+            let file = folder.join(name);
+            std::fs::write(&file, text).unwrap();
+            driver.app.load(&ctx, &file);
+            assert!(driver.app.status.contains(&format!("Drew 2 nodes and 1 connections from the {kind} file")), "{name}: {}", driver.app.status);
+            assert!(driver.app.status.contains(left_out), "{name}: {}", driver.app.status);
+            assert_eq!(driver.app.engine.page_count(), Some(1), "{name}: only the imported page is kept");
+            assert!(driver.app.dirty, "{name}: an imported drawing asks to be saved");
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn a_narrow_ribbon_scrolls_sideways_without_growing_tall() {
         let (mut driver, _) = Driver::new();
         let home = driver.app.ribbon.tabs.iter().position(|tab| tab.name == "Home").unwrap();
@@ -8940,7 +8961,7 @@ mod file_dialog {
 
     fn run(save: bool, title: &str, default_name: Option<&str>) -> Option<PathBuf> {
         let filter: Vec<u16> =
-            "Visio, Excalidraw, draw.io, BPMN and DXF files (*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf) *.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf All files (*.*) *.*  "
+            "Visio, Excalidraw, draw.io, BPMN, DXF, Mermaid, DOT and GraphML files (*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml) *.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml All files (*.*) *.*  "
                 .encode_utf16()
                 .collect();
         let title = wide(title);
@@ -9701,6 +9722,33 @@ struct LayerCache {
 }
 
 /// The bytes of one export from the Export window and a short description for the status line.
+/// What the status line says after a Mermaid, DOT or GraphML diagram was drawn: its counts and what was left out.
+fn diagram_import_notice(kind: &str, made: &layoutcraft_engine::mermaid::Import) -> String {
+    let mut said = format!("Drew {} nodes and {} connections from the {kind} file.", made.nodes, made.connectors);
+    if !made.losses.is_empty() {
+        said.push(' ');
+        said.push_str(&made.losses.join(" "));
+    }
+    said
+}
+
+/// A Mermaid, DOT or GraphML diagram opened from a file as a new drawing: an empty document, the diagram's new page, then the blank page it
+/// started from is removed, so only the imported page remains.
+fn open_diagram_text(kind: &str, text: &str, name: &str) -> Result<(Engine, String), String> {
+    let mut engine = Engine::default();
+    engine.new_blank(11.0, 8.5, false, "Page-1")?;
+    let made = match kind {
+        "Mermaid" => engine.import_mermaid(text, name)?,
+        "DOT" => engine.import_dot(text, name)?,
+        _ => engine.import_graphml(text, name)?,
+    };
+    if made.page > 0 {
+        engine.page_op(2, 0, 0, "")?;
+    }
+    let notice = diagram_import_notice(kind, &made);
+    Ok((engine, notice))
+}
+
 fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool) -> Result<(Vec<u8>, String), String> {
     if ext == "pdf" {
         engine.export_pdf(2.0).map(|p| {
@@ -10786,8 +10834,11 @@ impl LayoutCraftApp {
         let is_excalidraw = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("excalidraw"));
         let is_dxf = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dxf"));
         let is_bpmn = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("bpmn") || extension.eq_ignore_ascii_case("bpm"));
+        let is_mermaid = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mmd") || extension.eq_ignore_ascii_case("mermaid"));
+        let is_dot = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dot") || extension.eq_ignore_ascii_case("gv"));
+        let is_graphml = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("graphml"));
         let is_model = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
-        let is_scene = is_drawio || is_excalidraw || is_dxf || is_model || is_bpmn;
+        let is_scene = is_drawio || is_excalidraw || is_dxf || is_model || is_bpmn || is_mermaid || is_dot || is_graphml;
         // what an import made or left out, for the status line
         let mut import_notice = None;
         let opened: Result<(), String> = if is_drawio {
@@ -10799,6 +10850,15 @@ impl LayoutCraftApp {
             self.engine.import_dxf(&bytes).map(|summary| import_notice = Some(summary.notice()))
         } else if is_excalidraw {
             String::from_utf8(bytes).map_err(|_| "This is not an Excalidraw file (it is not UTF-8 text)".to_string()).and_then(|text| self.engine.import_excalidraw(&text).map(|summary| import_notice = summary.losses()))
+        } else if is_mermaid || is_dot || is_graphml {
+            let (kind, fallback) = if is_mermaid { ("Mermaid", "Flow") } else if is_dot { ("DOT", "Graph") } else { ("GraphML", "Graph") };
+            let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| fallback.to_string());
+            String::from_utf8(bytes).map_err(|_| format!("This is not a {kind} file (it is not UTF-8 text)")).and_then(|text| {
+                open_diagram_text(kind, &text, &name).map(|(engine, notice)| {
+                    self.engine = engine;
+                    import_notice = Some(notice);
+                })
+            })
         } else if is_model {
             self.engine.open_model_json(&bytes).map(|notice| import_notice = Some(notice))
         } else {

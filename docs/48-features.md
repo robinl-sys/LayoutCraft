@@ -110,7 +110,7 @@ Help > AI assistant (MCP) window shows the client configuration.
 
 ## Mermaid flowchart import (todo T2-03)
 
-2026-12-16. The MCP tool `import_mermaid` (engine: `layoutcraft-engine/src/mermaid.rs`, `Engine::import_mermaid`) draws Mermaid flowchart text on a **new page** as one undo step and returns `{page, nodes, connectors, losses}`. The first page and everything else in the drawing are left alone. There is no window for it in the desktop app yet: the engine call is there for one.
+2026-12-16. The MCP tool `import_mermaid` (engine: `layoutcraft-engine/src/mermaid.rs`, `Engine::import_mermaid`) draws Mermaid flowchart text on a **new page** as one undo step and returns `{page, nodes, connectors, losses}`. The first page and everything else in the drawing are left alone. Desktop File > Open (or dropping a file) opens a `.mmd` or `.mermaid` file as a new drawing with this reader (2026-12-19).
 
 | Mermaid | Becomes |
 |---|---|
@@ -130,7 +130,7 @@ Layout: layers by the longest path from a node nothing points at (a link back to
 
 Tests: the reader (shapes, labels, chains, quotes, comments, the loss messages, refusals, layers with a loop), the new page and its one undo step down to the bytes, the directions, a refused text adds nothing, and the MCP tool (new page, losses, below the root, not both inputs).
 
-**Export as Mermaid text (2026-12-19).** `Engine::export_mermaid(page)` (MCP `export` with `format: "mermaid"`, and File > Export > "Mermaid flowchart" as `.mmd`) writes a page as a `flowchart` in the subset above: each plain box, rounded box, ellipse or diamond is a node (`n1`, `n2`, ... in page order) with its text; glued connectors between two of them are arrows, with their text as a link label. The direction is chosen from the layout: left to right when the nodes lie wider than tall, otherwise top to bottom. What cannot be written is in `notes`: shapes that are not a plain box, ellipse or diamond (lines, free forms, triangles, pictures, groups), connectors without two glued shape ends, positions and styles (Mermaid stores no layout), a `|` in a link's text (written `/`), and shapes without text (they come back with the node id as text). A double quote in a node's text is written as Mermaid's `#quot;` and a line break as `<br/>`. Tests: `mermaid_export.rs` unit test and `layoutcraft-engine/tests/mermaid_export.rs` (an imported chart written and read back, LR kept, the notes). **Not built:** subgraph frames, link and node styles, sequence and class diagrams, a Mermaid window in the desktop app; the writer's connector styles are not set (all links are plain arrows).
+**Export as Mermaid text (2026-12-19).** `Engine::export_mermaid(page)` (MCP `export` with `format: "mermaid"`, and File > Export > "Mermaid flowchart" as `.mmd`) writes a page as a `flowchart` in the subset above: each plain box, rounded box, ellipse or diamond is a node (`n1`, `n2`, ... in page order) with its text; glued connectors between two of them are arrows, with their text as a link label. The direction is chosen from the layout: left to right when the nodes lie wider than tall, otherwise top to bottom. What cannot be written is in `notes`: shapes that are not a plain box, ellipse or diamond (lines, free forms, triangles, pictures, groups), connectors without two glued shape ends, positions and styles (Mermaid stores no layout), a `|` in a link's text (written `/`), and shapes without text (they come back with the node id as text). A double quote in a node's text is written as Mermaid's `#quot;` and a line break as `<br/>`. Tests: `mermaid_export.rs` unit test and `layoutcraft-engine/tests/mermaid_export.rs` (an imported chart written and read back, LR kept, the notes). **Not built:** subgraph frames, link and node styles, sequence and class diagrams; the writer's connector styles are not set (all links are plain arrows).
 
 ## Graphviz DOT reader (todo T4-07, engine and MCP)
 
@@ -142,7 +142,7 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
 - **Reported in `losses`, not drawn:** subgraph and cluster frames (their nodes are drawn), colours, fonts, sizes, line styles, arrow heads, `node [..]`
   and `edge [..]` defaults, ports, an undirected graph's missing arrows (drawn with arrows). Other text is refused with its line.
 - At most 200 nodes and 200 KB. Tests: `dot.rs` unit tests, `layoutcraft-engine/tests/dot_import.rs`, the MCP test.
-- **Not built:** a desktop window or a File menu entry (the table window is the model), HTML-like labels,
+- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model), HTML-like labels,
   `record` field shapes, edge ports.
 
 ## GraphML reader (todo T4-07, engine and MCP)
@@ -164,7 +164,7 @@ refusing a DTD.
   refused in plain words.
 - Tests: `graphml.rs` unit tests, `layoutcraft-engine/tests/graphml_import.rs` (hand-written GraphML of our own), the MCP test and a tool-list
   entry.
-- **Not built:** a desktop window or a File menu entry, layout coordinates or colours/fonts/styles, GraphML ports, nested-graph frames,
+- **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), layout coordinates or colours/fonts/styles, GraphML ports, nested-graph frames,
   hyperedges.
 
 ## Export to a presentation (todo T4-01, engine, MCP and desktop)

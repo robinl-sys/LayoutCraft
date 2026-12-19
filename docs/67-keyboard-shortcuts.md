@@ -32,7 +32,7 @@ The desktop app's keyboard commands. The table is the app's own list (Help > Key
 | Keys | What it does |
 |---|---|
 | Click, Shift+click | Select, add to or remove from the selection |
-| Ctrl+click | Add to or remove from the selection |
+| Ctrl+click | Add to or remove from the selection; follow a page link on the shape |
 | Drag a shape | Move it |
 | Shift while dragging | Move straight, across or up and down |
 | Drag a corner handle | Resize it |
@@ -70,6 +70,7 @@ The desktop app's keyboard commands. The table is the app's own list (Help > Key
 | Ctrl+F | Find text on the page |
 | Alt+Q | Search the commands |
 | Ctrl+K | Hyperlinks of the selected shape |
+| Alt+Left | Back to the page a page link came from |
 | F5, Esc | Full screen, and leave it |
 | Page Down / Page Up (full screen) | Next / previous page |
 | Alt+F9 | Snap and Attach |

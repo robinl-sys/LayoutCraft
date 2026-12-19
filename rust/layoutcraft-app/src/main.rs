@@ -4005,7 +4005,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.click(from, Modifiers::NONE);
         driver.frames(2);
         let from = driver.middle_of(&ids[1]);
-        driver.modifiers = Modifiers::CTRL;
+        driver.modifiers = CTRL;
         driver.drag(from, tab.center());
         driver.modifiers = Modifiers::NONE;
         assert_eq!(pages(&driver), [before[0] - 1, before[1] + 2], "copied: {}", driver.app.status);
@@ -4037,7 +4037,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.undo_depth(), depth);
         // with Ctrl the right edge is dragged one inch to the right
         let (from, to) = edge_point(&driver, egui::vec2(driver.app.ppi() as f32, 0.0));
-        driver.modifiers = Modifiers::CTRL;
+        driver.modifiers = CTRL;
         driver.drag(from, to);
         driver.modifiers = Modifiers::NONE;
         let after = size(&driver);
@@ -4046,6 +4046,58 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let ctx = driver.ctx.clone();
         driver.app.undo(&ctx);
         assert_eq!(size(&driver), before, "undo gives the old size back");
+    }
+
+    /// T2-10 (c): Link to page... writes a page hyperlink; Ctrl+click and the menu action follow it; Back returns; bad names are reported.
+    #[test]
+    fn a_page_link_jumps_to_its_page_and_back_returns() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.page_op(1, 0, 0, "Second").unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.run_action(&ctx, None, Some(crate::Action::LinkToPage));
+        driver.frames(3);
+        assert!(driver.app.page_link_picker.is_some(), "{}", driver.app.status);
+        let entries = driver.texts("Second");
+        assert!(entries.len() >= 2, "the tab and the picker both show Second: {entries:?}");
+        let entry = *entries.last().expect("the picker lists the other page");
+        driver.click(entry.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.page_index, 0, "choosing in the picker does not change the page: {entries:?}");
+        let links: Vec<serde_json::Value> = serde_json::from_str(&driver.app.engine.hyperlinks_json(0, &ids[0]).unwrap()).unwrap();
+        assert!(links.iter().any(|l| l["address"] == "" && l["subAddress"] == "Second"), "{links:?}");
+        // Ctrl+click on the linked shape jumps to the second page
+        let at = driver.middle_of(&ids[0]);
+        driver.click(at, CTRL);
+        driver.frames(3);
+        assert_eq!(driver.app.page_index, 1, "{}", driver.app.status);
+        assert!(!driver.texts("Back").is_empty(), "the page tab strip has a Back button");
+        let back = *driver.texts("Back").first().unwrap();
+        driver.click(back.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.page_index, 0, "{}", driver.app.status);
+        // the menu action follows the link too, and Alt+Left goes back
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.run_action(&ctx, None, Some(crate::Action::GoToPageLink));
+        assert_eq!(driver.app.page_index, 1, "{}", driver.app.status);
+        driver.key(Key::ArrowLeft, Modifiers::ALT);
+        driver.frames(2);
+        assert_eq!(driver.app.page_index, 0, "{}", driver.app.status);
+        // a link to a page that is not there is reported in the status line and stays on the page
+        let missing = serde_json::json!([{"name":"","description":"","address":"","subAddress":"Nowhere","extraInfo":"","frame":"","newWindow":false,"default":false,"invisible":false}]);
+        driver.app.engine.page_op(19, 0, 0, &format!("{}|{missing}", ids[1])).unwrap();
+        driver.app.build_page(&ctx, false);
+        driver.frames(2);
+        let at = driver.middle_of(&ids[1]);
+        driver.click(at, CTRL);
+        driver.frames(2);
+        assert_eq!(driver.app.page_index, 0);
+        assert!(driver.app.status.contains("No page is named Nowhere"), "{}", driver.app.status);
+        // one undo per link takes both page links away
+        driver.app.undo(&ctx);
+        driver.app.undo(&ctx);
+        let links: Vec<serde_json::Value> = serde_json::from_str(&driver.app.engine.hyperlinks_json(0, &ids[0]).unwrap()).unwrap();
+        assert!(links.is_empty(), "undo removed the page link: {links:?}");
     }
 
     #[test]
@@ -4115,6 +4167,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.repair_report = Some(("repair.vsdx".into(), serde_json::json!({"fixed": [], "dropped": [], "remaining": {"opens": true, "errors": 0, "warnings": 0, "diagnostics": []}})));
         look(&mut driver, "open and repair");
         driver.app.repair_report = None;
+        driver.app.page_link_picker = Some((0, ids[0].clone()));
+        look(&mut driver, "link to page");
+        assert!(!driver.texts("Cancel").is_empty(), "the Link to page picker was drawn");
+        driver.app.page_link_picker = None;
         driver.app.open_print_preview();
         look(&mut driver, "print preview");
         assert!(!driver.texts("Previous page").is_empty(), "the Print Preview window was drawn");
@@ -9622,6 +9678,10 @@ struct LayoutCraftApp {
     tab_before_file: usize,
     /// Where each page tab was drawn last frame: shapes dropped there move (with Ctrl, copy) to that page.
     page_tab_rects: std::cell::RefCell<Vec<(usize, egui::Rect)>>,
+    /// The pages a page link came from, oldest first: Back returns to the last one.
+    page_history: Vec<usize>,
+    /// The "Link to page..." picker: the shape it links and its page.
+    page_link_picker: Option<(usize, String)>,
     ribbon_collapsed: bool,
     ribbon_peek: bool,
     /// What is typed in the command search box of the tab row.
@@ -9976,6 +10036,8 @@ impl LayoutCraftApp {
             ribbon_tab: 1,
             tab_before_file: 1,
             page_tab_rects: std::cell::RefCell::new(Vec::new()),
+            page_history: Vec::new(),
+            page_link_picker: None,
             ribbon_collapsed: false,
             ribbon_peek: false,
             command_search: String::new(),
@@ -10493,6 +10555,8 @@ impl LayoutCraftApp {
         self.chosen_point = None;
         self.moving_point = None;
         self.link_draft = None;
+        self.page_history.clear();
+        self.page_link_picker = None;
         self.size_pos.key = None;
         self.text_editor = None;
         if self.style_pick.is_some() {
@@ -15117,6 +15181,106 @@ impl LayoutCraftApp {
         self.fit_pending |= changed;
     }
 
+    /// The first page link of `shape` on `page`: its Sub-address and the page that has that name (None when no page does).
+    fn page_link_target(&self, page: usize, shape: &str) -> Option<(String, Option<usize>)> {
+        let links: Vec<serde_json::Value> = serde_json::from_str(&self.engine.hyperlinks_json(page, shape).ok()?).ok()?;
+        let document = self.engine.document()?;
+        for link in links {
+            let address = link.get("address").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            let sub = link.get("subAddress").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            if address.is_empty() && !sub.is_empty() {
+                let target = document.pages.iter().position(|page| page.name.eq_ignore_ascii_case(sub));
+                return Some((sub.to_string(), target));
+            }
+        }
+        None
+    }
+
+    /// Follow the page link of `shape` (a hyperlink with empty Address and a Sub-address naming a page): true when the shape has one
+    /// (a missing page is reported in the status line); false when it has no page link.
+    fn follow_page_link(&mut self, ctx: &egui::Context, shape: &str) -> bool {
+        let page = self.page_index;
+        let Some((name, target)) = self.page_link_target(page, shape) else { return false };
+        let Some(to) = target else {
+            self.status = format!("No page is named {name}.");
+            return true;
+        };
+        if to == page {
+            self.status = format!("Already on page {name}.");
+            return true;
+        }
+        self.page_history.push(page);
+        self.go_to_page(ctx, to);
+        self.status = format!("Followed the page link to {name} (Back returns to the page before).");
+        true
+    }
+
+    fn page_back(&mut self, ctx: &egui::Context) {
+        let pages = self.engine.document().map_or(0, |document| document.pages.len());
+        while let Some(to) = self.page_history.pop() {
+            if to < pages && to != self.page_index {
+                self.go_to_page(ctx, to);
+                let name = self.page_names().get(self.page_index).cloned().unwrap_or_default();
+                self.status = format!("Went back to {name}.");
+                return;
+            }
+        }
+    }
+
+    /// Make `shape` on `page` link to the page `target`: a hyperlink with empty Address and Sub-address `target` (other hyperlinks
+    /// stay; an earlier page link is replaced). One undo step.
+    fn set_page_link(&mut self, ctx: &egui::Context, page: usize, shape: &str, target: &str) {
+        if page != self.page_index {
+            return;
+        }
+        let mut links: Vec<serde_json::Value> = self.engine.hyperlinks_json(page, shape).ok().and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+        links.retain(|link| {
+            let address = link.get("address").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            let sub = link.get("subAddress").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            !(address.is_empty() && !sub.is_empty())
+        });
+        let mut link = blank_link();
+        link["subAddress"] = serde_json::Value::String(target.to_string());
+        links.push(link);
+        let result = self.engine.page_op(19, page, 0, &format!("{shape}|{}", serde_json::Value::Array(links))).map(|_| ());
+        let verb = format!("Linked shape {shape} to page {target}");
+        self.finish_edit(ctx, result, &verb, Some(shape.to_string()));
+    }
+
+    /// The "Link to page..." picker: choose the page the selected shape links to.
+    fn draw_page_link_picker(&mut self, ctx: &egui::Context) {
+        let Some((page, shape)) = self.page_link_picker.clone() else { return };
+        let names: Vec<String> = self.engine.document().map_or_else(Vec::new, |document| document.pages.iter().map(|page| page.name.clone()).collect());
+        let mut open = true;
+        let mut cancel = false;
+        let mut chosen: Option<usize> = None;
+        egui::Window::new("Link to page").open(&mut open).collapsible(false).default_width(300.0).show(ctx, |ui| {
+            ui.label(format!("Link shape {shape} to a page:"));
+            egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                for (at, name) in names.iter().enumerate() {
+                    if at == page {
+                        continue;
+                    }
+                    if ui.add(egui::Button::new(name)).clicked() {
+                        chosen = Some(at);
+                    }
+                }
+            });
+            if ui.button("Cancel").clicked() {
+                cancel = true;
+            }
+        });
+        if !open || cancel || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.page_link_picker = None;
+            return;
+        }
+        if let Some(to) = chosen {
+            let target = names.get(to).cloned().unwrap_or_default();
+            self.page_link_picker = None;
+            self.set_page_link(ctx, page, &shape, &target);
+        }
+    }
+
     /// Open the Hyperlink window for the one selected shape.
     fn open_links(&mut self) {
         let [shape] = &self.all_selected()[..] else {
@@ -15953,6 +16117,9 @@ impl LayoutCraftApp {
         let count = document.pages.len();
         egui::ScrollArea::horizontal().id_salt("page-tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
+                if !self.page_history.is_empty() && ui.button("Back").on_hover_text("Go back to the page you came from (Alt+Left)").clicked() {
+                    *action = Some(Action::PageBack);
+                }
                 let mut spans = Vec::with_capacity(count);
                 let mut dropped = None;
                 for (at, page) in document.pages.iter().enumerate() {
@@ -17007,6 +17174,9 @@ impl eframe::App for LayoutCraftApp {
                 Some(ViewKey::ZoomOut) => action = Some(Action::ZoomOut),
                 None => {}
             }
+            if !self.focus_at_frame_start && !self.file_page_open() && !self.page_history.is_empty() && ctx.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft)) {
+                action = Some(Action::PageBack);
+            }
             // a chosen guide (and no shape) moves with the arrows across itself, one undo step a press
             if self.selected.is_none() && !self.focus_at_frame_start {
                 if let Some((id, vertical, at)) = self.selected_guide.as_ref().and_then(|id| self.guides.iter().find(|guide| &guide.0 == id)).cloned() {
@@ -17868,6 +18038,8 @@ impl eframe::App for LayoutCraftApp {
                 let route_pinned = self.selected.as_ref().and_then(|id| self.engine.connector_route_pinned(self.page_index, id));
                 let several = !self.extra_selected.is_empty();
                 let switches = self.selected.clone().map(|id| (self.handles_of(&id).actions, id));
+                let single_shape = if has_selection && !several { self.selected.clone() } else { None };
+                let page_link = single_shape.as_deref().and_then(|id| self.page_link_target(self.page_index, id));
                 let mut switched = None;
                 if !magnifier {
                     response.context_menu(|ui| {
@@ -17927,6 +18099,12 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Flip vertical", true, Action::Arrange(ArrangeCmd::Flip(true)));
                             ui.separator();
                             pick(ui, "Edit text", true, Action::EditText);
+                            if single_shape.is_some() {
+                                pick(ui, "Link to page...", true, Action::LinkToPage);
+                            }
+                            if page_link.is_some() {
+                                pick(ui, "Go to the linked page", true, Action::GoToPageLink);
+                            }
                             ui.separator();
                             if ui.button("Add to stencil...").clicked() {
                                 self.begin_master();
@@ -18055,7 +18233,9 @@ impl eframe::App for LayoutCraftApp {
                         if image_rect.contains(pointer) {
                             let scene_pointer = self.screen_to_scene(pointer, image_rect);
                             if let Some(id) = self.pick_shape(scene_pointer) {
-                                self.toggle_selected(&id);
+                                if !(self.ctrl_down && !self.shift_down && self.follow_page_link(&ctx, &id)) {
+                                    self.toggle_selected(&id);
+                                }
                             }
                         }
                     }
@@ -19207,6 +19387,7 @@ impl eframe::App for LayoutCraftApp {
         }
         self.draw_find(&ctx);
         self.draw_links(&ctx);
+        self.draw_page_link_picker(&ctx);
         self.guard_quit(&ctx);
         self.draw_quit_question(&ctx);
         self.draw_stencil_dialogs(&ctx);
@@ -20029,6 +20210,19 @@ impl LayoutCraftApp {
             }
             Some(Action::HelpShortcuts) => self.help_shortcuts_open = true,
             Some(Action::Hyperlink) => self.open_links(),
+            Some(Action::PageBack) => self.page_back(&ctx),
+            Some(Action::LinkToPage) => {
+                if let [shape] = &self.all_selected()[..] {
+                    self.page_link_picker = Some((self.page_index, shape.clone()));
+                } else {
+                    self.status = "Select one shape to link to a page.".to_string();
+                }
+            }
+            Some(Action::GoToPageLink) => {
+                if let Some(shape) = self.selected.clone() {
+                    self.follow_page_link(&ctx, &shape);
+                }
+            }
             Some(Action::Layers) => self.layers_open = !self.layers_open,
             Some(Action::CopyPicture) => self.copy_page_picture(&ctx),
             // as a dropped file: unsaved changes are asked about first
@@ -20378,6 +20572,12 @@ enum Action {
     /// Connect the selected shape to the next one, or two selected shapes (keyboard).
     ConnectShapes,
     Page(usize),
+    /// Back to the page a page link came from.
+    PageBack,
+    /// Open the "Link to page..." picker for the selected shape.
+    LinkToPage,
+    /// Follow the page link of the selected shape.
+    GoToPageLink,
     Fit,
     ActualSize,
     Undo,

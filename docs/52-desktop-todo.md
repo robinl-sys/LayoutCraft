@@ -294,7 +294,9 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - The new drawing has no undo history and belongs to no file, like a drawing from a `.vstx` template.
 - Tests: engine `builtin_templates.rs` (shapes, texts, connectors, saved and read again, A4 and Letter, shapes inside the page) and the app frame test
   `a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen`.
-- **Not built:** the other templates of the todo (cross-functional flowchart, network, floor plan, basic electrical), more built-in stencils for the
+- 2026-12-19: **Network** (Router -> Switch -> Server, Workstation, Printer, with connectors) and **Floor plan** (Office, Meeting room, Storage
+  around a Hall with a Table) added to the built-in list; the page-bounds test now covers every template on US Letter and A4.
+- **Not built:** the other templates of the todo (cross-functional flowchart, basic electrical), more built-in stencils for the
   Shapes panel (and their connection points), a preview picture in the list, and a template menu in the MCP server.
 
 ## Automatic layout (todo T3-02 step 1: engine and MCP)

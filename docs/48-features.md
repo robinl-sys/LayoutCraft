@@ -12,7 +12,7 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 
 ## Files
 
-- Open: `.vsdx`, `.vstx`, `.vsdm`, `.vstm`, draw.io (`.drawio`), Excalidraw (`.excalidraw`), DXF (`.dxf`, desktop app and MCP server:
+- Open: `.vsdx`, `.vstx`, `.vsdm`, `.vstm`, draw.io (`.drawio`, where a filled container is drawn behind the shapes it holds even if the file stores the container after them), Excalidraw (`.excalidraw`), DXF (`.dxf`, desktop app and MCP server:
   the model space as a new drawing with its layers, see `layoutcraft-engine/src/dxf_import.rs`), and LayoutCraft's own model
   JSON (`.layoutcraft.json`, desktop app and MCP server). Stencils (`.vssx`) open in the Shapes pane.
 - The older `.vsd` / `.vss` / `.vst` (Visio 2000-2010) and `.vdx` / `.vsx` / `.vtx` files are converted to a new drawing when

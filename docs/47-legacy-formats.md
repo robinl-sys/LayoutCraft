@@ -76,9 +76,26 @@ automation probe of the original and of our converted copy reported the same tex
 vertical alignment 1, zero margins and the text pins match; the converted copy opened in Visio with the same formulas. Public test:
 `a_version_5_shape_keeps_its_text_block_settings_and_colour`.
 
+Instances, fills and fields (2026-12-19): the fixed part of a version 5 shape record has the group at 2, its id at 4, master and
+master shape at 6 and 8, and the line, fill and text styles at 10, 12 and 14 in that order (master and master shape were read
+one word early and the line and fill styles were swapped, so instances lost their master and their styles). `.vsdx` leaves `MasterShape` off the top-level shape of an instance; Visio ignores
+the master reference when it is there and draws the shape with default line and fill values. A container part that starts with
+cells starts at the container's next four-byte boundary: `0x86` (fill) also has to be aligned there, because a fill can begin with
+colour 0 and the padding before it cannot be told from a colour byte; before this, the walls' fills (padding zeros) read as black.
+A shape's fields are the entries of a `0x66` record, a container of `0xa1` records: behind three bytes, the unit byte, then an
+8-byte slot (an f64 for a numeric field, or the low u32 a name index into the shape's `0x2d` strings for a text field; `0xfffe` is
+the master's field), two bytes and the formula blocks. The second field starts at the next four-byte boundary. Before version 11 a
+field in the text is the placeholder `0x1e` and three further units that are not shown. Converted shapes get a `Field` row with the
+cached value (unit `STR`) and `Format` `esc(0)`, which Visio needs to show that value instead of the master's. Evidence: on
+`Visio5PlanWithDimensions.vsd`, a hidden Visio 16 export of our converted copy agrees with the original page: the room has its green
+hatch (master `"L" Room`: `FillPattern` 2, `FillForegnd` `#008000`, `FillBkgnd` `#ffffff`), the walls are white with a 0.24 pt
+line, the dimension labels show `10'-0"`, `6'-0"` and `5'-0"`, and the room shows `80,00 sq. ft.`; the `Visio5TextFieldsWithUnits.vsd`
+sample's numeric fields are read from their f64 slots (formatted with the approximations in "What is not"). Public test:
+`a_version_5_instance_keeps_its_master_hatch_and_fields`.
+
 Not read in version 5: formula-driven shape data values, formula-driven text block sizes (the dimension shapes keep their saved
-`TxtWidth`, `TxtHeight` and `TxtLocPinX`; Visio recalculates `TEXTWIDTH(TheText)` a few percent differently on load) and hatched
-fills.
+`TxtWidth`, `TxtHeight` and `TxtLocPinX`; Visio recalculates `TEXTWIDTH(TheText)` a few percent differently on load) and field
+picture formats beyond the approximations in "What is not".
 
 ## What is not
 
@@ -210,7 +227,8 @@ of version 4 and any stencil without masters. 39 of them are stencils with 671 m
 5 of the 671 masters previewed draw nothing; 6 of the 373 drawings and templates open without shapes. Compared with
 Visio (its page export and the counts it reports) on drawings of our choosing: embedded pictures, outlines, positions,
 stacking order, fills and plain text agree (30 drawings picked at random: same page size and layout; parts of a few
-embedded metafiles are drawn differently); hatched fills and the texts of dimension shapes on a floor plan do not yet.
+embedded metafiles are drawn differently); the hatched fill and the dimension texts of the floor plan were read from 2026-12-19
+(see above).
 The layout was worked out from the sample files; no source file of a third-party reader was opened.
 
 ## Tests

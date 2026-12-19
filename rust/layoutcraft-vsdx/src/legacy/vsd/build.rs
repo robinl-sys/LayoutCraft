@@ -413,12 +413,18 @@ impl Builder {
             let mut part = body.get(offset..next).unwrap_or_default();
             // A record that starts with cells can have in front of it the zero or length bytes that close what comes
             // before; a cell starts with its unit byte, which is never that small. The others start with flags or numbers.
-            if kind == TEXT_TRANSFORM {
+            if kind == TEXT_TRANSFORM || kind == FILL {
                 // a record of cells starts at the next four-byte boundary of the container; the bytes before it can
-                // hold anything, so align to it rather than look at their values
+                // hold anything, so align to it rather than look at their values (a fill can begin with colour 0)
                 let skip = (4 - offset % 4) % 4;
                 part = part.get(skip..).unwrap_or_default();
-            } else if !matches!(kind, FILL | GEOMETRY | CHARACTER | PARAGRAPH | SHAPE_ID | FOREIGN_DATA) {
+            } else if kind == FIELD {
+                // a field starts at the container's next four-byte boundary, behind three bytes of its own header
+                let align = (4 - offset % 4) % 4;
+                part = part.get(align..).unwrap_or_default();
+                let skip = part.iter().take(4).take_while(|&&byte| byte < 0x20).count();
+                part = &part[skip..];
+            } else if !matches!(kind, GEOMETRY | CHARACTER | PARAGRAPH | SHAPE_ID | FOREIGN_DATA) {
                 let skip = part.iter().take(4).take_while(|&&byte| byte < 0x20).count();
                 part = &part[skip..];
             } else if matches!(kind, FILL | CHARACTER | PARAGRAPH) && body.get(..offset).is_some_and(|before| before.ends_with(&[0xfe])) {
@@ -428,7 +434,7 @@ impl Builder {
             let ident = if record == GEOMETRY_LIST && kind != GEOMETRY {
                 row += 1;
                 row
-            } else if matches!(record, CONNECTIONS_5 | CHARACTER_LIST | PARAGRAPH_LIST | SHAPE_LIST) {
+            } else if matches!(record, CONNECTIONS_5 | CHARACTER_LIST | PARAGRAPH_LIST | SHAPE_LIST | FIELD_LIST) {
                 at as u32
             } else {
                 id
@@ -481,7 +487,7 @@ impl Builder {
     fn record(&mut self, scope: Scope, target: &mut Target, record: u32, id: u32, body: &[u8], tail: &[u8]) {
         if self.version == 5 {
             match record {
-                PROPERTIES_5 | SCRATCH_5 | CONNECTIONS_5 | GEOMETRY_LIST | CHARACTER_LIST | PARAGRAPH_LIST | SHAPE_LIST => return self.container_5(scope, target, record, id, body),
+                PROPERTIES_5 | SCRATCH_5 | CONNECTIONS_5 | GEOMETRY_LIST | CHARACTER_LIST | PARAGRAPH_LIST | SHAPE_LIST | FIELD_LIST => return self.container_5(scope, target, record, id, body),
                 FONT_5 => return self.old_font(id, body),
                 // point-list data of this version is laid out differently and is not read
                 SHAPE_DATA => return,
@@ -719,12 +725,27 @@ impl Builder {
                 raw.names.insert(id, zero_terminated(body, version));
             }
             FIELD => {
-                r.skip(7);
-                if let Some(unit) = r.u8() {
-                    let mut name = r;
-                    let name = name.u32().unwrap_or(NONE);
-                    let value = r.f64().unwrap_or(0.0);
-                    raw.fields.insert(id, Field { unit, value, name, format: field_format(body) });
+                if version == 5 {
+                    // Version 5: the unit byte, then a double for a numeric field or the name index of a text field in the low four
+                    // bytes; `0xfffe` names the master's field.
+                    if let Some(unit) = r.u8() {
+                        if let Some(bytes) = r.bytes::<8>() {
+                            let mut name = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                            if unit == UNIT_STRING && name == 0xfffe {
+                                name = FROM_MASTER;
+                            }
+                            let value = f64::from_le_bytes(bytes);
+                            raw.fields.insert(id, Field { unit, value, name, format: field_format(body) });
+                        }
+                    }
+                } else {
+                    r.skip(7);
+                    if let Some(unit) = r.u8() {
+                        let mut name = r;
+                        let name = name.u32().unwrap_or(NONE);
+                        let value = r.f64().unwrap_or(0.0);
+                        raw.fields.insert(id, Field { unit, value, name, format: field_format(body) });
+                    }
                 }
             }
             SHAPE_DATA => {
@@ -957,18 +978,18 @@ fn shape_header(body: &[u8]) -> Raw {
     }
 }
 
-/// The fixed fields of a version 5 shape record, 16-bit numbers: the group it sits in at 2, master and master shape at 4
-/// and 6, the fill, line and text styles from 10.
+/// The fixed fields of a version 5 shape record, 16-bit numbers: the group it sits in at 2, its id at 4, master and master
+/// shape at 6 and 8, the line, fill and text styles from 10.
 fn shape_header_5(body: &[u8]) -> Raw {
     let word = |at: usize| Reader::at(body, at).u16();
     let reference = |value: Option<u16>| value.filter(|&v| v != u16::MAX).map(u32::from);
     Raw {
         parent: word(2).unwrap_or(0) as u32,
         shape: Shape {
-            master: reference(word(4)),
-            master_shape: reference(word(6)),
-            fill_style: reference(word(10)),
-            line_style: reference(word(12)),
+            master: reference(word(6)),
+            master_shape: reference(word(8)),
+            line_style: reference(word(10)),
+            fill_style: reference(word(12)),
             text_style: reference(word(14)),
             ..Shape::default()
         },
@@ -1478,7 +1499,12 @@ fn text_pieces(raw: &mut Raw, version: u8, drawing: &mut Drawing) -> Option<Vec<
             run.clear();
         }
     };
+    // Before version 11 a field stands in the text as its placeholder and three more units (not shown).
+    let mut skip_to = 0usize;
     for (at, &unit) in units.iter().enumerate() {
+        if at < skip_to {
+            continue;
+        }
         let (paragraph, character) = (paragraphs.get(&at), characters.get(&at));
         if paragraph.is_some() || character.is_some() {
             flush(&mut run, &mut pieces);
@@ -1491,6 +1517,9 @@ fn text_pieces(raw: &mut Raw, version: u8, drawing: &mut Drawing) -> Option<Vec<
         }
         if unit == placeholder {
             flush(&mut run, &mut pieces);
+            if version < 11 {
+                skip_to = at.saturating_add(4);
+            }
             let value = match fields.next().and_then(|id| raw.fields.get(id)) {
                 Some(field) => field_text(field, &raw.names),
                 // A shape that inherits its fields from the master has no values of its own.
@@ -1646,6 +1675,25 @@ fn finish_shape(raw: &mut Raw, version: u8, drawing: &mut Drawing) {
         number_rows(&mut raw.shape);
     }
     raw.shape.text = text_pieces(raw, version, drawing);
+    // A version 5 field carries its cached text; `.vsdx` also needs the Field row, or Visio shows the master's field in its place.
+    if version == 5 && !raw.shape.field_values.is_empty() {
+        let values = raw.shape.field_values.clone();
+        let section = raw.shape.sheet.section("Field", None);
+        for (index, value) in values.into_iter().enumerate() {
+            if let Some(text) = value {
+                let mut row = Row { index: Some(index as u32), ..Row::default() };
+                row.set("Value", text);
+                row.set("Format", "esc(0)");
+                for cell in row.cells.iter_mut().filter(|cell| cell.name == "Value" || cell.name == "Format") {
+                    cell.unit = Some("STR".to_string());
+                }
+                section.rows.push(row);
+            }
+        }
+        if section.rows.is_empty() {
+            raw.shape.sheet.sections.retain(|section| section.name != "Field");
+        }
+    }
     std::mem::take(&mut raw.label).finish(&mut raw.shape.sheet);
 }
 

@@ -39,7 +39,7 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
   shapes or the empty page, or from the arrows shown around the shape under the pointer (View > Add and Connect Arrows):
   drag an arrow to connect, click it to place a connected shape. Arrowheads are under Home > Shape Styles > Line ends;
   Reverse Ends is in Home > Arrange.
-- Pages: add, duplicate, rename, delete, reorder; page setup; borders and titles; layers; document properties.
+- Pages: add, duplicate, rename, delete, reorder; move or copy selected shapes to another page from its tab's menu or by dragging them onto the tab (Ctrl copies); Ctrl+drag the right or bottom page edge to resize the page; page setup; borders and titles; layers; document properties.
 - A Shapes pane with a built-in "Basic shapes" stencil plus stencils you open, among them those of the My Shapes folder (More shapes > My Shapes, [54](54-my-shapes.md)).
 - Check a file (File > Check a file..., MCP `validate_package`): a read-only list of what is wrong in a Visio package, by part ([53](53-package-check.md)). A stencil that cannot be opened is refused in plain words.
 - Check Diagram (finds loose connectors, overlaps and similar problems), Compare File, Reports (inventory of shapes and

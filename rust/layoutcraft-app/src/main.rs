@@ -3981,6 +3981,73 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!((pages(&driver)[0], pages(&driver)[1]), (before[0], before[1] + 1), "one undo takes back the move only");
     }
 
+    /// Dragging selected shapes onto another page's tab moves them there; Ctrl+drag copies them; one undo takes a copy back.
+    #[test]
+    fn shapes_dragged_onto_another_page_tab_move_there_and_ctrl_copies_them() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.page_op(1, 0, 0, "Second").unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        let tab = *driver.texts("Second").first().expect("the second page's tab");
+        let pages = |driver: &Driver| driver.app.engine.document().unwrap().pages.iter().map(|page| page.shapes.len()).collect::<Vec<_>>();
+        let before = pages(&driver);
+        // select the first shape and drag it onto the Second tab: it moves there and nothing is left selected here
+        let from = driver.middle_of(&ids[0]);
+        driver.click(from, Modifiers::NONE);
+        assert_eq!(driver.app.all_selected(), [ids[0].clone()], "{}", driver.app.status);
+        let from = driver.middle_of(&ids[0]);
+        driver.drag(from, tab.center());
+        assert_eq!(pages(&driver), [before[0] - 1, before[1] + 1], "moved: {}", driver.app.status);
+        assert!(driver.app.selected.is_none(), "nothing is left selected on this page");
+        // select the second shape and Ctrl+drag it onto the tab: the original stays and a copy goes to the other page
+        let from = driver.middle_of(&ids[1]);
+        driver.click(from, Modifiers::NONE);
+        driver.frames(2);
+        let from = driver.middle_of(&ids[1]);
+        driver.modifiers = Modifiers::CTRL;
+        driver.drag(from, tab.center());
+        driver.modifiers = Modifiers::NONE;
+        assert_eq!(pages(&driver), [before[0] - 1, before[1] + 2], "copied: {}", driver.app.status);
+        let ctx = driver.ctx.clone();
+        driver.app.undo(&ctx);
+        assert_eq!(pages(&driver), [before[0] - 1, before[1] + 1], "one undo takes back the copy only");
+    }
+
+    /// Ctrl+drag of the page's right edge makes the page wider in one undo step; a drag without Ctrl changes nothing.
+    #[test]
+    fn ctrl_drag_of_a_page_edge_resizes_the_page_in_one_undo_step() {
+        let (mut driver, _ids) = Driver::new();
+        let size = |driver: &Driver| -> (f64, f64) {
+            let value: serde_json::Value = serde_json::from_str(&driver.app.engine.page_size_json(0).unwrap()).unwrap();
+            (value["w"].as_f64().unwrap(), value["h"].as_f64().unwrap())
+        };
+        let before = size(&driver);
+        let depth = driver.app.engine.undo_depth();
+        let edge_point = |driver: &Driver, extra: egui::Vec2| -> (egui::Pos2, egui::Pos2) {
+            let image = driver.app.image_rect(driver.app.last_viewport);
+            let ppi = driver.app.ppi() as f32;
+            let from = egui::pos2(driver.app.page_width_in as f32 * ppi, driver.app.page_height_in as f32 * 0.5 * ppi);
+            (driver.app.scene_to_screen(from, image), driver.app.scene_to_screen(from + extra, image))
+        };
+        let (from, to) = edge_point(&driver, egui::vec2(driver.app.ppi() as f32, 0.0));
+        // without Ctrl a drag at the edge is an ordinary pointer drag: the page does not change
+        driver.drag(from, to);
+        assert_eq!(size(&driver), before, "no Ctrl, no resize");
+        assert_eq!(driver.app.engine.undo_depth(), depth);
+        // with Ctrl the right edge is dragged one inch to the right
+        let (from, to) = edge_point(&driver, egui::vec2(driver.app.ppi() as f32, 0.0));
+        driver.modifiers = Modifiers::CTRL;
+        driver.drag(from, to);
+        driver.modifiers = Modifiers::NONE;
+        let after = size(&driver);
+        assert!((after.0 - (before.0 + 1.0)).abs() < 0.02 && (after.1 - before.1).abs() < 0.02, "one inch wider: {after:?} ({})", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step");
+        let ctx = driver.ctx.clone();
+        driver.app.undo(&ctx);
+        assert_eq!(size(&driver), before, "undo gives the old size back");
+    }
+
     #[test]
     fn a_screen_tip_typed_in_the_shape_fields_is_kept_and_shown_for_that_shape_only() {
         let (mut driver, ids) = Driver::new();
@@ -8998,6 +9065,14 @@ fn resized_rect(start: egui::Rect, handle: Handle, pointer: egui::Pos2, min_side
     egui::Rect::from_min_max(min, max)
 }
 
+/// The page edges Ctrl+drag can resize: the right and bottom edges, or the corner where they meet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageEdge {
+    Right,
+    Bottom,
+    Corner,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DragMode {
     Move,
@@ -9026,6 +9101,8 @@ enum DragMode {
     Bow(usize),
     /// Drag the handle in the middle of segment `n` of the selected connector's route sideways: the route is kept (pinned) there.
     Segment(usize),
+    /// Ctrl+drag a page edge (`App::preview` is the page rect as it would be).
+    PageResize(PageEdge),
 }
 
 /// A connector end being dragged: which end, where the other end stays (scene px), and what that other end is glued to.
@@ -9511,6 +9588,8 @@ struct LayoutCraftApp {
     /// The selection when a drag on the page began: a drag that ends where it began is a click, which on a member of the group
     /// selected then selects that member (`Engine::click_target`).
     press_selection: Option<String>,
+    /// A Ctrl press on a selected shape: a release without movement toggles it out; a drag moves it (or copies it to another page).
+    toggle_on_click: Option<String>,
     /// A part of a group without a shape of its own (`Engine::group_of_part`) that was picked on its own, by clicking the
     /// group and then the part: while it is the selection, edits act on the part instead of standing for the whole group.
     picked_part: Option<String>,
@@ -9541,6 +9620,8 @@ struct LayoutCraftApp {
     ribbon_tab: usize,
     /// The tab to return to from the File page.
     tab_before_file: usize,
+    /// Where each page tab was drawn last frame: shapes dropped there move (with Ctrl, copy) to that page.
+    page_tab_rects: std::cell::RefCell<Vec<(usize, egui::Rect)>>,
     ribbon_collapsed: bool,
     ribbon_peek: bool,
     /// What is typed in the command search box of the tab row.
@@ -9827,6 +9908,8 @@ struct LayoutCraftApp {
     ribbon_textures: BTreeMap<String, egui::TextureHandle>,
     /// Shift was held at the start of the frame (read once per frame).
     shift_down: bool,
+    /// Ctrl (or Command) was held at the start of the frame (read once per frame).
+    ctrl_down: bool,
     /// Shift or Ctrl is held: clicks and bands add to the selection.
     add_down: bool,
     status: String,
@@ -9873,6 +9956,7 @@ impl LayoutCraftApp {
             tool: Tool::Select,
             extra_selected: Vec::new(),
             press_selection: None,
+            toggle_on_click: None,
             picked_part: None,
             drag: None,
             preview: None,
@@ -9891,6 +9975,7 @@ impl LayoutCraftApp {
             ribbon: ribbon::Ribbon::for_desktop(),
             ribbon_tab: 1,
             tab_before_file: 1,
+            page_tab_rects: std::cell::RefCell::new(Vec::new()),
             ribbon_collapsed: false,
             ribbon_peek: false,
             command_search: String::new(),
@@ -10082,6 +10167,7 @@ impl LayoutCraftApp {
             mcp_message: String::new(),
             ribbon_textures: BTreeMap::new(),
             shift_down: false,
+            ctrl_down: false,
             add_down: false,
             status: "Open a Visio drawing (.vsdx, or the older .vsd and .vdx) or drop one on the window.".to_string(),
         };
@@ -11668,9 +11754,25 @@ impl LayoutCraftApp {
         Some((top, top + up * ROTATE_STEM, centre))
     }
 
+    /// The page edge near `scene_pointer` for Ctrl+drag resizing: the right or bottom edge (or their corner).
+    fn page_edge_at(&self, scene_pointer: egui::Pos2) -> Option<PageEdge> {
+        let ppi = self.ppi() as f32;
+        let (w, h) = (self.page_width_in as f32 * ppi, self.page_height_in as f32 * ppi);
+        let reach = 7.0 / self.view_scale().max(0.01);
+        let near_right = (scene_pointer.x - w).abs() <= reach && scene_pointer.y >= -reach && scene_pointer.y <= h + reach;
+        let near_bottom = (scene_pointer.y - h).abs() <= reach && scene_pointer.x >= -reach && scene_pointer.x <= w + reach;
+        match (near_right, near_bottom) {
+            (true, true) => Some(PageEdge::Corner),
+            (true, false) => Some(PageEdge::Right),
+            (false, true) => Some(PageEdge::Bottom),
+            _ => None,
+        }
+    }
+
     fn begin_pointer(&mut self, pointer: egui::Pos2, image_rect: egui::Rect) {
         let scene_pointer = self.screen_to_scene(pointer, image_rect);
         let shift = self.add_down;
+        self.toggle_on_click = None;
         if self.tool == Tool::Hand || self.space_down {
             // the Hand tool and Space + drag move the view and touch nothing else
             self.drag = None;
@@ -11682,6 +11784,16 @@ impl LayoutCraftApp {
             self.drag = None;
             self.preview = None;
             return;
+        }
+        if self.tool == Tool::Select && self.ctrl_down {
+            if let Some(edge) = self.page_edge_at(scene_pointer) {
+                let ppi = self.ppi() as f32;
+                let page = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.page_width_in as f32 * ppi, self.page_height_in as f32 * ppi));
+                self.drag = Some(DragState { visio_id: String::new(), mode: DragMode::PageResize(edge), start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: page });
+                self.preview = Some(page);
+                self.status = "Drag the page edge to resize the page; release to apply.".to_string();
+                return;
+            }
         }
         if self.tool == Tool::Lasso {
             // the loop starts anywhere, on a shape too; Shift keeps what is selected and adds to it
@@ -11698,10 +11810,16 @@ impl LayoutCraftApp {
         }
         if shift && self.tool == Tool::Select && !self.on_end_handle(pointer, image_rect) {
             if let Some(id) = self.pick_shape(scene_pointer) {
-                self.toggle_selected(&id);
-                self.drag = None;
-                self.preview = None;
-                return;
+                // Ctrl on a shape already selected starts a drag (so Ctrl+drag can copy it to another page); a release without
+                // movement still toggles it out as a Ctrl+click does.
+                if self.ctrl_down && !self.shift_down && self.all_selected().contains(&id) {
+                    self.toggle_on_click = Some(id);
+                } else {
+                    self.toggle_selected(&id);
+                    self.drag = None;
+                    self.preview = None;
+                    return;
+                }
             }
         } else {
             // pressing a shape of a multi-selection keeps the selection: the drag then moves all of them
@@ -11988,6 +12106,7 @@ impl LayoutCraftApp {
         };
         let pointer = self.screen_to_scene(pointer, image_rect);
         let mut guides: (Option<f32>, Option<f32>) = (None, None);
+        let mut resize_status: Option<String> = None;
         let rect = match drag.mode {
             DragMode::Draw(kind) => {
                 if kind == DRAW_FREEFORM && self.stroke.last().is_none_or(|last| last.distance(pointer) >= 2.0) {
@@ -12018,6 +12137,16 @@ impl LayoutCraftApp {
                 start_rect
             }
             DragMode::TextBlock => egui::Rect::from_min_size(drag.start_rect.min + (pointer - drag.start_pointer), drag.start_rect.size()),
+            DragMode::PageResize(edge) => {
+                let ppi = self.ppi() as f32;
+                let start = drag.start_rect.size();
+                let delta = pointer - drag.start_pointer;
+                let clamp = |value: f32| value.clamp(0.5 * ppi, 200.0 * ppi);
+                let w = if matches!(edge, PageEdge::Right | PageEdge::Corner) { clamp(start.x + delta.x) } else { start.x };
+                let h = if matches!(edge, PageEdge::Bottom | PageEdge::Corner) { clamp(start.y + delta.y) } else { start.y };
+                resize_status = Some(format!("Page {:.2} x {:.2} in: release to resize (Ctrl+drag the right or bottom edge)", w / ppi, h / ppi));
+                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))
+            }
             DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) => egui::Rect::from_min_size(pointer, egui::Vec2::ZERO),
             DragMode::Move => {
                 let raw = pointer - drag.start_pointer;
@@ -12042,6 +12171,9 @@ impl LayoutCraftApp {
             }
         };
         self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) | DragMode::ShapeEnd | DragMode::Label) { None } else { Some(rect) };
+        if let Some(text) = resize_status {
+            self.status = text;
+        }
         self.snap_guide = guides;
         // the connectors glued to the shapes being moved follow live (Engine::preview_move keeps its editor between calls)
         let move_start = match &self.drag {
@@ -12093,6 +12225,38 @@ impl LayoutCraftApp {
             self.preview = None;
             return;
         };
+        let toggle_on_click = self.toggle_on_click.take();
+        // shapes dragged onto another page's tab move there; with Ctrl held they are copied and stay on this page
+        if drag.mode == DragMode::Move && !self.full_screen && self.texture.is_some() {
+            if let Some(at) = ctx.pointer_latest_pos() {
+                let target = self.page_tab_rects.borrow().iter().find(|(page, rect)| *page != self.page_index && rect.contains(at)).map(|(page, _)| *page);
+                if let Some(to) = target {
+                    let keep = ctx.input(|input| input.modifiers.ctrl || input.modifiers.command);
+                    self.preview = None;
+                    self.selection_to_page(ctx, to, keep);
+                    return;
+                }
+            }
+        }
+        if let DragMode::PageResize(edge) = drag.mode {
+            self.preview = None;
+            let ppi = self.ppi() as f32;
+            let start = drag.start_rect.size();
+            let delta = drag.end_pointer - drag.start_pointer;
+            let clamp = |value: f32| value.clamp(0.5 * ppi, 200.0 * ppi);
+            let w = if matches!(edge, PageEdge::Right | PageEdge::Corner) { clamp(start.x + delta.x) } else { start.x };
+            let h = if matches!(edge, PageEdge::Bottom | PageEdge::Corner) { clamp(start.y + delta.y) } else { start.y };
+            if (w - start.x).abs() < 0.5 && (h - start.y).abs() < 0.5 {
+                return;
+            }
+            let ppi = self.ppi();
+            let (w_in, h_in) = (f64::from(w) / ppi, f64::from(h) / ppi);
+            let result = self.engine.page_op(6, self.page_index, 0, &format!("{w_in:.4},{h_in:.4}")).map(|_| ());
+            let verb = format!("Resized the page to {w_in:.2} x {h_in:.2} in");
+            let selected = self.selected.clone();
+            self.finish_edit(ctx, result, &verb, selected);
+            return;
+        }
         if let DragMode::Bow(segment) = drag.mode {
             self.preview = None;
             if drag.end_pointer.distance(drag.start_pointer) < 0.5 {
@@ -12199,6 +12363,12 @@ impl LayoutCraftApp {
         let changed = (rect.min - drag.start_rect.min).length() > 0.4
             || (rect.size() - drag.start_rect.size()).length() > 0.4;
         if !changed {
+            // a Ctrl press on a selected shape without movement is a Ctrl+click: toggles it out of the selection
+            if let Some(id) = toggle_on_click {
+                self.toggle_selected(&id);
+                self.press_selection = None;
+                return;
+            }
             // a press and release without a move on a shape is a click: the group first, then the part under the pointer
             if drag.mode == DragMode::Move && self.extra_selected.is_empty() {
                 let before = self.press_selection.take();
@@ -12216,7 +12386,7 @@ impl LayoutCraftApp {
         let verb = match drag.mode {
             DragMode::Move => "Moved",
             DragMode::Resize(_) => "Resized",
-            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) => "Drew",
+            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) | DragMode::PageResize(_) => "Drew",
         };
         let resized = matches!(drag.mode, DragMode::Resize(_));
         self.commit_rect(ctx, &drag.visio_id, rect, verb, resized);
@@ -15776,6 +15946,7 @@ impl LayoutCraftApp {
 
     /// The page tabs under the drawing: click to show a page, right-click for the page commands, drag to reorder.
     fn page_tabs(&self, ui: &mut egui::Ui, action: &mut Option<Action>) {
+        self.page_tab_rects.borrow_mut().clear();
         let Some(document) = self.engine.document.as_ref() else {
             return;
         };
@@ -15787,6 +15958,7 @@ impl LayoutCraftApp {
                 for (at, page) in document.pages.iter().enumerate() {
                     let tab = ui.add(egui::Button::new(page.name.as_str()).selected(at == self.page_index).sense(egui::Sense::click_and_drag()));
                     spans.push((tab.rect.left(), tab.rect.right()));
+                    self.page_tab_rects.borrow_mut().push((at, tab.rect));
                     // the menu's commands work on the shown page, so a right click shows the tab's page first
                     if tab.clicked() || (tab.secondary_clicked() && at != self.page_index) {
                         *action = Some(Action::Page(at));
@@ -15795,7 +15967,7 @@ impl LayoutCraftApp {
                         dropped = ui.ctx().pointer_latest_pos().map(|pointer| (at, pointer));
                     }
                     tab.context_menu(|ui| {
-                        // the selected shapes of the shown page go to this one (Ctrl+drag onto the tab does the same, later)
+                        // the selected shapes of the shown page go to this one (dragging them onto the tab does the same)
                         let elsewhere = at != self.page_index && !self.all_selected().is_empty();
                         for (name, enabled, command) in [
                             ("Move the selection here", elsewhere, Action::SelectionToPage(at, false)),
@@ -16636,6 +16808,7 @@ impl eframe::App for LayoutCraftApp {
         self.apply_raster(&ctx);
         self.settle_raster(&ctx);
         self.shift_down = ctx.input(|input| input.modifiers.shift);
+        self.ctrl_down = ctx.input(|input| input.modifiers.ctrl || input.modifiers.command);
         self.add_down = ctx.input(|input| adds_to_selection(input.modifiers));
         if self.edit_points {
             self.refresh_edit_points();
@@ -18056,6 +18229,11 @@ impl eframe::App for LayoutCraftApp {
                 if let (Some(DragState { mode: DragMode::TextBlock, .. }), Some(block)) = (&self.drag, self.preview) {
                     let block = self.scene_rect_to_screen(block, image_rect);
                     painter.rect_stroke(block, 0.0, egui::Stroke::new(1.5, appearance::mark::GUIDE), egui::StrokeKind::Inside);
+                }
+                // the page edge being dragged
+                if let (Some(DragState { mode: DragMode::PageResize(_), .. }), Some(page)) = (&self.drag, self.preview) {
+                    let page = self.scene_rect_to_screen(page, image_rect);
+                    painter.rect_stroke(page, 0.0, egui::Stroke::new(1.5, appearance::mark::GUIDE), egui::StrokeKind::Inside);
                 }
                 // the Edit Points handles
                 if self.edit_points {

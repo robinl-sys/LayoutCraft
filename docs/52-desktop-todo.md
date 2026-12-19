@@ -201,9 +201,9 @@ Todo T2-10, 2026-12-16. What was done and what was not:
 
 | Part | State |
 |---|---|
-| (a) Move or copy the selected shapes to another page | **Engine and menu.** `Engine::move_shapes_to_page(from, ids, to, keep)`: the shapes keep their place, a connector with both ends on them goes along, the clipboard is left as it was, ONE undo step, a refused request leaves no trace. In the app: right-click a page tab > Move the selection here / Copy the selection here. **Not built:** dragging shapes from the canvas onto a tab (Ctrl: copy) |
-| (b) Resize the page | **Engine only.** `page_op(6, page, 0, "w,h")` already existed and is one undo step (now tested). **Not built:** Ctrl+drag of a page edge |
-| (c) Page link with a back button | **Not built** |
+| (a) Move or copy the selected shapes to another page | **Engine, menu and drag.** `Engine::move_shapes_to_page(from, ids, to, keep)`: the shapes keep their place, a connector with both ends on them goes along, the clipboard is left as it was, ONE undo step, a refused request leaves no trace. In the app: right-click a page tab > Move the selection here / Copy the selection here, or drag the selected shapes onto another page's tab (Ctrl held at the drop copies; `page_tab_rects`). Ctrl+drag on a selected shape starts a drag rather than toggling it out at the press; a Ctrl press without movement still toggles it as before. Test: `shapes_dragged_onto_another_page_tab_move_there_and_ctrl_copies_them` (2026-12-19). |
+| (b) Resize the page | **Engine and app.** `page_op(6, page, 0, "w,h")` is one undo step. Ctrl+drag the page's right edge, bottom edge or the corner between them resizes the page (a preview outline follows the drag, clamped to 0.5..200 in; release applies ONE undo step). The page origin is its lower left corner, so those two edges are the ones that move with the pointer (`PageResize`, `page_edge_at`). Test: `ctrl_drag_of_a_page_edge_resizes_the_page_in_one_undo_step` (2026-12-19). |
+| (c) Page link with a back button | **Not built** (needs the decisions on how a page link is made and followed and where Back lives) |
 
 Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, undo and redo, refusals, page size and its undo) and `the_selection_can_be_moved_or_copied_to_another_page_in_one_undo_step` in `layoutcraft-app`.
 

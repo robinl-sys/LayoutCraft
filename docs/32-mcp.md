@@ -119,6 +119,8 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 
 `set_line_jumps` (code, style, factorX, factorY, all optional): read or set the line jump settings of a page; connectors get their hops again, one undo step.
 
+`shape_tip` (shape, optional text, page): read or set the hover tip (screen tip) of a shape, kept in Visio's Comment cell; an empty text removes it; setting is one undo step; returns `{shape, tip}`.
+
 ## One program (2026-12-17, issue 332)
 
 The desktop program is also the MCP server: `layoutcraft-app --mcp [--root <folder>]` runs `layoutcraft_mcp::serve_stdio` before any window or graphics

@@ -1238,6 +1238,16 @@ impl Server {
                 }
                 Ok(pretty(&json!({ "code": jump.code, "style": jump.style, "factorX": jump.factor_x, "factorY": jump.factor_y })))
             }
+            "shape_tip" => {
+                let p = self.page(a)?;
+                let shape = required_text(a, "shape")?;
+                if let Some(text) = a.get("text").filter(|v| !v.is_null()) {
+                    let text = text.as_str().ok_or("text must be text")?;
+                    self.engine.page_op(46, p, 0, &format!("{shape}|{text}"))?;
+                }
+                let tip = self.engine.shape_tip(p, &shape)?;
+                Ok(pretty(&json!({ "shape": shape, "tip": tip })))
+            }
             "layout_page" => {
                 let p = self.page(a)?;
                 let ids = if a.get("ids").is_some() { ids_of(a)? } else { Vec::new() };
@@ -1539,7 +1549,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 102);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 103);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1776,6 +1786,29 @@ mod tests {
         assert!(call(&mut s, "set_line_jumps", json!({"code":9})).0, "out of range is refused");
         let again: Value = serde_json::from_str(&call(&mut s, "set_line_jumps", json!({})).1).unwrap();
         assert_eq!(again["code"], 2, "the refused change changed nothing");
+    }
+
+    #[test]
+    fn shape_tip_reads_writes_and_removes_the_hover_tip() {
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, out) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":3,"y1":2,"text":"Box"}));
+        assert!(!err, "{out}");
+        let id = serde_json::from_str::<Value>(&out).unwrap()["id"].as_str().unwrap().to_string();
+        let call_tip = |s: &mut Server, args: Value| -> (bool, Value) {
+            let (err, out) = call(s, "shape_tip", args);
+            (err, serde_json::from_str(&out).unwrap_or(Value::String(out)))
+        };
+        let (err, read) = call_tip(&mut s, json!({"shape": id}));
+        assert!(!err && read["tip"] == "", "{read}");
+        let (err, set) = call_tip(&mut s, json!({"shape": id, "text": "Opens the form"}));
+        assert!(!err && set["tip"] == "Opens the form", "{set}");
+        let (_, read) = call_tip(&mut s, json!({"shape": id}));
+        assert_eq!(read["tip"], "Opens the form", "the tip is read back");
+        let (err, cleared) = call_tip(&mut s, json!({"shape": id, "text": ""}));
+        assert!(!err && cleared["tip"] == "", "an empty text removes the tip: {cleared}");
+        assert!(call(&mut s, "shape_tip", json!({"shape": "no-such-shape"})).0, "an unknown shape is refused");
+        assert!(call(&mut s, "shape_tip", json!({"shape": id, "text": 5})).0, "a number is not text");
+        assert!(call(&mut s, "shape_tip", json!({})).0, "shape is required");
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub mod review;
 pub mod sharefile;
 pub mod bpmn;
 pub mod mermaid;
+pub mod mermaid_export;
 pub mod dot;
 pub mod graphml;
 pub mod pptx;

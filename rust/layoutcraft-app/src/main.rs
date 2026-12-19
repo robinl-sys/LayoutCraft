@@ -6325,6 +6325,20 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(what.contains("slide(s)"), "the status line says what was made: {what}");
     }
 
+    /// The Export window offers Mermaid text, and the desktop export path writes a flowchart of the page.
+    #[test]
+    fn the_export_window_offers_mermaid() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.export_open = true;
+        driver.frames(3);
+        assert!(!driver.texts("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)").is_empty(), "the Export window lists Mermaid");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "mmd", false).expect("the page exports as Mermaid text");
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.starts_with("flowchart "), "the export path writes Mermaid flowchart text: {text}");
+        assert!(text.contains("label"), "the shape text is in it");
+        assert!(what.contains("node(s)"), "the status line says what was made: {what}");
+    }
+
     /// The right-click menu of a connector offers to keep its route, and once kept, to give it back to the router.
     #[test]
     fn the_context_menu_of_a_connector_keeps_its_route_and_gives_it_back() {
@@ -9425,6 +9439,11 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool)
         engine.export_pptx().map(|bytes| {
             let pages = engine.page_count().unwrap_or(0);
             (bytes, format!("a presentation of {pages} slide(s), each a picture of the page, not editable shapes"))
+        })
+    } else if ext == "mmd" {
+        engine.export_mermaid(page).map(|made| {
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            (made.text.into_bytes(), format!("{} node(s), {} link(s) in a Mermaid flowchart{notes}", made.nodes, made.links))
         })
     } else if ext == "png" {
         match engine.png(page, 2.0) {
@@ -18428,7 +18447,7 @@ impl eframe::App for LayoutCraftApp {
         if self.export_open {
             let mut open = true;
             let mut go = false;
-            const FORMATS: [(&str, &str, &str); 10] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files")];
+            const FORMATS: [(&str, &str, &str); 11] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files")];
             egui::Window::new("Export").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 ui.label("Export the current page as:");
                 for (i, (text, _, _)) in FORMATS.iter().enumerate() {

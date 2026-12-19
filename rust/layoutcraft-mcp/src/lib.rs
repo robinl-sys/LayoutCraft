@@ -429,7 +429,8 @@ impl Server {
                     "drawio" => self.engine.export_drawio()?,
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
                     "share" => self.engine.export_share_file()?.html,
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw or share".into()),
+                    "mermaid" => self.engine.export_mermaid(p)?.text,
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -1743,6 +1744,24 @@ mod tests {
         assert!(call(&mut s, "import_dot", json!({"text":"flowchart TD\nA-->B"})).0, "other text is refused");
         assert!(call(&mut s, "import_dot", json!({"path":"../g.dot"})).0, "outside the root");
         assert!(call(&mut s, "import_dot", json!({})).0);
+    }
+
+    #[test]
+    fn export_mermaid_writes_the_page_as_flowchart_text_or_a_file_below_the_root() {
+        let dir = std::env::temp_dir().join(format!("lc-mcp-mermaid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Server::new(dir.clone());
+        let (err, out) = call(&mut s, "import_mermaid", json!({"text":"flowchart TD\nA[Start] --> B[End]"}));
+        assert!(!err, "{out}");
+        let (err, text) = call(&mut s, "export", json!({"format":"mermaid","page":1}));
+        assert!(!err, "{text}");
+        assert!(text.starts_with("flowchart TD") && text.contains("Start") && text.contains("End"), "{text}");
+        let (err, out) = call(&mut s, "export", json!({"format":"mermaid","page":1,"path":"flow.mmd"}));
+        assert!(!err && out.starts_with("wrote flow.mmd"), "{out}");
+        let text = std::fs::read_to_string(dir.join("flow.mmd")).unwrap();
+        assert!(text.starts_with("flowchart TD") && text.contains("Start"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

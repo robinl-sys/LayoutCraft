@@ -14,6 +14,7 @@ the GitHub releases page.
 - Hover tips for AI assistants: MCP `shape_tip` reads or sets the screen tip of a shape (Visio's Comment cell; an empty text removes it).
 - Accessibility test: the control-name test now also opens the File page, Options, Print Preview, Export, Check a file and Open and Repair windows; every control in them has a name for assistive technology.
 - New from template: two more built-in templates of our own, Network (router, switch and three devices) and Floor plan (three rooms around a hall with a table).
+- Mermaid export: `Engine::export_mermaid`, MCP `export` with `format: "mermaid"` and File > Export > Mermaid flowchart write a page as Mermaid `flowchart` text (boxes, ellipses and diamonds as nodes, glued connectors as links), reporting what is not written in notes.
 
 ## 0.3.0 (18 December 2026)
 

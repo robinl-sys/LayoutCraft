@@ -4100,6 +4100,99 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(links.is_empty(), "undo removed the page link: {links:?}");
     }
 
+    /// T4-06: several documents open in tabs keep their own drawing, selection, dirty state and undo history.
+    #[test]
+    fn open_tabs_keep_their_own_documents_and_undo_history() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::NewTab));
+        driver.frames(3);
+        assert_eq!((driver.app.tabs.len(), driver.app.active_tab), (2, 1), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), 0, "a new blank drawing");
+        // an edit in the second tab
+        let added = driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.finish_edit(&ctx, Ok(()), "Drew a rectangle", None);
+        driver.frames(2);
+        assert!(driver.app.dirty, "the second tab has unsaved changes");
+        // switch back by clicking the first tab
+        let first = *driver.texts("Untitled 1").first().expect("the first tab");
+        driver.click(first.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.active_tab, 0, "{}", driver.app.status);
+        assert!(!driver.app.dirty, "the first drawing was not changed");
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), ids.len());
+        assert!(driver.app.engine.document().unwrap().pages[0].shapes.iter().any(|s| s.visio_id.as_deref() == Some(ids[0].as_str())), "the first drawing is still there");
+        // back to the second tab: its shape and its undo history are kept
+        driver.app.run_action(&ctx, None, Some(crate::Action::SwitchTab(1)));
+        driver.frames(3);
+        assert_eq!(driver.app.active_tab, 1);
+        assert!(driver.app.dirty);
+        assert!(driver.app.engine.document().unwrap().pages[0].shapes.iter().any(|s| s.visio_id.as_deref() == Some(added.as_str())), "the second drawing kept its shape");
+        assert!(driver.app.engine.undo().unwrap());
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), 0);
+        // Ctrl+Tab goes to the next tab and Ctrl+Shift+Tab to the previous one
+        driver.key(Key::Tab, CTRL);
+        driver.frames(2);
+        assert_eq!(driver.app.active_tab, 0, "{}", driver.app.status);
+        driver.key(Key::Tab, Modifiers { shift: true, ..CTRL });
+        driver.frames(2);
+        assert_eq!(driver.app.active_tab, 1, "{}", driver.app.status);
+        // close the clean first tab from the second: one tab remains and the dirty one stays shown
+        driver.app.run_action(&ctx, None, Some(crate::Action::CloseTab(0)));
+        driver.frames(2);
+        assert_eq!((driver.app.tabs.len(), driver.app.active_tab), (1, 0), "{}", driver.app.status);
+        assert!(driver.app.dirty, "the dirty tab remains");
+    }
+
+    /// T4-06: Open in new tab loads a file into its own tab; a tab with unsaved changes is not closed without saving.
+    #[test]
+    fn a_file_opens_in_a_new_tab_and_a_tab_with_changes_is_not_closed() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let dir = std::env::temp_dir().join(format!("lc-app-tabs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("other.vsdx");
+        let mut other = layoutcraft_engine::Engine::default();
+        other.new_blank(8.0, 6.0, false, "Other").unwrap();
+        other.draw(0, 0, 1.0, 1.0, 3.0, 2.0).unwrap();
+        std::fs::write(&path, other.export().unwrap()).unwrap();
+        driver.app.open_path_in_new_tab(&ctx, &path);
+        driver.frames(3);
+        assert_eq!((driver.app.tabs.len(), driver.app.active_tab), (2, 1), "{}", driver.app.status);
+        assert_eq!(driver.app.loaded_path.as_deref(), Some(path.as_path()));
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].name, "Other");
+        assert!(!driver.texts("other.vsdx").is_empty(), "the tab is named after the file");
+        // the first tab still has its two shapes
+        driver.app.run_action(&ctx, None, Some(crate::Action::SwitchTab(0)));
+        driver.frames(2);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), ids.len());
+        let first = *driver.texts("other.vsdx").first().expect("the file's tab");
+        driver.click(first.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.active_tab, 1, "clicking the file's tab shows it: {}", driver.app.status);
+        // a clean active tab closes and shows the one left
+        driver.app.run_action(&ctx, None, Some(crate::Action::CloseTab(1)));
+        driver.frames(2);
+        assert_eq!((driver.app.tabs.len(), driver.app.active_tab), (1, 0), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), ids.len(), "the first drawing is shown again");
+        // a tab with unsaved changes is not closed without saving
+        let edit = format!("{}\nchanged", ids[0]);
+        driver.app.engine.edit(0, 8, &edit, 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.finish_edit(&ctx, Ok(()), "Changed the text", None);
+        assert!(driver.app.dirty);
+        driver.app.run_action(&ctx, None, Some(crate::Action::NewTab));
+        driver.frames(2);
+        driver.app.run_action(&ctx, None, Some(crate::Action::SwitchTab(0)));
+        driver.frames(2);
+        driver.app.run_action(&ctx, None, Some(crate::Action::CloseTab(0)));
+        assert_eq!(driver.app.tabs.len(), 2, "a dirty tab stays open");
+        assert!(driver.app.status.contains("unsaved changes"), "{}", driver.app.status);
+        driver.app.run_action(&ctx, None, Some(crate::Action::CloseTab(1)));
+        assert_eq!((driver.app.tabs.len(), driver.app.active_tab), (1, 0), "the clean other tab closes: {}", driver.app.status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_screen_tip_typed_in_the_shape_fields_is_kept_and_shown_for_that_shape_only() {
         let (mut driver, ids) = Driver::new();
@@ -4185,6 +4278,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.key(Key::Escape, Modifiers::NONE);
         driver.frames(3);
         assert!(!driver.app.file_page_open());
+        driver.app.tabs.push(crate::ParkedDocument::empty());
+        look(&mut driver, "document tabs");
+        assert!(!driver.texts("Untitled 2").is_empty(), "the tab bar shows the second tab");
+        driver.app.tabs.pop();
         assert!(findings.is_empty(), "controls without a name:\n{}", findings.join("\n"));
     }
 
@@ -9599,6 +9696,43 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool)
     }
 }
 
+/// One inactive document tab: what the window held for another open drawing.
+struct ParkedDocument {
+    engine: Engine,
+    loaded_path: Option<PathBuf>,
+    path_input: String,
+    baseline: Option<Document>,
+    dirty: bool,
+    undo_labels: std::collections::BTreeMap<usize, String>,
+    page_index: usize,
+    selected: Option<String>,
+    extra_selected: Vec<String>,
+    picked_part: Option<String>,
+    page_history: Vec<usize>,
+    disk_seen: Option<filewatch::Seen>,
+    disk_changed: Option<filewatch::Finding>,
+}
+
+impl ParkedDocument {
+    fn empty() -> Self {
+        Self {
+            engine: Engine::default(),
+            loaded_path: None,
+            path_input: String::new(),
+            baseline: None,
+            dirty: false,
+            undo_labels: std::collections::BTreeMap::new(),
+            page_index: 0,
+            selected: None,
+            extra_selected: Vec::new(),
+            picked_part: None,
+            page_history: Vec::new(),
+            disk_seen: None,
+            disk_changed: None,
+        }
+    }
+}
+
 struct LayoutCraftApp {
     /// New masters and unsaved stencils (`stencilsave.rs`).
     stencil_ui: stencilsave::State,
@@ -9682,6 +9816,10 @@ struct LayoutCraftApp {
     page_history: Vec<usize>,
     /// The "Link to page..." picker: the shape it links and its page.
     page_link_picker: Option<(usize, String)>,
+    /// Tabs for the other open documents; the shown document lives in the fields above and its tab is a placeholder.
+    tabs: Vec<ParkedDocument>,
+    /// The tab of the document shown in the fields above.
+    active_tab: usize,
     ribbon_collapsed: bool,
     ribbon_peek: bool,
     /// What is typed in the command search box of the tab row.
@@ -10038,6 +10176,8 @@ impl LayoutCraftApp {
             page_tab_rects: std::cell::RefCell::new(Vec::new()),
             page_history: Vec::new(),
             page_link_picker: None,
+            tabs: vec![ParkedDocument::empty()],
+            active_tab: 0,
             ribbon_collapsed: false,
             ribbon_peek: false,
             command_search: String::new(),
@@ -10356,6 +10496,205 @@ impl LayoutCraftApp {
         }
     }
 
+    /// The label of tab `index`: its file name, or "Untitled N" for a drawing never saved.
+    fn tab_label(&self, index: usize) -> String {
+        let path = if index == self.active_tab { self.loaded_path.as_ref() } else { self.tabs.get(index).and_then(|tab| tab.loaded_path.as_ref()) };
+        path.and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| format!("Untitled {}", index + 1))
+    }
+
+    /// Put the shown document into its tab slot, leaving the active fields empty and clean for the next one.
+    fn park_active(&mut self) {
+        if self.active_tab >= self.tabs.len() {
+            return;
+        }
+        let slot = &mut self.tabs[self.active_tab];
+        slot.engine = std::mem::replace(&mut self.engine, Engine::default());
+        slot.loaded_path = self.loaded_path.take();
+        slot.path_input = std::mem::take(&mut self.path_input);
+        slot.baseline = self.baseline.take();
+        slot.dirty = self.dirty;
+        self.dirty = false;
+        slot.undo_labels = std::mem::take(&mut self.undo_labels);
+        slot.page_index = self.page_index;
+        self.page_index = 0;
+        slot.selected = self.selected.take();
+        slot.extra_selected = std::mem::take(&mut self.extra_selected);
+        slot.picked_part = self.picked_part.take();
+        slot.page_history = std::mem::take(&mut self.page_history);
+        slot.disk_seen = self.disk_seen.take();
+        slot.disk_changed = self.disk_changed.take();
+    }
+
+    /// Load the parked document in tab `index` into the active fields and show its page (the active fields are empty).
+    fn restore_tab(&mut self, ctx: &egui::Context, index: usize) {
+        let slot = &mut self.tabs[index];
+        self.engine = std::mem::replace(&mut slot.engine, Engine::default());
+        self.loaded_path = slot.loaded_path.take();
+        self.path_input = std::mem::take(&mut slot.path_input);
+        self.baseline = slot.baseline.take();
+        self.dirty = slot.dirty;
+        slot.dirty = false;
+        self.undo_labels = std::mem::take(&mut slot.undo_labels);
+        self.page_index = slot.page_index;
+        self.selected = slot.selected.take();
+        self.extra_selected = std::mem::take(&mut slot.extra_selected);
+        self.picked_part = slot.picked_part.take();
+        self.page_history = std::mem::take(&mut slot.page_history);
+        self.disk_seen = slot.disk_seen.take();
+        self.disk_changed = slot.disk_changed.take();
+        self.active_tab = index;
+        // nothing half done of the earlier tab stays
+        self.drag = None;
+        self.preview = None;
+        self.guide_drag = None;
+        self.selected_guide = None;
+        self.conn_end = None;
+        self.connector_preview = None;
+        self.live_routes.clear();
+        self.joining.clear();
+        self.text_editor = None;
+        self.style_draft = None;
+        self.parts_list = None;
+        self.link_draft = None;
+        self.page_link_picker = None;
+        self.page_rename = None;
+        self.layer_rename = None;
+        self.layer_colour = None;
+        self.master_view = None;
+        self.armed_master = None;
+        self.sheet_pane = None;
+        self.data_pane = self.data_pane.as_ref().map(|_| DataPane::default());
+        self.name_field = NameField::default();
+        self.size_pos.key = None;
+        self.hover_tip.borrow_mut().take();
+        *self.links_cache.borrow_mut() = None;
+        self.disk_checked = web_time::Instant::now();
+        let pages = self.engine.page_count().unwrap_or(0);
+        self.page_index = self.page_index.min(pages.saturating_sub(1));
+        self.pending_open = None;
+        self.build_page(ctx, true);
+    }
+
+    fn switch_tab(&mut self, ctx: &egui::Context, to: usize) {
+        if to >= self.tabs.len() || to == self.active_tab || self.pending_open.is_some() {
+            return;
+        }
+        if self.master_view_blocks() {
+            return;
+        }
+        self.park_active();
+        self.restore_tab(ctx, to);
+        self.status = format!("Switched to {}.", self.tab_label(to));
+    }
+
+    fn new_tab(&mut self, ctx: &egui::Context) {
+        if self.master_view_blocks() {
+            return;
+        }
+        self.park_active();
+        let index = self.tabs.len();
+        self.tabs.push(ParkedDocument::empty());
+        self.active_tab = index;
+        if let Err(error) = self.engine.new_blank(11.0, 8.5, false, "Page-1") {
+            self.status = format!("Could not create a drawing: {error}");
+            return;
+        }
+        self.show_new_drawing(ctx, "New drawing in a new tab; Save as keeps it.".to_string());
+    }
+
+    fn open_in_new_tab_dialog(&mut self, ctx: &egui::Context) {
+        if cfg!(target_arch = "wasm32") {
+            #[cfg(target_arch = "wasm32")]
+            host::unavailable("Opening in a new tab here");
+            return;
+        }
+        let Some(path) = file_dialog::open() else { return };
+        self.open_path_in_new_tab(ctx, &path);
+    }
+
+    /// Open the drawing file at `path` in a new tab, leaving the shown tab as it is.
+    fn open_path_in_new_tab(&mut self, ctx: &egui::Context, path: &Path) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.status = format!("Could not read {}: {error}", path.display());
+                return;
+            }
+        };
+        let previous = self.active_tab;
+        self.park_active();
+        let index = self.tabs.len();
+        self.tabs.push(ParkedDocument::empty());
+        self.active_tab = index;
+        self.load_bytes(ctx, path, bytes);
+        if self.engine.document().is_none() {
+            // opening failed: drop the empty tab and show the earlier document again
+            self.tabs.pop();
+            self.active_tab = previous;
+            self.restore_tab(ctx, previous);
+        }
+    }
+
+    fn close_tab(&mut self, ctx: &egui::Context, index: usize) {
+        if self.tabs.len() <= 1 || index >= self.tabs.len() {
+            return;
+        }
+        let name = self.tab_label(index);
+        if index == self.active_tab {
+            if self.dirty {
+                self.status = format!("The tab {name} has unsaved changes; save it before closing the tab.");
+                return;
+            }
+            self.tabs.remove(index);
+            let next = index.min(self.tabs.len() - 1);
+            self.restore_tab(ctx, next);
+        } else {
+            if self.tabs[index].dirty {
+                self.status = format!("The tab {name} has unsaved changes; save it before closing the tab.");
+                return;
+            }
+            self.tabs.remove(index);
+            if index < self.active_tab {
+                self.active_tab -= 1;
+            }
+        }
+        self.status = format!("Closed the tab {name}.");
+    }
+
+    fn any_tab_dirty(&self) -> bool {
+        self.dirty || self.tabs.iter().enumerate().any(|(index, tab)| index != self.active_tab && tab.dirty)
+    }
+
+    /// The document tab strip, shown while more than one document is open.
+    fn document_tabs(&self, ui: &mut egui::Ui, action: &mut Option<Action>) {
+        egui::ScrollArea::horizontal().id_salt("document-tabs").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for index in 0..self.tabs.len() {
+                    let name = self.tab_label(index);
+                    let selected = index == self.active_tab;
+                    let tab = ui.add(egui::Button::new(name.as_str()).selected(selected));
+                    if tab.clicked() && !selected {
+                        *action = Some(Action::SwitchTab(index));
+                    }
+                    let close = ui.add(egui::Button::new("\u{d7}")).on_hover_text(format!("Close {name}"));
+                    name_control(ui, &close, &format!("Close {name}"));
+                    if close.clicked() {
+                        *action = Some(Action::CloseTab(index));
+                    }
+                    if index + 1 < self.tabs.len() {
+                        ui.separator();
+                    }
+                }
+                if ui.button("+").on_hover_text("New tab (Ctrl+T)").clicked() {
+                    *action = Some(Action::NewTab);
+                }
+            });
+        });
+    }
+
     fn load(&mut self, ctx: &egui::Context, path: &Path) {
         if self.master_view_blocks() {
             return;
@@ -10557,6 +10896,7 @@ impl LayoutCraftApp {
         self.link_draft = None;
         self.page_history.clear();
         self.page_link_picker = None;
+        self.undo_labels.clear();
         self.size_pos.key = None;
         self.text_editor = None;
         if self.style_pick.is_some() {
@@ -12934,8 +13274,13 @@ impl LayoutCraftApp {
 impl LayoutCraftApp {
     /// A request to close the window (the close button, Alt+F4, the window menu) with unsaved changes opens the question first.
     fn guard_quit(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| input.viewport().close_requested()) && self.dirty && !self.quit_confirmed {
+        if ctx.input(|input| input.viewport().close_requested()) && self.any_tab_dirty() && !self.quit_confirmed {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if !self.dirty {
+                if let Some(other) = (0..self.tabs.len()).find(|&index| index != self.active_tab && self.tabs[index].dirty) {
+                    self.switch_tab(ctx, other);
+                }
+            }
             self.quit_ask = true;
         }
     }
@@ -12959,8 +13304,14 @@ impl LayoutCraftApp {
         });
         if save {
             self.save();
-            // a cancelled file dialog or a refused save keeps the question open
-            quit = !self.dirty;
+            // a cancelled file dialog or a refused save keeps the question open; a saved tab with another dirty tab open shows it next
+            if !self.dirty {
+                if let Some(other) = (0..self.tabs.len()).find(|&index| index != self.active_tab && self.tabs[index].dirty) {
+                    self.switch_tab(ctx, other);
+                } else {
+                    quit = true;
+                }
+            }
         }
         if quit {
             self.quit_ask = false;
@@ -17177,6 +17528,15 @@ impl eframe::App for LayoutCraftApp {
             if !self.focus_at_frame_start && !self.file_page_open() && !self.page_history.is_empty() && ctx.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft)) {
                 action = Some(Action::PageBack);
             }
+            if !self.focus_at_frame_start && !self.file_page_open() {
+                if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::T)) {
+                    action = Some(Action::NewTab);
+                } else if self.tabs.len() > 1 && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::F6) || input.consume_key(egui::Modifiers::CTRL, egui::Key::Tab)) {
+                    action = Some(Action::SwitchTab((self.active_tab + 1) % self.tabs.len()));
+                } else if self.tabs.len() > 1 && ctx.input_mut(|input| input.consume_key(egui::Modifiers { shift: true, ..egui::Modifiers::CTRL }, egui::Key::Tab)) {
+                    action = Some(Action::SwitchTab((self.active_tab + self.tabs.len() - 1) % self.tabs.len()));
+                }
+            }
             // a chosen guide (and no shape) moves with the arrows across itself, one undo step a press
             if self.selected.is_none() && !self.focus_at_frame_start {
                 if let Some((id, vertical, at)) = self.selected_guide.as_ref().and_then(|id| self.guides.iter().find(|guide| &guide.0 == id)).cloned() {
@@ -17239,6 +17599,11 @@ impl eframe::App for LayoutCraftApp {
 
         // the full-screen view shows the drawing and the status bar only
         self.theme_hover = None;
+        if !self.full_screen && self.tabs.len() > 1 {
+            egui::Panel::top("document-tabs").show(ui, |ui| {
+                self.document_tabs(ui, &mut action);
+            });
+        }
         if !self.full_screen {
             egui::Panel::top("ribbon").show(ui, |ui| {
                 self.draw_ribbon(ui, &mut action);
@@ -20211,6 +20576,10 @@ impl LayoutCraftApp {
             Some(Action::HelpShortcuts) => self.help_shortcuts_open = true,
             Some(Action::Hyperlink) => self.open_links(),
             Some(Action::PageBack) => self.page_back(&ctx),
+            Some(Action::NewTab) => self.new_tab(&ctx),
+            Some(Action::OpenInNewTab) => self.open_in_new_tab_dialog(&ctx),
+            Some(Action::SwitchTab(index)) => self.switch_tab(&ctx, index),
+            Some(Action::CloseTab(index)) => self.close_tab(&ctx, index),
             Some(Action::LinkToPage) => {
                 if let [shape] = &self.all_selected()[..] {
                     self.page_link_picker = Some((self.page_index, shape.clone()));
@@ -20578,6 +20947,14 @@ enum Action {
     LinkToPage,
     /// Follow the page link of the selected shape.
     GoToPageLink,
+    /// Open a new empty drawing in a new tab.
+    NewTab,
+    /// Choose a file and open it in a new tab.
+    OpenInNewTab,
+    /// Show the document in this tab.
+    SwitchTab(usize),
+    /// Close the document in this tab.
+    CloseTab(usize),
     Fit,
     ActualSize,
     Undo,

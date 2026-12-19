@@ -22,6 +22,7 @@ The desktop app's keyboard commands. The table is the app's own list (Help > Key
 | Type | Add to the text of the one selected shape |
 | F2 or Ctrl+Enter while editing | Keep the text and return to the shape |
 | Ctrl+S | Save (over the opened file) |
+| Ctrl+T | New tab (another drawing in the same window) |
 | Ctrl+P | Print |
 | Ctrl+B / Ctrl+I / Ctrl+U | Bold / italic / underline |
 | Ctrl+Shift+> / Ctrl+Shift+< | Larger / smaller font |
@@ -68,6 +69,8 @@ The desktop app's keyboard commands. The table is the app's own list (Help > Key
 | Keys | What it does |
 |---|---|
 | Ctrl+F | Find text on the page |
+| Ctrl+Tab / Ctrl+F6 | Next open tab |
+| Ctrl+Shift+Tab | Previous open tab |
 | Alt+Q | Search the commands |
 | Ctrl+K | Hyperlinks of the selected shape |
 | Alt+Left | Back to the page a page link came from |

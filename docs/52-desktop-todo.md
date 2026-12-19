@@ -123,7 +123,7 @@ into the lists above when it is picked.
 - Insert: icons (would need our own set), fields and symbols in text, picture crop (P3).
 - Developer: Behavior settings (P3; Protection is partly there through Home > Arrange > Lock), the document stencil and
   drawing explorer (P3). Macros and Visual Basic are not planned.
-- Window: tile, cascade and switch windows (single-document app), the ink tab, contextual tabs (P3).
+- Window: tile and cascade windows, moving a tab into a second window, the ink tab, contextual tabs (P3); several documents in tabs are built (T4-06).
 
 ## The same feature in each host
 
@@ -378,3 +378,9 @@ The ring and the triangle are pointer-only; the sliders and the code field are t
 13). Tests: the colour maths and the triangle geometry (unit tests) and a frame test that the colour window shows the sliders and named swatches.
 Not built: a gradient behind each slider, a list of recently used colours in the picker, an eyedropper.
 
+
+## Several documents open (todo T4-06)
+
+2026-12-19. The desktop app keeps several drawings open in tabs: File > New tab (Ctrl+T) and File > Open in new tab... (desktop; the browser build says it is not available there), with a document tab strip above the ribbon while more than one document is open. Each tab keeps its own engine, file path, baseline, dirty state, undo labels, selection, page index and page-link history; switching parks the shown document and restores the other (view reset to fit). A tab with no unsaved changes closes with its × (Ctrl+W is not bound); closing a tab with unsaved changes says so in the status line and keeps it open until it is saved (or its changes are undone). Closing the window with any tab dirty asks the existing quit question, saving or asking for each dirty tab in turn. Tests: `open_tabs_keep_their_own_documents_and_undo_history`, `a_file_opens_in_a_new_tab_and_a_tab_with_changes_is_not_closed`.
+
+Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).

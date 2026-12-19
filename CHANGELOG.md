@@ -17,6 +17,7 @@ the GitHub releases page.
 - Mermaid export: `Engine::export_mermaid`, MCP `export` with `format: "mermaid"` and File > Export > Mermaid flowchart write a page as Mermaid `flowchart` text (boxes, ellipses and diamonds as nodes, glued connectors as links), reporting what is not written in notes.
 - Pages: drag selected shapes onto another page's tab to move them there (hold Ctrl when releasing to copy), and Ctrl+drag the right or bottom page edge to resize the page; one undo step each.
 - Page links: link a shape to another page (right-click > Link to page..., or the Sub-address field of the Hyperlinks window), follow it with Ctrl+click or the right-click menu, and go back with Back in the page tab strip or Alt+Left.
+- Several drawings at once: File > New tab (Ctrl+T) and File > Open in new tab... open more documents in tabs with their own undo histories; switch with Ctrl+Tab / Ctrl+F6 / Ctrl+Shift+Tab or by clicking a tab, and close clean tabs with ×. A tab with unsaved changes stays open until saved; AutoRecover covers the shown tab only.
 
 ## 0.3.0 (18 December 2026)
 

@@ -107,15 +107,15 @@ The downloads are not code-signed yet, so your system will warn you:
 | Format | Open | Save or export |
 | --- | :---: | :---: |
 | Visio drawings and templates (`.vsdx`, `.vstx`, `.vsdm`, `.vstm`) | Yes | `.vsdx` |
-| Older Visio files, 2000 and later (`.vsd`, `.vdx` and their template forms) | Yes, converted | as `.vsdx` |
+| Older Visio files, Visio 5 and later (`.vsd`, `.vss`, `.vst`, `.vdx` and their template forms) | Yes, converted | as `.vsdx` |
 | Stencils: `.vssx`, and older `.vss` / `.vsx` (converted) | In the Shapes pane | `.vssx` |
 | draw.io (`.drawio`), Excalidraw (`.excalidraw`) | Yes | Yes |
 | SVG (`.svg`) | As a picture or as editable shapes | Yes |
 | BPMN 2.0 process diagrams (`.bpmn`, `.bpm`) | Yes (`.bpm` read-only) | `.bpmn` |
 | PDF, DXF, web page (`.html`), presentation (`.pptx`, one slide per page, pictures) | | Yes |
 
-Converting an older file leaves some things behind, and the app tells you what to check. Visio 5 and earlier files cannot be
-opened. [Details](docs/47-legacy-formats.md). BPMN support is in progress: not every element of a file is drawn or written back,
+Converting an older file leaves some things behind, and the app tells you what to check. Visio 4 and earlier files cannot be
+opened; Visio 5 files are read with limits (for example no formulas or shape data). [Details](docs/47-legacy-formats.md). BPMN support is in progress: not every element of a file is drawn or written back,
 and `.bpm` files are read-only. [Details](docs/72-bpmn.md).
 
 ## Frequently asked questions
@@ -129,8 +129,8 @@ Yes. LayoutCraft opens current Visio drawings and templates (`.vsdx`, `.vstx`, `
 lists what is still missing.
 
 ### Can it open older `.vsd` and `.vdx` files?
-Yes. They are converted to the current document model, with a note on what changed. Visio 5 and earlier files cannot be
-opened. [Details](docs/47-legacy-formats.md).
+Yes. They are converted to the current document model, with a note on what changed. Visio 5 and later files are converted;
+Visio 4 and earlier cannot be opened. [Details](docs/47-legacy-formats.md).
 
 ### Can LayoutCraft open Visio stencils?
 Yes. `.vssx` stencils open in the Shapes pane, and older `.vss` and `.vsx` stencils are converted. See the

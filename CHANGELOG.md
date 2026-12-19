@@ -19,6 +19,7 @@ the GitHub releases page.
 - Page links: link a shape to another page (right-click > Link to page..., or the Sub-address field of the Hyperlinks window), follow it with Ctrl+click or the right-click menu, and go back with Back in the page tab strip or Alt+Left.
 - Several drawings at once: File > New tab (Ctrl+T) and File > Open in new tab... open more documents in tabs with their own undo histories; switch with Ctrl+Tab / Ctrl+F6 / Ctrl+Shift+Tab or by clicking a tab, and close clean tabs with ×. A tab with unsaved changes stays open until saved; AutoRecover covers the shown tab only.
 - Options in one window: File > Options now has sections for Ribbon and toolbar, Appearance and language (the colour mode, renamed "UI color mode"), Files and folders (My Shapes and template folders, built-in template paper, Clear recent list, stencil pairs), SVG files (the remembered choice, with Ask each time to forget it), This drawing (glue settings) and AutoRecover. Existing controls stay and edit the same settings; language choice appears once a second language is built in.
+- Docs: the README and overview no longer say Visio 5 files cannot be opened; they have been read since 2026-12-01 (docs/47), with the remaining limits there.
 
 ## 0.3.0 (18 December 2026)
 

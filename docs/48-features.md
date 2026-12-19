@@ -27,7 +27,9 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
   relative positions, but not the page origin or size (the drawing is placed from its own box); a custom filled shape can come
   back as an SVG-picture shape (the documented fallback), and some connector and Excalidraw text-frame detail is not kept yet
   (#298). The browser shell also exports PNG (and SVG/PNG per page in a ZIP) and can copy the
-  selection as an image.
+  selection as an image. The exported SVG is made from the drawing, not from the view: fitting the page to the window
+  (Ctrl+Shift+W) or panning and zooming leaves the text positions in the export unchanged (test
+  `fitting_the_page_does_not_move_svg_export_text`).
 - Print from the desktop app (File > Print, Ctrl+P): every page, as the PDF of File > Export, to a printer of the print queue
   (CUPS `lp` on Linux and macOS, with the printer and the number of copies). On Windows the PDF opens in the system's viewer instead.
 

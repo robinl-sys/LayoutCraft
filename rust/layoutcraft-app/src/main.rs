@@ -6604,6 +6604,38 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(what.contains("slide(s)"), "the status line says what was made: {what}");
     }
 
+    /// T1-08: fitting the page to the window is a view change; text near the page edge keeps its place in the exported SVG.
+    #[test]
+    fn fitting_the_page_does_not_move_svg_export_text() {
+        let (mut driver, _) = Driver::new();
+        let id = driver.app.engine.draw(0, 0, 9.1, 0.12, 10.85, 0.85).unwrap();
+        driver.app.engine.edit(0, 8, &format!("{id}\nEdge text"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let export = |driver: &mut Driver| {
+            let (bytes, _) = crate::desktop_export(&mut driver.app.engine, 0, "svg", false).expect("the page exports as SVG");
+            String::from_utf8(bytes).unwrap()
+        };
+        let text_at = |svg: &str, span: &str| -> (String, String) {
+            let at = svg.find(span).unwrap_or_else(|| panic!("no {span} in {svg}"));
+            let start = svg[..at].rfind("<text ").expect("a text element");
+            let tag = &svg[start..start + svg[start..].find('>').unwrap()];
+            let attr = |name: &str| -> String {
+                let key = format!("{name}=\"");
+                let value = tag.find(&key).unwrap_or_else(|| panic!("no {name} in {tag}")) + key.len();
+                tag[value..value + tag[value..].find('"').unwrap()].to_string()
+            };
+            (attr("x"), attr("y"))
+        };
+        let before = export(&mut driver);
+        let text_before = text_at(&before, "<tspan>Edge</tspan>");
+        driver.app.zoom = 0.5;
+        driver.app.fit_pending = true;
+        driver.frames(4);
+        assert!(!driver.app.fit_pending, "the fit was applied");
+        let after = export(&mut driver);
+        assert_eq!(text_before, text_at(&after, "<tspan>Edge</tspan>"), "the text near the page edge keeps its SVG position after fit");
+        assert_eq!(before, after, "the whole exported SVG is the same after fitting the window");
+    }
+
     /// The Export window offers Mermaid text, and the desktop export path writes a flowchart of the page.
     #[test]
     fn the_export_window_offers_mermaid() {

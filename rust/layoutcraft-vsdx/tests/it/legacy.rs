@@ -392,6 +392,125 @@ fn a_version_5_drawing_keeps_its_page_shapes_outlines_and_stacking_order() {
 }
 
 #[test]
+fn a_version_5_shape_data_is_read_with_names_and_cells() {
+    fn record_5(kind: u16, id: u16, data: &[u8]) -> Vec<u8> {
+        [&kind.to_le_bytes()[..], &id.to_le_bytes(), &[0, 0x54, 0, 0], &(data.len() as u32).to_le_bytes(), data].concat()
+    }
+    fn holder(kind: u16, parts: &[(u16, Vec<u8>)]) -> Vec<u8> {
+        let mut data = vec![0u8; 4];
+        let mut directory = Vec::new();
+        for (part, bytes) in parts {
+            directory.extend([part.to_le_bytes(), (data.len() as u16).to_le_bytes()].concat());
+            data.extend(bytes);
+        }
+        let at = data.len() as u16;
+        data.extend(directory);
+        data.extend([(parts.len() as u16).to_le_bytes(), at.to_le_bytes()].concat());
+        record_5(kind, u16::MAX, &data)
+    }
+    fn string_block(cell: u8, text: &str) -> Vec<u8> {
+        let mut content = vec![2, cell, 0x60, text.len() as u8];
+        content.extend(text.as_bytes());
+        content.extend([0, 0xfe]);
+        let mut out = ((content.len() + 2) as u16).to_le_bytes().to_vec();
+        out.extend(content);
+        out
+    }
+    fn double_block(cell: u8, value: f64) -> Vec<u8> {
+        let mut content = vec![2, cell, 0x20];
+        content.extend(value.to_le_bytes());
+        content.push(0xfe);
+        let mut out = ((content.len() + 2) as u16).to_le_bytes().to_vec();
+        out.extend(content);
+        out
+    }
+    fn integer_block(cell: u8, value: u16) -> Vec<u8> {
+        let content = [&[2u8, cell, 0x62][..], &value.to_le_bytes(), &[0xfe]].concat();
+        let mut out = ((content.len() + 2) as u16).to_le_bytes().to_vec();
+        out.extend(content);
+        out
+    }
+    fn bool_block(cell: u8, value: bool) -> Vec<u8> {
+        let content = vec![2, cell, 0x61, value as u8, 0xfe];
+        let mut out = ((content.len() + 2) as u16).to_le_bytes().to_vec();
+        out.extend(content);
+        out
+    }
+    let mut document = Document { bytes: vec![0; 0x40] };
+    document.bytes[..20].copy_from_slice(b"Visio (TM) Drawing\r\n");
+    document.bytes[0x1a] = 5;
+    let short = |pointer: Vec<u8>| [&pointer[0..2], &pointer[16..18], &pointer[4..8], &pointer[8..16]].concat();
+    // two names: index 0 Thickness, index 1 VisDoorFrameWidth (padded to four-byte places, as the name table is)
+    let mut names: Vec<u8> = [[0u8; 4], 2u32.to_le_bytes()].concat();
+    names.extend(b"\x01\x00Thickness\x00");
+    names.extend(b"\x01\x00VisDoorFrameWidth\x00");
+    let names = short(document.stream(0x32, 0x40, &names, true));
+    // the page sheet's property row: string value, prompt, label, format, sort key 0, type 4, invisible
+    let mut page_property = vec![0u8; 26];
+    page_property[0] = 0xe8;
+    page_property[17] = 4;
+    for block in [
+        string_block(2, "Door Frame Width"),
+        string_block(1, "Choose the door width."),
+        string_block(3, "1 in.;2 in.;3 in."),
+        string_block(0, "2 in."),
+        double_block(4, 0.0),
+        integer_block(5, 4),
+        bool_block(6, true),
+    ] {
+        page_property.extend(block);
+    }
+    // the shape's property row: numeric value 4 in (in the record header), prompt, label, format, type 4, invisible
+    let mut shape_property = vec![0u8; 26];
+    shape_property[0] = 0x41;
+    shape_property[1..9].copy_from_slice(&4.0f64.to_le_bytes());
+    shape_property[17] = 4;
+    for block in [
+        string_block(2, "Thickness"),
+        string_block(1, "How thick it is."),
+        string_block(3, "1 in.;2 in.;3 in.;4 in."),
+        integer_block(5, 4),
+        bool_block(6, true),
+    ] {
+        shape_property.extend(block);
+    }
+    let mut header = vec![0xffu8; 32];
+    header[2..4].copy_from_slice(&0u16.to_le_bytes());
+    let mut transform = cells(&[2.0, 5.0, 2.0, 1.0, 1.0, 0.5, 0.0]);
+    transform.extend([0, 0]);
+    let shape = [record_5(0x48, 1, &header), holder(0x68, &[(0x9b, transform)])].concat();
+    let page = [
+        record_5(0x46, 0, &[0xff; 32]),
+        record_5(0xc9, 0, &[1, 0, 1, 0, 1, 0]),
+        record_5(0xb6, 1, &page_property),
+        shape,
+        record_5(0xc9, 0, &[1, 0, 0, 0, 1, 0]),
+        record_5(0xb6, 1, &shape_property),
+    ]
+    .concat();
+    let page = short(document.stream(0x15, 0xd0, &page, true));
+    let pages = pointers_5(0x10, &[page]);
+    let pages = short(document.stream(0x27, 0x50, &pages, true));
+    let trailer = pointers_5(0x88, &[vec![0; 16], pages, names]);
+    let trailer = short(document.stream(0x14, 0x50, &trailer, true));
+    document.bytes[0x24..0x24 + 16].copy_from_slice(&trailer);
+    let (package, _) = converted(&compound(document.bytes));
+    let page_xml = package.text("visio/pages/page1.xml").unwrap();
+    assert!(page_xml.contains("<Row N='Thickness'>"), "{page_xml}");
+    for expected in ["N='Value' V='4'", "N='Type' V='4'", "N='Prompt' V='How thick it is.'", "N='Label' V='Thickness'", "N='Format' V='1 in.;2 in.;3 in.;4 in.'", "N='Invisible' V='1'"] {
+        assert!(page_xml.contains(expected), "no {expected} in {page_xml}");
+    }
+    let pages_xml = package.text("visio/pages/pages.xml").unwrap();
+    assert!(pages_xml.contains("<Row N='VisDoorFrameWidth'>"), "{pages_xml}");
+    for expected in ["N='Value' V='2 in.'", "N='Label' V='Door Frame Width'", "N='SortKey' V='0'", "N='Invisible' V='1'"] {
+        assert!(pages_xml.contains(expected), "no {expected} in {pages_xml}");
+    }
+    let document = import_document(&package).unwrap();
+    let row = document.pages[0].shapes[0].data.first().expect("the shape's shape data row");
+    assert_eq!((row.name.as_str(), row.label.as_str(), row.value.as_str(), row.prompt.as_str(), row.format.as_str(), row.r#type, row.invisible), ("Thickness", "Thickness", "4", "How thick it is.", "1 in.;2 in.;3 in.;4 in.", 4, 1), "{row:?}");
+}
+
+#[test]
 fn a_version_5_master_is_called_by_its_name() {
     let mut document = Document { bytes: vec![0; 0x40] };
     document.bytes[..20].copy_from_slice(b"Visio (TM) Drawing\r\n");

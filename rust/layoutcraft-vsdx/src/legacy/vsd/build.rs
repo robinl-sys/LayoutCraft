@@ -23,6 +23,7 @@ const TEXT: u32 = 0x0e;
 const PAGE: u32 = 0x15;
 const OLE_DATA: u32 = 0x1f;
 const NAME: u32 = 0x2d;
+const NAME_INDEX: u32 = 0xc9;
 const PAGE_SHEET: u32 = 0x46;
 const GROUP: u32 = 0x47;
 const SHAPE: u32 = 0x48;
@@ -123,6 +124,8 @@ struct Raw {
     fields: BTreeMap<u32, Field>,
     field_order: Vec<u32>,
     names: BTreeMap<u32, String>,
+    /// Version 5: the names of rows of this shape or sheet, by row id (from a NAME_INDEX record).
+    row_names: BTreeMap<u32, String>,
     shape_data: BTreeMap<u32, Vec<u8>>,
     /// The pieces of an embedded OLE object, in order: one compound file once joined.
     ole: Vec<u8>,
@@ -396,8 +399,8 @@ impl Builder {
                 let mut r = Reader::at(body, directory + 4 * i);
                 let kind = r.u16()? as u32;
                 let offset = r.u16()? as usize;
-                // shape data of this version is laid out differently and is not read
-                let known = !matches!(kind, PROPERTIES_5 | SCRATCH_5 | CONNECTIONS_5 | GEOMETRY_LIST | CHARACTER_LIST | PARAGRAPH_LIST | PROPERTY | SHAPE_DATA);
+                // point-list data of this version is laid out differently and is not read
+                let known = !matches!(kind, PROPERTIES_5 | SCRATCH_5 | CONNECTIONS_5 | GEOMETRY_LIST | CHARACTER_LIST | PARAGRAPH_LIST | SHAPE_DATA);
                 (offset < directory && known).then_some((offset, kind))
             })
             .collect();
@@ -476,8 +479,8 @@ impl Builder {
             match record {
                 PROPERTIES_5 | SCRATCH_5 | CONNECTIONS_5 | GEOMETRY_LIST | CHARACTER_LIST | PARAGRAPH_LIST | SHAPE_LIST => return self.container_5(scope, target, record, id, body),
                 FONT_5 => return self.old_font(id, body),
-                // shape data of this version is laid out differently and is not read
-                PROPERTY | SHAPE_DATA => return,
+                // point-list data of this version is laid out differently and is not read
+                SHAPE_DATA => return,
                 _ => {}
             }
         }
@@ -630,6 +633,16 @@ impl Builder {
             }
             TEXT_TRANSFORM => cells(sheet, &mut r, &["TxtPinX", "TxtPinY", "TxtWidth", "TxtHeight", "TxtLocPinX", "TxtLocPinY", "TxtAngle"]),
             PAGE_PROPERTIES => cells(sheet, &mut r, &["PageWidth", "PageHeight", "ShdwOffsetX", "ShdwOffsetY", "PageScale", "DrawingScale"]),
+            // Version 5: the names of this shape's or page sheet's rows: count, then (name index, row id) pairs.
+            NAME_INDEX if version == 5 => {
+                let count = r.u16().unwrap_or(0) as usize;
+                for _ in 0..count.min(MAX_ROWS) {
+                    let (Some(name), Some(element)) = (r.u16(), r.u16()) else { break };
+                    if let Some(text) = self.names.get(&(name as u32)) {
+                        raw.row_names.insert(element as u32, text.clone());
+                    }
+                }
+            }
             FOREIGN_TYPE => cells(sheet, &mut r, &["ImgOffsetX", "ImgOffsetY", "ImgWidth", "ImgHeight"]),
             LINE => self.line(sheet, &mut r),
             FILL => self.fill(sheet, &mut r),
@@ -1046,6 +1059,9 @@ fn paragraph(raw: &mut Raw, id: u32, body: &[u8], version: u8) {
 
 /// Shape data: the value, its type and the label, prompt and format strings.
 fn property(raw: &mut Raw, id: u32, body: &[u8], version: u8) {
+    if version == 5 {
+        return property_5(raw, id, body);
+    }
     let mut r = Reader::at(body, 0);
     let Some(unit) = r.u8() else { return };
     let mut name = r;
@@ -1069,6 +1085,92 @@ fn property(raw: &mut Raw, id: u32, body: &[u8], version: u8) {
         if let Some(text) = block_string(body, number, version) {
             row.set(cell, text);
         }
+    }
+    let section = raw.shape.sheet.section("Property", None);
+    if section.rows.len() < MAX_ROWS {
+        section.rows.push(row);
+    }
+}
+
+/// A literal value in one version 5 formula block of a shape data record: text, or a number (whose unit token is not kept).
+#[derive(Debug, Clone, PartialEq)]
+enum Literal5 {
+    Text(String),
+    Number(f64),
+}
+
+/// The literal value blocks of a version 5 property record, from byte 26 on: `length u16` (the whole block), then `2`, cell, a
+/// token and its value, then `0xfe`. Blocks of another kind (a formula) are skipped.
+fn literals_5(body: &[u8]) -> Vec<(u8, Literal5)> {
+    let mut out = Vec::new();
+    let mut at = 26usize;
+    while at + 2 <= body.len() {
+        let total = Reader::at(body, at).u16().unwrap_or(0) as usize;
+        if total < 4 || at + total > body.len() {
+            break;
+        }
+        let content = &body[at + 2..at + total];
+        if content.len() >= 4 && content[0] == 2 && content.last() == Some(&0xfe) {
+            let cell = content[1];
+            let value = match content[2] {
+                0x60 => {
+                    let count = content[3] as usize;
+                    content.get(4..4 + count).filter(|_| content.get(4 + count) == Some(&0) && content.get(5 + count) == Some(&0xfe)).map(|text| Literal5::Text(windows_1252(text)))
+                }
+                0x61 => content.get(3).map(|flag| Literal5::Number(if *flag == 0 { 0.0 } else { 1.0 })),
+                0x62 => content.get(3..5).map(|pair| Literal5::Number(f64::from(u16::from_le_bytes([pair[0], pair[1]])))),
+                0x20..=0x5f => content.get(3..11).map(|bytes| Literal5::Number(f64::from_le_bytes(bytes.try_into().unwrap_or([0; 8])))),
+                _ => None,
+            };
+            if let Some(value) = value {
+                out.push((cell, value));
+            }
+        }
+        at += total;
+    }
+    out
+}
+
+/// Shape data of a version 5 shape or page sheet: the value, type, label, prompt, format, sort key and invisible flag.
+fn property_5(raw: &mut Raw, id: u32, body: &[u8]) {
+    let mut r = Reader::at(body, 0);
+    let Some(unit) = r.u8() else { return };
+    let value = r.f64().unwrap_or(0.0);
+    let header_type = body.get(17).copied().unwrap_or(0);
+    let literals = literals_5(body);
+    let text = |cell: u8| literals.iter().find_map(|(at, value)| match value {
+        Literal5::Text(text) if *at == cell => Some(text.clone()),
+        _ => None,
+    });
+    let number = |cell: u8| literals.iter().find_map(|(at, value)| match value {
+        Literal5::Number(number) if *at == cell => Some(*number),
+        _ => None,
+    });
+    let kind = number(5).map(|n| n as u8).unwrap_or(header_type);
+    let name = raw.row_names.get(&id).cloned().unwrap_or_else(|| format!("Row_{id}"));
+    let mut row = Row { name: Some(name), ..Row::default() };
+    if unit == UNIT_STRING || text(0).is_some() {
+        if let Some(text) = text(0) {
+            row.set("Value", text);
+        }
+    } else if let Some(number) = number(0) {
+        if !matches!(kind, 0 | 1 | 4) || number != 0.0 {
+            row.number("Value", number);
+        }
+    } else if !matches!(kind, 0 | 1 | 4) || value != 0.0 {
+        row.number("Value", value);
+    }
+    row.number("Type", kind as f64);
+    for (cell, name) in [(1, "Prompt"), (2, "Label"), (3, "Format")] {
+        if let Some(text) = text(cell) {
+            row.set(name, text);
+        }
+    }
+    if let Some(number) = number(4) {
+        row.number("SortKey", number);
+    }
+    if let Some(number) = number(6) {
+        row.number("Invisible", number);
     }
     let section = raw.shape.sheet.section("Property", None);
     if section.rows.len() < MAX_ROWS {

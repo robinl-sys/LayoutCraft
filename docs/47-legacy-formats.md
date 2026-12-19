@@ -7,7 +7,7 @@ other drawing, so rendering, editing, undo, export and saving need no second cod
 |---|---|---|
 | Binary, file version 11 (Visio 2003-2010) | `.vsd` `.vss` `.vst` | read |
 | Binary, file version 6 (Visio 2000-2002) | `.vsd` `.vss` `.vst` | read |
-| Binary, file version 5 (Visio 5) | `.vsd` `.vss` `.vst` | read: pages, shapes, outlines, pictures, line, fill and text formatting; see below |
+| Binary, file version 5 (Visio 5) | `.vsd` `.vss` `.vst` | read: pages, shapes, outlines, pictures, line, fill, text formatting and shape data; see below |
 | Binary, file version 4 and older | `.vsd` `.vss` `.vst` | refused with a message that names the version |
 | Visio 2003 XML | `.vdx` `.vsx` `.vtx` | read |
 
@@ -51,7 +51,23 @@ Names are one table (stream type `0x32`): their number, then for each a 16-bit u
 bytes, a free place taking four; page and master name lists give 16-bit `name, element` pairs. Checked 2026-12-01: the
 names of the 17 masters of a sample stencil are those Visio reports.
 
-Not read in version 5: shape data and some text block settings of floor plan dimension shapes.
+Shape data (2026-12-19): record `0xb6` (id = row id) has a fixed part of 26 bytes: unit byte, cached value (f64), four 16-bit
+references, type byte at 17, 8 bytes; formula blocks follow from byte 26. A block is `total length u16, 2, cell, token, value, 0xfe`
+(the length counts the whole block). Cells: 0 Value, 1 Prompt, 2 Label, 3 Format, 4 SortKey, 5 Type, 6 Invisible; tokens `0x60`
+text (8-bit, Windows-1252, count byte), `0x61` boolean, `0x62` integer u16, `0x20..0x5f` double f64. Blocks beginning `3` are
+formulas and are skipped; the cached header value is used for a numeric Value when cell 0 has no literal. Row names come from a
+`0xc9` record (u16 count, then `name index u16, row id u16` pairs) and the global name table stream `0x32`. Evidence: across the
+420 version 5 files of the local corpus, all 6,368 property records' blocks stepped to the end of the record; on
+`Visio5PlanWithDimensions.vsd` (private sample) the converted rows were compared with the file saved as `.vsdx` by a hidden Visio
+16 (a copy) and a hidden Visio automation probe: the 17 page sheet rows, 5 Wall master rows, 4 Dimension master rows and instance
+rows match in row names, labels, prompts, formats, values (where literal), types, sort keys and invisible flags; Visio opened the converted
+copy and reported the same 17 page sheet rows and the five rows of the Wall shape with the same labels, prompts, formats, values and
+types. Formula-driven
+Value cells (for example list choices from User cells) are not read, so their Value is left empty as for other binary formulas.
+Public test: `a_version_5_shape_data_is_read_with_names_and_cells`.
+
+Not read in version 5: some text block settings of floor plan dimension shapes, formula-driven shape data values, and hatched
+fills.
 
 ## What is not
 

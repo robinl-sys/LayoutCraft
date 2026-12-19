@@ -10,6 +10,7 @@ the GitHub releases page.
 ## Not released yet
 
 - Export a presentation (`.pptx`) from the desktop app: File > Export offers Presentation..., one slide per page, each a picture of the page (not editable shapes).
+- GraphML graphs: MCP `import_graphml` draws a GraphML file on a new page as boxes, connectors and labels, and reports what it did not draw (layout, colours, other data, ports, undirected arrows, nested graph frames, other vocabularies).
 
 ## 0.3.0 (18 December 2026)
 

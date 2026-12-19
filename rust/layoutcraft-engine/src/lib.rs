@@ -29,6 +29,7 @@ pub mod sharefile;
 pub mod bpmn;
 pub mod mermaid;
 pub mod dot;
+pub mod graphml;
 pub mod pptx;
 pub mod table_import;
 pub mod svgpdf;

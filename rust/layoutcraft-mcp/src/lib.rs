@@ -941,6 +941,15 @@ impl Server {
                 let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Graph");
                 Ok(pretty(&self.engine.import_dot(&text, name)?.to_json()))
             }
+            "import_graphml" => {
+                let text = match (a.get("text").and_then(Value::as_str), a.get("path")) {
+                    (Some(text), None) => text.to_string(),
+                    (None, Some(path)) => std::fs::read_to_string(self.inside(Some(path))?).map_err(|e| format!("could not read the text: {e}"))?,
+                    _ => return Err("give the graph as either `text` or `path`".into()),
+                };
+                let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Graph");
+                Ok(pretty(&self.engine.import_graphml(&text, name)?.to_json()))
+            }
             "import_bpmn" => {
                 let full = self.inside(a.get("path"))?;
                 if !full.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("bpmn") || x.eq_ignore_ascii_case("bpm")) {
@@ -1530,7 +1539,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 101);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 102);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1724,6 +1733,20 @@ mod tests {
         assert!(call(&mut s, "import_dot", json!({"text":"flowchart TD\nA-->B"})).0, "other text is refused");
         assert!(call(&mut s, "import_dot", json!({"path":"../g.dot"})).0, "outside the root");
         assert!(call(&mut s, "import_dot", json!({})).0);
+    }
+
+    #[test]
+    fn import_graphml_draws_a_new_page_reports_losses_and_stays_below_the_root() {
+        let graphml = r##"<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><key id="d0" for="node" attr.name="label"/><key id="d1" for="node" attr.name="colour"/><graph edgedefault="directed"><node id="a"><data key="d0">Start</data><data key="d1">red</data></node><node id="b"/><edge source="a" target="b"/></graph></graphml>"##;
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, out) = call(&mut s, "import_graphml", json!({"text":graphml,"name":"G"}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((out["nodes"].as_u64(), out["connectors"].as_u64()), (Some(2), Some(1)));
+        assert!(out["losses"].as_array().is_some_and(|l| l.iter().any(|line| line.as_str().is_some_and(|t| t.contains("colour")))), "the colour data is reported: {out}");
+        assert!(call(&mut s, "import_graphml", json!({"text":"digraph { a -> b }"})).0, "other text is refused");
+        assert!(call(&mut s, "import_graphml", json!({"path":"../g.graphml"})).0, "outside the root");
+        assert!(call(&mut s, "import_graphml", json!({})).0);
     }
 
     #[test]

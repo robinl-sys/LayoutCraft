@@ -115,6 +115,8 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 
 `import_dot` (text or path, name): draw a Graphviz DOT graph on a new page, one undo step; what is not drawn is in `losses`.
 
+`import_graphml` (text or path, name): draw a GraphML graph on a new page, one undo step; the text of the `label` or `name` data key labels a node or edge, a `shape` key picks the shape; what is not drawn (layout, colours, other data, ports, undirected arrows, nested graph frames, other vocabularies) is in `losses`.
+
 `set_line_jumps` (code, style, factorX, factorY, all optional): read or set the line jump settings of a page; connectors get their hops again, one undo step.
 
 ## One program (2026-12-17, issue 332)

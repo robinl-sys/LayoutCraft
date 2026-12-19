@@ -127,8 +127,30 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
 - **Reported in `losses`, not drawn:** subgraph and cluster frames (their nodes are drawn), colours, fonts, sizes, line styles, arrow heads, `node [..]`
   and `edge [..]` defaults, ports, an undirected graph's missing arrows (drawn with arrows). Other text is refused with its line.
 - At most 200 nodes and 200 KB. Tests: `dot.rs` unit tests, `layoutcraft-engine/tests/dot_import.rs`, the MCP test.
-- **Not built:** a desktop window or a File menu entry (the table window is the model), GraphML and BPMN XML readers (the rest of T4-07), HTML-like labels,
+- **Not built:** a desktop window or a File menu entry (the table window is the model), HTML-like labels,
   `record` field shapes, edge ports.
+
+## GraphML reader (todo T4-07, engine and MCP)
+
+2026-12-19. `Engine::import_graphml(text, name)` and the MCP tool `import_graphml` (tool 102) draw a GraphML graph on a NEW page in one undo
+step, with the layered drawing of the Mermaid reader (`draw_flowchart`, top to bottom because GraphML stores no layout). Written from the
+public GraphML format description; no GraphML tool or library code is used, and the XML is parsed with `roxmltree`, bounded to 200 KB and
+refusing a DTD.
+
+- **Read:** `graphml`, `key` (with `for`, `attr.name` and a `<default>`), `graph` with its `edgedefault` (or an edge's `directed`),
+  `node` and `edge` with `data`. A node's label is the text of its `label` or `name` key (not case sensitive), else the node id; an edge's
+  label is the text of its `label` or `name` key. A node's `shape` key may be box-like (rectangle, box, square, plain box), rounded (round,
+  rounded, stadium), ellipse-like (ellipse, oval, circle) or diamond; else a box. Key defaults are used when a node or edge has no data for
+  the key. At most 200 nodes and 200 KB.
+- **Reported in `losses`, not drawn:** other node, edge and graph data (by key name), unknown keys, nested graphs (their nodes are drawn
+  flat), graph-level and node extension elements of other vocabularies (such as yEd's shape nodes, which leaves the node named by its id),
+  ports, hyperedges, `<desc>` descriptions, an undirected graph or edge (drawn with arrows from the source to the target), and an edge that
+  names a node that is not in the file (left out). Malformed XML, a DTD, a root that is not `<graphml>`, and a graph with no nodes are
+  refused in plain words.
+- Tests: `graphml.rs` unit tests, `layoutcraft-engine/tests/graphml_import.rs` (hand-written GraphML of our own), the MCP test and a tool-list
+  entry.
+- **Not built:** a desktop window or a File menu entry, layout coordinates or colours/fonts/styles, GraphML ports, nested-graph frames,
+  hyperedges.
 
 ## Export to a presentation (todo T4-01, engine, MCP and desktop)
 

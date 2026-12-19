@@ -64,7 +64,7 @@ estimates. What is still missing is listed under [known gaps](docs/07-known-gaps
   for common mistakes with Process > Check Process.
 - **Check your work:** find loose connectors and overlapping shapes, compare two files, list the data on your shapes.
 - **Share the result:** save as `.vsdx`, or export to PDF, PNG, SVG, DXF, draw.io, Excalidraw, a presentation (`.pptx`, one slide per page), a web page, or one read-only HTML file with page tabs and comments.
-- **Bring data in:** a diagram from a CSV table, Mermaid flowcharts and Graphviz graphs (through an AI assistant), AutoCAD drawings, and your table's columns as shape data.
+- **Bring data in:** a diagram from a CSV table, Mermaid flowcharts and Graphviz DOT and GraphML graphs (through an AI assistant), AutoCAD drawings, and your table's columns as shape data.
 - **Work safely:** AutoRecover after a crash, version history of each save, an undo history list, and a review of what an assistant changed.
 - **Large drawings:** edits stay quick on pages with thousands of shapes, and an assistant can build a drawing in a batch.
 - **In the browser:** the same editor now runs in the browser as the desktop app compiled to WebAssembly (early: printing,

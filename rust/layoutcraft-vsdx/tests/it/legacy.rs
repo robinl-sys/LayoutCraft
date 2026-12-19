@@ -511,6 +511,70 @@ fn a_version_5_shape_data_is_read_with_names_and_cells() {
 }
 
 #[test]
+fn a_version_5_shape_keeps_its_text_block_settings_and_colour() {
+    fn record_5(kind: u16, id: u16, data: &[u8]) -> Vec<u8> {
+        [&kind.to_le_bytes()[..], &id.to_le_bytes(), &[0, 0x54, 0, 0], &(data.len() as u32).to_le_bytes(), data].concat()
+    }
+    let mut document = Document { bytes: vec![0; 0x40] };
+    document.bytes[..20].copy_from_slice(b"Visio (TM) Drawing\r\n");
+    document.bytes[0x1a] = 5;
+    let short = |pointer: Vec<u8>| [&pointer[0..2], &pointer[16..18], &pointer[4..8], &pointer[8..16]].concat();
+    // after the four-byte stream header: two bytes, the colour count, a byte, then the colours (red, green, blue, alpha)
+    let mut palette = vec![0u8; 4];
+    palette.extend([0, 3, 25, 0]);
+    for _ in 0..24 {
+        palette.extend([0, 0, 0, 0]);
+    }
+    palette.extend([0x84, 0x17, 0xe9, 0]);
+    let palette = short(document.stream(0x16, 0x40, &palette, true));
+    let mut header = vec![0xffu8; 32];
+    header[2..4].copy_from_slice(&0u16.to_le_bytes());
+    let mut transform = cells(&[2.0, 5.0, 2.0, 1.0, 1.0, 0.5, 0.0]);
+    transform.extend([0, 0]);
+    // the text block: four margins, vertical alignment 1, colour 25 in the file's table, one literal block for the cell
+    let mut text_block = cells(&[0.0, 0.0, 0.0, 0.0]);
+    text_block.extend([1, 25, 1, 0, 8, 0, 2, 5, 0x62, 25, 0, 0xfe]);
+    // the text position and size: a non-zero byte lies in the padding before the record's cells
+    let text_transform = cells(&[30.0, 12.0, 58.5, 6.4, 29.25, -1.333333333, 0.0]);
+    let mut body = vec![0u8; 4];
+    let mut directory: Vec<(u16, u16)> = Vec::new();
+    directory.push((0x9b, body.len() as u16));
+    body.extend(&transform);
+    directory.push((0x9c, body.len() as u16));
+    body.extend([0, 0x49, 0]);
+    body.extend(&text_transform);
+    directory.push((0x87, body.len() as u16));
+    body.push(0);
+    body.extend(&text_block);
+    let at = body.len() as u16;
+    for (kind, offset) in directory {
+        body.extend(kind.to_le_bytes());
+        body.extend(offset.to_le_bytes());
+    }
+    body.extend(3u16.to_le_bytes());
+    body.extend(at.to_le_bytes());
+    let shape = [record_5(0x48, 1, &header), record_5(0x68, u16::MAX, &body)].concat();
+    let page = [record_5(0x46, 0, &[0xff; 32]), shape].concat();
+    let page = short(document.stream(0x15, 0xd0, &page, true));
+    let pages = pointers_5(0x10, &[page]);
+    let pages = short(document.stream(0x27, 0x50, &pages, true));
+    // colours are read before the pages, as in a file's trailer
+    let trailer = pointers_5(0x88, &[palette, pages]);
+    let trailer = short(document.stream(0x14, 0x50, &trailer, true));
+    document.bytes[0x24..0x24 + 16].copy_from_slice(&trailer);
+    let (package, _) = converted(&compound(document.bytes));
+    let page_xml = package.text("visio/pages/page1.xml").unwrap();
+    for expected in [
+        "N='LeftMargin' V='0'", "N='RightMargin' V='0'", "N='TopMargin' V='0'", "N='BottomMargin' V='0'",
+        "N='VerticalAlign' V='1'", "N='TextBkgnd' V='#8417e9'", "N='TextBkgndTrans' V='0'",
+        "N='TxtPinX' V='30'", "N='TxtPinY' V='12'", "N='TxtWidth' V='58.5'", "N='TxtHeight' V='6.4'",
+        "N='TxtLocPinX' V='29.25'", "N='TxtLocPinY' V='-1.333333333'", "N='TxtAngle' V='0'",
+    ] {
+        assert!(page_xml.contains(expected), "no {expected} in {page_xml}");
+    }
+}
+
+#[test]
 fn a_version_5_master_is_called_by_its_name() {
     let mut document = Document { bytes: vec![0; 0x40] };
     document.bytes[..20].copy_from_slice(b"Visio (TM) Drawing\r\n");

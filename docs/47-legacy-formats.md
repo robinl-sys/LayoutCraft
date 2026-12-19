@@ -66,7 +66,18 @@ types. Formula-driven
 Value cells (for example list choices from User cells) are not read, so their Value is left empty as for other binary formulas.
 Public test: `a_version_5_shape_data_is_read_with_names_and_cells`.
 
-Not read in version 5: some text block settings of floor plan dimension shapes, formula-driven shape data values, and hatched
+Text block and colour table (2026-12-19): record `0x87` holds the four margins, the vertical alignment, a 1-based index into the file's
+colour table for `TextBkgnd` (0 for none) and a count of formula blocks; the shape's colour table stream `0x16` has its count at byte 2
+after the stream's four-byte header and 25 colours in the local sample, the 25th a custom colour (`#8417e9`). A container part that
+starts with cells can begin with any bytes before the next four-byte boundary; record `0x9c` (the text transform) now starts at that
+boundary, as the other cell records already did when the padding was zero. Evidence: on `Visio5PlanWithDimensions.vsd` a hidden Visio 16
+automation probe of the original and of our converted copy reported the same text block settings of the dimension shapes: shape 42's
+`TextBkgnd` is `RGB(132,23,233)+1` (the custom 25th colour), shape 38's is `RGB(128,0,0)+1`, shape 39's is 0 and the master's is white;
+vertical alignment 1, zero margins and the text pins match; the converted copy opened in Visio with the same formulas. Public test:
+`a_version_5_shape_keeps_its_text_block_settings_and_colour`.
+
+Not read in version 5: formula-driven shape data values, formula-driven text block sizes (the dimension shapes keep their saved
+`TxtWidth`, `TxtHeight` and `TxtLocPinX`; Visio recalculates `TEXTWIDTH(TheText)` a few percent differently on load) and hatched
 fills.
 
 ## What is not

@@ -239,10 +239,9 @@ impl Builder {
     }
 
     pub fn colors(&mut self, blob: &[u8]) {
-        // version 5 keeps the count and the first colour one byte further on
-        let (count_at, from) = if self.version == 5 { (3, 5) } else { (2, 4) };
-        let count = blob.get(count_at).copied().unwrap_or(0) as usize;
-        let mut r = Reader::at(blob, from);
+        // after the four-byte stream header the blob holds the count at byte 2 and the first colour at byte 4
+        let count = blob.get(2).copied().unwrap_or(0) as usize;
+        let mut r = Reader::at(blob, 4);
         self.palette = (0..count).filter_map(|_| r.bytes::<4>()).collect();
     }
 
@@ -414,7 +413,12 @@ impl Builder {
             let mut part = body.get(offset..next).unwrap_or_default();
             // A record that starts with cells can have in front of it the zero or length bytes that close what comes
             // before; a cell starts with its unit byte, which is never that small. The others start with flags or numbers.
-            if !matches!(kind, FILL | GEOMETRY | CHARACTER | PARAGRAPH | SHAPE_ID | FOREIGN_DATA) {
+            if kind == TEXT_TRANSFORM {
+                // a record of cells starts at the next four-byte boundary of the container; the bytes before it can
+                // hold anything, so align to it rather than look at their values
+                let skip = (4 - offset % 4) % 4;
+                part = part.get(skip..).unwrap_or_default();
+            } else if !matches!(kind, FILL | GEOMETRY | CHARACTER | PARAGRAPH | SHAPE_ID | FOREIGN_DATA) {
                 let skip = part.iter().take(4).take_while(|&&byte| byte < 0x20).count();
                 part = &part[skip..];
             } else if matches!(kind, FILL | CHARACTER | PARAGRAPH) && body.get(..offset).is_some_and(|before| before.ends_with(&[0xfe])) {

@@ -27,6 +27,7 @@ the GitHub releases page.
 - Desktop Mermaid, DOT and GraphML import: File > Open (or dropping a file) opens `.mmd`/`.mermaid`, `.dot`/`.gv` and `.graphml` as a new one-page drawing and says what was drawn and left out, as the AI-assistant tools already did.
 - draw.io containers: a filled container is drawn behind the shapes it holds even when the file stores the children before the container.
 - Obstacle-avoidance switch: "Route connectors around other shapes" in File > Options > This drawing and Snap and Attach, and the MCP tool `set_avoid_shapes`, turn on routing round other shapes for the session (off by default; not saved with the drawing and not an undo step).
+- Page Overview: the frame can now be dragged at its border to resize it and zoom around its centre, in addition to click/drag panning, the wheel and the slider.
 
 ## 0.3.0 (18 December 2026)
 

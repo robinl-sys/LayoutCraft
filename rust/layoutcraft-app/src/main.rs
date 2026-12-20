@@ -2223,6 +2223,30 @@ fn overview_pan(texture: egui::Vec2, zoom: f32, thumb: egui::Rect, at: egui::Pos
     (texture / 2.0 - on_page) * zoom
 }
 
+/// Whether `at` is on or within `reach` pixels of the frame's border (not well inside the frame or well outside it).
+fn overview_on_border(frame: egui::Rect, at: egui::Pos2, reach: f32) -> bool {
+    let (dx, dy) = ((at.x - frame.center().x).abs(), (at.y - frame.center().y).abs());
+    let (half_w, half_h) = (frame.width() / 2.0, frame.height() / 2.0);
+    dx <= half_w + reach && dy <= half_h + reach && (dx >= half_w - reach || dy >= half_h - reach)
+}
+
+/// The zoom and pan after dragging the Page Overview frame at `at`: the frame keeps its centre and scales so its border
+/// follows the pointer, staying inside the thumbnail; the zoom changes the other way.
+fn overview_resize(zoom: f32, texture: egui::Vec2, thumb: egui::Rect, frame: egui::Rect, at: egui::Pos2) -> Option<(f32, egui::Vec2)> {
+    let (center, half) = (frame.center(), frame.size() / 2.0);
+    if half.x <= 1e-3 || half.y <= 1e-3 {
+        return None;
+    }
+    let wanted = ((at.x - center.x).abs() / half.x).max((at.y - center.y).abs() / half.y);
+    let room = egui::vec2((center.x - thumb.left()).min(thumb.right() - center.x), (center.y - thumb.top()).min(thumb.bottom() - center.y));
+    let fit = (room.x / half.x).min(room.y / half.y);
+    let lower = (zoom / 16.0).max(0.02);
+    let upper = fit.min(zoom / 0.05).max(lower);
+    let factor = wanted.clamp(lower, upper);
+    let zoom = (zoom / factor).clamp(0.05, 16.0);
+    Some((zoom, overview_pan(texture, zoom, thumb, center)))
+}
+
 /// One click of the magnifier zooms by this factor.
 const MAGNIFY_STEP: f32 = 1.5;
 
@@ -4649,6 +4673,15 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let after = frame(&driver.app);
         assert!(after.contains(target), "the view moved to the click: {after:?}, {target:?}");
         assert!((after.center() - target).length() < 2.0, "{after:?} is centred on {target:?}");
+        // dragging the frame's border outwards grows the frame and zooms out around its centre
+        let before_zoom = driver.app.zoom;
+        let edge = pos2(after.right(), after.center().y);
+        let out = pos2((after.right() + 14.0).min(thumb.right() - 2.0), after.center().y);
+        driver.drag(edge, out);
+        let grown = frame(&driver.app);
+        assert!(driver.app.zoom < before_zoom - 1e-3, "the zoom went out: {} -> {}", before_zoom, driver.app.zoom);
+        assert!(grown.width() > after.width() + 1.0, "the frame grew: {after:?} -> {grown:?}");
+        assert!((grown.center() - after.center()).length() < 2.0, "the frame kept its centre: {after:?} -> {grown:?}");
         driver.run(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
         driver.frames(2);
         assert!(!driver.app.overview_open, "Esc closes it");
@@ -10017,6 +10050,8 @@ struct LayoutCraftApp {
     overview_open: bool,
     /// Where the Page Overview drew its thumbnail last (for tests).
     overview_thumb: egui::Rect,
+    /// The Page Overview frame is being dragged at its border to zoom.
+    overview_resizing: bool,
     /// A plain mouse wheel zooms instead of scrolling.
     wheel_zooms: bool,
     /// The zoom window, while it is open.
@@ -10360,6 +10395,7 @@ impl LayoutCraftApp {
             snap_open: false,
             overview_open: false,
             overview_thumb: egui::Rect::NOTHING,
+            overview_resizing: false,
             wheel_zooms: false,
             zoom_draft: None,
             colour_draft: None,
@@ -17152,16 +17188,34 @@ impl LayoutCraftApp {
             let size = self.texture_size;
             let scale = (220.0 / size.x).min(180.0 / size.y);
             let (thumb, response) = ui.allocate_exact_size(size * scale, egui::Sense::click_and_drag());
-            let response = response.on_hover_text("Click or drag to move the view; turn the wheel to zoom");
+            let response = response.on_hover_text("Click or drag inside to move the view; drag the frame's border to zoom; turn the wheel to zoom");
             self.overview_thumb = thumb;
             let painter = ui.painter_at(thumb);
             painter.image(texture, thumb, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
             let chrome = appearance::chrome(ui.visuals().dark_mode);
             painter.rect_stroke(thumb, 0.0, egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color), egui::StrokeKind::Inside);
-            if let Some(at) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
-                self.pan = overview_pan(size, self.zoom, thumb, thumb.clamp(at));
-                self.fit_pending = false;
-                self.fit_width_pending = false;
+            let frame_before = self.last_viewport.is_positive().then(|| overview_frame(size, self.zoom, self.pan, self.last_viewport, thumb));
+            let pressed = response.is_pointer_button_down_on();
+            if let Some(at) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged() || response.drag_started() || pressed) {
+                let at = thumb.clamp(at);
+                if pressed && !response.dragged() {
+                    self.overview_resizing = frame_before.is_some_and(|frame| overview_on_border(frame, at, 6.0));
+                }
+                if response.dragged() && self.overview_resizing {
+                    if let Some((zoom, pan)) = frame_before.and_then(|frame| overview_resize(self.zoom, size, thumb, frame, at)) {
+                        self.zoom = zoom;
+                        self.pan = pan;
+                        self.fit_pending = false;
+                        self.fit_width_pending = false;
+                    }
+                } else if response.clicked() || response.dragged() {
+                    self.pan = overview_pan(size, self.zoom, thumb, at);
+                    self.fit_pending = false;
+                    self.fit_width_pending = false;
+                }
+            }
+            if !response.dragged() && !pressed {
+                self.overview_resizing = false;
             }
             if response.hovered() {
                 let factor = ui.input(|input| if input.smooth_scroll_delta.y.abs() > 0.0 { (1.0 + input.smooth_scroll_delta.y / 400.0).clamp(0.5, 2.0) } else { input.zoom_delta() });
@@ -17173,8 +17227,7 @@ impl LayoutCraftApp {
                     self.fit_pending = false;
                 }
             }
-            if self.last_viewport.is_positive() {
-                let frame = overview_frame(size, self.zoom, self.pan, self.last_viewport, thumb);
+            if let Some(frame) = if self.last_viewport.is_positive() { Some(overview_frame(size, self.zoom, self.pan, self.last_viewport, thumb)) } else { None } {
                 painter.rect_stroke(frame, 0.0, egui::Stroke::new(2.0, chrome.accent), egui::StrokeKind::Inside);
             }
             let mut percent = zoom_percent(self.zoom, raster_scale);

@@ -6144,6 +6144,35 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.app.status.contains("changed"), "{}", driver.app.status);
     }
 
+    /// Check every page: a typo on another page is found and fixed (one undo step) without leaving the shown page.
+    #[test]
+    fn spell_check_can_check_every_page_and_fix_a_word_on_another_page() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.engine.page_op(1, 0, 0, "Second").unwrap();
+        let second = driver.app.engine.draw(1, 0, 1.0, 1.0, 4.0, 2.0).unwrap();
+        driver.app.engine.edit(1, 8, &format!("{second}\nBackgroud"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        driver.key(Key::F7, Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.spellcheck_open && driver.app.spellcheck_issues.is_empty(), "{}", driver.app.status);
+        let check = *driver.texts("Check every page").first().expect("the Check every page box");
+        driver.click(check.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.spellcheck_issues.len(), 1, "{}", driver.app.status);
+        assert_eq!(driver.app.spellcheck_issues[0].page, 1);
+        assert!(!driver.texts("Second").is_empty(), "the issue names its page");
+        let depth = driver.app.engine.undo_depth();
+        let suggestion = *driver.texts("Background").first().expect("the suggestion");
+        driver.click(suggestion.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.spellcheck_issues.is_empty(), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step");
+        assert_eq!(driver.app.page_index, 0, "the page shown did not change");
+        let info: serde_json::Value = serde_json::from_str(&driver.app.engine.text_info_json(1, &second).unwrap()).unwrap();
+        assert_eq!(info["text"], "Background", "{}", driver.app.status);
+    }
+
     /// Review > Proofing > Spelling: the ribbon command runs the same check as F7.
     #[test]
     fn review_ribbon_spelling_button_opens_spell_check() {
@@ -9983,6 +10012,7 @@ impl ParkedDocument {
 /// One misspelled word in the Spell Check window: the owner shape and the word's byte range in its text.
 #[derive(Clone, Debug)]
 struct SpellIssue {
+    page: usize,
     owner: String,
     word: String,
     start: usize,
@@ -10127,6 +10157,8 @@ struct LayoutCraftApp {
     overview_resizing: bool,
     /// The Spell Check window (F7), the words added by the person and the words ignored this session.
     spellcheck_open: bool,
+    /// Spell Check looks at every page instead of only the shown one.
+    spellcheck_all_pages: bool,
     spellcheck_loaded: bool,
     spellcheck_custom: Vec<String>,
     spellcheck_ignored: std::collections::HashSet<String>,
@@ -10480,6 +10512,7 @@ impl LayoutCraftApp {
             overview_thumb: egui::Rect::NOTHING,
             overview_resizing: false,
             spellcheck_open: false,
+            spellcheck_all_pages: false,
             spellcheck_loaded: false,
             spellcheck_custom: Vec::new(),
             spellcheck_ignored: std::collections::HashSet::new(),
@@ -17358,14 +17391,15 @@ impl LayoutCraftApp {
         }
     }
 
-    /// F7: check the texts of the shown page with the engine's English dictionary and open the Spell Check window.
+    /// F7: check the texts of the shown page (or of every page with Check every page) with the engine's English dictionary and open the Spell Check window.
     fn run_spellcheck(&mut self, ctx: &egui::Context) {
         if self.engine.package.is_none() {
             self.status = "Open a drawing first.".to_string();
             return;
         }
         let words = self.spellcheck_words();
-        let issues = match self.engine.spellcheck_page_json(self.page_index, &words) {
+        let all = self.spellcheck_all_pages;
+        let issues = match if all { self.engine.spellcheck_document_json(&words) } else { self.engine.spellcheck_page_json(self.page_index, &words) } {
             Ok(text) => text,
             Err(error) => {
                 self.status = format!("Could not check the spelling: {error}");
@@ -17383,20 +17417,25 @@ impl LayoutCraftApp {
                 ) else {
                     continue;
                 };
+                let page = if all { value["page"].as_u64().unwrap_or(0) as usize } else { self.page_index };
                 let suggestions = value["suggestions"].as_array().map(|list| list.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default();
-                parsed.push(SpellIssue { owner: owner.to_string(), word: word.to_string(), start: start as usize, end: end as usize, suggestions });
+                parsed.push(SpellIssue { page, owner: owner.to_string(), word: word.to_string(), start: start as usize, end: end as usize, suggestions });
             }
         }
         parsed.retain(|issue| !self.spellcheck_ignored.contains(&issue.word.to_lowercase()));
         let count = parsed.len();
         self.spellcheck_issues = parsed;
         self.spellcheck_open = true;
-        self.status = if count == 0 { "No spelling mistakes found on this page.".to_string() } else { format!("Spell check: {count} word(s) not in the dictionary.") };
+        self.status = if count == 0 {
+            if all { "No spelling mistakes found in the drawing." } else { "No spelling mistakes found on this page." }.to_string()
+        } else {
+            format!("Spell check: {count} word(s) not in the dictionary.")
+        };
         let _ = ctx;
     }
 
     fn change_spelling(&mut self, ctx: &egui::Context, issue: &SpellIssue, suggestion: &str) {
-        let page = self.page_index;
+        let page = issue.page;
         let result = (|| -> Result<(), String> {
             let info: serde_json::Value = serde_json::from_str(&self.engine.text_info_json(page, &issue.owner)?).map_err(|e| e.to_string())?;
             let text = info["text"].as_str().ok_or("the shape has no text")?;
@@ -17408,7 +17447,8 @@ impl LayoutCraftApp {
         })();
         let ok = result.is_ok();
         let verb = format!("Spelling: changed \"{}\" to \"{}\"", issue.word, suggestion);
-        self.finish_edit(ctx, result, &verb, Some(issue.owner.clone()));
+        let selected = if page == self.page_index { Some(issue.owner.clone()) } else { self.selected.clone() };
+        self.finish_edit(ctx, result, &verb, selected);
         if ok {
             self.run_spellcheck(ctx);
             self.status = format!("{verb}.");
@@ -17427,14 +17467,24 @@ impl LayoutCraftApp {
         let mut ignore_all: Option<String> = None;
         let mut add_word: Option<String> = None;
         let mut recheck = false;
+        let page_names = self.page_names();
+        let mut check_all = self.spellcheck_all_pages;
         egui::Window::new("Spell Check").open(&mut open).collapsible(false).resizable(true).default_width(520.0).show(ctx, |ui| {
+            if ui.checkbox(&mut check_all, "Check every page").on_hover_text("Check the texts of all pages, not only the page shown").changed() {
+                self.spellcheck_all_pages = check_all;
+                recheck = true;
+            }
             if self.spellcheck_issues.is_empty() {
-                ui.label("No spelling mistakes found on this page.");
+                ui.label(if self.spellcheck_all_pages { "No spelling mistakes found in the drawing." } else { "No spelling mistakes found on this page." });
             } else {
                 ui.label(format!("{} word(s) not in the dictionary. Choose a suggestion to change the text, or ignore it.", self.spellcheck_issues.len()));
                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                     for (idx, issue) in self.spellcheck_issues.iter().enumerate() {
                         ui.horizontal_wrapped(|ui| {
+                            if self.spellcheck_all_pages {
+                                let name = page_names.get(issue.page).cloned().unwrap_or_else(|| format!("Page {}", issue.page + 1));
+                                ui.label(egui::RichText::new(name).weak());
+                            }
                             ui.label(egui::RichText::new(&issue.word).strong());
                             if issue.suggestions.is_empty() {
                                 ui.label(egui::RichText::new("no suggestion").weak());

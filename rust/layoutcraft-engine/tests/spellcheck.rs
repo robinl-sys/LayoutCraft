@@ -34,7 +34,28 @@ fn misspellings_are_found_with_their_ranges_and_suggestions() {
 }
 
 #[test]
+fn whole_document_check_reports_each_page() {
+    let (mut engine, owner) = drawing();
+    engine.page_op(1, 0, 0, "Page-2").unwrap();
+    let second = engine.draw(1, 0, 1.0, 1.0, 4.0, 2.0).unwrap();
+    engine.edit(1, 8, &format!("{second}\nA recieve"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    let issues: serde_json::Value = serde_json::from_str(&engine.spellcheck_document_json(&[]).unwrap()).unwrap();
+    let rows: Vec<(u64, &str, &str)> = issues
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["page"].as_u64().unwrap(), i["owner"].as_str().unwrap(), i["word"].as_str().unwrap()))
+        .collect();
+    assert_eq!(rows, [(0, owner.as_str(), "Backgroud"), (0, owner.as_str(), "recieve"), (1, second.as_str(), "recieve")], "{issues}");
+    // an extra word is accepted on every page
+    let fewer: serde_json::Value = serde_json::from_str(&engine.spellcheck_document_json(&["recieve".to_string()]).unwrap()).unwrap();
+    assert_eq!(fewer.as_array().unwrap().len(), 1);
+    assert_eq!(fewer[0]["page"], 0);
+}
+
+#[test]
 fn no_document_is_an_error() {
     let engine = Engine::default();
     assert!(engine.spellcheck_page_json(0, &[]).is_err());
+    assert!(engine.spellcheck_document_json(&[]).is_err());
 }

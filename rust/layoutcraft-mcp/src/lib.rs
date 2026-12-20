@@ -966,7 +966,8 @@ impl Server {
                 Ok(pretty(&Value::Array(issues.iter().map(|i| i.to_json()).collect())))
             }
             "check_spelling" => {
-                let p = self.page(a)?;
+                let all = a.get("allPages").is_some_and(truthy);
+                let p = if all { 0 } else { self.page(a)? };
                 let extra: Vec<String> = match a.get("extraWords") {
                     None | Some(Value::Null) => Vec::new(),
                     Some(Value::Array(words)) => words
@@ -975,7 +976,8 @@ impl Server {
                         .collect::<Result<_, _>>()?,
                     _ => return Err("extraWords must be a list of words".into()),
                 };
-                let found: Value = serde_json::from_str(&self.engine.spellcheck_page_json(p, &extra)?).map_err(|e| e.to_string())?;
+                let text = if all { self.engine.spellcheck_document_json(&extra)? } else { self.engine.spellcheck_page_json(p, &extra)? };
+                let found: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
                 Ok(pretty(&found))
             }
             "export_bpmn" => {
@@ -1752,6 +1754,15 @@ mod tests {
         assert!(call(&mut s, "check_spelling", json!({"extraWords": "Backgroud"})).0, "extraWords must be a list");
         assert!(call(&mut s, "check_spelling", json!({"extraWords": [5]})).0, "extraWords must hold words");
         assert!(call(&mut s, "check_spelling", json!({"page": 9})).0, "an unknown page is refused");
+        // every page: the issue on the second page carries its page index
+        assert!(!call(&mut s, "add_page", json!({"name": "Second"})).0);
+        assert!(!call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":4,"y1":2,"text":"recieve","page":1})).0);
+        let (err, out) = call(&mut s, "check_spelling", json!({"allPages": true}));
+        assert!(!err, "{out}");
+        let all: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(all.as_array().unwrap().len(), 3, "{out}");
+        assert_eq!((all[0]["page"].as_u64(), all[2]["page"].as_u64()), (Some(0), Some(1)));
+        assert_eq!(all[2]["word"], "recieve");
     }
 
     #[test]

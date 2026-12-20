@@ -122,7 +122,7 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 
 `shape_tip` (shape, optional text, page): read or set the hover tip (screen tip) of a shape, kept in Visio's Comment cell; an empty text removes it; setting is one undo step; returns `{shape, tip}`.
 
-`check_spelling` (optional page, optional extraWords): check the texts of a page with the engine's built-in English word list and return `[{owner, word, start, end, suggestions}]` (shape or text owner, word, byte range in the owner's text, up to 5 suggestions); `extraWords` are accepted as spelled correctly; changes nothing.
+`check_spelling` (optional page, optional extraWords, optional allPages): check the texts of a page, or of every page with `allPages: true`, with the engine's built-in English word list and return `[{owner, word, start, end, suggestions}]` (shape or text owner, word, byte range in the owner's text, up to 5 suggestions; every page then, each issue also has `page`); `extraWords` are accepted as spelled correctly; changes nothing.
 
 ## One program (2026-12-17, issue 332)
 

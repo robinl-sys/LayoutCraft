@@ -264,14 +264,17 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - **Spell check (F7), 2026-12-20:** the engine (`layoutcraft-engine/src/spellcheck.rs`) carries an English dictionary of its own from the public-domain
   `words_alpha.txt` list of `dwyl/english-words` (Unlicense, gzip in `rust/layoutcraft-engine/assets/english-words.txt.gz`; provenance in
   `PROVENANCE.md`), decompressed on first use, so it works offline in the desktop app and the browser build. `Engine::spellcheck_page_json(page, extra)`
-  returns `{owner, word, start, end, suggestions}` for words in the texts of the shown page that are not in the list (or the words added to it);
+  returns `{owner, word, start, end, suggestions}` for words in the texts of the shown page that are not in the list (or the words added to it), and
+  `Engine::spellcheck_document_json(extra)` does the same for every page in order, adding `page` to each issue;
   contractions, all-capitals acronyms, mixed-case words and one-letter words are left alone, simple endings (`-s`, `-ed`, `-ing`, ...) are known, and
   suggestions are one edit away (`Backgroud` -> `Background`) or two when none is. F7 or Review > Proofing > Spelling opens the Spell Check window: each word with a button for each
   suggestion (changes the text as one undo step), `Ignore`, `Ignore all` (for the session), `Add to dictionary` (kept in `dictionary.txt` in the
-  settings folder) and `Check again`. Tests: `spellcheck.rs` unit tests, `layoutcraft-engine/tests/spellcheck.rs`, the app test
-  `f7_finds_misspellings_and_changes_or_ignores_them`, and `review_ribbon_spelling_button_opens_spell_check` for the Review tab button (its own icon
-  `spelling.svg`, drawn for this project). Limits: English only (a language's own dictionary is not built yet), no live underlines in the
-  text editor, and no whole-document check (one page at a time).
+  settings folder) and `Check again`. Tick `Check every page` in the window to check all pages; each issue then shows its page name, and a suggestion
+  changes the text on that page as one undo step without switching the page shown. Tests: `spellcheck.rs` unit tests,
+  `layoutcraft-engine/tests/spellcheck.rs` (including the whole-document check), the app tests `f7_finds_misspellings_and_changes_or_ignores_them`,
+  `review_ribbon_spelling_button_opens_spell_check` for the Review tab button (its own icon `spelling.svg`, drawn for this project), and
+  `spell_check_can_check_every_page_and_fix_a_word_on_another_page`. Limits: English only (a language's own dictionary is not built yet), no live
+  underlines in the text editor.
 - **Options consolidation (2026-12-19):** done per the maintainer's choices: UI color mode (renamed from Palette), Files and folders (My Shapes folder, template folder, built-in template paper, Clear recent list), Language choice, the remembered SVG choice (with Ask each time to forget it), and a This drawing section with the Snap and Attach glue settings; mirrored controls stay where they were. Still not in Options: view toggles and snap strength, wheel zoom, per-page Ruler & Grid, container settings and page setup.
 
 ## Languages: the message table (todo T3-05 step 1)

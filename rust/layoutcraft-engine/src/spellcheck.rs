@@ -190,6 +190,26 @@ impl Engine {
     /// `[{"owner", "word", "start", "end", "suggestions"}]`, byte ranges into the text of the shape's owner.
     /// `extra_words` are words added by the person for this check (lowercase or any case). No document is an error.
     pub fn spellcheck_page_json(&self, page: usize, extra_words: &[String]) -> Result<String, String> {
+        Ok(Value::Array(self.page_spelling_issues(page, extra_words)?).to_string())
+    }
+
+    /// The misspelled words in the texts of every page, in page and text order, as JSON: the fields of
+    /// `spellcheck_page_json` and `page`, the page index. `extra_words` are words added by the person. No document is an error.
+    pub fn spellcheck_document_json(&self, extra_words: &[String]) -> Result<String, String> {
+        let count = self.document.as_ref().ok_or("no document")?.pages.len();
+        let mut issues: Vec<Value> = Vec::new();
+        for page in 0..count {
+            for mut issue in self.page_spelling_issues(page, extra_words)? {
+                if let Some(object) = issue.as_object_mut() {
+                    object.insert("page".to_string(), json!(page));
+                }
+                issues.push(issue);
+            }
+        }
+        Ok(Value::Array(issues).to_string())
+    }
+
+    fn page_spelling_issues(&self, page: usize, extra_words: &[String]) -> Result<Vec<Value>, String> {
         let document = self.document.as_ref().ok_or("no document")?;
         let page_data = document.pages.get(page).ok_or("no such page")?;
         let extra: Vec<String> = extra_words.iter().map(|word| word.trim().to_lowercase()).filter(|word| !word.is_empty()).collect();
@@ -220,7 +240,7 @@ impl Engine {
                 }));
             }
         }
-        Ok(Value::Array(issues).to_string())
+        Ok(issues)
     }
 }
 

@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Document Properties now opens as a pane of the File page in place of the New view (like Options and Print) instead of a separate window; Apply writes the properties as one undo step and New returns to the New view.
 - Ribbon height: the ribbon is shorter by default (items 58 px instead of 70, smaller large buttons and icons, tighter button borders and text spacing, shorter group labels and smaller tabs); File > Options > Ribbon and toolbar has a Ribbon size choice (Small / Normal / Large) kept in `ribbon-size.txt`.
 - File page and title bar: the File page's title bar row takes the app theme's panel colour (instead of showing dark behind), and with the app's own title bar the document tabs now sit below the title bar row instead of overlapping it.
 - Keyboard shortcuts window: one aligned table for every group, and a 600 px default height with scroll so it fits a 1080p screen.

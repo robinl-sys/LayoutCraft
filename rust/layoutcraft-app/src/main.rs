@@ -6106,11 +6106,14 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         // a command closes the page and is carried out
         open(&mut driver, "File");
         open(&mut driver, "Document Properties");
-        assert!(!driver.app.file_page_open() && driver.app.doc_props_open);
-        // its window lies over the tabs
-        driver.app.doc_props_open = false;
+        assert!(driver.app.file_page_open() && driver.app.doc_props_open, "Document properties is a pane of the File page");
+        assert!(!driver.texts("Title").is_empty() && !driver.texts("Apply").is_empty(), "the pane shows the properties and Apply");
+        assert!(driver.texts("Blank drawing").is_empty(), "the New view is replaced by the properties pane");
+        // New returns to the New view; Blank drawing then starts a new drawing
+        let new = *driver.texts("New").iter().find(|rect| rect.center().x < 200.0).expect("the New entry");
+        driver.click(new.center(), Modifiers::NONE);
         driver.frames(3);
-        open(&mut driver, "File");
+        assert!(!driver.app.doc_props_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "New returns to the New view");
         driver.app.dirty = false;
         open(&mut driver, "Blank drawing");
         assert!(!driver.app.file_page_open() && shapes(&driver) == 0, "{}", driver.app.status);
@@ -7134,22 +7137,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         }
     }
 
-    /// The document properties window edits the properties; Apply writes them as one step that undo takes back.
+    /// The Document properties pane of the File page edits the properties; Apply writes them as one step that undo takes back.
     #[test]
-    fn the_document_properties_window_edits_and_applies() {
+    fn the_document_properties_pane_edits_and_applies() {
         let (mut driver, _ids) = Driver::new();
-        driver.app.doc_props_open = true;
-        driver.frames(3);
-        let draft = driver.app.doc_props_draft.as_mut().expect("the window fills its fields from the document");
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::DocProps));
+        driver.frames(4);
+        assert!(driver.app.file_page_open() && driver.app.doc_props_open, "{}", driver.app.status);
+        let draft = driver.app.doc_props_draft.as_mut().expect("the pane fills its fields from the document");
         draft.iter_mut().find(|(key, _)| *key == "title").unwrap().1 = "Network plan".to_string();
         let apply = *driver.texts("Apply").first().expect("an Apply button");
         driver.click(apply.center(), Modifiers::NONE);
         driver.frames(3);
         let props: serde_json::Value = serde_json::from_str(&driver.app.engine.doc_props_json().unwrap()).unwrap();
         assert_eq!(props["title"], "Network plan", "{}", driver.app.status);
+        assert!(!driver.texts("Properties applied.").is_empty(), "the pane says the properties were applied");
         assert!(driver.app.engine.undo().unwrap());
         let props: serde_json::Value = serde_json::from_str(&driver.app.engine.doc_props_json().unwrap()).unwrap();
         assert_ne!(props["title"], "Network plan", "one undo takes the properties back");
+        // Esc leaves the File page and closes the pane
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open() && !driver.app.doc_props_open);
     }
 
     /// The Export window offers PNG, and the engine makes a real picture of the page for it.
@@ -10823,8 +10833,10 @@ struct LayoutCraftApp {
     /// The fonts of the open page that are not installed here, with what is drawn instead.
     font_warnings: Vec<FontSubstitution>,
     doc_props_open: bool,
-    /// What is typed in the document properties window (key, text) while it is open; `None` until it is filled from the document.
+    /// What is typed in the Document properties pane of the File page (key, text); `None` until it is filled from the document.
     doc_props_draft: Option<Vec<(&'static str, String)>>,
+    /// The last message of the Document properties pane ("Properties applied." or why not).
+    doc_props_message: String,
     /// The result of File > Check a file: the file's name and the report of the package check, shown in a window.
     package_report: Option<(String, serde_json::Value)>,
     /// File > New from template: the folder shown, the search text and the templates found.
@@ -11210,6 +11222,7 @@ impl LayoutCraftApp {
             font_warnings: Vec::new(),
             doc_props_open: false,
             doc_props_draft: None,
+            doc_props_message: String::new(),
             package_report: None,
             template_window: None,
             layout_window: None,
@@ -11511,6 +11524,53 @@ impl LayoutCraftApp {
                     self.save_shortcuts();
                 }
             }
+        }
+    }
+
+    /// The Document properties pane of the File page (shown in place of the New view): the drawing's title, subject, creator,
+    /// keywords, description, category, manager and company. Apply writes them as one undo step; New returns to the New view.
+    fn doc_props_pane(&mut self, ui: &mut egui::Ui) {
+        if !self.doc_props_open {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        const FIELDS: [(&str, &str); 8] = [("Title", "title"), ("Subject", "subject"), ("Creator", "creator"), ("Keywords", "keywords"), ("Description", "description"), ("Category", "category"), ("Manager", "manager"), ("Company", "company")];
+        if self.doc_props_draft.is_none() {
+            let props = self.engine.doc_props_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+            self.doc_props_draft = Some(FIELDS.iter().map(|(_, key)| (*key, props.as_ref().and_then(|props| props.get(*key)).and_then(|value| value.as_str()).unwrap_or("").to_string())).collect());
+        }
+        let mut apply = false;
+        ui.heading("Document properties");
+        ui.label("These describe the whole drawing; Apply writes them as one undo step.");
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(760.0);
+            if let Some(draft) = self.doc_props_draft.as_mut() {
+                egui::Grid::new("doc-props").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    for ((label, _), (_, value)) in FIELDS.iter().zip(draft.iter_mut()) {
+                        let name = ui.label(*label).id;
+                        let edit = if *label == "Description" { egui::TextEdit::multiline(value).desired_rows(3) } else { egui::TextEdit::singleline(value) };
+                        ui.add(edit.desired_width(420.0)).labelled_by(name);
+                        ui.end_row();
+                    }
+                });
+            }
+            if ui.button("Apply").clicked() {
+                apply = true;
+            }
+            if !self.doc_props_message.is_empty() {
+                ui.label(egui::RichText::new(&self.doc_props_message).strong());
+            }
+        });
+        if apply {
+            let json: serde_json::Map<String, serde_json::Value> = self.doc_props_draft.iter().flatten().map(|(key, value)| ((*key).to_string(), serde_json::Value::String(value.clone()))).collect();
+            let result = self.engine.page_op(11, self.page_index, 0, &serde_json::Value::Object(json).to_string()).map(|_| ());
+            let failure = result.as_ref().err().cloned();
+            let selected = self.selected.clone();
+            self.finish_edit(&ctx, result, "Changed the document properties", selected);
+            self.doc_props_message = match failure {
+                Some(error) => format!("Could not apply: {error}"),
+                None => "Properties applied.".to_string(),
+            };
         }
     }
 
@@ -21412,42 +21472,6 @@ impl eframe::App for LayoutCraftApp {
             }
             self.mcp_open = open;
         }
-        if self.doc_props_open {
-            const FIELDS: [(&str, &str); 8] = [("Title", "title"), ("Subject", "subject"), ("Creator", "creator"), ("Keywords", "keywords"), ("Description", "description"), ("Category", "category"), ("Manager", "manager"), ("Company", "company")];
-            if self.doc_props_draft.is_none() {
-                let props = self.engine.doc_props_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-                self.doc_props_draft = Some(FIELDS.iter().map(|(_, key)| (*key, props.as_ref().and_then(|props| props.get(*key)).and_then(|value| value.as_str()).unwrap_or("").to_string())).collect());
-            }
-            let mut open = true;
-            let mut apply = false;
-            if let Some(draft) = self.doc_props_draft.as_mut() {
-                egui::Window::new("Document properties").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| {
-                    ui.set_max_width(480.0);
-                    egui::Grid::new("doc-props").num_columns(2).show(ui, |ui| {
-                        for ((label, _), (_, value)) in FIELDS.iter().zip(draft.iter_mut()) {
-                            let name = ui.label(*label).id;
-                            let edit = if *label == "Description" { egui::TextEdit::multiline(value).desired_rows(3) } else { egui::TextEdit::singleline(value) };
-                            ui.add(edit.desired_width(340.0)).labelled_by(name);
-                            ui.end_row();
-                        }
-                    });
-                    if ui.button("Apply").clicked() {
-                        apply = true;
-                    }
-                });
-            }
-            if apply {
-                let json: serde_json::Map<String, serde_json::Value> = self.doc_props_draft.iter().flatten().map(|(key, value)| ((*key).to_string(), serde_json::Value::String(value.clone()))).collect();
-                let result = self.engine.page_op(11, self.page_index, 0, &serde_json::Value::Object(json).to_string()).map(|_| ());
-                let selected = self.selected.clone();
-                self.finish_edit(&ctx, result, "Changed the document properties", selected);
-            }
-            if !open {
-                self.doc_props_draft = None;
-            }
-            self.doc_props_open = open;
-        }
-
         if self.template_window.is_some() {
             let mut open = true;
             let mut chosen = None;
@@ -22126,7 +22150,20 @@ impl LayoutCraftApp {
                     self.new_drawing_sized(&ctx, width, height, metric);
                 }
             }
-            Some(Action::DocProps) => self.doc_props_open = true,
+            Some(Action::DocProps) => {
+                // Document properties is a pane of the File page (in place of its New view), like Options and Print
+                if !self.file_page_open() {
+                    self.tab_before_file = self.ribbon_tab;
+                    if let Some(index) = self.ribbon.tabs.iter().position(|tab| tab.name == "File") {
+                        self.ribbon_tab = index;
+                    }
+                }
+                self.options_open = false;
+                self.print_open = false;
+                self.doc_props_open = true;
+                self.doc_props_draft = None;
+                self.doc_props_message.clear();
+            }
             Some(Action::OpenRepaired) => self.open_repaired_dialog(&ctx),
             Some(Action::CheckFile) => {
                 if let Some(path) = file_dialog::open_package() {

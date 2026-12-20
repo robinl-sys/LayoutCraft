@@ -281,10 +281,13 @@ impl LayoutCraftApp {
         });
         if action.is_none() {
             if let Some(index) = clicked_entry.or(tip_entry) {
-                if index == 0 && (self.options_open || self.print_open) {
-                    // "New" while the Options or Print pane is shown brings back the File page's New view
+                if index == 0 && (self.options_open || self.print_open || self.doc_props_open) {
+                    // "New" while the Options, Print or Document properties pane is shown brings back the New view
                     self.options_open = false;
                     self.print_open = false;
+                    self.doc_props_open = false;
+                    self.doc_props_draft = None;
+                    self.doc_props_message.clear();
                 } else {
                     action = Some(entries.into_iter().nth(index).expect("the entry exists").2);
                 }
@@ -294,14 +297,24 @@ impl LayoutCraftApp {
         if matches!(action, Some(Action::Options)) {
             self.options_open = true;
             self.print_open = false;
+            self.doc_props_open = false;
             self.options_my_shapes = None;
             self.options_template_folder = None;
             action = None;
         }
         if matches!(action, Some(Action::Print)) {
             self.options_open = false;
+            self.doc_props_open = false;
             self.print_open = false;
             self.open_print();
+            action = None;
+        }
+        if matches!(action, Some(Action::DocProps)) {
+            self.options_open = false;
+            self.print_open = false;
+            self.doc_props_open = true;
+            self.doc_props_draft = None;
+            self.doc_props_message.clear();
             action = None;
         }
         let mut leave_print = false;
@@ -312,6 +325,10 @@ impl LayoutCraftApp {
             }
             if self.print_open {
                 leave_print = self.print_pane(ui);
+                return;
+            }
+            if self.doc_props_open {
+                self.doc_props_pane(ui);
                 return;
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -360,6 +377,9 @@ impl LayoutCraftApp {
             self.key_tips = false;
             self.options_open = false;
             self.print_open = false;
+            self.doc_props_open = false;
+            self.doc_props_draft = None;
+            self.doc_props_message.clear();
             self.options_my_shapes = None;
             self.options_template_folder = None;
             // a command's own dialog may still be cancelled: then the File page comes back (see `file_page_cancel`)

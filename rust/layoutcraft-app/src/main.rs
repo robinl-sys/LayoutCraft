@@ -5262,6 +5262,27 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_file_page_command_list_scrolls_to_reach_options_in_a_short_window() {
+        let (mut driver, _ids) = Driver::new();
+        driver.frames(3);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.file_page_open());
+        // the list is taller than the window: the wheel over the left column scrolls it until Options is in view
+        driver.run(vec![Event::PointerMoved(pos2(80.0, 400.0))]);
+        for _ in 0..6 {
+            driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -600.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+            driver.frames(2);
+        }
+        let options = *driver.texts("Options...").first().expect("the Options entry is laid out");
+        assert!(options.center().y > 0.0 && options.center().y < 900.0, "Options scrolled into the window: {options:?}");
+        driver.click(options.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.options_open, "the Options window opens after scrolling: {}", driver.app.status);
+    }
+
+    #[test]
     fn a_file_changed_on_disk_is_never_written_over_without_asking() {
         let (mut driver, _) = Driver::new();
         let ctx = driver.ctx.clone();

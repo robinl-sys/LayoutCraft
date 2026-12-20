@@ -196,29 +196,32 @@ impl LayoutCraftApp {
             ui.add_space(8.0);
             back |= command(ui, true, "\u{2190} Back", self.key_tips.then(|| letters[0]));
             ui.separator();
-            for (index, (enabled, label, _)) in entries.iter().enumerate() {
-                if command(ui, *enabled, label, self.key_tips.then(|| letters[index + 1])) {
-                    clicked_entry = Some(index);
+            // the command list can be taller than a window: it scrolls, so the entries at the bottom (Options...) stay reachable
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for (index, (enabled, label, _)) in entries.iter().enumerate() {
+                    if command(ui, *enabled, label, self.key_tips.then(|| letters[index + 1])) {
+                        clicked_entry = Some(index);
+                    }
                 }
-            }
-            if self.key_tips {
-                // the letters for a screen reader (a live status region that changes when the tips open)
-                let spoken = format!(
-                    "Key tips: {}. Press a letter, Escape closes them.",
-                    labels
-                        .iter()
-                        .zip(&letters)
-                        .map(|(label, letter)| format!("{letter} {}", label.trim_start_matches("\u{2190} ")))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-                let response = ui.label(egui::RichText::new("Key tips: press a letter (Esc closes).").small().strong());
-                ui.ctx().accesskit_node_builder(response.id, |node| {
-                    node.set_role(egui::Role::Status);
-                    node.set_live(egui::accesskit::Live::Polite);
-                    node.set_label(spoken);
-                });
-            }
+                if self.key_tips {
+                    // the letters for a screen reader (a live status region that changes when the tips open)
+                    let spoken = format!(
+                        "Key tips: {}. Press a letter, Escape closes them.",
+                        labels
+                            .iter()
+                            .zip(&letters)
+                            .map(|(label, letter)| format!("{letter} {}", label.trim_start_matches("\u{2190} ")))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    let response = ui.label(egui::RichText::new("Key tips: press a letter (Esc closes).").small().strong());
+                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                        node.set_role(egui::Role::Status);
+                        node.set_live(egui::accesskit::Live::Polite);
+                        node.set_label(spoken);
+                    });
+                }
+            });
         });
         if action.is_none() {
             if let Some(index) = clicked_entry.or(tip_entry) {

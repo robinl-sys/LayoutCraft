@@ -225,24 +225,37 @@ impl LayoutCraftApp {
         });
         if action.is_none() {
             if let Some(index) = clicked_entry.or(tip_entry) {
-                if index == 0 && self.options_open {
-                    // "New" while the Options pane is shown brings back the File page's New view
+                if index == 0 && (self.options_open || self.print_open) {
+                    // "New" while the Options or Print pane is shown brings back the File page's New view
                     self.options_open = false;
+                    self.print_open = false;
                 } else {
                     action = Some(entries.into_iter().nth(index).expect("the entry exists").2);
                 }
             }
         }
-        // Options is a pane of the File page (in place of the New view), not a separate window that can overflow the screen
+        // Options and Print are panes of the File page (in place of the New view), not separate windows that can overflow a short screen
         if matches!(action, Some(Action::Options)) {
             self.options_open = true;
+            self.print_open = false;
             self.options_my_shapes = None;
             self.options_template_folder = None;
             action = None;
         }
+        if matches!(action, Some(Action::Print)) {
+            self.options_open = false;
+            self.print_open = false;
+            self.open_print();
+            action = None;
+        }
+        let mut leave_print = false;
         egui::CentralPanel::default().show(ui, |ui| {
             if self.options_open {
                 self.options_pane(ui);
+                return;
+            }
+            if self.print_open {
+                leave_print = self.print_pane(ui);
                 return;
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -285,13 +298,16 @@ impl LayoutCraftApp {
                 }
             });
         });
-        if back || action.is_some() {
+        if back || leave_print || action.is_some() {
             self.ribbon_tab = self.tab_before_file;
             self.ribbon_peek = false;
             self.key_tips = false;
             self.options_open = false;
+            self.print_open = false;
             self.options_my_shapes = None;
             self.options_template_folder = None;
+            // a command's own dialog may still be cancelled: then the File page comes back (see `file_page_cancel`)
+            self.file_page_command = action.is_some();
             // read the dates afresh the next time
             self.recent_dates.clear();
         }

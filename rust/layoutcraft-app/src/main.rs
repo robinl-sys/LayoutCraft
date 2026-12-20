@@ -4264,10 +4264,14 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.template_window = Some(crate::TemplateWindow { folder: String::new(), query: String::new(), found: Vec::new() });
         look(&mut driver, "templates");
         driver.app.template_window = None;
-        driver.app.print_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Print));
         look(&mut driver, "print");
-        assert!(!driver.texts("Header").is_empty(), "the print dialog with its header and footer fields was drawn");
+        assert!(driver.app.file_page_open() && !driver.texts("Header").is_empty(), "the Print pane with its header and footer fields was drawn on the File page");
         driver.app.print_open = false;
+        driver.frames(3);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
         driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "id,name,boss\n1,Ada,\n2,Bo,1".to_string(), id_column: 1, label_column: 2, parent_column: 3, has_header: true, note: String::new() });
         look(&mut driver, "table");
         assert!(!driver.texts("Draw the diagram").is_empty(), "the table window with a preview and its button was drawn");
@@ -4276,7 +4280,6 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         look(&mut driver, "export");
         assert!(!driver.texts("Export\u{2026}").is_empty(), "the Export window was drawn");
         driver.app.export_open = false;
-        let ctx = driver.ctx.clone();
         driver.app.run_action(&ctx, None, Some(crate::Action::Options));
         look(&mut driver, "options");
         assert!(driver.app.file_page_open() && !driver.texts("Quick access toolbar").is_empty(), "the Options pane was drawn on the File page");
@@ -9082,15 +9085,100 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let (mut driver, _) = Driver::new();
         let before = driver.app.status.clone();
         driver.key(Key::P, Modifiers::CTRL);
-        assert!(driver.app.print_open, "{}", driver.app.status);
+        assert!(driver.app.print_open && driver.app.file_page_open(), "Ctrl+P shows the Print pane in the File page: {}", driver.app.status);
         #[cfg(not(windows))]
         for label in ["Printer", "Copies", "Print"] {
-            assert!(!driver.texts(label).is_empty(), "the dialog shows {label}");
+            assert!(!driver.texts(label).is_empty(), "the pane shows {label}");
         }
         let cancel = *driver.texts("Cancel").first().expect("a Cancel button");
         driver.click(cancel.center(), Modifiers::NONE);
-        assert!(!driver.app.print_open, "Cancel closes the dialog");
+        driver.frames(3);
+        assert!(!driver.app.print_open, "Cancel closes the pane");
+        assert!(driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "Cancel returns to the File page's New view");
         assert_eq!(driver.app.status, before, "nothing was printed");
+    }
+
+    #[test]
+    fn file_page_file_commands_stay_on_the_page_when_their_dialog_is_cancelled() {
+        let (mut driver, _ids) = Driver::new();
+        driver.frames(3);
+        let entries = crate::filepage::file_page_commands(true, false);
+        let mut labels = vec!["\u{2190} Back"];
+        labels.extend(entries.iter().map(|(_, label, _)| *label));
+        let letters = crate::ribbon::label_key_tip_letters(&labels);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        let tap = |driver: &mut Driver| {
+            driver.modifiers = Modifiers::ALT;
+            driver.frames(1);
+            driver.modifiers = Modifiers::NONE;
+            driver.frames(2);
+        };
+        for wanted in ["Open...", "Open in new tab...", "Open model JSON...", "Check a file...", "Open and Repair...", "Save", "Save as...", "Save model JSON..."] {
+            let index = entries.iter().position(|(_, label, _)| *label == wanted).unwrap_or_else(|| panic!("no entry {wanted}"));
+            assert!(entries[index].0, "{wanted} is enabled for a drawing");
+            tap(&mut driver);
+            assert!(driver.app.key_tips, "key tips on the File page");
+            driver.run(vec![Event::Text(letters[index + 1].to_ascii_lowercase().to_string())]);
+            driver.frames(3);
+            assert!(driver.app.file_page_open(), "{wanted} cancelled: still on the File page ({})", driver.app.status);
+            assert!(!driver.app.options_open && !driver.app.print_open && !driver.app.key_tips);
+            assert!(!driver.texts("Blank drawing").is_empty(), "{wanted} cancelled: the File page's New view is shown");
+            assert!(driver.app.engine.document().is_some(), "{wanted} cancelled: the drawing is still open");
+        }
+        // Back still leaves the File page
+        let back = *driver.texts("\u{2190} Back").first().expect("the Back entry");
+        driver.click(back.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open());
+    }
+
+    #[test]
+    fn the_print_pane_opens_on_the_file_page_and_new_or_cancel_returns_to_the_new_view() {
+        let (mut driver, _) = Driver::new();
+        driver.frames(3);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        let scroll_bottom = |driver: &mut Driver| {
+            driver.run(vec![Event::PointerMoved(pos2(80.0, 400.0))]);
+            for _ in 0..6 {
+                driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -600.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+                driver.frames(2);
+            }
+        };
+        scroll_bottom(&mut driver);
+        let print = *driver.texts("Print...").first().expect("the Print entry");
+        assert!(print.center().y > 0.0 && print.center().y < 900.0, "Print... scrolled into view: {print:?}");
+        driver.click(print.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert!(driver.app.print_open && driver.app.file_page_open(), "{}", driver.app.status);
+        assert!(!driver.texts("Header").is_empty() && driver.texts("Blank drawing").is_empty(), "the Print pane took the New view's place");
+        // New goes back to the New view without printing
+        let new = *driver.texts("New").iter().find(|rect| rect.center().x < 200.0).expect("the New entry");
+        driver.click(new.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.print_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "New returns to the New view");
+        // Cancel returns to the New view too
+        scroll_bottom(&mut driver);
+        let print = *driver.texts("Print...").first().expect("the Print entry");
+        driver.click(print.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert!(driver.app.print_open);
+        let cancel = *driver.texts("Cancel").first().expect("the Cancel button");
+        driver.click(cancel.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.print_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "Cancel returns to the New view");
+        // Print pane then Esc leaves the File page
+        scroll_bottom(&mut driver);
+        let print = *driver.texts("Print...").first().expect("the Print entry");
+        driver.click(print.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert!(driver.app.print_open);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.print_open && !driver.app.file_page_open(), "Esc leaves the File page");
     }
 }
 
@@ -9600,6 +9688,9 @@ mod file_dialog {
     }
 
     pub fn open_package() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         run_ext(false, "Check a file", None, "Visio files", "vsdx;*.vssx;*.vstx;*.vsdm;*.vssm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx")
     }
 
@@ -9612,18 +9703,30 @@ mod file_dialog {
     }
 
     pub fn open() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         run(false, "Open Visio drawing", None)
     }
 
     pub fn save_as(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         run(true, "Save Visio drawing as", Some(default_name))
     }
 
     pub fn save_model_json(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         run_ext(true, "Save model JSON as", Some(default_name), "LayoutCraft model files", "json")
     }
 
     pub fn open_model_json() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         run_ext(false, "Open model JSON", None, "LayoutCraft model files", "json")
     }
 }
@@ -9655,6 +9758,9 @@ mod file_dialog {
     const DRAWINGS: &[&str] = &["vsdx", "vstx", "vsdm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx", "excalidraw", "drawio", "bpmn", "bpm", "dxf", "json"];
 
     pub fn open() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         FileDialog::new()
             .set_title("Open Visio drawing")
             .add_filter("Visio, Excalidraw, draw.io, DXF and LayoutCraft model files", DRAWINGS)
@@ -9662,6 +9768,9 @@ mod file_dialog {
             .pick_file()
     }
     pub fn save_as(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         FileDialog::new()
             .set_title("Save Visio drawing as")
             .set_file_name(default_name)
@@ -9669,9 +9778,15 @@ mod file_dialog {
             .save_file()
     }
     pub fn save_model_json(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         FileDialog::new().set_title("Save model JSON as").set_file_name(default_name).add_filter("LayoutCraft model files", &["json"]).save_file()
     }
     pub fn open_model_json() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         FileDialog::new().set_title("Open model JSON").add_filter("LayoutCraft model files", &["json"]).pick_file()
     }
     pub fn save_csv(default_name: &str) -> Option<PathBuf> {
@@ -9684,6 +9799,9 @@ mod file_dialog {
         FileDialog::new().set_title("Open stencil").add_filter("Visio stencils", &["vssx", "vss", "vsx"]).pick_file()
     }
     pub fn open_package() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         FileDialog::new()
             .set_title("Check a file")
             .add_filter("Visio files", &["vsdx", "vssx", "vstx", "vsdm", "vssm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx"])
@@ -10712,8 +10830,11 @@ struct LayoutCraftApp {
     /// The Print Preview window is open, and what it shows.
     print_preview_open: bool,
     print_preview: Option<print::Preview>,
-    /// The Options window is open; the quick access toolbar's commands and the ribbon commands left out.
+    /// The Options pane (in place of the File page's New view) is shown; the quick access toolbar's commands and the ribbon
+    /// commands left out.
     options_open: bool,
+    /// The last command was chosen on the File page: if its dialog is cancelled the File page comes back.
+    file_page_command: bool,
     /// File > Options text fields, loaded when the window opens: My Shapes folder and template folder.
     options_my_shapes: Option<String>,
     options_template_folder: Option<String>,
@@ -11007,6 +11128,7 @@ impl LayoutCraftApp {
             print_preview_open: false,
             print_preview: None,
             options_open: false,
+            file_page_command: false,
             options_my_shapes: None,
             options_template_folder: None,
             hidden_commands: Default::default(),
@@ -11138,6 +11260,21 @@ impl LayoutCraftApp {
                 self.command_key_tips = !self.ribbon_collapsed;
                 return;
             }
+        }
+    }
+
+    /// A File page command's dialog was cancelled (or nothing was chosen): bring the File page back instead of leaving the user
+    /// on the canvas. Does nothing for the same command started from elsewhere (Ctrl+O, the command search).
+    fn file_page_cancel(&mut self) {
+        if !self.file_page_command {
+            return;
+        }
+        if let Some(index) = self.ribbon.tabs.iter().position(|tab| tab.name == "File") {
+            self.ribbon_tab = index;
+            self.options_open = false;
+            self.print_open = false;
+            self.key_tips = false;
+            self.command_key_tips = false;
         }
     }
 
@@ -11357,9 +11494,13 @@ impl LayoutCraftApp {
         if cfg!(target_arch = "wasm32") {
             #[cfg(target_arch = "wasm32")]
             host::unavailable("Opening in a new tab here");
+            self.file_page_cancel();
             return;
         }
-        let Some(path) = file_dialog::open() else { return };
+        let Some(path) = file_dialog::open() else {
+            self.file_page_cancel();
+            return;
+        };
         self.open_path_in_new_tab(ctx, &path);
     }
 
@@ -14094,6 +14235,7 @@ impl LayoutCraftApp {
             return;
         }
         let Some(path) = file_dialog::open() else {
+            self.file_page_cancel();
             return;
         };
         self.path_input = path.display().to_string();
@@ -14107,6 +14249,7 @@ impl LayoutCraftApp {
     /// File > Open and Repair...: choose a file, repair it on a copy and open the copy.
     fn open_repaired_dialog(&mut self, ctx: &egui::Context) {
         let Some(path) = file_dialog::open_package() else {
+            self.file_page_cancel();
             return;
         };
         if self.dirty {
@@ -14173,6 +14316,7 @@ impl LayoutCraftApp {
             .unwrap_or("drawing.vsdx")
             .to_string();
         let Some(path) = file_dialog::save_as(&default_name) else {
+            self.file_page_cancel();
             return;
         };
         // What is written is a .vsdx package: never under an old format's name, which could be the file that was opened.
@@ -14207,6 +14351,7 @@ impl LayoutCraftApp {
             .and_then(|stem| stem.to_str())
             .map_or_else(|| "drawing.layoutcraft.json".to_string(), |stem| format!("{stem}.layoutcraft.json"));
         let Some(path) = file_dialog::save_model_json(&default_name) else {
+            self.file_page_cancel();
             return;
         };
         let path = model_json_name(&path);
@@ -18386,6 +18531,7 @@ impl eframe::App for LayoutCraftApp {
         if self.file_page_open() {
             let chosen = self.file_page(ui);
             self.run_action(&ctx, None, chosen);
+            self.file_page_command = false;
             return;
         }
         self.tab_before_file = self.ribbon_tab;
@@ -20305,7 +20451,6 @@ impl eframe::App for LayoutCraftApp {
             }
             self.export_open = open;
         }
-        self.print_window(&ctx);
         self.print_preview_window(&ctx);
         self.draw_svg_question(&ctx);
         if self.borders_open {
@@ -21607,6 +21752,8 @@ impl LayoutCraftApp {
                     host::request_pick(ctx, host::Pick::Model);
                 } else if let Some(path) = file_dialog::open_model_json() {
                     self.load(&ctx, &path);
+                } else {
+                    self.file_page_cancel();
                 }
             }
             Some(Action::SaveAs) => self.save_as_dialog(),
@@ -21719,6 +21866,8 @@ impl LayoutCraftApp {
                         Ok(bytes) => self.package_report = serde_json::from_str(&Engine::validate_package(&bytes)).ok().map(|report| (name, report)),
                         Err(error) => self.status = format!("Could not read {name}: {error}"),
                     }
+                } else {
+                    self.file_page_cancel();
                 }
             }
             Some(Action::HelpShortcuts) => self.help_shortcuts_open = true,
@@ -21780,7 +21929,21 @@ impl LayoutCraftApp {
                 }
             }
             Some(Action::Export) => self.export_open = true,
-            Some(Action::Print) => self.open_print(),
+            Some(Action::Print) => {
+                // Print is a pane of the File page (in place of its New view), like Options
+                if self.engine.export().is_some() {
+                    if !self.file_page_open() {
+                        self.tab_before_file = self.ribbon_tab;
+                        if let Some(index) = self.ribbon.tabs.iter().position(|tab| tab.name == "File") {
+                            self.ribbon_tab = index;
+                        }
+                    }
+                    self.options_open = false;
+                    self.open_print();
+                } else {
+                    self.status = "Open a drawing to print it.".to_string();
+                }
+            }
             Some(Action::PrintPreview) => self.open_print_preview(),
             Some(Action::Options) => {
                 // Options is a pane of the File page (in place of its New view)

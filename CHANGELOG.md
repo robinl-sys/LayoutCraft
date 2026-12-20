@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Print now shows its settings as a pane of the File page in place of the New view (like Options): New or Cancel returns to the New view, and Back or Esc leaves the page.
+- File page: cancelling a file dialog (Open, Open in new tab, Open model JSON, Check a file, Open and Repair, Save, Save as, Save model JSON) returns to the File page's New view instead of the drawing.
 - Options now opens as a pane of the File page in place of the New view (scrollable, not a separate window that can overflow short screens); choosing New in the File page's left column brings the New view back.
 - File page: the left-hand command list scrolls when it is taller than the window, so Options... and the entries below the fold stay reachable.
 - AI assistant (MCP): the new `page_breaks` tool reports where a page is cut into printed sheets (`x`, `y` positions in inches and `sheets` across/down), the same rule the View > Page Breaks switch draws.

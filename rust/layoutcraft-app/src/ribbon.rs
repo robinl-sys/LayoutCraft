@@ -262,6 +262,34 @@ pub fn key_tip_letters(names: &[&str]) -> Vec<char> {
     out.into_iter().map(|l| l.unwrap_or(' ')).collect()
 }
 
+/// The second-level key tip letters for the native command buttons of `tab`, in order: each command takes the first letter of its
+/// name that no other command on the tab has taken, else a later letter of its name, else the first free letter. Q stays free for
+/// the command search. Commands behind a drop-down menu (an `Item::Menu`) are not listed: their menu button has no letter of its
+/// own. Never two commands with one letter.
+pub fn command_key_tip_letters(tab: &Tab) -> Vec<(String, char)> {
+    let mut ids: Vec<&str> = Vec::new();
+    for group in &tab.groups {
+        for item in &group.items {
+            if let Item::Command { id } = item {
+                if native(id).is_some() && !ids.contains(&id.as_str()) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    let mut taken = vec!['Q'];
+    let mut out = Vec::new();
+    for id in ids {
+        let letters: Vec<char> = label(id).chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).collect();
+        let pick = letters.first().copied().filter(|c| !taken.contains(c)).or_else(|| letters.iter().copied().find(|c| !taken.contains(c))).or_else(|| ('A'..='Z').find(|c| !taken.contains(c)));
+        if let Some(letter) = pick {
+            taken.push(letter);
+            out.push((id.to_string(), letter));
+        }
+    }
+    out
+}
+
 pub fn is_check(id: &str) -> bool {
     matches!(id, "paneInspector" | "showRulers" | "showGrid" | "showGuides" | "snapGrid" | "snapShapes" | "snapGuides" | "autoConnectToggle" | "lockShape" | "textBlockTool" | "showBreaks")
 }
@@ -717,6 +745,31 @@ mod tests {
         // a tab Visio does not have takes its own first free letter, never Q
         let more = key_tip_letters(&["Home", "Hide", "Quick", "Hint"]);
         assert_eq!(more, ['H', 'I', 'U', 'N']);
+    }
+
+    #[test]
+    fn command_key_tips_take_the_first_free_letter_of_each_command_and_never_repeat() {
+        let tab = Tab {
+            name: "Test".to_string(),
+            note: None,
+            groups: vec![Group {
+                name: "G".to_string(),
+                items: vec![Item::Command { id: "copy".to_string() }, Item::Command { id: "cut".to_string() }, Item::Command { id: "paste".to_string() }],
+            }],
+        };
+        let letters = command_key_tip_letters(&tab);
+        assert_eq!(letters[0], ("copy".to_string(), 'C'));
+        assert_eq!(letters[1], ("cut".to_string(), 'U'), "C is taken, so Cut takes its next free letter");
+        assert_eq!(letters[2], ("paste".to_string(), 'P'));
+        let home = Ribbon::for_desktop().tabs.into_iter().find(|tab| tab.name == "Home").unwrap();
+        let home_letters = command_key_tip_letters(&home);
+        assert!(home_letters.len() >= 15, "Home has its command buttons: {}", home_letters.len());
+        let mut unique: Vec<char> = home_letters.iter().map(|(_, c)| *c).collect();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), home_letters.len(), "no command letter is used twice: {home_letters:?}");
+        assert!(!unique.contains(&'Q'), "Q stays free for the command search");
+        assert!(home_letters.iter().any(|(id, _)| id == "connectTool"), "Home's Connector button has a letter");
     }
 
     #[test]

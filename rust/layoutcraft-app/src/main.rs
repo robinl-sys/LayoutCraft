@@ -5106,6 +5106,39 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_second_alt_key_tip_letter_runs_a_command_on_the_picked_tab() {
+        let (mut driver, _) = Driver::new();
+        driver.frames(3);
+        let tap = |driver: &mut Driver| {
+            driver.modifiers = Modifiers::ALT;
+            driver.frames(1);
+            driver.modifiers = Modifiers::NONE;
+            driver.frames(2);
+        };
+        tap(&mut driver);
+        // "h" picks Home, and the second level shows the letters of its commands
+        driver.run(vec![Event::Text("h".to_string())]);
+        driver.frames(2);
+        let home = driver.app.ribbon.tabs.iter().position(|tab| tab.name == "Home").unwrap();
+        assert_eq!(driver.app.ribbon_tab, home);
+        assert!(driver.app.command_key_tips && !driver.app.key_tips, "Home's command letters are shown after the tab is picked");
+        let letter = driver.app.key_tip_command_letters.iter().find(|(id, _)| id == "connectTool").expect("Connector has a letter").1;
+        driver.run(vec![Event::Text(letter.to_ascii_lowercase().to_string())]);
+        driver.frames(2);
+        assert!(driver.app.tool == super::Tool::Connector, "the letter ran Connector: {}", driver.app.status);
+        assert!(!driver.app.command_key_tips && !driver.app.key_tips, "the tips close after a command runs");
+        // Esc closes the second level without running anything
+        tap(&mut driver);
+        driver.run(vec![Event::Text("h".to_string())]);
+        driver.frames(2);
+        assert!(driver.app.command_key_tips);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(2);
+        assert!(!driver.app.command_key_tips && !driver.app.key_tips);
+        assert!(driver.app.tool == super::Tool::Connector, "nothing else ran");
+    }
+
+    #[test]
     fn a_file_changed_on_disk_is_never_written_over_without_asking() {
         let (mut driver, _) = Driver::new();
         let ctx = driver.ctx.clone();
@@ -10502,6 +10535,9 @@ struct LayoutCraftApp {
     /// Key tips (Alt tapped on its own): the letters over the ribbon tabs are shown, and a letter picks its tab. `alt_armed` is an Alt that went down and
     /// has not been used with another key yet.
     key_tips: bool,
+    /// Second-level key tips: the letters over the picked tab's command buttons, and the letters for the tab shown.
+    command_key_tips: bool,
+    key_tip_command_letters: Vec<(String, char)>,
     /// The built-in templates of File > New from template are made on A4 instead of US Letter.
     template_a4: bool,
     alt_armed: bool,
@@ -10785,6 +10821,8 @@ impl LayoutCraftApp {
                 i18n::init();
                 false
             },
+            command_key_tips: false,
+            key_tip_command_letters: Vec::new(),
             alt_armed: false,
             alt_was_down: false,
             disk_changed: None,
@@ -10822,9 +10860,10 @@ impl LayoutCraftApp {
         app
     }
 
-    /// Key tips: tapping Alt on its own shows a letter over each ribbon tab, the letter picks the tab, Esc or a click puts them away. An Alt that is used
+    /// Key tips: tapping Alt on its own shows a letter over each ribbon tab; a letter picks the tab and then shows the letters of the
+    /// command buttons on that tab (second level), where a letter runs the command. Esc or a click puts them away. An Alt that is used
     /// with another key (Alt+Q for the search, Alt+letter shortcuts) is not a tap. Nothing happens while a text box has the keyboard.
-    fn key_tip_input(&mut self, ctx: &egui::Context, letters: &[char]) {
+    fn key_tip_input(&mut self, ctx: &egui::Context, letters: &[char], action: &mut Option<Action>) {
         let (alt, typed, esc, pressed, alt_key) = ctx.input(|input| {
             let typed: Vec<char> = input.events.iter().filter_map(|event| if let egui::Event::Text(text) = event { text.chars().next() } else { None }).collect();
             let alt_key = input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.alt));
@@ -10839,15 +10878,31 @@ impl LayoutCraftApp {
         if !alt && self.alt_was_down {
             if self.alt_armed {
                 self.key_tips = !self.key_tips;
+                self.command_key_tips = false;
             }
             self.alt_armed = false;
         }
         self.alt_was_down = alt;
-        if !self.key_tips || alt {
+        if (!self.key_tips && !self.command_key_tips) || alt {
             return;
         }
         if esc || pressed {
             self.key_tips = false;
+            self.command_key_tips = false;
+            return;
+        }
+        if self.command_key_tips {
+            for c in typed {
+                let hit = self.key_tip_command_letters.iter().find(|(_, letter)| letter.eq_ignore_ascii_case(&c)).map(|(id, _)| id.clone());
+                if let Some(id) = hit {
+                    if let Some(native) = ribbon::native(&id).filter(|command| self.command_enabled(*command)) {
+                        self.press_command(native, self.command_selected(native), action);
+                    }
+                    self.key_tips = false;
+                    self.command_key_tips = false;
+                    return;
+                }
+            }
             return;
         }
         for c in typed {
@@ -10855,6 +10910,7 @@ impl LayoutCraftApp {
                 self.ribbon_tab = index;
                 self.ribbon_peek = self.ribbon_collapsed;
                 self.key_tips = false;
+                self.command_key_tips = !self.ribbon_collapsed;
                 return;
             }
         }
@@ -14076,7 +14132,9 @@ impl LayoutCraftApp {
             let names: Vec<&str> = self.ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
             ribbon::key_tip_letters(&names)
         };
-        self.key_tip_input(&ctx, &tip_letters);
+        let shown = self.ribbon_tab.min(self.ribbon.tabs.len().saturating_sub(1));
+        self.key_tip_command_letters = self.ribbon.tabs.get(shown).map(ribbon::command_key_tip_letters).unwrap_or_default();
+        self.key_tip_input(&ctx, &tip_letters, action);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             for index in 0..self.ribbon.tabs.len() {
@@ -14558,6 +14616,14 @@ impl LayoutCraftApp {
         } else {
             response.on_disabled_hover_text(format!("{label} (not in the native app yet)"))
         };
+        if self.command_key_tips {
+            if let Some((_, letter)) = self.key_tip_command_letters.iter().find(|(command, _)| command == id) {
+                // the second-level letter, in the top-right corner of the button
+                let badge = egui::Rect::from_min_size(response.rect.right_top() - egui::vec2(13.0, 1.0), egui::vec2(15.0, 15.0));
+                ui.painter().rect(badge, 3.0, ui.visuals().extreme_bg_color, ui.visuals().widgets.active.fg_stroke, egui::StrokeKind::Inside);
+                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, letter.to_string(), egui::FontId::proportional(11.0), ui.visuals().strong_text_color());
+            }
+        }
         if enabled && response.clicked() {
             if let Some(native) = native {
                 self.press_command(native, selected, action);

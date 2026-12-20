@@ -8049,6 +8049,26 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(!driver.texts("Line jumps").is_empty(), "the code choice is labelled");
         assert!(!driver.texts("Line jump style").is_empty(), "the style choice is labelled");
+        assert!(!driver.texts("Line jump width").is_empty(), "the width size is labelled");
+        assert!(!driver.texts("Line jump height").is_empty(), "the height size is labelled");
+        // dragging the width field changes the page's factor, one undo step (not one per pointer move)
+        let labels = ["Width", "Height", "Print orientation", "Units", "Background page", "Line jumps", "Line jump style", "Line jump width", "Line jump height"];
+        let column = labels.iter().filter_map(|text| driver.texts(text).first().map(|rect| rect.right())).fold(0.0_f32, f32::max) + 12.0;
+        let width = *driver.texts("Line jump width").first().unwrap();
+        let at = pos2(column, width.center().y);
+        let before = driver.app.engine.line_jump(0).unwrap();
+        let depth = driver.app.engine.undo_depth();
+        driver.drag(at, at + vec2(150.0, 0.0));
+        let after = driver.app.engine.line_jump(0).unwrap();
+        assert!(after.factor_x > before.factor_x + 0.5, "{before:?} -> {after:?} {}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step for the drag: {}", driver.app.status);
+        // and the field shows the page's new value after the drag
+        let height = *driver.texts("Line jump height").first().unwrap();
+        driver.app.page_setup_jump.factor_y = 1.5;
+        driver.frames(3);
+        let jump = driver.app.engine.line_jump(0).unwrap();
+        assert!((jump.factor_y - 1.5).abs() < 1e-6, "{jump:?} {}", driver.app.status);
+        assert!(height.center().y > width.center().y, "the height field sits below the width field");
     }
 
     #[test]
@@ -10309,6 +10329,10 @@ struct LayoutCraftApp {
     page_setup_size: (f64, f64),
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
+    /// Page setup's line jump choices as edited; a change applies at once, one undo step, except while a size is dragged.
+    page_setup_jump: layoutcraft_model::LineJump,
+    /// The page, and its line jumps then, that Page setup's line jump fields were last filled from.
+    page_setup_jump_read: Option<(usize, layoutcraft_model::LineJump)>,
     comments_open: bool,
     /// The open file as it was last seen on disk, the time it was last looked at, and a change found by looking (the window asks what to do).
     disk_seen: Option<filewatch::Seen>,
@@ -10585,6 +10609,8 @@ impl LayoutCraftApp {
             check_bpmn_error: None,
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
+            page_setup_jump: Default::default(),
+            page_setup_jump_read: None,
             comments_open: false,
             disk_seen: None,
             disk_checked: web_time::Instant::now(),
@@ -19955,6 +19981,13 @@ impl eframe::App for LayoutCraftApp {
             // the background page that is to be an ordinary page again
             let mut ordinary: Option<String> = None;
             let mut jump_change: Option<layoutcraft_model::LineJump> = None;
+            let jump = self.engine.line_jump(self.page_index).unwrap_or_default();
+            if self.page_setup_jump_read.as_ref() != Some(&(self.page_index, jump.clone())) {
+                self.page_setup_jump = jump.clone();
+                self.page_setup_jump_read = Some((self.page_index, jump.clone()));
+            }
+            let mut next = self.page_setup_jump.clone();
+            let mut factor_dragged = false;
             egui::Window::new("Page setup").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 egui::Grid::new("page-setup").num_columns(2).show(ui, |ui| {
                     ui.label("Width");
@@ -19991,9 +20024,7 @@ impl eframe::App for LayoutCraftApp {
                             .on_hover_text("Shown beneath this page; choosing applies at once");
                     }
                     ui.end_row();
-                    // line jumps: which lines hop and how the hop looks (Page setup > Layout and Routing in Visio); chosen at once
-                    let jump = self.engine.line_jump(self.page_index).unwrap_or_default();
-                    let mut next = jump.clone();
+                    // line jumps: which lines hop, how the hop looks and its size (Page setup > Layout and Routing in Visio); chosen at once
                     let label = ui.label("Line jumps");
                     let codes = [(0, "Never"), (1, "Horizontal lines hop"), (2, "Vertical lines hop"), (3, "The last routed hops"), (5, "The first routed hops")];
                     egui::ComboBox::from_id_salt("line-jump-code")
@@ -20020,10 +20051,25 @@ impl eframe::App for LayoutCraftApp {
                         .labelled_by(label.id)
                         .on_hover_text("The shape of the jump; applies at once");
                     ui.end_row();
-                    if next != jump {
-                        jump_change = Some(next);
-                    }
+                    let label = ui.label("Line jump width");
+                    let response = ui
+                        .add(egui::DragValue::new(&mut next.factor_x).range(0.1..=10.0).speed(0.05).update_while_editing(false))
+                        .labelled_by(label.id)
+                        .on_hover_text("How wide a jump is, as a factor of the standard width (0.1 to 10); applies at once");
+                    factor_dragged |= response.dragged();
+                    ui.end_row();
+                    let label = ui.label("Line jump height");
+                    let response = ui
+                        .add(egui::DragValue::new(&mut next.factor_y).range(0.1..=10.0).speed(0.05).update_while_editing(false))
+                        .labelled_by(label.id)
+                        .on_hover_text("How high a jump rises, as a factor of the standard height (0.1 to 10); applies at once");
+                    factor_dragged |= response.dragged();
+                    ui.end_row();
                 });
+                self.page_setup_jump = next.clone();
+                if next != jump && !factor_dragged {
+                    jump_change = Some(next);
+                }
                 for page in backgrounds["backgrounds"].as_array().into_iter().flatten() {
                     if let (Some(id), Some(name)) = (page["id"].as_str(), page["name"].as_str()) {
                         if ui.button(format!("Make {name} an ordinary page")).on_hover_text("It gets a page tab again; pages that showed it no longer do").clicked() {
@@ -20040,6 +20086,8 @@ impl eframe::App for LayoutCraftApp {
             }
             if let Some(next) = jump_change {
                 let result = self.engine.set_line_jump(self.page_index, &next);
+                // the next frame fills the fields from the page again (the rounded values, or the old ones after a refusal)
+                self.page_setup_jump_read = None;
                 let selected = self.selected.clone();
                 self.finish_edit(&ctx, result, "Line jumps changed", selected);
             }

@@ -19,7 +19,7 @@ fn every_built_in_template_makes_a_drawing_with_its_own_shapes() {
         let model = serde_json::to_value(engine.document().unwrap()).unwrap();
         let labels: Vec<&str> = model["pages"][0]["shapes"].as_array().unwrap().iter().filter_map(|s| s["label"].as_str()).collect();
         assert!(labels.iter().any(|l| !l.is_empty()), "{id} ({name}) has text: {labels:?}");
-        if matches!(*id, "flowchart" | "org-chart" | "network" | "cross-functional") {
+        if matches!(*id, "flowchart" | "org-chart" | "network" | "cross-functional" | "basic-electrical") {
             assert!(connectors >= 4, "{id} has connectors ({connectors})");
         }
         // the template survives a save and a reopen

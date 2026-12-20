@@ -11,6 +11,7 @@ pub const BUILTIN_TEMPLATES: &[(&str, &str, &str)] = &[
     ("network", "Network", "A router, a switch and three connected devices"),
     ("floor-plan", "Floor plan", "Three rooms around a hall, with a table in the hall"),
     ("cross-functional", "Cross-functional flowchart", "Three lanes with a request, a check, an approval, an order and a shipment"),
+    ("basic-electrical", "Basic electrical", "A battery, a switch, a lamp, a resistor and an ammeter in one circuit"),
 ];
 
 const ROUNDED: i32 = 1;
@@ -31,6 +32,7 @@ impl Engine {
             "network" => self.template_network(width, height)?,
             "floor-plan" => self.template_floor_plan(width, height)?,
             "cross-functional" => self.template_cross_functional(width, height)?,
+            "basic-electrical" => self.template_electrical(width, height)?,
             _ => self.template_timeline(width, height)?,
         }
         self.history.clear();
@@ -130,6 +132,27 @@ impl Engine {
         self.add_connector(0, &check, None, &approve, None)?;
         self.add_connector(0, &approve, None, &record, None)?;
         self.add_connector(0, &record, None, &ship, None)?;
+        Ok(())
+    }
+
+    fn template_electrical(&mut self, width: f64, height: f64) -> Result<(), String> {
+        // one circuit loop: battery, switch and lamp along the top, resistor and ammeter along the bottom
+        let margin = 1.0;
+        let left = margin + 1.0;
+        let mid = width / 2.0;
+        let right = width - margin - 1.0;
+        let top = height - 1.6;
+        let bottom = 1.6;
+        let battery = self.template_shape(RECTANGLE, left, top, 2.0, 0.8, "Battery 12 V")?;
+        let switch = self.template_shape(ROUNDED, mid, top, 1.8, 0.7, "Switch")?;
+        let lamp = self.template_shape(ELLIPSE, right, top, 1.5, 0.9, "Lamp")?;
+        let resistor = self.template_shape(RECTANGLE, right, bottom, 2.0, 0.7, "Resistor")?;
+        let ammeter = self.template_shape(ELLIPSE, left, bottom, 1.5, 0.9, "Ammeter")?;
+        self.add_connector(0, &battery, None, &switch, None)?;
+        self.add_connector(0, &switch, None, &lamp, None)?;
+        self.add_connector(0, &lamp, None, &resistor, None)?;
+        self.add_connector(0, &resistor, None, &ammeter, None)?;
+        self.add_connector(0, &ammeter, None, &battery, None)?;
         Ok(())
     }
 

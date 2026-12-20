@@ -91,7 +91,7 @@ commands exist; a new button changes those lists, so say so in the pull request.
 ## Partly there (P0 and P1)
 
 - Dynamic grid and AutoConnect: simpler than described in 43.
-- Task panes menu, comments pane (replies since T3-12 step 1; not docked), Shape Data window (one shape at a time, not docked), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
+- Task panes menu, comments pane (replies since T3-12 step 1; not docked), Shape Data window (one shape at a time, not docked; the right-hand Inspector panel also lists the selected shape's visible fields in sort order, with a Shape Fields... button to edit them, since 2026-12-20: test `the_inspector_shows_the_selected_shape_data_in_order_and_hides_hidden_fields`), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
   pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
   are kept in the file but not glued to).
 - Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme

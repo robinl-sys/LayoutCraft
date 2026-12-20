@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Inspector panel: the right-hand Inspector shows the selected shape's Shape Data fields (visible ones, in their sort order) and a Shape Fields button to edit them, with its size, position, style and text.
 - AI assistant (MCP): the new `new_from_template` tool starts a drawing from any built-in template (flowchart, org chart, timeline, network, floor plan, cross-functional flowchart, basic electrical), on Letter or A4 paper.
 - Command search (Alt+Q): opening the box empty lists the last five commands you ran; click one to run it, and Esc closes the list.
 - Accessibility: while key tips are shown, a screen reader is told every letter with its tab, command or File page entry through a live status announcement, and the status line says how to close them.

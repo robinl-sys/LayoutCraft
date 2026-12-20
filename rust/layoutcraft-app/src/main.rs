@@ -7099,6 +7099,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_inspector_shows_the_selected_shape_data_in_order_and_hides_hidden_fields() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.edit(0, 17, &format!("{}\n{}", ids[0], serde_json::json!({"name":"Owner","label":"Owner","value":"Tariq","type":0})), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 17, &format!("{}\n{}", ids[0], serde_json::json!({"name":"Serial","label":"Serial number","value":"SN-42","type":0})), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 17, &format!("{}\n{}", ids[0], serde_json::json!({"name":"Secret","label":"Secret","value":"hiddenvalue","type":0,"invisible":true})), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.inspector_open = true;
+        driver.frames(4);
+        assert!(!driver.texts("Shape Data").is_empty(), "the selected shape's data is in the inspector");
+        assert!(!driver.texts("Owner:").is_empty() && !driver.texts("Tariq").is_empty());
+        assert!(!driver.texts("Serial number:").is_empty() && !driver.texts("SN-42").is_empty());
+        assert!(driver.texts("hiddenvalue").is_empty(), "hidden fields are not shown");
+        let owner = driver.texts("Owner:")[0];
+        let serial = driver.texts("Serial number:")[0];
+        assert!(owner.top() < serial.top(), "fields are in sort order (Owner, then Serial)");
+        // the panel's button opens the Shape Fields window for editing
+        let fields = *driver.texts("Shape Fields...").first().expect("the Shape Fields button");
+        driver.click(fields.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.data_pane.is_some(), "Shape Fields opens from the inspector");
+    }
+
+    #[test]
     fn command_search_lists_recent_commands_when_empty_and_a_recent_one_runs() {
         let (mut driver, ids) = Driver::new();
         driver.app.selected = Some(ids[0].clone());
@@ -18690,12 +18713,35 @@ impl eframe::App for LayoutCraftApp {
                                 ui.label(egui::RichText::new(text).monospace());
                             }
                         }
-                        if let Some(shape) = self.doc_shape(&selected) {
+                        if let Some(shape) = self.doc_shape(&selected).cloned() {
                             ui.add_space(4.0);
                             if shape.group.is_some() {
                                 ui.label("Part of a group (click the group again to pick another part)");
                             } else if shape.rot.abs() >= 1e-6 {
                                 ui.label("Rotated: move only, resize disabled");
+                            }
+                            // the selection's Shape Data (the contextual properties panel of T3-11): visible fields, in sort order
+                            let mut rows = shape.data.clone();
+                            if let Some(order) = self.engine.data_rows_in_order(self.page_index, &selected).ok() {
+                                rows.sort_by_key(|row| order.iter().position(|name| *name == row.name).unwrap_or(usize::MAX));
+                            }
+                            if !rows.is_empty() {
+                                ui.separator();
+                                ui.label("Shape Data");
+                                let visible: Vec<&DataRow> = rows.iter().filter(|row| row.invisible == 0).collect();
+                                if visible.is_empty() {
+                                    ui.label(egui::RichText::new("All fields are hidden.").weak());
+                                }
+                                for row in visible {
+                                    let title = if row.label.is_empty() { &row.name } else { &row.label };
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(egui::RichText::new(format!("{title}:")).strong());
+                                        ui.label(if row.value.is_empty() { "(empty)" } else { &row.value });
+                                    });
+                                }
+                            }
+                            if ui.small_button("Shape Fields...").on_hover_text("Edit the shape's fields and screen tip").clicked() && self.data_pane.is_none() {
+                                self.data_pane = Some(DataPane::default());
                             }
                         }
                         self.shape_name_controls(ui, &selected, &mut field_commit);

@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Keyboard shortcuts: the Help > Keyboard shortcuts window scrolls its list to fit a 1080p screen, and File > Options has a Keyboard shortcuts editor where the Tools, Arrange, Text and View shortcuts can be changed (press the new keys), reset one or all, with a conflict refused and named; changes are kept in `shortcuts.txt`.
 - Print now shows its settings as a pane of the File page in place of the New view (like Options): New or Cancel returns to the New view, and Back or Esc leaves the page.
 - File page: cancelling a file dialog (Open, Open in new tab, Open model JSON, Check a file, Open and Repair, Save, Save as, Save model JSON) returns to the File page's New view instead of the drawing.
 - Options now opens as a pane of the File page in place of the New view (scrollable, not a separate window that can overflow short screens); choosing New in the File page's left column brings the New view back.

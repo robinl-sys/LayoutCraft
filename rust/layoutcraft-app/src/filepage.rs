@@ -138,12 +138,46 @@ impl LayoutCraftApp {
         let mut labels: Vec<&str> = vec!["\u{2190} Back"];
         labels.extend(entries.iter().map(|(_, label, _)| *label));
         let letters = ribbon::label_key_tip_letters(&labels);
+        // a shortcut being recorded in the Options pane takes the next key press (Esc cancels it and does not leave the page)
+        let mut capture_consumed = false;
+        if self.shortcut_capture.is_some() {
+            let mut taken: Option<(egui::Key, egui::Modifiers)> = None;
+            let mut cancel = false;
+            ctx.input(|input| {
+                for event in &input.events {
+                    if let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = event {
+                        if *key == egui::Key::Escape && !modifiers.ctrl && !modifiers.alt && !modifiers.shift {
+                            cancel = true;
+                        } else {
+                            taken = Some((*key, *modifiers));
+                        }
+                        break;
+                    }
+                }
+            });
+            if cancel || taken.is_some() {
+                if cancel {
+                    self.shortcut_capture = None;
+                    self.shortcut_message = "Shortcut change cancelled.".to_string();
+                } else if let Some((key, modifiers)) = taken {
+                    self.finish_shortcut_capture(key, modifiers);
+                }
+                capture_consumed = true;
+            }
+            // the keys belong to the shortcut editor: no text field, key tip or page key sees them
+            ctx.input_mut(|input| input.events.retain(|event| !matches!(event, egui::Event::Key { .. } | egui::Event::Text(_))));
+        }
         // key tips on the File page: Alt tapped on its own letters these entries; a letter runs an enabled one, Esc or a click closes
-        let (alt, typed, esc_key, pressed, alt_key) = ctx.input(|input| {
-            let typed: Vec<char> = input.events.iter().filter_map(|event| if let egui::Event::Text(text) = event { text.chars().next() } else { None }).collect();
-            let alt_key = input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.alt));
-            (input.modifiers.alt, typed, input.key_pressed(egui::Key::Escape), input.pointer.any_pressed(), alt_key)
-        });
+        let taking_shortcut = capture_consumed || self.shortcut_capture.is_some();
+        let (alt, typed, esc_key, pressed, alt_key) = if taking_shortcut {
+            (false, Vec::new(), false, false, false)
+        } else {
+            ctx.input(|input| {
+                let typed: Vec<char> = input.events.iter().filter_map(|event| if let egui::Event::Text(text) = event { text.chars().next() } else { None }).collect();
+                let alt_key = input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.alt));
+                (input.modifiers.alt, typed, input.key_pressed(egui::Key::Escape), input.pointer.any_pressed(), alt_key)
+            })
+        };
         if alt && !self.alt_was_down {
             self.alt_armed = !ctx.egui_wants_keyboard_input();
         }

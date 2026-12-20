@@ -7,7 +7,7 @@ use std::path::Path;
 
 use eframe::egui;
 
-use super::{appearance, autorecover, i18n, myshapes, quick_shapes, ribbon, settings, svgimport, templates, LayoutCraftApp};
+use super::{appearance, autorecover, i18n, myshapes, quick_shapes, ribbon, settings, shortcuts, svgimport, templates, LayoutCraftApp};
 
 /// The commands the quick access toolbar holds until the user changes them.
 const QAT_DEFAULT: [&str; 3] = ["save", "undo", "redo"];
@@ -65,6 +65,9 @@ impl LayoutCraftApp {
             if let Some(text) = settings::read_text("recent-commands.txt") {
                 self.recent_commands = parse_ids(&text).into_iter().take(5).collect();
             }
+            if let Some(text) = settings::read_text("shortcuts.txt") {
+                self.key_bindings.load(&text);
+            }
         }
         self.rebuild_ribbon();
     }
@@ -114,6 +117,7 @@ impl LayoutCraftApp {
         }
         let (mut changed, mut restore) = (false, false);
         let (mut remove, mut up, mut down, mut add) = (None, None, None, None);
+        let (mut shortcut_capture, mut reset_shortcut, mut reset_all_shortcuts) = (None, None, false);
         let mut apply_my_shapes = false;
         let mut apply_template_folder = false;
         let mut clear_recent = false;
@@ -217,6 +221,8 @@ impl LayoutCraftApp {
             if ui.button("Restore the defaults").clicked() {
                 restore = true;
             }
+            ui.separator();
+
             ui.separator();
 
             ui.heading("Appearance and language");
@@ -362,6 +368,42 @@ impl LayoutCraftApp {
                     self.autorecover.save();
                 }
             });
+            ui.separator();
+
+            ui.heading("Keyboard shortcuts");
+            ui.label("Choose Change and press the new keys (Ctrl or Alt with one key); Esc cancels. The Tools, Arrange, Text and View keys below can be changed; the editing keys (Ctrl+C, Ctrl+V, Ctrl+Z, F2 ...) stay fixed.");
+            let capturing = self.shortcut_capture.is_some();
+            for (group, rows) in shortcuts::groups() {
+                egui::CollapsingHeader::new(group).default_open(true).show(ui, |ui| {
+                    egui::Grid::new(format!("shortcut-editor-{group}")).num_columns(4).show(ui, |ui| {
+                        for shortcut in rows {
+                            ui.label(shortcut.label);
+                            ui.monospace(self.key_bindings.binding(shortcut.id).map(|binding| binding.display()).unwrap_or_default());
+                            if self.shortcut_capture.as_deref() == Some(shortcut.id) {
+                                ui.label(egui::RichText::new("Press keys (Esc cancels)...").strong());
+                            } else {
+                                let change = ui.add_enabled(!capturing, egui::Button::new("Change"));
+                                ui.ctx().accesskit_node_builder(change.id, |node| node.set_label(format!("Change {}", shortcut.label)));
+                                if change.clicked() {
+                                    shortcut_capture = Some(shortcut.id.to_string());
+                                }
+                            }
+                            let reset = ui.add_enabled(self.key_bindings.is_custom(shortcut.id) && !capturing, egui::Button::new("Reset"));
+                            ui.ctx().accesskit_node_builder(reset.id, |node| node.set_label(format!("Reset {} to its default", shortcut.label)));
+                            if reset.clicked() {
+                                reset_shortcut = Some(shortcut.id.to_string());
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+            }
+            if !self.shortcut_message.is_empty() {
+                ui.label(egui::RichText::new(&self.shortcut_message).strong());
+            }
+            if ui.button("Reset all shortcuts").clicked() {
+                reset_all_shortcuts = true;
+            }
         });
         if let Some(index) = remove {
             self.qat_commands.remove(index);
@@ -458,6 +500,23 @@ impl LayoutCraftApp {
         if avoid != before_avoid {
             self.engine.set_avoid_shapes(avoid);
             self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
+        }
+        if let Some(id) = shortcut_capture {
+            self.shortcut_capture = Some(id);
+            self.shortcut_message.clear();
+        }
+        if let Some(id) = reset_shortcut {
+            self.key_bindings.reset(&id);
+            if let Some(shortcut) = shortcuts::find(&id) {
+                self.shortcut_message = format!("{}: back to {}.", shortcut.label, self.key_bindings.binding(&id).map(|binding| binding.display()).unwrap_or_default());
+            }
+            self.save_shortcuts();
+        }
+        if reset_all_shortcuts {
+            self.key_bindings.reset_all();
+            self.shortcut_capture = None;
+            self.shortcut_message = "Every listed shortcut is back to its default.".to_string();
+            self.save_shortcuts();
         }
     }
 }

@@ -38,6 +38,7 @@ mod quick_shapes;
 mod options;
 mod ribbon;
 mod settings;
+mod shortcuts;
 mod staging;
 mod templates;
 mod stencilhandles;
@@ -396,30 +397,11 @@ mod nudge_tests {
     }
 }
 
-/// The keys of the arrange commands. The first key listed for a command is the one Visio documents (`docs/43-ui-parity.md` 4.1);
-/// egui ignores an extra Shift when it matches a shortcut, so a Shift binding comes before a plain one on the same key.
-/// Plain letters are not shortcuts: typing them on a selected shape edits its text.
-const ARRANGE_KEYS: &[(egui::Modifiers, egui::Key, ArrangeCmd)] = &[
-    (CTRL_SHIFT, egui::Key::U, ArrangeCmd::Ungroup),
-    (egui::Modifiers::CTRL, egui::Key::G, ArrangeCmd::Group),
-    (CTRL_SHIFT, egui::Key::F, ArrangeCmd::Order(2)),
-    (CTRL_SHIFT, egui::Key::B, ArrangeCmd::Order(3)),
-    (egui::Modifiers::CTRL, egui::Key::L, ArrangeCmd::RotateLeft),
-    (egui::Modifiers::CTRL, egui::Key::R, ArrangeCmd::RotateQuarter),
-    (egui::Modifiers::CTRL, egui::Key::H, ArrangeCmd::Flip(false)),
-    (egui::Modifiers::CTRL, egui::Key::J, ArrangeCmd::Flip(true)),
-];
-
 const CTRL_SHIFT: egui::Modifiers = egui::Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: false };
-
-/// Takes the first arrange shortcut pressed in this frame out of the input.
-fn consume_arrange_key(input: &mut egui::InputState) -> Option<ArrangeCmd> {
-    ARRANGE_KEYS.iter().find(|(modifiers, key, _)| input.consume_key(*modifiers, *key)).map(|(_, _, command)| *command)
-}
 
 #[cfg(test)]
 mod arrange_key_tests {
-    use super::{consume_arrange_key, ArrangeCmd};
+    use super::{consume_edit_key, shortcuts::ShortcutMap, ArrangeCmd, EditKey};
     use eframe::egui::{self, Key, Modifiers};
 
     fn press(key: Key, ctrl: bool, shift: bool) -> Option<ArrangeCmd> {
@@ -428,7 +410,10 @@ mod arrange_key_tests {
         let event = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
         let mut input = egui::InputState::default();
         input.events.push(event);
-        consume_arrange_key(&mut input)
+        match consume_edit_key(&mut input, &ShortcutMap::default()) {
+            Some(EditKey::Arrange(command)) => Some(command),
+            _ => None,
+        }
     }
 
     #[test]
@@ -474,46 +459,61 @@ enum ViewKey {
     ZoomOut,
 }
 
-/// Tool and view shortcuts for features the app has, with Visio's documented keys (`docs/43-ui-parity.md` 4.1). The draw
-/// numbers are the positions in the ribbon's draw tools: 0 rectangle, 2 ellipse, 6 line.
-const VIEW_KEYS: &[(egui::Modifiers, egui::Key, ViewKey)] = &[
-    // before Ctrl+1: egui ignores an extra Shift; some keyboards report Shift+1 as "!"
-    (CTRL_SHIFT, egui::Key::Num1, ViewKey::Tool(Tool::ConnectionPoint)),
-    (CTRL_SHIFT, egui::Key::Exclamationmark, ViewKey::Tool(Tool::ConnectionPoint)),
-    (egui::Modifiers::CTRL, egui::Key::Num1, ViewKey::Tool(Tool::Select)),
-    // the text block tool (moves the text inside a shape); the Shift binding before any Ctrl+4 that may come
-    (CTRL_SHIFT, egui::Key::Num4, ViewKey::Tool(Tool::TextBlock)),
-    // the text tool draws a text box
-    (egui::Modifiers::CTRL, egui::Key::Num2, ViewKey::Tool(Tool::Draw(5))),
-    (egui::Modifiers::CTRL, egui::Key::Num3, ViewKey::Tool(Tool::Connector)),
-    (egui::Modifiers::CTRL, egui::Key::Num4, ViewKey::Tool(Tool::Draw(DRAW_PENCIL))),
-    (egui::Modifiers::CTRL, egui::Key::Num5, ViewKey::Tool(Tool::Draw(DRAW_FREEFORM))),
-    (egui::Modifiers::CTRL, egui::Key::Num6, ViewKey::Tool(Tool::Draw(6))),
-    (egui::Modifiers::CTRL, egui::Key::Num7, ViewKey::Tool(Tool::Draw(DRAW_ARC))),
-    (egui::Modifiers::CTRL, egui::Key::Num8, ViewKey::Tool(Tool::Draw(0))),
-    (egui::Modifiers::CTRL, egui::Key::Num9, ViewKey::Tool(Tool::Draw(2))),
-    (CTRL_SHIFT, egui::Key::W, ViewKey::FitPage),
-    (egui::Modifiers::CTRL, egui::Key::PageDown, ViewKey::NextPage),
-    (egui::Modifiers::CTRL, egui::Key::PageUp, ViewKey::PreviousPage),
-    (egui::Modifiers::CTRL, egui::Key::F, ViewKey::Find),
-    (egui::Modifiers::CTRL, egui::Key::K, ViewKey::Hyperlink),
-    (egui::Modifiers::NONE, egui::Key::F3, ViewKey::StyleSettings),
-    (egui::Modifiers::NONE, egui::Key::F5, ViewKey::FullScreen),
-    (egui::Modifiers::NONE, egui::Key::F8, ViewKey::AlignButtons),
-    (egui::Modifiers::ALT, egui::Key::F9, ViewKey::SnapDialog),
-    (egui::Modifiers::NONE, egui::Key::F7, ViewKey::SpellCheck),
-    // Ctrl+F1 (collapse the ribbon) is taken before these keys are read
-    (egui::Modifiers::NONE, egui::Key::F1, ViewKey::Help),
-    // the Shift binding first: egui ignores an extra Shift
-    (ALT_SHIFT, egui::Key::F6, ViewKey::ZoomOut),
-    (egui::Modifiers::ALT, egui::Key::F6, ViewKey::ZoomIn),
+/// Tool and view shortcuts for features the app has, with their editable ids (`shortcuts.rs`): Visio's documented keys
+/// (`docs/43-ui-parity.md` 4.1) by default. The draw numbers are the positions in the ribbon's draw tools: 0 rectangle,
+/// 2 ellipse, 6 line.
+const VIEW_KEY_ROWS: &[(&str, ViewKey)] = &[
+    ("tool.connectionPoint", ViewKey::Tool(Tool::ConnectionPoint)),
+    ("tool.select", ViewKey::Tool(Tool::Select)),
+    ("tool.textBlock", ViewKey::Tool(Tool::TextBlock)),
+    ("tool.text", ViewKey::Tool(Tool::Draw(5))),
+    ("tool.connector", ViewKey::Tool(Tool::Connector)),
+    ("tool.pencil", ViewKey::Tool(Tool::Draw(DRAW_PENCIL))),
+    ("tool.freeform", ViewKey::Tool(Tool::Draw(DRAW_FREEFORM))),
+    ("tool.line", ViewKey::Tool(Tool::Draw(6))),
+    ("tool.arc", ViewKey::Tool(Tool::Draw(DRAW_ARC))),
+    ("tool.rectangle", ViewKey::Tool(Tool::Draw(0))),
+    ("tool.ellipse", ViewKey::Tool(Tool::Draw(2))),
+    ("view.fit", ViewKey::FitPage),
+    ("view.nextPage", ViewKey::NextPage),
+    ("view.previousPage", ViewKey::PreviousPage),
+    ("view.find", ViewKey::Find),
+    ("view.hyperlink", ViewKey::Hyperlink),
+    ("view.styleSettings", ViewKey::StyleSettings),
+    ("view.fullScreen", ViewKey::FullScreen),
+    ("view.alignButtons", ViewKey::AlignButtons),
+    ("view.snapDialog", ViewKey::SnapDialog),
+    ("view.spellCheck", ViewKey::SpellCheck),
+    ("view.shortcuts", ViewKey::Help),
+    ("view.zoomIn", ViewKey::ZoomIn),
+    ("view.zoomOut", ViewKey::ZoomOut),
 ];
 
-const ALT_SHIFT: egui::Modifiers = egui::Modifiers { alt: true, ctrl: false, shift: true, mac_cmd: false, command: false };
+/// The rows of `rows` with their current bindings, the more specific bindings first (egui's `consume_key` ignores an extra
+/// Shift or Alt, so Ctrl+Shift+W has to be tried before Ctrl+W), ties in their listed order.
+fn sorted_by_specificity<'a, T: Copy>(rows: &'a [(&'a str, T)], keys: &shortcuts::ShortcutMap) -> Vec<(u8, &'a str, T)> {
+    let mut out: Vec<(u8, usize, &str, T)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (id, command))| Some((keys.binding(id)?.specificity(), index, *id, *command)))
+        .collect();
+    out.sort_by_key(|(specificity, index, ..)| (std::cmp::Reverse(*specificity), *index));
+    out.into_iter().map(|(specificity, _, id, command)| (specificity, id, command)).collect()
+}
 
-/// Takes the first tool or view shortcut pressed in this frame out of the input.
-fn consume_view_key(input: &mut egui::InputState) -> Option<ViewKey> {
-    VIEW_KEYS.iter().find(|(modifiers, key, _)| input.consume_key(*modifiers, *key)).map(|(_, _, command)| *command)
+/// Takes the first tool or view shortcut pressed in this frame out of the input, using the person's bindings.
+fn consume_view_key(input: &mut egui::InputState, keys: &shortcuts::ShortcutMap) -> Option<ViewKey> {
+    // some keyboards report Shift+1 as "!": the connection point tool answers it too while its binding is still the default
+    let connection_point_default = shortcuts::find("tool.connectionPoint").map(|shortcut| shortcut.default.clone());
+    if keys.binding("tool.connectionPoint").is_some() && keys.binding("tool.connectionPoint") == connection_point_default && input.consume_key(CTRL_SHIFT, egui::Key::Exclamationmark) {
+        return Some(ViewKey::Tool(Tool::ConnectionPoint));
+    }
+    for (_, id, command) in sorted_by_specificity(VIEW_KEY_ROWS, keys) {
+        if keys.consume(input, id) {
+            return Some(command);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -521,11 +521,17 @@ mod view_key_tests {
     use super::{consume_view_key, Tool, ViewKey};
     use eframe::egui::{self, Key, Modifiers};
 
-    fn press(key: Key, ctrl: bool, shift: bool) -> Option<ViewKey> {
+    use super::shortcuts::ShortcutMap;
+
+    fn press_with(key: Key, ctrl: bool, shift: bool, keys: &ShortcutMap) -> Option<ViewKey> {
         let modifiers = Modifiers { alt: false, ctrl, shift, mac_cmd: false, command: ctrl };
         let mut input = egui::InputState::default();
         input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
-        consume_view_key(&mut input)
+        consume_view_key(&mut input, keys)
+    }
+
+    fn press(key: Key, ctrl: bool, shift: bool) -> Option<ViewKey> {
+        press_with(key, ctrl, shift, &ShortcutMap::default())
     }
 
     #[test]
@@ -555,17 +561,34 @@ mod view_key_tests {
         assert!(press(Key::F9, false, false).is_none());
         let mut input = egui::InputState::default();
         input.events.push(egui::Event::Key { key: Key::F9, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT });
-        assert!(consume_view_key(&mut input) == Some(ViewKey::SnapDialog));
+        assert!(consume_view_key(&mut input, &ShortcutMap::default()) == Some(ViewKey::SnapDialog));
         let alt = |key: Key, shift: bool| {
             let mut input = egui::InputState::default();
             input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers { shift, ..Modifiers::ALT } });
-            consume_view_key(&mut input)
+            consume_view_key(&mut input, &ShortcutMap::default())
         };
         assert!(alt(Key::F6, false) == Some(ViewKey::ZoomIn) && alt(Key::F6, true) == Some(ViewKey::ZoomOut));
         assert!(press(Key::F6, false, false).is_none());
         // F1 is help; Ctrl+F1 belongs to the ribbon
         assert!(press(Key::F1, false, false) == Some(ViewKey::Help) && press(Key::F1, true, false).is_none());
         assert!(press(Key::F7, false, false) == Some(ViewKey::SpellCheck), "F7 checks the spelling");
+    }
+
+    #[test]
+    fn changed_bindings_are_used_and_shift_bindings_do_not_swallow_plain_ones() {
+        let mut keys = ShortcutMap::default();
+        keys.set("view.find", super::shortcuts::Binding::parse("Ctrl+G").unwrap());
+        assert!(press_with(Key::G, true, false, &keys) == Some(ViewKey::Find));
+        assert!(press_with(Key::F, true, false, &keys).is_none(), "the old key no longer finds");
+        // the connection point tool's "!" alias goes away when it is rebound
+        keys.set("tool.connectionPoint", super::shortcuts::Binding::parse("Ctrl+Shift+P").unwrap());
+        assert!(press_with(Key::P, true, true, &keys) == Some(ViewKey::Tool(Tool::ConnectionPoint)));
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key { key: Key::Num1, physical_key: None, pressed: true, repeat: false, modifiers: super::CTRL_SHIFT });
+        assert!(consume_view_key(&mut input, &keys) == Some(ViewKey::Tool(Tool::Select)), "Ctrl+Shift+1 is no longer the connection point tool (the pointer tool matches it without Shift)");
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key { key: Key::Exclamationmark, physical_key: None, pressed: true, repeat: false, modifiers: super::CTRL_SHIFT });
+        assert!(consume_view_key(&mut input, &keys).is_none(), "the ! alias went with the old connection point binding");
     }
 }
 
@@ -2422,9 +2445,6 @@ enum EditKey {
     Size(i8),
 }
 
-/// Font size keys: Ctrl+Shift with the `>` / `<` keys, which the toolkit reports as the period and comma keys.
-const SIZE_KEYS: [(egui::Key, i8); 2] = [(egui::Key::Period, 1), (egui::Key::Comma, -1)];
-
 /// The font sizes, in points, that can be typed into the ribbon.
 const FONT_SIZES: std::ops::RangeInclusive<f64> = 1.0..=1000.0;
 
@@ -2434,24 +2454,35 @@ fn stepped_font_size(px: Option<f64>, delta: f64) -> f64 {
     (points + delta).max(1.0)
 }
 
-/// Text alignment keys. They are taken before the arrange keys: egui ignores an extra Shift when it matches a shortcut, so
-/// Ctrl+J (flip) would otherwise swallow Ctrl+Shift+J.
-const ALIGN_KEYS: [(egui::Key, &str); 4] = [(egui::Key::L, "0"), (egui::Key::C, "1"), (egui::Key::R, "2"), (egui::Key::J, "3")];
-/// Text style keys. They are taken after the arrange keys, which own Ctrl+Shift+B and Ctrl+Shift+U.
-const STYLE_KEYS: [(egui::Key, &str); 3] = [(egui::Key::B, "bold"), (egui::Key::I, "italic"), (egui::Key::U, "underline")];
+/// The selection shortcuts (text alignment and size first, then arrange, then text style), with their editable ids.
+const EDIT_KEY_ROWS: &[(&str, EditKey)] = &[
+    ("text.alignLeft", EditKey::Align("0")),
+    ("text.alignCenter", EditKey::Align("1")),
+    ("text.alignRight", EditKey::Align("2")),
+    ("text.alignJustify", EditKey::Align("3")),
+    ("text.larger", EditKey::Size(1)),
+    ("text.smaller", EditKey::Size(-1)),
+    ("arrange.ungroup", EditKey::Arrange(ArrangeCmd::Ungroup)),
+    ("arrange.group", EditKey::Arrange(ArrangeCmd::Group)),
+    ("arrange.front", EditKey::Arrange(ArrangeCmd::Order(2))),
+    ("arrange.back", EditKey::Arrange(ArrangeCmd::Order(3))),
+    ("arrange.rotateLeft", EditKey::Arrange(ArrangeCmd::RotateLeft)),
+    ("arrange.rotateRight", EditKey::Arrange(ArrangeCmd::RotateQuarter)),
+    ("arrange.flipH", EditKey::Arrange(ArrangeCmd::Flip(false))),
+    ("arrange.flipV", EditKey::Arrange(ArrangeCmd::Flip(true))),
+    ("text.bold", EditKey::Style("bold")),
+    ("text.italic", EditKey::Style("italic")),
+    ("text.underline", EditKey::Style("underline")),
+];
 
-/// Takes the first selection shortcut pressed in this frame out of the input.
-fn consume_edit_key(input: &mut egui::InputState) -> Option<EditKey> {
-    if let Some((_, cell)) = ALIGN_KEYS.iter().find(|(key, _)| input.consume_key(CTRL_SHIFT, *key)) {
-        return Some(EditKey::Align(cell));
+/// Takes the first selection shortcut pressed in this frame out of the input, using the person's bindings.
+fn consume_edit_key(input: &mut egui::InputState, keys: &shortcuts::ShortcutMap) -> Option<EditKey> {
+    for (_, id, command) in sorted_by_specificity(EDIT_KEY_ROWS, keys) {
+        if keys.consume(input, id) {
+            return Some(command);
+        }
     }
-    if let Some((_, delta)) = SIZE_KEYS.iter().find(|(key, _)| input.consume_key(CTRL_SHIFT, *key)) {
-        return Some(EditKey::Size(*delta));
-    }
-    if let Some(command) = consume_arrange_key(input) {
-        return Some(EditKey::Arrange(command));
-    }
-    STYLE_KEYS.iter().find(|(key, _)| input.consume_key(egui::Modifiers::CTRL, *key)).map(|(_, name)| EditKey::Style(name))
+    None
 }
 
 #[cfg(test)]
@@ -2463,7 +2494,7 @@ mod edit_key_tests {
         let modifiers = Modifiers { alt: false, ctrl: true, shift, mac_cmd: false, command: true };
         let mut input = egui::InputState::default();
         input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
-        consume_edit_key(&mut input)
+        consume_edit_key(&mut input, &super::shortcuts::ShortcutMap::default())
     }
 
     #[test]
@@ -2490,6 +2521,21 @@ mod edit_key_tests {
         assert!(press(Key::I, false) == Some(EditKey::Style("italic")));
         assert!(press(Key::Period, true) == Some(EditKey::Size(1)) && press(Key::Comma, true) == Some(EditKey::Size(-1)));
         assert!(press(Key::Period, false).is_none());
+    }
+
+    #[test]
+    fn a_changed_selection_key_is_used() {
+        let mut keys = super::shortcuts::ShortcutMap::default();
+        keys.set("text.bold", super::shortcuts::Binding::parse("Ctrl+Alt+B").unwrap());
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key { key: Key::B, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::ALT });
+        assert!(consume_edit_key(&mut input, &keys) == Some(EditKey::Style("bold")));
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key { key: Key::B, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL });
+        assert!(consume_edit_key(&mut input, &keys).is_none(), "Ctrl+B is free again");
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key { key: Key::B, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::SHIFT });
+        assert!(consume_edit_key(&mut input, &keys) == Some(EditKey::Arrange(ArrangeCmd::Order(3))), "Ctrl+Shift+B still sends to back");
     }
 }
 
@@ -5300,6 +5346,100 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.key(Key::Escape, Modifiers::NONE);
         driver.frames(3);
         assert!(!driver.app.file_page_open() && !driver.app.options_open, "Esc leaves the File page");
+    }
+
+    #[test]
+    fn options_shortcut_editor_changes_a_binding_refuses_conflicts_and_resets() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.frames(3);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
+        driver.frames(4);
+        assert!(driver.app.file_page_open() && driver.app.options_open);
+        // the shortcut editor is below the other settings: wheel the Options pane down to it
+        let scroll_to_shortcuts = |driver: &mut Driver| {
+            driver.run(vec![Event::PointerMoved(pos2(700.0, 400.0))]);
+            for _ in 0..10 {
+                driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, 900.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+                driver.frames(2);
+            }
+            driver.run(vec![Event::PointerMoved(pos2(700.0, 400.0))]);
+            for _ in 0..20 {
+                driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -900.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+                driver.frames(2);
+            }
+        };
+        scroll_to_shortcuts(&mut driver);
+        let named = |driver: &Driver, name: &str| driver.named.iter().find(|(label, ..)| label == name).unwrap_or_else(|| panic!("no control named {name}")).1;
+        // change the Zoom out shortcut (near the end of the editor, in view at the bottom)
+        let change = named(&driver, "Change Zoom out");
+        driver.click(change.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.shortcut_capture.as_deref(), Some("view.zoomOut"));
+        assert!(!driver.texts("Press keys (Esc cancels)...").is_empty(), "the row asks for the new keys in place");
+        driver.run(vec![Event::Key { key: Key::P, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::ALT }]);
+        driver.frames(3);
+        assert!(driver.app.shortcut_capture.is_none(), "the key was taken");
+        assert_eq!(driver.app.key_bindings.binding("view.zoomOut").map(|b| b.display()).as_deref(), Some("Ctrl+Alt+P"));
+        assert_eq!(driver.app.shortcut_message, "Zoom out: Ctrl+Alt+P.", "the editor reports the new keys");
+        driver.run(vec![Event::PointerMoved(pos2(700.0, 400.0))]);
+        driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -300.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+        driver.frames(3);
+        assert!(!driver.texts("Zoom out: Ctrl+Alt+P.").is_empty(), "the report is shown in the pane");
+        assert!(driver.app.file_page_open() && driver.app.options_open, "the Options pane stays open");
+        // a key another listed command has is refused
+        let change = named(&driver, "Change Zoom out");
+        driver.click(change.center(), Modifiers::NONE);
+        driver.frames(2);
+        driver.run(vec![Event::Key { key: Key::Num3, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL }]);
+        driver.frames(3);
+        assert_eq!(driver.app.key_bindings.binding("view.zoomOut").map(|b| b.display()).as_deref(), Some("Ctrl+Alt+P"), "the conflict left the binding as it was");
+        assert!(driver.app.shortcut_message.contains("Connector tool"), "the conflict names the other command: {:?}", driver.app.shortcut_message);
+        // Esc cancels a capture without leaving the File page
+        let change = named(&driver, "Change Zoom out");
+        driver.click(change.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.shortcut_capture.is_some());
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.shortcut_capture.is_none() && driver.app.file_page_open() && driver.app.options_open, "Esc only cancelled the capture");
+        assert!(driver.app.shortcut_message.contains("cancelled"));
+        // Reset puts one shortcut back; Reset all puts every shortcut back
+        let reset = named(&driver, "Reset Zoom out to its default");
+        driver.click(reset.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.key_bindings.binding("view.zoomOut").map(|b| b.display()).as_deref(), Some("Alt+Shift+F6"));
+        assert!(!driver.app.key_bindings.is_custom("view.zoomOut"));
+        driver.app.key_bindings.set("view.find", crate::shortcuts::Binding::parse("Ctrl+G").unwrap());
+        driver.frames(2);
+        // the editor is long: wheel the Options pane down to its last button
+        driver.run(vec![Event::PointerMoved(pos2(700.0, 400.0))]);
+        for _ in 0..6 {
+            driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -600.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+            driver.frames(2);
+        }
+        let reset_all = *driver.texts("Reset all shortcuts").first().expect("the Reset all button");
+        driver.click(reset_all.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.key_bindings.is_custom("view.find") && !driver.app.key_bindings.is_custom("tool.select"));
+        assert!(driver.app.shortcut_message.contains("Every listed shortcut"));
+    }
+
+    #[test]
+    fn the_keyboard_shortcuts_window_scrolls_to_its_last_rows() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.help_shortcuts_open = true;
+        driver.frames(4);
+        let title = *driver.texts("Keyboard shortcuts").first().expect("the window title");
+        let inside = pos2(title.center().x + 120.0, title.center().y + 120.0);
+        driver.run(vec![Event::PointerMoved(inside)]);
+        for _ in 0..8 {
+            driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -300.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+            driver.frames(2);
+        }
+        let last = *driver.texts("Drag the empty page").first().expect("the last row is in the scrolled list");
+        assert!(last.center().y > 0.0 && last.center().y < 900.0, "the last row scrolled into the window: {last:?}");
     }
 
     #[test]
@@ -10632,6 +10772,11 @@ struct LayoutCraftApp {
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
     repair_report: Option<(String, serde_json::Value)>,
     help_shortcuts_open: bool,
+    /// The editable keyboard shortcuts (Tools, Arrange, Text, View): defaults changed by the person in Options (`shortcuts.txt`).
+    key_bindings: shortcuts::ShortcutMap,
+    /// The shortcut waiting for its new keys in Options, and the last message of the shortcut editor.
+    shortcut_capture: Option<String>,
+    shortcut_message: String,
     /// A widget had the keyboard when this frame began.
     focus_at_frame_start: bool,
     /// The Snap and Attach window is open.
@@ -11003,6 +11148,9 @@ impl LayoutCraftApp {
             hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
             help_shortcuts_open: false,
+            key_bindings: shortcuts::ShortcutMap::default(),
+            shortcut_capture: None,
+            shortcut_message: String::new(),
             focus_at_frame_start: false,
             snap_open: false,
             overview_open: false,
@@ -11259,6 +11407,34 @@ impl LayoutCraftApp {
                 self.key_tips = false;
                 self.command_key_tips = !self.ribbon_collapsed;
                 return;
+            }
+        }
+    }
+
+    /// Keep the changed shortcuts in `shortcuts.txt`.
+    fn save_shortcuts(&self) {
+        #[cfg(not(test))]
+        {
+            let _ = settings::write_text("shortcuts.txt", &self.key_bindings.save_text());
+        }
+    }
+
+    /// Finish capturing a shortcut key in Options: accept it (unless another listed command has it) or show why not.
+    fn finish_shortcut_capture(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        let Some(id) = self.shortcut_capture.take() else {
+            return;
+        };
+        let label = shortcuts::find(&id).map_or(id.as_str(), |shortcut| shortcut.label);
+        match shortcuts::captured_binding(modifiers, key) {
+            Err(problem) => self.shortcut_message = problem,
+            Ok(binding) => {
+                if let Some(other) = self.key_bindings.conflict(&id, &binding) {
+                    self.shortcut_message = format!("{} is already used by {other}. {label} stays {}.", binding.display(), self.key_bindings.binding(&id).map(|b| b.display()).unwrap_or_default());
+                } else {
+                    self.key_bindings.set(&id, binding.clone());
+                    self.shortcut_message = format!("{label}: {}.", binding.display());
+                    self.save_shortcuts();
+                }
             }
         }
     }
@@ -18617,7 +18793,7 @@ impl eframe::App for LayoutCraftApp {
                 }
             }
             // text and arrange keys (`consume_edit_key`), then select all, zoom, F2 and the arrow nudge
-            if let Some(command) = ctx.input_mut(consume_edit_key) {
+            if let Some(command) = ctx.input_mut(|input| consume_edit_key(input, &self.key_bindings)) {
                 action = Some(match command {
                     EditKey::Arrange(command) => Action::Arrange(command),
                     EditKey::Size(delta) => {
@@ -18652,7 +18828,7 @@ impl eframe::App for LayoutCraftApp {
                     }
                 }
             }
-            match ctx.input_mut(consume_view_key) {
+            match ctx.input_mut(|input| consume_view_key(input, &self.key_bindings)) {
                 Some(ViewKey::Tool(tool)) => self.take_tool(tool),
                 Some(ViewKey::AlignButtons) => {
                     if !self.full_screen && self.selected.is_some() && !self.extra_selected.is_empty() {
@@ -21042,18 +21218,22 @@ impl eframe::App for LayoutCraftApp {
         self.draw_data_pane(&ctx);
         if self.help_shortcuts_open {
             let mut open = true;
-            egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).show(&ctx, |ui| {
-                for (group, rows) in help::SHORTCUTS {
-                    ui.strong(*group);
-                    egui::Grid::new(format!("shortcuts-{group}")).num_columns(2).show(ui, |ui| {
-                        for (keys, what) in *rows {
-                            ui.monospace(*keys);
-                            ui.label(*what);
-                            ui.end_row();
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
+            egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).resizable(true).default_width(560.0).show(&ctx, |ui| {
+                // the list is longer than a 1080p screen: scroll inside the window
+                let max_height = (ctx.content_rect().height() - 140.0).clamp(180.0, 620.0);
+                egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(max_height).show(ui, |ui| {
+                    for (group, rows) in help::SHORTCUTS {
+                        ui.strong(*group);
+                        egui::Grid::new(format!("shortcuts-{group}")).num_columns(2).show(ui, |ui| {
+                            for (keys, what) in *rows {
+                                ui.monospace(*keys);
+                                ui.label(*what);
+                                ui.end_row();
+                            }
+                        });
+                        ui.add_space(6.0);
+                    }
+                });
             });
             self.help_shortcuts_open = open;
         }

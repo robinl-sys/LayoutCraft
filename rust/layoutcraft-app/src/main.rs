@@ -5074,6 +5074,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab() {
         let (mut driver, _) = Driver::new();
+        driver.ctx.enable_accesskit();
         driver.frames(3);
         assert!(driver.texts("N").is_empty(), "no key tips before Alt is tapped");
         let tap = |driver: &mut Driver| {
@@ -5084,6 +5085,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         };
         tap(&mut driver);
         assert!(!driver.texts("N").is_empty() && !driver.texts("H").is_empty() && !driver.texts("W").is_empty(), "a letter over the Insert, Home and View tabs");
+        assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Key tips: F File, H Home, N Insert")), "a screen reader hears the letters: {:?}", driver.named.iter().map(|(n, ..)| n).filter(|n| n.starts_with("Key tips")).collect::<Vec<_>>());
         // a letter picks the tab and puts the tips away
         let insert = driver.app.ribbon.tabs.iter().position(|tab| tab.name == "Insert").unwrap();
         assert_ne!(driver.app.ribbon_tab, insert);
@@ -5091,6 +5093,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(2);
         assert_eq!(driver.app.ribbon_tab, insert);
         assert!(driver.texts("N").is_empty(), "the tips are gone after a letter");
+        assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Key tips: ") && name.contains("Insert")), "the second-level letters are announced too");
         // Esc puts them away without choosing
         tap(&mut driver);
         assert!(!driver.texts("H").is_empty());
@@ -5221,6 +5224,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn file_page_key_tips_letter_the_entries_and_a_letter_runs_one() {
         let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
         driver.frames(3);
         let file = *driver.texts("File").first().expect("the File tab");
         driver.click(file.center(), Modifiers::NONE);
@@ -5234,6 +5238,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         };
         tap(&mut driver);
         assert!(driver.app.key_tips, "the File page entries show letters after Alt");
+        assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Key tips: B Back, N New, T New tab")), "a screen reader hears the File page letters: {:?}", driver.named.iter().map(|(n, ..)| n).filter(|n| n.starts_with("Key tips")).collect::<Vec<_>>());
         let entries = crate::filepage::file_page_commands(true, false);
         let mut labels = vec!["\u{2190} Back"];
         labels.extend(entries.iter().map(|(_, label, _)| *label));
@@ -11035,6 +11040,29 @@ impl LayoutCraftApp {
                 return;
             }
         }
+    }
+
+    /// What a screen reader hears while key tips are shown: every tab (or, on the second level, every command of the picked tab and
+    /// the quick access toolbar) with its letter. None when no key tips are shown or the File page has its own.
+    fn key_tip_announcement(&self) -> Option<String> {
+        if self.file_page_open() {
+            return None;
+        }
+        if self.key_tips {
+            let names: Vec<&str> = self.ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
+            let letters = ribbon::key_tip_letters(&names);
+            let parts: Vec<String> = names.iter().zip(letters).map(|(name, letter)| format!("{letter} {name}")).collect();
+            if !parts.is_empty() {
+                return Some(format!("Key tips: {}. Press a letter, Escape closes them.", parts.join(", ")));
+            }
+        }
+        if self.command_key_tips {
+            let parts: Vec<String> = self.key_tip_command_letters.iter().map(|(id, letter)| format!("{letter} {}", ribbon::label(id))).collect();
+            if !parts.is_empty() {
+                return Some(format!("Key tips: {}. Press a letter, Escape closes them.", parts.join(", ")));
+            }
+        }
+        None
     }
 
     /// Look at the open file every couple of seconds (see `filewatch.rs`). A file that was saved under a new name (Save as) is simply followed.
@@ -18488,7 +18516,17 @@ impl eframe::App for LayoutCraftApp {
                     }
                 }
                 ui.separator();
-                ui.label(&self.status);
+                if let Some(spoken) = self.key_tip_announcement() {
+                    // key tips shown: the status line names them for a screen reader (a live status region that changes when they open)
+                    let response = ui.label(egui::RichText::new("Key tips: press a letter on a badge (Esc closes).").strong());
+                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                        node.set_role(egui::Role::Status);
+                        node.set_live(egui::accesskit::Live::Polite);
+                        node.set_label(spoken);
+                    });
+                } else {
+                    ui.label(&self.status);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add_enabled(self.texture.is_some(), egui::Button::new("Fit")).on_hover_text("Fit the page to the window (Ctrl+Shift+W)").clicked() {
                         action = Some(Action::Fit);

@@ -34,6 +34,7 @@ the GitHub releases page.
 - Spell check every page: tick Check every page in the Spell Check window (or pass `allPages` to MCP `check_spelling`) to check the whole drawing; each issue shows its page and a suggestion fixes it there as one undo step without switching the page shown.
 - Table diagrams choose columns by header name: the Diagram from a table window lists each column as `1: id`, `2: name`, ... (and None for no parent), and MCP `import_table` accepts a header name for `idColumn`, `labelColumn` or `parentColumn`; an unknown or repeated name is refused with the columns listed.
 - New from template: a built-in Cross-functional flowchart of our own (Customer, Operations and Delivery lanes with Request, Check details, Approve?, Record order and Ship connected across them).
+- Empty pages say what to do first: a short hint over the paper names the Shapes panel and Draw tab, the Connector tool, and saving with Ctrl+S, and disappears when the page has a shape.
 - MCP `check_spelling`: checks the texts of a page with the same built-in English word list and returns each word not found with its byte range and suggestions; `extraWords` accepts words as correct, and the drawing is not changed.
 
 ## 0.3.0 (18 December 2026)

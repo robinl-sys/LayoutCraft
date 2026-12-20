@@ -120,6 +120,9 @@ pub(super) mod mark {
     pub const THUMB_PAPER: Color32 = Color32::WHITE;
     /// The close button of the window under the pointer.
     pub const CLOSE: Color32 = Color32::from_rgb(0xc4, 0x2b, 0x1c);
+    /// The hint on an empty page, dark enough to read on the white paper in both palettes.
+    pub const HINT_TITLE: Color32 = Color32::from_rgb(60, 72, 88);
+    pub const HINT_TEXT: Color32 = Color32::from_rgb(84, 96, 112);
 }
 
 pub(super) fn chrome(dark: bool) -> Chrome {

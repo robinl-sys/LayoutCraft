@@ -8023,6 +8023,22 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// A new empty page says what to do first; the hint goes once the page has a shape.
+    #[test]
+    fn an_empty_page_shows_a_hint_until_a_shape_is_placed() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.new_drawing(&ctx);
+        driver.frames(4);
+        assert!(driver.app.engine.document().unwrap().pages[0].shapes.is_empty());
+        assert!(!driver.texts("This page is empty").is_empty(), "an empty page shows the hint: {}", driver.app.status);
+        assert!(!driver.texts("Drop a shape from the Shapes panel, or pick one on the Draw tab.").is_empty());
+        driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.build_page(&ctx, false);
+        driver.frames(4);
+        assert!(driver.texts("This page is empty").is_empty(), "the hint goes when the page has a shape");
+    }
+
     #[test]
     fn a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen() {
         let (mut driver, _ids) = Driver::new();
@@ -18844,6 +18860,16 @@ impl eframe::App for LayoutCraftApp {
                         egui::vec2(r[2] as f32, r[3] as f32) * view,
                     );
                     painter.image(detail.texture.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                }
+                // an empty page says what to do first (a hint over the paper, not a control; it goes when the page has a shape)
+                let empty_page = self.theme_preview.is_none()
+                    && self.engine.document().is_some_and(|document| document.pages.get(self.page_index).is_some_and(|page| page.shapes.is_empty() && page.connectors.is_empty()));
+                let visible_page = image_rect.intersect(viewport);
+                if empty_page && visible_page.width() >= 420.0 && visible_page.height() >= 150.0 {
+                    let at = visible_page.center();
+                    painter.text(at - egui::vec2(0.0, 18.0), egui::Align2::CENTER_CENTER, "This page is empty", egui::FontId::proportional(20.0), appearance::mark::HINT_TITLE);
+                    painter.text(at + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "Drop a shape from the Shapes panel, or pick one on the Draw tab.", egui::FontId::proportional(14.0), appearance::mark::HINT_TEXT);
+                    painter.text(at + egui::vec2(0.0, 34.0), egui::Align2::CENTER_CENTER, "Connect shapes with the Connector tool. Save with Ctrl+S.", egui::FontId::proportional(14.0), appearance::mark::HINT_TEXT);
                 }
                 if rulers {
                     self.draw_rulers(ui, area, viewport, image_rect);

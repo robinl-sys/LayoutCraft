@@ -62,6 +62,9 @@ impl LayoutCraftApp {
                 self.hidden_commands = parse_ids(&text).into_iter().collect();
             }
             self.ribbon_simplified = settings::read_text("ribbon-simplified.txt").is_some_and(|text| text.trim() == "on");
+            if let Some(text) = settings::read_text("recent-commands.txt") {
+                self.recent_commands = parse_ids(&text).into_iter().take(5).collect();
+            }
         }
         self.rebuild_ribbon();
     }

@@ -7099,6 +7099,39 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn command_search_lists_recent_commands_when_empty_and_a_recent_one_runs() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.frames(3);
+        driver.run(vec![Event::Key { key: egui::Key::Q, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT }]);
+        driver.frames(3);
+        driver.run(vec![Event::Text("contain".to_string())]);
+        driver.frames(3);
+        let found = *driver.texts("Container").first().expect("the match is listed");
+        driver.click(found.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.recent_commands.first().map(String::as_str), Some("insertContainer"), "the command run is remembered");
+        // Alt+Q with an empty box lists the recent commands
+        driver.run(vec![Event::Key { key: egui::Key::Q, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT }]);
+        driver.frames(3);
+        assert!(driver.app.command_search.is_empty());
+        assert!(!driver.texts("Recent commands").is_empty(), "the recent list shows when the box opens empty");
+        let recent = *driver.texts("Container").first().expect("the recent command is listed");
+        let depth = driver.app.engine.undo_depth();
+        driver.click(recent.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.status.to_lowercase().contains("container") || driver.app.engine.undo_depth() > depth, "the recent Container command ran: {}", driver.app.status);
+        assert!(driver.texts("Recent commands").is_empty(), "the list closes after the command runs");
+        // Esc with an empty box closes the list too
+        driver.run(vec![Event::Key { key: egui::Key::Q, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT }]);
+        driver.frames(3);
+        assert!(!driver.texts("Recent commands").is_empty());
+        driver.key(egui::Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.texts("Recent commands").is_empty(), "Esc closes the recent list");
+    }
+
+    #[test]
     fn the_shapes_panel_lists_the_stencils_over_the_shapes_of_the_chosen_one() {
         let (mut driver, _ids) = Driver::new();
         driver.app.stencils.clear();
@@ -10379,8 +10412,9 @@ struct LayoutCraftApp {
     active_tab: usize,
     ribbon_collapsed: bool,
     ribbon_peek: bool,
-    /// What is typed in the command search box of the tab row.
+    /// What is typed in the command search box of the tab row, and the commands run lately (newest first).
     command_search: String,
+    recent_commands: Vec<String>,
     ribbon_compact: bool,
     /// The simplified ribbon (everyday commands only), kept in ribbon-simplified.txt.
     ribbon_simplified: bool,
@@ -10762,6 +10796,7 @@ impl LayoutCraftApp {
             ribbon_collapsed: false,
             ribbon_peek: false,
             command_search: String::new(),
+            recent_commands: Vec::new(),
             ribbon_compact: false,
             ribbon_simplified: false,
             ribbon_large: false,
@@ -11023,6 +11058,7 @@ impl LayoutCraftApp {
                 if let Some(id) = hit {
                     if let Some(native) = ribbon::native(&id).filter(|command| self.command_enabled(*command)) {
                         self.press_command(native, self.command_selected(native), action);
+                        self.remember_recent_command(&id);
                     }
                     self.key_tips = false;
                     self.command_key_tips = false;
@@ -11063,6 +11099,21 @@ impl LayoutCraftApp {
             }
         }
         None
+    }
+
+    /// Keep `id` as the newest of the last five commands run (shown when the command search box opens empty), saved for the next run.
+    fn remember_recent_command(&mut self, id: &str) {
+        if ribbon::native(id).is_none() {
+            return;
+        }
+        self.recent_commands.retain(|known| known != id);
+        self.recent_commands.insert(0, id.to_string());
+        self.recent_commands.truncate(5);
+        #[cfg(not(test))]
+        {
+            let text: String = self.recent_commands.iter().map(|id| format!("{id}\n")).collect();
+            let _ = settings::write_text("recent-commands.txt", &text);
+        }
     }
 
     /// Look at the open file every couple of seconds (see `filewatch.rs`). A file that was saved under a new name (Save as) is simply followed.
@@ -14281,7 +14332,7 @@ impl LayoutCraftApp {
                 }
             }
         });
-        let mut search_field = None;
+        let mut search_field: Option<(egui::Rect, egui::Id, bool, bool)> = None;
         let tip_letters = {
             let names: Vec<&str> = self.ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
             ribbon::key_tip_letters(&names)
@@ -14321,14 +14372,14 @@ impl LayoutCraftApp {
                 }
                 // Enter in the box is for the search alone: nothing else in the window acts on it
                 let entered = field.lost_focus() && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-                search_field = Some((field.rect, entered));
+                search_field = Some((field.rect, field.id, field.has_focus(), entered));
             });
         });
-        if let Some((field, entered)) = search_field {
+        if let Some((field, field_id, focused, entered)) = search_field {
             if entered {
                 self.run_first_match(action);
             }
-            self.draw_command_search(&ctx, field, action);
+            self.draw_command_search(&ctx, field, field_id, focused, action);
         }
         let tab = self.ribbon.tabs[self.ribbon_tab.min(self.ribbon.tabs.len() - 1)].clone();
         if !self.ribbon_collapsed {
@@ -14360,6 +14411,7 @@ impl LayoutCraftApp {
         match ribbon::native(&id).filter(|native| self.command_enabled(*native)) {
             Some(native) => {
                 self.press_command(native, self.command_selected(native), action);
+                self.remember_recent_command(&id);
                 self.command_search.clear();
             }
             None => self.status = format!("{}: Enter cannot run this here; use it in the list.", ribbon::label(&id)),
@@ -14368,30 +14420,50 @@ impl LayoutCraftApp {
 
     /// The list under the search box: each command that matches, as the control the ribbon itself draws for it, so that
     /// it does the same thing and is greyed out in the same cases. Using one, Escape, or a click elsewhere closes it.
-    fn draw_command_search(&mut self, ctx: &egui::Context, field: egui::Rect, action: &mut Option<Action>) {
-        if self.command_search.trim().is_empty() {
+    fn draw_command_search(&mut self, ctx: &egui::Context, field: egui::Rect, field_id: egui::Id, focused: bool, action: &mut Option<Action>) {
+        let query = self.command_search.trim();
+        let recent_only = query.is_empty();
+        if recent_only && !focused {
             return;
         }
-        let found = ribbon::search(&self.ribbon, &self.command_search);
+        let found = if recent_only { Vec::new() } else { ribbon::search(&self.ribbon, &self.command_search) };
+        let recent: Vec<String> = if recent_only {
+            self.recent_commands.iter().filter(|id| ribbon::native(id).is_some()).take(5).cloned().collect()
+        } else {
+            Vec::new()
+        };
         let area = egui::Area::new(egui::Id::unique("command-search")).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_TOP).fixed_pos(field.right_bottom() + egui::vec2(0.0, 2.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(320.0);
-                if found.is_empty() {
-                    ui.label("No command matches.");
-                }
                 let compact = std::mem::replace(&mut self.ribbon_compact, false);
-                for (tab, group, id) in found.iter().take(8) {
-                    ui.push_id(id, |ui| {
-                        ui.horizontal(|ui| {
-                            self.ribbon_button(ui, ctx, id, action);
-                            ui.weak(format!("{tab} \u{203a} {group}"));
+                if recent_only {
+                    if recent.is_empty() {
+                        ui.weak("Type to search commands. Commands you use are listed here.");
+                    } else {
+                        ui.weak("Recent commands");
+                        for id in &recent {
+                            ui.push_id(format!("recent-{id}"), |ui| {
+                                ui.horizontal(|ui| self.ribbon_button(ui, ctx, id, action));
+                            });
+                        }
+                    }
+                } else {
+                    if found.is_empty() {
+                        ui.label("No command matches.");
+                    }
+                    for (tab, group, id) in found.iter().take(8) {
+                        ui.push_id(id, |ui| {
+                            ui.horizontal(|ui| {
+                                self.ribbon_button(ui, ctx, id, action);
+                                ui.weak(format!("{tab} \u{203a} {group}"));
+                            });
                         });
-                    });
+                    }
+                    if found.len() > 8 {
+                        ui.weak(format!("{} more: type more of the name.", found.len() - 8));
+                    }
                 }
                 self.ribbon_compact = compact;
-                if found.len() > 8 {
-                    ui.weak(format!("{} more: type more of the name.", found.len() - 8));
-                }
             });
         });
         let rect = area.response.rect;
@@ -14399,6 +14471,10 @@ impl LayoutCraftApp {
         let outside = !egui::Popup::is_any_open(ctx) && ctx.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|at| !rect.contains(at) && !field.contains(at)));
         if action.is_some() || outside || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.command_search.clear();
+            if recent_only {
+                // an empty box would list the recent commands again on the next frame: let the field go
+                ctx.memory_mut(|memory| memory.surrender_focus(field_id));
+            }
         }
     }
 
@@ -14779,6 +14855,7 @@ impl LayoutCraftApp {
         if enabled && response.clicked() {
             if let Some(native) = native {
                 self.press_command(native, selected, action);
+                self.remember_recent_command(id);
             }
         }
     }

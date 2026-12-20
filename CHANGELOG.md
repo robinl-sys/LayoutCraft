@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Command search (Alt+Q): opening the box empty lists the last five commands you ran; click one to run it, and Esc closes the list.
 - Accessibility: while key tips are shown, a screen reader is told every letter with its tab, command or File page entry through a live status announcement, and the status line says how to close them.
 - Key tips on the File page: tapping Alt shows letters on the File page's command entries and Back; a letter runs the entry, and Esc closes the letters without leaving the page.
 - Key tips: the quick access toolbar commands (Save, Undo, Redo and the rest) get second-level letters too when a ribbon tab is picked with Alt, and a letter runs the command.

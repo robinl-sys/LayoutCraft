@@ -136,6 +136,31 @@ impl Ribbon {
     }
 }
 
+/// The everyday commands the simplified ribbon keeps (about twenty), with their ids as on the full ribbon.
+pub const SIMPLIFIED_COMMANDS: [&str; 23] = [
+    "newBtn", "file", "exportBtn", "paste", "copy", "cut", "dup", "del", "connectTool", "handTool", "p:fontFamily", "p:fontSize", "p:bold", "p:fillColor", "p:lineColor", "findBtn", "insertPicture", "insertTextBox", "spellCheck", "showRulers", "showGrid", "fit", "zoom100",
+];
+
+/// Leave out every command not in `SIMPLIFIED_COMMANDS`, with the menus, groups and tabs that hold nothing else (opt-in
+/// simplified ribbon, T3-11; the full ribbon comes back by clearing the choice).
+impl Ribbon {
+    pub fn simplify(&mut self) {
+        for tab in &mut self.tabs {
+            for group in &mut tab.groups {
+                group.items.retain_mut(|item| match item {
+                    Item::Command { id } => SIMPLIFIED_COMMANDS.contains(&id.as_str()),
+                    Item::Menu { ids, .. } => {
+                        ids.retain(|id| SIMPLIFIED_COMMANDS.contains(&id.as_str()));
+                        !ids.is_empty()
+                    }
+                });
+            }
+            tab.groups.retain(|group| !group.items.is_empty());
+        }
+        self.tabs.retain(|tab| !tab.groups.is_empty());
+    }
+}
+
 /// Whether the app does something with a web command id: a native command, or a control it draws itself.
 pub fn is_built(id: &str) -> bool {
     native(id).is_some()
@@ -816,6 +841,41 @@ mod tests {
         for tab in &ribbon.tabs {
             assert!(!tab.groups.is_empty() || tab.note.as_ref().is_some_and(|note| !note.is_empty()), "{}", tab.name);
         }
+    }
+
+    #[test]
+    fn the_simplified_ribbon_keeps_the_everyday_commands_only() {
+        let mut ribbon = Ribbon::for_desktop();
+        let full: usize = ribbon
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.groups)
+            .map(|group| group.items.iter().map(|item| match item {
+                Item::Command { .. } => 1,
+                Item::Menu { ids, .. } => ids.len(),
+            }).sum::<usize>())
+            .sum();
+        ribbon.simplify();
+        let kept: Vec<&str> = ribbon
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.groups)
+            .flat_map(|group| &group.items)
+            .flat_map(|item| match item {
+                Item::Command { id } => vec![id.as_str()],
+                Item::Menu { ids, .. } => ids.iter().map(String::as_str).collect(),
+            })
+            .collect();
+        assert_eq!(kept.len(), SIMPLIFIED_COMMANDS.len(), "{kept:?}");
+        assert!(kept.len() < full, "the simplified ribbon is shorter than the full one ({kept:?} of {full})");
+        for id in ["newBtn", "file", "exportBtn", "paste", "connectTool", "insertTextBox", "spellCheck", "fit", "zoom100"] {
+            assert!(kept.contains(&id), "{id} stays");
+        }
+        for gone in ["opUnion", "borderStyle", "dataBtn", "themeGallery", "arrDistH"] {
+            assert!(!kept.contains(&gone), "{gone} is left out");
+        }
+        assert!(ribbon.tabs.iter().all(|tab| !tab.groups.is_empty()), "no empty tab is left");
+        assert!(ribbon.tabs.len() < Ribbon::for_desktop().tabs.len(), "fewer tabs than the full ribbon");
     }
 
     #[test]

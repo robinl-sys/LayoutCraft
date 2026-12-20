@@ -6140,12 +6140,28 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.hidden_commands.insert("paste".to_string());
         driver.app.rebuild_ribbon();
         assert!(!shown(&driver), "Paste is hidden");
+        // the simplified ribbon keeps about twenty everyday commands and drops the specialist tabs
+        let has = |driver: &Driver, id: &str| {
+            driver.app.ribbon.tabs.iter().flat_map(|tab| &tab.groups).flat_map(|group| &group.items).flat_map(|item| match item {
+                super::ribbon::Item::Command { id } => std::slice::from_ref(id),
+                super::ribbon::Item::Menu { ids, .. } => ids.as_slice(),
+            }).any(|have| have == id)
+        };
+        assert!(has(&driver, "opUnion") && has(&driver, "borderStyle"));
+        let simplified = *driver.texts("Simplified ribbon (everyday commands only)").first().expect("the simplified ribbon box");
+        driver.click(simplified.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.ribbon_simplified, "{}", driver.app.status);
+        assert!(has(&driver, "connectTool") && has(&driver, "insertTextBox") && has(&driver, "fit") && !has(&driver, "paste"), "everyday commands stay; hidden ones stay hidden");
+        assert!(!has(&driver, "opUnion") && !has(&driver, "borderStyle") && !has(&driver, "dataBtn"), "specialist commands are left out");
+        assert!(driver.app.ribbon.tabs.len() < 10, "empty tabs are left out: {}", driver.app.ribbon.tabs.len());
         // and the defaults bring everything back
         let at = *driver.texts("Restore the defaults").first().expect("the Restore button");
         driver.click(at.center(), Modifiers::NONE);
         driver.frames(3);
         assert_eq!(driver.app.qat_commands, ["save", "undo", "redo"]);
         assert!(driver.app.hidden_commands.is_empty() && shown(&driver));
+        assert!(!driver.app.ribbon_simplified && has(&driver, "opUnion") && has(&driver, "borderStyle"), "Restore the defaults brings the full ribbon back");
     }
 
     /// F7: spelling of the page's texts, a suggestion changes the word, a word can be added to the dictionary.
@@ -10207,6 +10223,8 @@ struct LayoutCraftApp {
     /// What is typed in the command search box of the tab row.
     command_search: String,
     ribbon_compact: bool,
+    /// The simplified ribbon (everyday commands only), kept in ribbon-simplified.txt.
+    ribbon_simplified: bool,
     /// The command being drawn is the large one of its group.
     ribbon_large: bool,
     /// While a column of the ribbon is drawn: the width every button of that column takes (0 = natural width).
@@ -10583,6 +10601,7 @@ impl LayoutCraftApp {
             ribbon_peek: false,
             command_search: String::new(),
             ribbon_compact: false,
+            ribbon_simplified: false,
             ribbon_large: false,
             ribbon_width: 0.0,
             ribbon_unfolded: false,

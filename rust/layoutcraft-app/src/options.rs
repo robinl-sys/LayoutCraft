@@ -61,14 +61,26 @@ impl LayoutCraftApp {
             if let Some(text) = settings::read_text("ribbon-hidden.txt") {
                 self.hidden_commands = parse_ids(&text).into_iter().collect();
             }
+            self.ribbon_simplified = settings::read_text("ribbon-simplified.txt").is_some_and(|text| text.trim() == "on");
         }
         self.rebuild_ribbon();
     }
 
-    /// Build the ribbon again, leaving out the hidden commands.
+    /// Build the ribbon again, leaving out the hidden commands (and everything but the everyday ones when simplified).
     pub(super) fn rebuild_ribbon(&mut self) {
         self.ribbon = ribbon::Ribbon::for_desktop();
         self.ribbon.hide(&self.hidden_commands);
+        if self.ribbon_simplified {
+            self.ribbon.simplify();
+        }
+        // a smaller ribbon can lose the tab that was picked: fall back to Home (or the first tab)
+        let last = self.ribbon.tabs.len().saturating_sub(1);
+        if self.ribbon_tab > last {
+            self.ribbon_tab = last.min(1);
+        }
+        if self.tab_before_file > self.ribbon.tabs.len() {
+            self.tab_before_file = self.ribbon_tab;
+        }
     }
 
     fn persist_ribbon_options(&self) {
@@ -76,6 +88,7 @@ impl LayoutCraftApp {
         {
             let _ = settings::write_text("qat.txt", &ids_text(&self.qat_commands));
             let _ = settings::write_text("ribbon-hidden.txt", &ids_text(&self.hidden_commands.iter().cloned().collect::<Vec<_>>()));
+            let _ = settings::write_text("ribbon-simplified.txt", if self.ribbon_simplified { "on\n" } else { "off\n" });
         }
     }
 
@@ -159,6 +172,14 @@ impl LayoutCraftApp {
                 .labelled_by(label.id);
             });
             ui.label(egui::RichText::new("Ribbon").strong());
+            if ui
+                .checkbox(&mut self.ribbon_simplified, "Simplified ribbon (everyday commands only)")
+                .on_hover_text("Keeps about twenty everyday commands on the ribbon; clear it for the full ribbon")
+                .changed()
+            {
+                changed = true;
+                self.status = if self.ribbon_simplified { "Simplified ribbon: on".to_string() } else { "Full ribbon".to_string() };
+            }
             ui.label("Clear a command to leave it out of its tab.");
             let all = ribbon::Ribbon::for_desktop();
             egui::CollapsingHeader::new("Commands on the ribbon").default_open(false).show(ui, |ui| {
@@ -356,6 +377,7 @@ impl LayoutCraftApp {
         if restore {
             self.hidden_commands.clear();
             self.qat_commands = default_qat();
+            self.ribbon_simplified = false;
             changed = true;
         }
         if changed {

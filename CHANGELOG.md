@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Options: an opt-in Simplified ribbon keeps about twenty everyday commands (File, Home, Insert, Review and View) and drops the specialist tabs; untick it or Restore the defaults for the full ribbon.
 - draw.io import: the flowchart annotation stencils (`mxgraph.flowchart.annotation_1` and `annotation_2`) are drawn as their open bracket lines and leader instead of plain boxes.
 - draw.io import: label placement follows the file's style — padding (`spacingLeft` and the other `spacing*` values) moves the label, `verticalAlign` places it, a UML frame's label sits in its tab, and a module's label with `spacingLeft` starts to the right of its tabs; connector labels stay upright on horizontal, vertical and diagonal lines.
 - New from template: a built-in Basic electrical template of our own (a battery, a switch, a lamp, a resistor and an ammeter in one circuit loop).

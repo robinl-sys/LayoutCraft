@@ -1139,6 +1139,13 @@ impl Server {
                 self.engine.set_connector_ends(ends);
                 Ok(pretty(&json!({ "beginArrow": ends.begin, "endArrow": ends.end, "beginSize": ends.begin_size, "endSize": ends.end_size })))
             }
+            "set_avoid_shapes" => {
+                if let Some(given) = a.get("avoid").filter(|v| !v.is_null()) {
+                    let avoid = given.as_bool().ok_or("avoid must be true or false")?;
+                    self.engine.set_avoid_shapes(avoid);
+                }
+                Ok(pretty(&json!({ "avoidShapes": self.engine.avoid_shapes() })))
+            }
             "reverse_connector" => {
                 let p = self.page(a)?;
                 let id = a.get("id").map(id_text).ok_or("id is required")?;
@@ -1550,7 +1557,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 103);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 104);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -2053,6 +2060,14 @@ mod tests {
             sheet["cells"].as_array().unwrap().iter().find(|c| c["name"] == name).and_then(|c| c["value"].as_str()).unwrap_or("").to_string()
         };
         assert_eq!((cell(&s, "BeginArrow"), cell(&s, "EndArrow")), ("13".to_string(), "0".to_string()));
+        // obstacle avoidance: a session switch, off unless asked, read back and checked
+        let (err, text) = call(&mut s, "set_avoid_shapes", json!({}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["avoidShapes"] == false, "{text}");
+        let (err, text) = call(&mut s, "set_avoid_shapes", json!({"avoid":true}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["avoidShapes"] == true, "{text}");
+        assert!(s.engine.avoid_shapes());
+        assert!(call(&mut s, "set_avoid_shapes", json!({"avoid":"yes"})).0, "only true or false is accepted");
+        assert!(call(&mut s, "set_avoid_shapes", json!({"avoid":false})).0 == false && !s.engine.avoid_shapes());
         // reversing: the glued begin goes to the other shape
         let begin_x = |s: &mut Server| -> f64 {
             let all: Value = serde_json::from_str(&s.engine.connectors_json(0).unwrap()).unwrap();

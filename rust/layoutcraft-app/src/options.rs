@@ -105,6 +105,8 @@ impl LayoutCraftApp {
         let mut paper_changed = false;
         let before_glue = self.engine.glue_settings().0;
         let mut glue = before_glue;
+        let before_avoid = self.engine.avoid_shapes();
+        let mut avoid = before_avoid;
         let has_drawing = self.engine.package.is_some();
         egui::Window::new("Options").open(&mut open).collapsible(false).resizable(true).default_width(620.0).show(ctx, |ui| {
             ui.heading("Ribbon and toolbar");
@@ -310,6 +312,7 @@ impl LayoutCraftApp {
                         glue = if set { glue | bit } else { glue & !bit };
                     }
                 });
+                ui.checkbox(&mut avoid, "Route connectors around other shapes").on_hover_text("Off by default: a connector routed again after a glued shape moves may pass through other shapes. On: it keeps clear of them (worked out when a shape moves; until the drawing is closed)");
             });
             if !has_drawing {
                 ui.label("No drawing is open.");
@@ -422,6 +425,10 @@ impl LayoutCraftApp {
         if glue != before_glue {
             let result = self.engine.set_glue_settings(glue);
             self.finish_edit(ctx, result, "Changed what connector ends attach to", self.selected.clone());
+        }
+        if avoid != before_avoid {
+            self.engine.set_avoid_shapes(avoid);
+            self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
         }
         let still_open = open && !ctx.input(|input| input.key_pressed(egui::Key::Escape));
         if !still_open {

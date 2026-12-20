@@ -131,8 +131,11 @@ connector (`ConFixedCode` 2 keeps its route, as above).
   straight route is not touched).
 - **Off by default** because the conformance sweeps against recorded Visio routes (`cargo test` with the private corpus, `route_sweep`) have not been run
   with it on; a maintainer runs that gate before the default is changed.
-- Not built: a connector added with `add_connector` is drawn with the plain route and goes round shapes only at the next reroute; the setting has
-  no switch in the desktop app or the MCP server yet; the cases listed under "Not measured".
+- Switch: File > Options > This drawing and the Snap and Attach window (Alt+F9), "Route connectors around other shapes", and MCP
+  `set_avoid_shapes` (`avoid` true or false, for the session; not saved in the drawing); it does not add an undo step. The default stays off
+  until the conformance gate is run.
+- Not built: a connector added with `add_connector` is drawn with the plain route and goes round shapes only at the next reroute; the cases
+  listed under "Not measured".
 
 ## Line jump settings (todo T4-10)
 

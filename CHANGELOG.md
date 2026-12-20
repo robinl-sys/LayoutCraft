@@ -26,6 +26,7 @@ the GitHub releases page.
 - Visio 5 formula-driven text block sizes: the legacy reader reads the text transform's formula blocks (TEXTWIDTH, TEXTHEIGHT, GUARD, MAX and the usual references and operators), writes them on converted shapes and marks instance cells Inh, so Visio recalculates the dimension labels' block sizes exactly; a stray byte in version 5 paragraph records no longer turns the bullet flag on and widens text.
 - Desktop Mermaid, DOT and GraphML import: File > Open (or dropping a file) opens `.mmd`/`.mermaid`, `.dot`/`.gv` and `.graphml` as a new one-page drawing and says what was drawn and left out, as the AI-assistant tools already did.
 - draw.io containers: a filled container is drawn behind the shapes it holds even when the file stores the children before the container.
+- Obstacle-avoidance switch: "Route connectors around other shapes" in File > Options > This drawing and Snap and Attach, and the MCP tool `set_avoid_shapes`, turn on routing round other shapes for the session (off by default; not saved with the drawing and not an undo step).
 
 ## 0.3.0 (18 December 2026)
 

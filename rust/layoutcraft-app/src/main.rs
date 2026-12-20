@@ -4568,6 +4568,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.snap_open = true;
         driver.frames(3);
         assert!(!driver.texts("Snap strength").is_empty(), "the setting is in the Snap and Attach window");
+        let avoid = *driver.texts("Route connectors around other shapes").first().expect("the routing box in Snap and Attach");
+        driver.click(avoid.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.engine.avoid_shapes(), "{}", driver.app.status);
         let rect = |driver: &Driver, id: &str| LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(id).unwrap());
         let (moved, other) = (rect(&driver, &ids[0]), rect(&driver, &ids[1]));
         let short = 14.0 / driver.app.view_scale();
@@ -6123,6 +6127,14 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(!driver.app.engine.glue_settings().glues(), "{}", driver.app.status);
         assert_eq!(driver.app.engine.undo_depth(), depth + 1);
+        // obstacle avoidance is a session switch: no undo step, off until chosen
+        assert!(!driver.app.engine.avoid_shapes());
+        let avoid = *driver.texts("Route connectors around other shapes").first().expect("the obstacle avoidance check box");
+        driver.click(avoid.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.engine.avoid_shapes(), "{}", driver.app.status);
+        assert!(driver.app.status.contains("around other shapes"), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "the routing switch is not a drawing edit");
         // built-in template paper
         let paper = *driver.texts("A4 paper for built-in templates (otherwise US Letter)").first().unwrap();
         driver.click(paper.center(), Modifiers::NONE);
@@ -17187,6 +17199,8 @@ impl LayoutCraftApp {
         let mut guide_command: Option<u8> = None;
         let before = self.engine.glue_settings().0;
         let mut glue = before;
+        let before_avoid = self.engine.avoid_shapes();
+        let mut avoid = before_avoid;
         let has_drawing = self.engine.package.is_some();
         egui::Window::new("Snap and Attach").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.label("Dragged and drawn shapes snap to:");
@@ -17242,6 +17256,7 @@ impl LayoutCraftApp {
                         glue = if set { glue | bit } else { glue & !bit };
                     }
                 });
+                ui.checkbox(&mut avoid, "Route connectors around other shapes").on_hover_text("Off by default: a connector routed again after a glued shape moves may pass through other shapes. On: it keeps clear of them (worked out when a shape moves; until the drawing is closed)");
             });
         });
         if let Some(command) = guide_command {
@@ -17260,6 +17275,10 @@ impl LayoutCraftApp {
         if glue != before {
             let result = self.engine.set_glue_settings(glue);
             self.finish_edit(ctx, result, "Changed what connector ends attach to", self.selected.clone());
+        }
+        if avoid != before_avoid {
+            self.engine.set_avoid_shapes(avoid);
+            self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
         }
         self.snap_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
     }

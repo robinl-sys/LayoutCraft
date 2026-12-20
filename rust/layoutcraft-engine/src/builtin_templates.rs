@@ -10,6 +10,7 @@ pub const BUILTIN_TEMPLATES: &[(&str, &str, &str)] = &[
     ("timeline", "Timeline", "A line with five milestones, labelled below"),
     ("network", "Network", "A router, a switch and three connected devices"),
     ("floor-plan", "Floor plan", "Three rooms around a hall, with a table in the hall"),
+    ("cross-functional", "Cross-functional flowchart", "Three lanes with a request, a check, an approval, an order and a shipment"),
 ];
 
 const ROUNDED: i32 = 1;
@@ -29,6 +30,7 @@ impl Engine {
             "org-chart" => self.template_org_chart(width, height)?,
             "network" => self.template_network(width, height)?,
             "floor-plan" => self.template_floor_plan(width, height)?,
+            "cross-functional" => self.template_cross_functional(width, height)?,
             _ => self.template_timeline(width, height)?,
         }
         self.history.clear();
@@ -99,6 +101,35 @@ impl Engine {
             let device = self.template_shape(RECTANGLE, x + (n as f64 - 1.0) * 3.0, top - 3.6, 2.0, 0.8, name)?;
             self.add_connector(0, &switch, None, &device, None)?;
         }
+        Ok(())
+    }
+
+    fn template_cross_functional(&mut self, width: f64, height: f64) -> Result<(), String> {
+        // three lanes side by side, each a header and a body; the steps lie across them, left to right
+        let margin = 0.5;
+        let lane_w = (width - 2.0 * margin) / 3.0;
+        let top = height - margin;
+        let header_h = 0.65;
+        let body_h = height - 2.0 * margin - header_h - 0.1;
+        let body_cy = top - header_h - 0.1 - body_h / 2.0;
+        let mut centers = Vec::new();
+        for (n, name) in ["Customer", "Operations", "Delivery"].iter().enumerate() {
+            let cx = margin + lane_w * (n as f64 + 0.5);
+            centers.push(cx);
+            self.template_shape(RECTANGLE, cx, top - header_h / 2.0, lane_w - 0.1, header_h, name)?;
+            self.template_shape(RECTANGLE, cx, body_cy, lane_w - 0.1, body_h, "")?;
+        }
+        let first = top - header_h - 0.1 - 0.9;
+        let second = first - 1.4;
+        let request = self.template_shape(ROUNDED, centers[0], first, 1.5, 0.7, "Request")?;
+        let check = self.template_shape(RECTANGLE, centers[0], second, 1.6, 0.7, "Check details")?;
+        let approve = self.template_shape(DIAMOND, centers[1], first, 1.7, 0.9, "Approve?")?;
+        let record = self.template_shape(RECTANGLE, centers[1], second, 1.6, 0.7, "Record order")?;
+        let ship = self.template_shape(ROUNDED, centers[2], first, 1.5, 0.7, "Ship")?;
+        self.add_connector(0, &request, None, &check, None)?;
+        self.add_connector(0, &check, None, &approve, None)?;
+        self.add_connector(0, &approve, None, &record, None)?;
+        self.add_connector(0, &record, None, &ship, None)?;
         Ok(())
     }
 

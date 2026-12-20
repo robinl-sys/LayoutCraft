@@ -298,8 +298,9 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 
 ## Built-in templates (todo T3-04 step 1)
 
-2026-12-17. File > New from template has a "Built in" row above the folder list: **Flowchart**, **Org chart** and **Timeline**, and a check box "A4 paper
-(otherwise US Letter)". Code: `layoutcraft-engine/src/builtin_templates.rs` (`BUILTIN_TEMPLATES`, `Engine::new_from_builtin(id, metric)`).
+2026-12-17. File > New from template has a "Built in" row above the folder list: **Flowchart**, **Org chart**, **Timeline**, **Network**, **Floor plan**
+and **Cross-functional flowchart**, and a check box "A4 paper (otherwise US Letter)". Code: `layoutcraft-engine/src/builtin_templates.rs`
+(`BUILTIN_TEMPLATES`, `Engine::new_from_builtin(id, metric)`).
 
 - **Provenance:** every template is built at run time from our own plain shapes (rectangles, rounded boxes, a diamond, ellipses, text boxes, a line) and
   glued connectors by the drawing functions of the engine. There is no stored template file, no stencil geometry and no artwork of anyone else, so no
@@ -309,7 +310,9 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   `a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen`.
 - 2026-12-19: **Network** (Router -> Switch -> Server, Workstation, Printer, with connectors) and **Floor plan** (Office, Meeting room, Storage
   around a Hall with a Table) added to the built-in list; the page-bounds test now covers every template on US Letter and A4.
-- **Not built:** the other templates of the todo (cross-functional flowchart, basic electrical), more built-in stencils for the
+- 2026-12-20: **Cross-functional flowchart** (Customer, Operations and Delivery lanes, with Request -> Check details -> Approve? -> Record order -> Ship
+  connected across them) added; its lane bodies and headers are plain rectangles drawn by the template.
+- **Not built:** the other templates of the todo (basic electrical), more built-in stencils for the
   Shapes panel (and their connection points), a preview picture in the list, and a template menu in the MCP server.
 
 ## Automatic layout (todo T3-02 step 1: engine and MCP)

@@ -77,7 +77,9 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   (`Engine::print_page_rgba`), which is the same view the PDF export draws.
 - [x] P2 Options: customise the ribbon and the quick toolbar. Built 2026-12-12: File > Options lists the quick access
   toolbar's commands (add, remove, move up or down, up to ten) and a checkbox per ribbon command; the choices are kept
-  in `qat.txt` and `ribbon-hidden.txt` in the settings folder. No Advanced or language settings.
+  in `qat.txt` and `ribbon-hidden.txt` in the settings folder. Consolidated 2026-12-19 (T3-06): UI color mode (renamed
+  from Palette), language, files and folders, SVG choice, This drawing glue settings, AutoRecover and stencil pairs are
+  in the same window, in sections (`docs/48-features.md`, "Options").
 - [x] P2 Ribbon: the Draw tab. Built 2026-12-13: the drawing tools (rectangle to pencil, freeform and arc) moved from
   Home > Tools > Shapes to Draw > Drawing Tools, in `web/ribbon.js` so both hosts show them there; on the desktop Edit
   Points and Fit Curve stay on Home > Tools in a Points drop-down. Each tool's button carries its name and whether it is
@@ -89,7 +91,7 @@ commands exist; a new button changes those lists, so say so in the pull request.
 ## Partly there (P0 and P1)
 
 - Dynamic grid and AutoConnect: simpler than described in 43.
-- Task panes menu, comments pane (replies since T3-12 step 1; not docked), Shape Data window (one shape at a time, not docked), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
+- Task panes menu, comments pane (replies since T3-12 step 1; not docked), Shape Data window (one shape at a time, not docked; the right-hand Inspector panel also lists the selected shape's visible fields in sort order, with a Shape Fields... button to edit them, since 2026-12-20: test `the_inspector_shows_the_selected_shape_data_in_order_and_hides_hidden_fields`), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
   pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
   are kept in the file but not glued to).
 - Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
@@ -119,11 +121,11 @@ into the lists above when it is picked.
   open decision. Auto Align of connector lines (P3).
 - Callouts (P2): under "Waiting on a Visio measurement" above.
 - Process: sub-processes, import and export of a workflow (P3).
-- Review: tracked markup, language (P3). Spelling is only the browser text editor's own check.
+- Review: tracked markup, language (P3). Spelling is built (Review > Proofing > Spelling or F7; see below).
 - Insert: icons (would need our own set), fields and symbols in text, picture crop (P3).
 - Developer: Behavior settings (P3; Protection is partly there through Home > Arrange > Lock), the document stencil and
   drawing explorer (P3). Macros and Visual Basic are not planned.
-- Window: tile, cascade and switch windows (single-document app), the ink tab, contextual tabs (P3).
+- Window: tile and cascade windows, moving a tab into a second window, the ink tab, contextual tabs (P3); several documents in tabs are built (T4-06).
 
 ## The same feature in each host
 
@@ -145,7 +147,7 @@ behind each feature. Rows where all three hosts have the feature are left out.
 | Change Shape | `replace_shape` | yes | yes | `change_shape` (2026-12-13) |
 | Comments | `comments_json`, page ops | yes | yes | `list_comments`, `add_comment`, `edit_comment`, `delete_comment` (2026-12-13) |
 | Ruler guides | `guides_json`, `page_op` 16 to 18 | yes | yes | `list_guides`, `add_guide`, `move_guide`, `delete_guide` (2026-12-13) |
-| Page breaks | `page_breaks_json` | yes | own copy of the rule in `web/shell.js` (`pageBreaks`) | no |
+| Page breaks | `page_breaks_json` | yes | own copy of the rule in `web/shell.js` (`pageBreaks`) | `page_breaks` (2026-12-20) |
 | Print and print preview | `print_page_rgba`, PDF export | yes | through the browser's print | PDF export only |
 | Tidy Spacing | `tidy` | yes | no | `tidy_spacing` (2026-12-13; our own rule, see above) |
 | Assign a background page | `page_op` | yes | partly | no (`add_border` makes one; `get_page` reports it) |
@@ -192,7 +194,8 @@ Added 2026-12-16 (todo T2-08). A shape can carry a tip that shows when the point
 - **Where Visio keeps it:** in the shape's own `Comment` cell. Measured on a hidden Visio instance of our own (2026-12-16): setting `Shape.CellsU("Comment").FormulaU` to a quoted text on a new rectangle and saving wrote `<Cell N='Comment' V='My screen tip'/>` among the shape's cells; there is no `Shape.Comment` property. That a Visio window shows this text on hover was not watched (a hidden instance has no pointer); it rests on Visio's documented use of that cell as the ScreenTip. A Shape Data field is not used. A shape named `DefaultLabel...` also uses the cell as its label (`import.rs`).
 - **Editing:** the Shape Fields window has a "Screen tip" field above the rows; leaving it writes the tip (one undo step). An empty field removes the cell. Engine: `Engine::page_op(46, page, 0, "id|tip")` writes, `Engine::shape_tip(page, id)` reads (`layoutcraft_vsdx::screentip`). The tip is read from the file's page, not from the model, so the model and its golden files are unchanged.
 - **Showing:** the canvas shows the tip as the pointer's tooltip over the picked shape (not while dragging). The lookup is cached per shape and drawing state, so the page is not parsed on every frame.
-- **Limits:** at most 1,024 characters; the tip of a group's member is not the group's (only the shape's own cells are read); no MCP tool yet, no hover tip in the web shell, no tips on connectors.
+- **Connectors (2026-12-20):** the canvas shows a connector's own tip too when the pointer rests on a connector with no shape under it (the same `Comment` cell, read through `Engine::shape_tip` and the cached `hover_tip_of`). Test: `a_screen_tip_on_a_connector_is_shown_when_the_pointer_rests_on_it` in `layoutcraft-app`.
+- **Limits:** at most 1,024 characters; the tip of a group's member is not the group's (only the shape's own cells are read); the MCP tool `shape_tip` (2026-12-19) reads or sets a shape's tip (by shape id, including a connector's) and says `{shape, tip}`; no hover tip in the web shell.
 - **Tests:** `layoutcraft-vsdx/src/screentip.rs` (cell placement, group members, a `Comment` cell in a section is no tip), `layoutcraft-engine/tests/shape_tip.rs` (save, reopen, remove, refuse an unknown shape), and the window and the hover lookup in `layoutcraft-app`.
 
 ## Pages: move shapes to another page, page size
@@ -201,9 +204,9 @@ Todo T2-10, 2026-12-16. What was done and what was not:
 
 | Part | State |
 |---|---|
-| (a) Move or copy the selected shapes to another page | **Engine and menu.** `Engine::move_shapes_to_page(from, ids, to, keep)`: the shapes keep their place, a connector with both ends on them goes along, the clipboard is left as it was, ONE undo step, a refused request leaves no trace. In the app: right-click a page tab > Move the selection here / Copy the selection here. **Not built:** dragging shapes from the canvas onto a tab (Ctrl: copy) |
-| (b) Resize the page | **Engine only.** `page_op(6, page, 0, "w,h")` already existed and is one undo step (now tested). **Not built:** Ctrl+drag of a page edge |
-| (c) Page link with a back button | **Not built** |
+| (a) Move or copy the selected shapes to another page | **Engine, menu and drag.** `Engine::move_shapes_to_page(from, ids, to, keep)`: the shapes keep their place, a connector with both ends on them goes along, the clipboard is left as it was, ONE undo step, a refused request leaves no trace. In the app: right-click a page tab > Move the selection here / Copy the selection here, or drag the selected shapes onto another page's tab (Ctrl held at the drop copies; `page_tab_rects`). Ctrl+drag on a selected shape starts a drag rather than toggling it out at the press; a Ctrl press without movement still toggles it as before. Test: `shapes_dragged_onto_another_page_tab_move_there_and_ctrl_copies_them` (2026-12-19). |
+| (b) Resize the page | **Engine and app.** `page_op(6, page, 0, "w,h")` is one undo step. Ctrl+drag the page's right edge, bottom edge or the corner between them resizes the page (a preview outline follows the drag, clamped to 0.5..200 in; release applies ONE undo step). The page origin is its lower left corner, so those two edges are the ones that move with the pointer (`PageResize`, `page_edge_at`). Test: `ctrl_drag_of_a_page_edge_resizes_the_page_in_one_undo_step` (2026-12-19). |
+| (c) Page link with a back button | **Built 2026-12-19.** A page link is the Visio-compatible hyperlink with an empty Address and a Sub-address naming another page (other hyperlinks stay; an earlier page link is replaced). Made in the Hyperlinks window (type the page name in Sub-address), or with the shape's right-click menu **Link to page...** picker (`Engine::page_op` 19, one undo step). Followed by **Ctrl+click** on the shape (when it has a page link; otherwise Ctrl+click still toggles the selection) or the right-click menu **Go to the linked page**; an unknown page name says "No page is named X." and stays on the page. The page tab strip shows a **Back** button while there is history; **Alt+Left** does the same. External addresses and bookmarks are not followed; the history is page indexes, cleared when another drawing is opened or made. Test: `a_page_link_jumps_to_its_page_and_back_returns`. |
 
 Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, undo and redo, refusals, page size and its undo) and `the_selection_can_be_moved_or_copied_to_another_page_in_one_undo_step` in `layoutcraft-app`.
 
@@ -257,12 +260,26 @@ letter picks the tab and puts the letters away; Esc or a click puts them away wi
 is not a tap, and a tap while a text box has the keyboard does nothing. Code: `ribbon::key_tip_letters` and `App::key_tip_input`; tests in `ribbon.rs`
 and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab`.
 
-- **Not built:** the second level (the letters over the commands of the picked tab and over the quick access toolbar), a screen reader announcement of the
-  letters, and the letters of the File page entries.
-- **Spell check (F7) is not started and needs a decision:** it needs a word list per language. A list under a licence compatible with MIT OR Apache-2.0
-  (AGENTS.md 20) has to be found and recorded in `THIRD-PARTY-NOTICES.txt`, or the app asks the operating system's spell checker (different on each
-  platform). Which of the two is the maintainer's call.
-- **Options consolidation is not started:** the settings are spread over File > Options and several right-click menus; which ones move is a design choice.
+- **Second level (2026-12-20):** after a tab is picked by its letter, the letters of its command buttons appear in their top-right corners
+  (`ribbon::command_key_tip_letters`: each command takes the first free letter of its name, Q stays for the search, drop-down menu buttons have none) and a letter runs that command; Esc or a click closes both levels, and a collapsed ribbon only picks the tab. Tests: ribbon unit test and app test `a_second_alt_key_tip_letter_runs_a_command_on_the_picked_tab`.
+- **Quick access toolbar (2026-12-20):** the same second level letters the toolbar's commands too (`ribbon::qat_key_tip_letters`: a letter avoids the tab's letters and Q, and a command that is also on the tab keeps the tab's letter), and a letter runs the toolbar command. Tests: ribbon unit test and app test `a_second_alt_key_tip_letter_runs_a_quick_access_toolbar_command`.
+- **File page (2026-12-20):** on the File page, tapping Alt letters the left-hand command entries and Back (`ribbon::label_key_tip_letters`: first free word initial, then any letter; Q stays for the search), a letter runs an enabled entry or goes Back, and Esc closes the tips without leaving the page. Tests: ribbon unit test `file_page_labels_get_unique_letters_from_their_words` and app test `file_page_key_tips_letter_the_entries_and_a_letter_runs_one`.
+- **Screen-reader announcement (2026-12-20):** while key tips are shown the status line (or the File page panel) is a live status region (`Role::Status`, `Live::Polite`) whose accessible name lists each letter with its tab, command or File entry ("Key tips: F File, H Home, ...") and changes when the tips open or move to the second level, so a screen reader announces them. The visible line says "Key tips: press a letter (Esc closes). Tests: the accesskit assertions in `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab` and `file_page_key_tips_letter_the_entries_and_a_letter_runs_one`.
+- **Not built:** nothing known in key tips; a real screen reader (Narrator/NVDA) has not been tried yet (docs/69).
+- **Spell check (F7), 2026-12-20:** the engine (`layoutcraft-engine/src/spellcheck.rs`) carries an English dictionary of its own from the public-domain
+  `words_alpha.txt` list of `dwyl/english-words` (Unlicense, gzip in `rust/layoutcraft-engine/assets/english-words.txt.gz`; provenance in
+  `PROVENANCE.md`), decompressed on first use, so it works offline in the desktop app and the browser build. `Engine::spellcheck_page_json(page, extra)`
+  returns `{owner, word, start, end, suggestions}` for words in the texts of the shown page that are not in the list (or the words added to it), and
+  `Engine::spellcheck_document_json(extra)` does the same for every page in order, adding `page` to each issue;
+  contractions, all-capitals acronyms, mixed-case words and one-letter words are left alone, simple endings (`-s`, `-ed`, `-ing`, ...) are known, and
+  suggestions are one edit away (`Backgroud` -> `Background`) or two when none is. F7 or Review > Proofing > Spelling opens the Spell Check window: each word with a button for each
+  suggestion (changes the text as one undo step), `Ignore`, `Ignore all` (for the session), `Add to dictionary` (kept in `dictionary.txt` in the
+  settings folder) and `Check again`. Tick `Check every page` in the window to check all pages; each issue then shows its page name, and a suggestion
+  changes the text on that page as one undo step without switching the page shown. Tests: `spellcheck.rs` unit tests,
+  `layoutcraft-engine/tests/spellcheck.rs` (including the whole-document check), the app tests `f7_finds_misspellings_and_changes_or_ignores_them`,
+  `review_ribbon_spelling_button_opens_spell_check` for the Review tab button (its own icon `spelling.svg`, drawn for this project), and
+  `spell_check_can_check_every_page_and_fix_a_word_on_another_page`. Live underlines (2026-12-20): the Edit text window underlines misspelled words as you type, using `Engine::spellcheck_ranges_json(text, extra)` (words and byte ranges only, no slow suggestions; words added to the dictionary and ignored words are honoured). Test: `the_text_editor_underlines_misspelled_words_live` in `layoutcraft-app` and `any_text_can_be_checked_for_live_underlines` in `layoutcraft-engine/tests/spellcheck.rs`. Limits: English only (a language's own dictionary is not built yet; multi-language dictionaries wait for the language and native-review decision).
+- **Options consolidation (2026-12-19):** done per the maintainer's choices: UI color mode (renamed from Palette), Files and folders (My Shapes folder, template folder, built-in template paper, Clear recent list), Language choice, the remembered SVG choice (with Ask each time to forget it), and a This drawing section with the Snap and Attach glue settings; mirrored controls stay where they were. Still not in Options: view toggles and snap strength, wheel zoom, per-page Ruler & Grid, container settings and page setup.
 
 ## Languages: the message table (todo T3-05 step 1)
 
@@ -285,8 +302,9 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 
 ## Built-in templates (todo T3-04 step 1)
 
-2026-12-17. File > New from template has a "Built in" row above the folder list: **Flowchart**, **Org chart** and **Timeline**, and a check box "A4 paper
-(otherwise US Letter)". Code: `layoutcraft-engine/src/builtin_templates.rs` (`BUILTIN_TEMPLATES`, `Engine::new_from_builtin(id, metric)`).
+2026-12-17. File > New from template has a "Built in" row above the folder list: **Flowchart**, **Org chart**, **Timeline**, **Network**, **Floor plan**,
+**Cross-functional flowchart** and **Basic electrical**, and a check box "A4 paper (otherwise US Letter)". Code: `layoutcraft-engine/src/builtin_templates.rs`
+(`BUILTIN_TEMPLATES`, `Engine::new_from_builtin(id, metric)`).
 
 - **Provenance:** every template is built at run time from our own plain shapes (rectangles, rounded boxes, a diamond, ellipses, text boxes, a line) and
   glued connectors by the drawing functions of the engine. There is no stored template file, no stencil geometry and no artwork of anyone else, so no
@@ -294,8 +312,13 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - The new drawing has no undo history and belongs to no file, like a drawing from a `.vstx` template.
 - Tests: engine `builtin_templates.rs` (shapes, texts, connectors, saved and read again, A4 and Letter, shapes inside the page) and the app frame test
   `a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen`.
-- **Not built:** the other templates of the todo (cross-functional flowchart, network, floor plan, basic electrical), more built-in stencils for the
-  Shapes panel (and their connection points), a preview picture in the list, and a template menu in the MCP server.
+- 2026-12-19: **Network** (Router -> Switch -> Server, Workstation, Printer, with connectors) and **Floor plan** (Office, Meeting room, Storage
+  around a Hall with a Table) added to the built-in list; the page-bounds test now covers every template on US Letter and A4.
+- 2026-12-20: **Cross-functional flowchart** (Customer, Operations and Delivery lanes, with Request -> Check details -> Approve? -> Record order -> Ship
+  connected across them) added; its lane bodies and headers are plain rectangles drawn by the template.
+- 2026-12-20: **Basic electrical** (Battery 12 V -> Switch -> Lamp -> Resistor -> Ammeter in one circuit loop) added; the todo's last built-in template.
+- **MCP (2026-12-20):** `new_from_template` starts a drawing from any built-in template id with optional `metric` (A4) paper; test `new_from_template_builds_a_built_in_template_drawing` (tool list 106).
+- **Not built:** more built-in stencils for the Shapes panel (and their connection points) and a preview picture in the list.
 
 ## Automatic layout (todo T3-02 step 1: engine and MCP)
 
@@ -376,3 +399,9 @@ The ring and the triangle are pointer-only; the sliders and the code field are t
 13). Tests: the colour maths and the triangle geometry (unit tests) and a frame test that the colour window shows the sliders and named swatches.
 Not built: a gradient behind each slider, a list of recently used colours in the picker, an eyedropper.
 
+
+## Several documents open (todo T4-06)
+
+2026-12-19. The desktop app keeps several drawings open in tabs: File > New tab (Ctrl+T) and File > Open in new tab... (desktop; the browser build says it is not available there), with a document tab strip above the ribbon while more than one document is open. Each tab keeps its own engine, file path, baseline, dirty state, undo labels, selection, page index and page-link history; switching parks the shown document and restores the other (view reset to fit). A tab with no unsaved changes closes with its × (Ctrl+W is not bound); closing a tab with unsaved changes says so in the status line and keeps it open until it is saved (or its changes are undone). Closing the window with any tab dirty asks the existing quit question, saving or asking for each dirty tab in turn. Tests: `open_tabs_keep_their_own_documents_and_undo_history`, `a_file_opens_in_a_new_tab_and_a_tab_with_changes_is_not_closed`.
+
+Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).

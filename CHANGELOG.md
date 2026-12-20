@@ -9,7 +9,49 @@ the GitHub releases page.
 
 ## Not released yet
 
-Nothing yet.
+- AI assistant (MCP): the new `page_breaks` tool reports where a page is cut into printed sheets (`x`, `y` positions in inches and `sheets` across/down), the same rule the View > Page Breaks switch draws.
+- Inspector panel: the right-hand Inspector shows the selected shape's Shape Data fields (visible ones, in their sort order) and a Shape Fields button to edit them, with its size, position, style and text.
+- AI assistant (MCP): the new `new_from_template` tool starts a drawing from any built-in template (flowchart, org chart, timeline, network, floor plan, cross-functional flowchart, basic electrical), on Letter or A4 paper.
+- Command search (Alt+Q): opening the box empty lists the last five commands you ran; click one to run it, and Esc closes the list.
+- Accessibility: while key tips are shown, a screen reader is told every letter with its tab, command or File page entry through a live status announcement, and the status line says how to close them.
+- Key tips on the File page: tapping Alt shows letters on the File page's command entries and Back; a letter runs the entry, and Esc closes the letters without leaving the page.
+- Key tips: the quick access toolbar commands (Save, Undo, Redo and the rest) get second-level letters too when a ribbon tab is picked with Alt, and a letter runs the command.
+- Spell check in the Edit text window underlines misspelled words live as you type, honouring words added to the dictionary and ignored words.
+- Performance measurements: `tools/bench-large-drawings.sh` and `large_drawing_bench --write` write the generated 100, 500 and 2000-shape public fixtures and time build, open, render, move and undo; timings re-measured 2026-12-20 in docs/07.
+- Screen tips on connectors: resting the pointer on a connector in the desktop canvas shows its screen tip (Visio's Comment cell), as shapes already did.
+- Key tips: after tapping Alt and picking a ribbon tab with its letter, the letters of that tab's command buttons appear and a letter runs the command; Esc or a click closes them.
+- Options: an opt-in Simplified ribbon keeps about twenty everyday commands (File, Home, Insert, Review and View) and drops the specialist tabs; untick it or Restore the defaults for the full ribbon.
+- draw.io import: the flowchart annotation stencils (`mxgraph.flowchart.annotation_1` and `annotation_2`) are drawn as their open bracket lines and leader instead of plain boxes.
+- draw.io import: label placement follows the file's style — padding (`spacingLeft` and the other `spacing*` values) moves the label, `verticalAlign` places it, a UML frame's label sits in its tab, and a module's label with `spacingLeft` starts to the right of its tabs; connector labels stay upright on horizontal, vertical and diagonal lines.
+- New from template: a built-in Basic electrical template of our own (a battery, a switch, a lamp, a resistor and an ammeter in one circuit loop).
+- Export a presentation (`.pptx`) from the desktop app: File > Export offers Presentation..., one slide per page, each a picture of the page (not editable shapes).
+- GraphML graphs: MCP `import_graphml` draws a GraphML file on a new page as boxes, connectors and labels, and reports what it did not draw (layout, colours, other data, ports, undirected arrows, nested graph frames, other vocabularies).
+- Hover tips for AI assistants: MCP `shape_tip` reads or sets the screen tip of a shape (Visio's Comment cell; an empty text removes it).
+- Accessibility test: the control-name test now also opens the File page, Options, Print Preview, Export, Check a file and Open and Repair windows; every control in them has a name for assistive technology.
+- New from template: two more built-in templates of our own, Network (router, switch and three devices) and Floor plan (three rooms around a hall with a table).
+- Mermaid export: `Engine::export_mermaid`, MCP `export` with `format: "mermaid"` and File > Export > Mermaid flowchart write a page as Mermaid `flowchart` text (boxes, ellipses and diamonds as nodes, glued connectors as links), reporting what is not written in notes.
+- Pages: drag selected shapes onto another page's tab to move them there (hold Ctrl when releasing to copy), and Ctrl+drag the right or bottom page edge to resize the page; one undo step each.
+- Page links: link a shape to another page (right-click > Link to page..., or the Sub-address field of the Hyperlinks window), follow it with Ctrl+click or the right-click menu, and go back with Back in the page tab strip or Alt+Left.
+- Several drawings at once: File > New tab (Ctrl+T) and File > Open in new tab... open more documents in tabs with their own undo histories; switch with Ctrl+Tab / Ctrl+F6 / Ctrl+Shift+Tab or by clicking a tab, and close clean tabs with ×. A tab with unsaved changes stays open until saved; AutoRecover covers the shown tab only.
+- Options in one window: File > Options now has sections for Ribbon and toolbar, Appearance and language (the colour mode, renamed "UI color mode"), Files and folders (My Shapes and template folders, built-in template paper, Clear recent list, stencil pairs), SVG files (the remembered choice, with Ask each time to forget it), This drawing (glue settings) and AutoRecover. Existing controls stay and edit the same settings; language choice appears once a second language is built in.
+- Docs: the README and overview no longer say Visio 5 files cannot be opened; they have been read since 2026-12-01 (docs/47), with the remaining limits there.
+- Visio 5 shape data: the legacy reader now reads shape data rows of version 5 drawings, stencils and templates (row names, values, prompts, labels, formats, types, sort keys and invisible flags), so imported walls, dimensions and page sheets keep their Shape Data; formula-driven values remain empty as with other binary formulas.
+- Visio 5 dimension text blocks: the legacy reader now reads the text block background, margins and vertical alignment of version 5 drawings, skips non-zero padding before the text transform, and reads custom entries of the file's colour table (a floor plan's custom-coloured dimension label is no longer black, and its text is placed at its own pin).
+- Visio 5 master instances, hatched fills and text fields: version 5 shapes keep their master, style and sub-shape references (a floor plan's room now shows its green hatched fill and its walls are white with a thin outline instead of black), fill records behind padding are read, and text fields show their saved values (with their Field rows, so Visio shows them too); a field placeholder no longer leaves its hidden bytes in the text.
+- Visio 5 formula-driven text block sizes: the legacy reader reads the text transform's formula blocks (TEXTWIDTH, TEXTHEIGHT, GUARD, MAX and the usual references and operators), writes them on converted shapes and marks instance cells Inh, so Visio recalculates the dimension labels' block sizes exactly; a stray byte in version 5 paragraph records no longer turns the bullet flag on and widens text.
+- Desktop Mermaid, DOT and GraphML import: File > Open (or dropping a file) opens `.mmd`/`.mermaid`, `.dot`/`.gv` and `.graphml` as a new one-page drawing and says what was drawn and left out, as the AI-assistant tools already did.
+- draw.io containers: a filled container is drawn behind the shapes it holds even when the file stores the children before the container.
+- Obstacle-avoidance switch: "Route connectors around other shapes" in File > Options > This drawing and Snap and Attach, and the MCP tool `set_avoid_shapes`, turn on routing round other shapes for the session (off by default; not saved with the drawing and not an undo step).
+- Page Overview: the frame can now be dragged at its border to resize it and zoom around its centre, in addition to click/drag panning, the wheel and the slider.
+- Mermaid subgraph frames: `subgraph ... end` in a Mermaid flowchart is drawn as a titled light frame behind its nodes, with nested subgraphs framed inside their parents, instead of being reported as left out.
+- Spelling check (F7 and Review > Spelling): the engine carries a public-domain English word list and finds misspelled words in the shown page's texts; the Spell Check window offers suggestions to change them (one undo step), Ignore, Ignore all and Add to dictionary (kept in the settings folder).
+- Line jump sizes in Page setup: Line jump width and Line jump height set the page's horizontal and vertical size factors (0.1 to 10), applied at once as one undo step; a drag applies when it is let go.
+- Spell check every page: tick Check every page in the Spell Check window (or pass `allPages` to MCP `check_spelling`) to check the whole drawing; each issue shows its page and a suggestion fixes it there as one undo step without switching the page shown.
+- Table diagrams choose columns by header name: the Diagram from a table window lists each column as `1: id`, `2: name`, ... (and None for no parent), and MCP `import_table` accepts a header name for `idColumn`, `labelColumn` or `parentColumn`; an unknown or repeated name is refused with the columns listed.
+- New from template: a built-in Cross-functional flowchart of our own (Customer, Operations and Delivery lanes with Request, Check details, Approve?, Record order and Ship connected across them).
+- Empty pages say what to do first: a short hint over the paper names the Shapes panel and Draw tab, the Connector tool, and saving with Ctrl+S, and disappears when the page has a shape.
+- Help > What's New shows the notes of this build from the changelog, with its own sparkle icon.
+- MCP `check_spelling`: checks the texts of a page with the same built-in English word list and returns each word not found with its byte range and suggestions; `extraWords` accepts words as correct, and the drawing is not changed.
 
 ## 0.3.0 (18 December 2026)
 

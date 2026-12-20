@@ -136,6 +136,31 @@ impl Ribbon {
     }
 }
 
+/// The everyday commands the simplified ribbon keeps (about twenty), with their ids as on the full ribbon.
+pub const SIMPLIFIED_COMMANDS: [&str; 23] = [
+    "newBtn", "file", "exportBtn", "paste", "copy", "cut", "dup", "del", "connectTool", "handTool", "p:fontFamily", "p:fontSize", "p:bold", "p:fillColor", "p:lineColor", "findBtn", "insertPicture", "insertTextBox", "spellCheck", "showRulers", "showGrid", "fit", "zoom100",
+];
+
+/// Leave out every command not in `SIMPLIFIED_COMMANDS`, with the menus, groups and tabs that hold nothing else (opt-in
+/// simplified ribbon, T3-11; the full ribbon comes back by clearing the choice).
+impl Ribbon {
+    pub fn simplify(&mut self) {
+        for tab in &mut self.tabs {
+            for group in &mut tab.groups {
+                group.items.retain_mut(|item| match item {
+                    Item::Command { id } => SIMPLIFIED_COMMANDS.contains(&id.as_str()),
+                    Item::Menu { ids, .. } => {
+                        ids.retain(|id| SIMPLIFIED_COMMANDS.contains(&id.as_str()));
+                        !ids.is_empty()
+                    }
+                });
+            }
+            tab.groups.retain(|group| !group.items.is_empty());
+        }
+        self.tabs.retain(|tab| !tab.groups.is_empty());
+    }
+}
+
 /// Whether the app does something with a web command id: a native command, or a control it draws itself.
 pub fn is_built(id: &str) -> bool {
     native(id).is_some()
@@ -237,6 +262,75 @@ pub fn key_tip_letters(names: &[&str]) -> Vec<char> {
     out.into_iter().map(|l| l.unwrap_or(' ')).collect()
 }
 
+/// The second-level key tip letters for the native command buttons of `tab`, in order: each command takes the first letter of its
+/// name that no other command on the tab has taken, else a later letter of its name, else the first free letter. Q stays free for
+/// the command search. Commands behind a drop-down menu (an `Item::Menu`) are not listed: their menu button has no letter of its
+/// own. Never two commands with one letter.
+pub fn command_key_tip_letters(tab: &Tab) -> Vec<(String, char)> {
+    let mut ids: Vec<&str> = Vec::new();
+    for group in &tab.groups {
+        for item in &group.items {
+            if let Item::Command { id } = item {
+                if native(id).is_some() && !ids.contains(&id.as_str()) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    let mut taken = vec!['Q'];
+    let mut out = Vec::new();
+    for id in ids {
+        let letters: Vec<char> = label(id).chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).collect();
+        let pick = letters.first().copied().filter(|c| !taken.contains(c)).or_else(|| letters.iter().copied().find(|c| !taken.contains(c))).or_else(|| ('A'..='Z').find(|c| !taken.contains(c)));
+        if let Some(letter) = pick {
+            taken.push(letter);
+            out.push((id.to_string(), letter));
+        }
+    }
+    out
+}
+
+/// The second-level key tip letters for the quick access toolbar commands, avoiding the letters of `tab` (and Q for the search).
+/// A command that is also on the tab keeps the tab's letter, so one command never shows two letters.
+pub fn qat_key_tip_letters(ids: &[String], tab: &[(String, char)]) -> Vec<(String, char)> {
+    let mut used: Vec<char> = tab.iter().map(|(_, letter)| *letter).collect();
+    used.push('Q');
+    let mut out = Vec::new();
+    for id in ids {
+        if native(id).is_none() {
+            continue;
+        }
+        if let Some(letter) = tab.iter().find(|(known, _)| known == id).map(|(_, letter)| *letter) {
+            out.push((id.clone(), letter));
+            continue;
+        }
+        let letters: Vec<char> = label(id).chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).collect();
+        let pick = letters.first().copied().filter(|c| !used.contains(c)).or_else(|| letters.iter().copied().find(|c| !used.contains(c))).or_else(|| ('A'..='Z').find(|c| !used.contains(c)));
+        if let Some(letter) = pick {
+            used.push(letter);
+            out.push((id.clone(), letter));
+        }
+    }
+    out
+}
+
+/// The key tip letters for a list of command labels (the File page entries): each label takes the first letter of its first word
+/// that no earlier label took, then a later word's first letter, then any free letter of the label, then the first free A..Z.
+/// Q stays free for the command search.
+pub fn label_key_tip_letters(labels: &[&str]) -> Vec<char> {
+    let mut taken = vec!['Q'];
+    labels
+        .iter()
+        .map(|label| {
+            let initials: Vec<char> = label.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphabetic()).map(|c| c.to_ascii_uppercase())).collect();
+            let letters: Vec<char> = label.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).collect();
+            let pick = initials.iter().copied().find(|c| !taken.contains(c)).or_else(|| letters.iter().copied().find(|c| !taken.contains(c))).or_else(|| ('A'..='Z').find(|c| !taken.contains(c))).unwrap_or(' ');
+            taken.push(pick);
+            pick
+        })
+        .collect()
+}
+
 pub fn is_check(id: &str) -> bool {
     matches!(id, "paneInspector" | "showRulers" | "showGrid" | "showGuides" | "snapGrid" | "snapShapes" | "snapGuides" | "autoConnectToggle" | "lockShape" | "textBlockTool" | "showBreaks")
 }
@@ -277,7 +371,7 @@ pub const ITEMS_HEIGHT: f32 = 70.0;
 
 /// The commands shown large (icon over name, the full height of the group): the main command of a group.
 pub fn is_large(id: &str) -> bool {
-    matches!(id, "paste" | "pageSetup" | "pageAdd" | "changeShapeBtn" | "insertHyperlink" | "insertTextBox" | "dataBtn" | "checkDiagram" | "checkProcess" | "newComment" | "reportBtn" | "fullScreen" | "newBtn" | "exportBtn" | "docPropsBtn")
+    matches!(id, "paste" | "pageSetup" | "pageAdd" | "changeShapeBtn" | "insertHyperlink" | "insertTextBox" | "dataBtn" | "checkDiagram" | "checkProcess" | "spellCheck" | "newComment" | "reportBtn" | "fullScreen" | "newBtn" | "exportBtn" | "docPropsBtn")
 }
 
 /// The columns of a group, as lists of cell indices: a large cell has a column to itself, small cells go two to a column,
@@ -345,6 +439,8 @@ pub enum Native {
     DocProps,
     HelpShortcuts,
     HelpAbout,
+    /// Show the notes of this build (Help > What's New).
+    WhatsNew,
     HelpMcp,
     TextBox,
     PageSetup,
@@ -352,6 +448,8 @@ pub enum Native {
     CheckDiagram,
     /// Check the BPMN process the shown page draws.
     CheckProcess,
+    /// Check the spelling of the shown page's texts (Review > Proofing, F7).
+    Spelling,
     Compare,
     Reports,
     Borders,
@@ -491,11 +589,13 @@ pub fn native(id: &str) -> Option<Native> {
         "docPropsBtn" => Native::DocProps,
         "helpShortcuts" => Native::HelpShortcuts,
         "helpAbout" => Native::HelpAbout,
+        "whatsNew" => Native::WhatsNew,
         "mcpInfo" => Native::HelpMcp,
         "insertTextBox" => Native::TextBox,
         "pageSetup" => Native::PageSetup,
         "checkDiagram" => Native::CheckDiagram,
         "checkProcess" => Native::CheckProcess,
+        "spellCheck" => Native::Spelling,
         "compareBtn" => Native::Compare,
         "reportBtn" => Native::Reports,
         "exportBtn" => Native::Export,
@@ -533,11 +633,13 @@ pub fn label(id: &str) -> String {
         "docPropsBtn" => "Document Properties",
         "helpShortcuts" => "Keyboard shortcuts",
         "helpAbout" => "About",
+        "whatsNew" => "What's New",
         "mcpInfo" => "AI assistant (MCP)",
         "insertTextBox" => "Text Box",
         "pageSetup" => "Page Setup",
         "checkDiagram" => "Check Drawing",
         "checkProcess" => "Check Process",
+        "spellCheck" => "Spelling",
         "compareBtn" => "Compare File",
         "reportBtn" => "Reports",
         "exportBtn" => "Export...",
@@ -687,6 +789,62 @@ mod tests {
     }
 
     #[test]
+    fn command_key_tips_take_the_first_free_letter_of_each_command_and_never_repeat() {
+        let tab = Tab {
+            name: "Test".to_string(),
+            note: None,
+            groups: vec![Group {
+                name: "G".to_string(),
+                items: vec![Item::Command { id: "copy".to_string() }, Item::Command { id: "cut".to_string() }, Item::Command { id: "paste".to_string() }],
+            }],
+        };
+        let letters = command_key_tip_letters(&tab);
+        assert_eq!(letters[0], ("copy".to_string(), 'C'));
+        assert_eq!(letters[1], ("cut".to_string(), 'U'), "C is taken, so Cut takes its next free letter");
+        assert_eq!(letters[2], ("paste".to_string(), 'P'));
+        let home = Ribbon::for_desktop().tabs.into_iter().find(|tab| tab.name == "Home").unwrap();
+        let home_letters = command_key_tip_letters(&home);
+        assert!(home_letters.len() >= 15, "Home has its command buttons: {}", home_letters.len());
+        let mut unique: Vec<char> = home_letters.iter().map(|(_, c)| *c).collect();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), home_letters.len(), "no command letter is used twice: {home_letters:?}");
+        assert!(!unique.contains(&'Q'), "Q stays free for the command search");
+        assert!(home_letters.iter().any(|(id, _)| id == "connectTool"), "Home's Connector button has a letter");
+    }
+
+    #[test]
+    fn quick_access_toolbar_key_tips_avoid_the_tab_letters_and_reuse_a_shared_command() {
+        let tab = vec![("save".to_string(), 'S'), ("paste".to_string(), 'P')];
+        let qat = vec!["save".to_string(), "undo".to_string(), "redo".to_string()];
+        let letters = qat_key_tip_letters(&qat, &tab);
+        assert_eq!(letters, vec![("save".to_string(), 'S'), ("undo".to_string(), 'U'), ("redo".to_string(), 'R')]);
+        let mut all: Vec<char> = tab.iter().map(|(_, c)| *c).chain(letters.iter().map(|(_, c)| *c)).collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 4, "one letter per command, Save shared with the tab: {letters:?}");
+    }
+
+    #[test]
+    fn file_page_labels_get_unique_letters_from_their_words() {
+        let letters = label_key_tip_letters(&["\u{2190} Back", "New", "New tab", "New from template...", "Open...", "Open in new tab...", "Save", "Save as...", "Save a copy"]);
+        assert_eq!(letters[0], 'B');
+        assert_eq!(letters[1], 'N');
+        assert_eq!(letters[2], 'T', "second word of New tab");
+        assert_eq!(letters[3], 'F', "second word of New from template");
+        assert_eq!(letters[4], 'O');
+        assert_eq!(letters[5], 'I', "second word of Open in new tab");
+        assert_eq!(letters[6], 'S');
+        assert_eq!(letters[7], 'A', "second word of Save as");
+        assert_eq!(letters[8], 'C', "third word of Save a copy");
+        let mut unique = letters.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), letters.len(), "no label letter is used twice: {letters:?}");
+        assert!(!unique.contains(&'Q'));
+    }
+
+    #[test]
     fn the_ribbon_has_the_tabs_of_the_web_in_order() {
         let ribbon = Ribbon::load();
         let names: Vec<&str> = ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
@@ -732,7 +890,7 @@ mod tests {
         web_ids.extend(["save", "undo", "redo"].map(String::from));
         let expected = [
             "undo", "redo", "save", "copy", "cut", "paste", "dup", "del", "grp", "ungrp", "zFront", "zBack", "zFwd", "zBwd", "rotR", "rotL", "flipH", "flipV", "sameW", "sameH", "sameWH", "opUnion", "opCombine", "opFragment", "opIntersect", "opSubtract", "opJoin", "opTrim", "arrL", "arrCx", "arrRt", "arrT",
-            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove",
+            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove",
         ];
         for id in expected {
             assert!(web_ids.contains(id), "{id} is a command id of the web ribbon");
@@ -808,6 +966,41 @@ mod tests {
         for tab in &ribbon.tabs {
             assert!(!tab.groups.is_empty() || tab.note.as_ref().is_some_and(|note| !note.is_empty()), "{}", tab.name);
         }
+    }
+
+    #[test]
+    fn the_simplified_ribbon_keeps_the_everyday_commands_only() {
+        let mut ribbon = Ribbon::for_desktop();
+        let full: usize = ribbon
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.groups)
+            .map(|group| group.items.iter().map(|item| match item {
+                Item::Command { .. } => 1,
+                Item::Menu { ids, .. } => ids.len(),
+            }).sum::<usize>())
+            .sum();
+        ribbon.simplify();
+        let kept: Vec<&str> = ribbon
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.groups)
+            .flat_map(|group| &group.items)
+            .flat_map(|item| match item {
+                Item::Command { id } => vec![id.as_str()],
+                Item::Menu { ids, .. } => ids.iter().map(String::as_str).collect(),
+            })
+            .collect();
+        assert_eq!(kept.len(), SIMPLIFIED_COMMANDS.len(), "{kept:?}");
+        assert!(kept.len() < full, "the simplified ribbon is shorter than the full one ({kept:?} of {full})");
+        for id in ["newBtn", "file", "exportBtn", "paste", "connectTool", "insertTextBox", "spellCheck", "fit", "zoom100"] {
+            assert!(kept.contains(&id), "{id} stays");
+        }
+        for gone in ["opUnion", "borderStyle", "dataBtn", "themeGallery", "arrDistH"] {
+            assert!(!kept.contains(&gone), "{gone} is left out");
+        }
+        assert!(ribbon.tabs.iter().all(|tab| !tab.groups.is_empty()), "no empty tab is left");
+        assert!(ribbon.tabs.len() < Ribbon::for_desktop().tabs.len(), "fewer tabs than the full ribbon");
     }
 
     #[test]

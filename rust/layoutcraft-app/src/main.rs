@@ -469,6 +469,7 @@ enum ViewKey {
     FullScreen,
     SnapDialog,
     Help,
+    SpellCheck,
     ZoomIn,
     ZoomOut,
 }
@@ -500,6 +501,7 @@ const VIEW_KEYS: &[(egui::Modifiers, egui::Key, ViewKey)] = &[
     (egui::Modifiers::NONE, egui::Key::F5, ViewKey::FullScreen),
     (egui::Modifiers::NONE, egui::Key::F8, ViewKey::AlignButtons),
     (egui::Modifiers::ALT, egui::Key::F9, ViewKey::SnapDialog),
+    (egui::Modifiers::NONE, egui::Key::F7, ViewKey::SpellCheck),
     // Ctrl+F1 (collapse the ribbon) is taken before these keys are read
     (egui::Modifiers::NONE, egui::Key::F1, ViewKey::Help),
     // the Shift binding first: egui ignores an extra Shift
@@ -563,6 +565,7 @@ mod view_key_tests {
         assert!(press(Key::F6, false, false).is_none());
         // F1 is help; Ctrl+F1 belongs to the ribbon
         assert!(press(Key::F1, false, false) == Some(ViewKey::Help) && press(Key::F1, true, false).is_none());
+        assert!(press(Key::F7, false, false) == Some(ViewKey::SpellCheck), "F7 checks the spelling");
     }
 }
 
@@ -2221,6 +2224,30 @@ fn overview_frame(texture: egui::Vec2, zoom: f32, pan: egui::Vec2, viewport: egu
 fn overview_pan(texture: egui::Vec2, zoom: f32, thumb: egui::Rect, at: egui::Pos2) -> egui::Vec2 {
     let on_page = (at - thumb.min) * (texture.x / thumb.width().max(1e-6));
     (texture / 2.0 - on_page) * zoom
+}
+
+/// Whether `at` is on or within `reach` pixels of the frame's border (not well inside the frame or well outside it).
+fn overview_on_border(frame: egui::Rect, at: egui::Pos2, reach: f32) -> bool {
+    let (dx, dy) = ((at.x - frame.center().x).abs(), (at.y - frame.center().y).abs());
+    let (half_w, half_h) = (frame.width() / 2.0, frame.height() / 2.0);
+    dx <= half_w + reach && dy <= half_h + reach && (dx >= half_w - reach || dy >= half_h - reach)
+}
+
+/// The zoom and pan after dragging the Page Overview frame at `at`: the frame keeps its centre and scales so its border
+/// follows the pointer, staying inside the thumbnail; the zoom changes the other way.
+fn overview_resize(zoom: f32, texture: egui::Vec2, thumb: egui::Rect, frame: egui::Rect, at: egui::Pos2) -> Option<(f32, egui::Vec2)> {
+    let (center, half) = (frame.center(), frame.size() / 2.0);
+    if half.x <= 1e-3 || half.y <= 1e-3 {
+        return None;
+    }
+    let wanted = ((at.x - center.x).abs() / half.x).max((at.y - center.y).abs() / half.y);
+    let room = egui::vec2((center.x - thumb.left()).min(thumb.right() - center.x), (center.y - thumb.top()).min(thumb.bottom() - center.y));
+    let fit = (room.x / half.x).min(room.y / half.y);
+    let lower = (zoom / 16.0).max(0.02);
+    let upper = fit.min(zoom / 0.05).max(lower);
+    let factor = wanted.clamp(lower, upper);
+    let zoom = (zoom / factor).clamp(0.05, 16.0);
+    Some((zoom, overview_pan(texture, zoom, thumb, center)))
 }
 
 /// One click of the magnifier zooms by this factor.
@@ -3981,6 +4008,218 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!((pages(&driver)[0], pages(&driver)[1]), (before[0], before[1] + 1), "one undo takes back the move only");
     }
 
+    /// Dragging selected shapes onto another page's tab moves them there; Ctrl+drag copies them; one undo takes a copy back.
+    #[test]
+    fn shapes_dragged_onto_another_page_tab_move_there_and_ctrl_copies_them() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.page_op(1, 0, 0, "Second").unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        let tab = *driver.texts("Second").first().expect("the second page's tab");
+        let pages = |driver: &Driver| driver.app.engine.document().unwrap().pages.iter().map(|page| page.shapes.len()).collect::<Vec<_>>();
+        let before = pages(&driver);
+        // select the first shape and drag it onto the Second tab: it moves there and nothing is left selected here
+        let from = driver.middle_of(&ids[0]);
+        driver.click(from, Modifiers::NONE);
+        assert_eq!(driver.app.all_selected(), [ids[0].clone()], "{}", driver.app.status);
+        let from = driver.middle_of(&ids[0]);
+        driver.drag(from, tab.center());
+        assert_eq!(pages(&driver), [before[0] - 1, before[1] + 1], "moved: {}", driver.app.status);
+        assert!(driver.app.selected.is_none(), "nothing is left selected on this page");
+        // select the second shape and Ctrl+drag it onto the tab: the original stays and a copy goes to the other page
+        let from = driver.middle_of(&ids[1]);
+        driver.click(from, Modifiers::NONE);
+        driver.frames(2);
+        let from = driver.middle_of(&ids[1]);
+        driver.modifiers = CTRL;
+        driver.drag(from, tab.center());
+        driver.modifiers = Modifiers::NONE;
+        assert_eq!(pages(&driver), [before[0] - 1, before[1] + 2], "copied: {}", driver.app.status);
+        let ctx = driver.ctx.clone();
+        driver.app.undo(&ctx);
+        assert_eq!(pages(&driver), [before[0] - 1, before[1] + 1], "one undo takes back the copy only");
+    }
+
+    /// Ctrl+drag of the page's right edge makes the page wider in one undo step; a drag without Ctrl changes nothing.
+    #[test]
+    fn ctrl_drag_of_a_page_edge_resizes_the_page_in_one_undo_step() {
+        let (mut driver, _ids) = Driver::new();
+        let size = |driver: &Driver| -> (f64, f64) {
+            let value: serde_json::Value = serde_json::from_str(&driver.app.engine.page_size_json(0).unwrap()).unwrap();
+            (value["w"].as_f64().unwrap(), value["h"].as_f64().unwrap())
+        };
+        let before = size(&driver);
+        let depth = driver.app.engine.undo_depth();
+        let edge_point = |driver: &Driver, extra: egui::Vec2| -> (egui::Pos2, egui::Pos2) {
+            let image = driver.app.image_rect(driver.app.last_viewport);
+            let ppi = driver.app.ppi() as f32;
+            let from = egui::pos2(driver.app.page_width_in as f32 * ppi, driver.app.page_height_in as f32 * 0.5 * ppi);
+            (driver.app.scene_to_screen(from, image), driver.app.scene_to_screen(from + extra, image))
+        };
+        let (from, to) = edge_point(&driver, egui::vec2(driver.app.ppi() as f32, 0.0));
+        // without Ctrl a drag at the edge is an ordinary pointer drag: the page does not change
+        driver.drag(from, to);
+        assert_eq!(size(&driver), before, "no Ctrl, no resize");
+        assert_eq!(driver.app.engine.undo_depth(), depth);
+        // with Ctrl the right edge is dragged one inch to the right
+        let (from, to) = edge_point(&driver, egui::vec2(driver.app.ppi() as f32, 0.0));
+        driver.modifiers = CTRL;
+        driver.drag(from, to);
+        driver.modifiers = Modifiers::NONE;
+        let after = size(&driver);
+        assert!((after.0 - (before.0 + 1.0)).abs() < 0.02 && (after.1 - before.1).abs() < 0.02, "one inch wider: {after:?} ({})", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step");
+        let ctx = driver.ctx.clone();
+        driver.app.undo(&ctx);
+        assert_eq!(size(&driver), before, "undo gives the old size back");
+    }
+
+    /// T2-10 (c): Link to page... writes a page hyperlink; Ctrl+click and the menu action follow it; Back returns; bad names are reported.
+    #[test]
+    fn a_page_link_jumps_to_its_page_and_back_returns() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.page_op(1, 0, 0, "Second").unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.run_action(&ctx, None, Some(crate::Action::LinkToPage));
+        driver.frames(3);
+        assert!(driver.app.page_link_picker.is_some(), "{}", driver.app.status);
+        let entries = driver.texts("Second");
+        assert!(entries.len() >= 2, "the tab and the picker both show Second: {entries:?}");
+        let entry = *entries.last().expect("the picker lists the other page");
+        driver.click(entry.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.page_index, 0, "choosing in the picker does not change the page: {entries:?}");
+        let links: Vec<serde_json::Value> = serde_json::from_str(&driver.app.engine.hyperlinks_json(0, &ids[0]).unwrap()).unwrap();
+        assert!(links.iter().any(|l| l["address"] == "" && l["subAddress"] == "Second"), "{links:?}");
+        // Ctrl+click on the linked shape jumps to the second page
+        let at = driver.middle_of(&ids[0]);
+        driver.click(at, CTRL);
+        driver.frames(3);
+        assert_eq!(driver.app.page_index, 1, "{}", driver.app.status);
+        assert!(!driver.texts("Back").is_empty(), "the page tab strip has a Back button");
+        let back = *driver.texts("Back").first().unwrap();
+        driver.click(back.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.page_index, 0, "{}", driver.app.status);
+        // the menu action follows the link too, and Alt+Left goes back
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.run_action(&ctx, None, Some(crate::Action::GoToPageLink));
+        assert_eq!(driver.app.page_index, 1, "{}", driver.app.status);
+        driver.key(Key::ArrowLeft, Modifiers::ALT);
+        driver.frames(2);
+        assert_eq!(driver.app.page_index, 0, "{}", driver.app.status);
+        // a link to a page that is not there is reported in the status line and stays on the page
+        let missing = serde_json::json!([{"name":"","description":"","address":"","subAddress":"Nowhere","extraInfo":"","frame":"","newWindow":false,"default":false,"invisible":false}]);
+        driver.app.engine.page_op(19, 0, 0, &format!("{}|{missing}", ids[1])).unwrap();
+        driver.app.build_page(&ctx, false);
+        driver.frames(2);
+        let at = driver.middle_of(&ids[1]);
+        driver.click(at, CTRL);
+        driver.frames(2);
+        assert_eq!(driver.app.page_index, 0);
+        assert!(driver.app.status.contains("No page is named Nowhere"), "{}", driver.app.status);
+        // one undo per link takes both page links away
+        driver.app.undo(&ctx);
+        driver.app.undo(&ctx);
+        let links: Vec<serde_json::Value> = serde_json::from_str(&driver.app.engine.hyperlinks_json(0, &ids[0]).unwrap()).unwrap();
+        assert!(links.is_empty(), "undo removed the page link: {links:?}");
+    }
+
+    /// T4-06: several documents open in tabs keep their own drawing, selection, dirty state and undo history.
+    #[test]
+    fn open_tabs_keep_their_own_documents_and_undo_history() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::NewTab));
+        driver.frames(3);
+        assert_eq!((driver.app.tabs.len(), driver.app.active_tab), (2, 1), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), 0, "a new blank drawing");
+        // an edit in the second tab
+        let added = driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.finish_edit(&ctx, Ok(()), "Drew a rectangle", None);
+        driver.frames(2);
+        assert!(driver.app.dirty, "the second tab has unsaved changes");
+        // switch back by clicking the first tab
+        let first = *driver.texts("Untitled 1").first().expect("the first tab");
+        driver.click(first.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.active_tab, 0, "{}", driver.app.status);
+        assert!(!driver.app.dirty, "the first drawing was not changed");
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), ids.len());
+        assert!(driver.app.engine.document().unwrap().pages[0].shapes.iter().any(|s| s.visio_id.as_deref() == Some(ids[0].as_str())), "the first drawing is still there");
+        // back to the second tab: its shape and its undo history are kept
+        driver.app.run_action(&ctx, None, Some(crate::Action::SwitchTab(1)));
+        driver.frames(3);
+        assert_eq!(driver.app.active_tab, 1);
+        assert!(driver.app.dirty);
+        assert!(driver.app.engine.document().unwrap().pages[0].shapes.iter().any(|s| s.visio_id.as_deref() == Some(added.as_str())), "the second drawing kept its shape");
+        assert!(driver.app.engine.undo().unwrap());
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), 0);
+        // Ctrl+Tab goes to the next tab and Ctrl+Shift+Tab to the previous one
+        driver.key(Key::Tab, CTRL);
+        driver.frames(2);
+        assert_eq!(driver.app.active_tab, 0, "{}", driver.app.status);
+        driver.key(Key::Tab, Modifiers { shift: true, ..CTRL });
+        driver.frames(2);
+        assert_eq!(driver.app.active_tab, 1, "{}", driver.app.status);
+        // close the clean first tab from the second: one tab remains and the dirty one stays shown
+        driver.app.run_action(&ctx, None, Some(crate::Action::CloseTab(0)));
+        driver.frames(2);
+        assert_eq!((driver.app.tabs.len(), driver.app.active_tab), (1, 0), "{}", driver.app.status);
+        assert!(driver.app.dirty, "the dirty tab remains");
+    }
+
+    /// T4-06: Open in new tab loads a file into its own tab; a tab with unsaved changes is not closed without saving.
+    #[test]
+    fn a_file_opens_in_a_new_tab_and_a_tab_with_changes_is_not_closed() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let dir = std::env::temp_dir().join(format!("lc-app-tabs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("other.vsdx");
+        let mut other = layoutcraft_engine::Engine::default();
+        other.new_blank(8.0, 6.0, false, "Other").unwrap();
+        other.draw(0, 0, 1.0, 1.0, 3.0, 2.0).unwrap();
+        std::fs::write(&path, other.export().unwrap()).unwrap();
+        driver.app.open_path_in_new_tab(&ctx, &path);
+        driver.frames(3);
+        assert_eq!((driver.app.tabs.len(), driver.app.active_tab), (2, 1), "{}", driver.app.status);
+        assert_eq!(driver.app.loaded_path.as_deref(), Some(path.as_path()));
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].name, "Other");
+        assert!(!driver.texts("other.vsdx").is_empty(), "the tab is named after the file");
+        // the first tab still has its two shapes
+        driver.app.run_action(&ctx, None, Some(crate::Action::SwitchTab(0)));
+        driver.frames(2);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), ids.len());
+        let first = *driver.texts("other.vsdx").first().expect("the file's tab");
+        driver.click(first.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.active_tab, 1, "clicking the file's tab shows it: {}", driver.app.status);
+        // a clean active tab closes and shows the one left
+        driver.app.run_action(&ctx, None, Some(crate::Action::CloseTab(1)));
+        driver.frames(2);
+        assert_eq!((driver.app.tabs.len(), driver.app.active_tab), (1, 0), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), ids.len(), "the first drawing is shown again");
+        // a tab with unsaved changes is not closed without saving
+        let edit = format!("{}\nchanged", ids[0]);
+        driver.app.engine.edit(0, 8, &edit, 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.finish_edit(&ctx, Ok(()), "Changed the text", None);
+        assert!(driver.app.dirty);
+        driver.app.run_action(&ctx, None, Some(crate::Action::NewTab));
+        driver.frames(2);
+        driver.app.run_action(&ctx, None, Some(crate::Action::SwitchTab(0)));
+        driver.frames(2);
+        driver.app.run_action(&ctx, None, Some(crate::Action::CloseTab(0)));
+        assert_eq!(driver.app.tabs.len(), 2, "a dirty tab stays open");
+        assert!(driver.app.status.contains("unsaved changes"), "{}", driver.app.status);
+        driver.app.run_action(&ctx, None, Some(crate::Action::CloseTab(1)));
+        assert_eq!((driver.app.tabs.len(), driver.app.active_tab), (1, 0), "the clean other tab closes: {}", driver.app.status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_screen_tip_typed_in_the_shape_fields_is_kept_and_shown_for_that_shape_only() {
         let (mut driver, ids) = Driver::new();
@@ -4032,6 +4271,44 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "id,name,boss\n1,Ada,\n2,Bo,1".to_string(), id_column: 1, label_column: 2, parent_column: 3, has_header: true, note: String::new() });
         look(&mut driver, "table");
         assert!(!driver.texts("Draw the diagram").is_empty(), "the table window with a preview and its button was drawn");
+        driver.app.table_window = None;
+        driver.app.export_open = true;
+        look(&mut driver, "export");
+        assert!(!driver.texts("Export\u{2026}").is_empty(), "the Export window was drawn");
+        driver.app.export_open = false;
+        driver.app.options_open = true;
+        look(&mut driver, "options");
+        assert!(!driver.texts("Quick access toolbar").is_empty(), "the Options window was drawn");
+        driver.app.options_open = false;
+        driver.app.package_report = Some(("check.vsdx".into(), serde_json::json!({"opens": true, "errors": 0, "warnings": 0, "diagnostics": []})));
+        look(&mut driver, "check a file");
+        assert!(!driver.texts("Nothing found.").is_empty(), "the Check a file window was drawn");
+        driver.app.package_report = None;
+        driver.app.repair_report = Some(("repair.vsdx".into(), serde_json::json!({"fixed": [], "dropped": [], "remaining": {"opens": true, "errors": 0, "warnings": 0, "diagnostics": []}})));
+        look(&mut driver, "open and repair");
+        driver.app.repair_report = None;
+        driver.app.page_link_picker = Some((0, ids[0].clone()));
+        look(&mut driver, "link to page");
+        assert!(!driver.texts("Cancel").is_empty(), "the Link to page picker was drawn");
+        driver.app.page_link_picker = None;
+        driver.app.open_print_preview();
+        look(&mut driver, "print preview");
+        assert!(!driver.texts("Previous page").is_empty(), "the Print Preview window was drawn");
+        driver.app.print_preview_open = false;
+        driver.app.data_pane = None;
+        driver.app.inspector_open = false;
+        driver.frames(3);
+        let file_tab = *driver.texts("File").first().expect("the File tab");
+        driver.click(file_tab.center(), Modifiers::NONE);
+        look(&mut driver, "file page");
+        assert!(driver.app.file_page_open(), "the File page was drawn");
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open());
+        driver.app.tabs.push(crate::ParkedDocument::empty());
+        look(&mut driver, "document tabs");
+        assert!(!driver.texts("Untitled 2").is_empty(), "the tab bar shows the second tab");
+        driver.app.tabs.pop();
         assert!(findings.is_empty(), "controls without a name:\n{}", findings.join("\n"));
     }
 
@@ -4050,6 +4327,33 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(after, before + 3, "three boxes");
         assert!(driver.app.engine.undo().unwrap());
         assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "one undo takes the diagram back");
+    }
+
+    /// The table window lists the columns by header name; picking them by name draws the same tree.
+    #[test]
+    fn table_columns_can_be_picked_by_header_name() {
+        let (mut driver, _) = Driver::new();
+        let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "boss,name,id\n,Ada,1\n1,Bo,2\n1,Cy,3".to_string(), id_column: 1, label_column: 2, parent_column: 0, has_header: true, note: String::new() });
+        driver.frames(3);
+        let press = |driver: &mut Driver, label: &str| {
+            let at = *driver.texts(label).first().unwrap_or_else(|| panic!("nothing says {label:?}"));
+            driver.click(at.center(), Modifiers::NONE);
+            driver.frames(2);
+        };
+        press(&mut driver, "1: boss");
+        press(&mut driver, "3: id");
+        press(&mut driver, "None");
+        press(&mut driver, "1: boss");
+        let window = driver.app.table_window.as_ref().unwrap();
+        assert_eq!((window.id_column, window.label_column, window.parent_column), (3, 2, 1));
+        let draw = driver.texts("Draw the diagram");
+        assert!(!draw.is_empty(), "the preview offers the button: {}", driver.app.status);
+        driver.click(draw[0].center(), Modifiers::NONE);
+        driver.frames(3);
+        let after = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        assert_eq!(after, before + 3, "three boxes");
+        assert!(driver.app.status.contains("2 connector"), "{}", driver.app.status);
     }
 
     #[test]
@@ -4318,6 +4622,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.snap_open = true;
         driver.frames(3);
         assert!(!driver.texts("Snap strength").is_empty(), "the setting is in the Snap and Attach window");
+        let avoid = *driver.texts("Route connectors around other shapes").first().expect("the routing box in Snap and Attach");
+        driver.click(avoid.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.engine.avoid_shapes(), "{}", driver.app.status);
         let rect = |driver: &Driver, id: &str| LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(id).unwrap());
         let (moved, other) = (rect(&driver, &ids[0]), rect(&driver, &ids[1]));
         let short = 14.0 / driver.app.view_scale();
@@ -4395,6 +4703,15 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let after = frame(&driver.app);
         assert!(after.contains(target), "the view moved to the click: {after:?}, {target:?}");
         assert!((after.center() - target).length() < 2.0, "{after:?} is centred on {target:?}");
+        // dragging the frame's border outwards grows the frame and zooms out around its centre
+        let before_zoom = driver.app.zoom;
+        let edge = pos2(after.right(), after.center().y);
+        let out = pos2((after.right() + 14.0).min(thumb.right() - 2.0), after.center().y);
+        driver.drag(edge, out);
+        let grown = frame(&driver.app);
+        assert!(driver.app.zoom < before_zoom - 1e-3, "the zoom went out: {} -> {}", before_zoom, driver.app.zoom);
+        assert!(grown.width() > after.width() + 1.0, "the frame grew: {after:?} -> {grown:?}");
+        assert!((grown.center() - after.center()).length() < 2.0, "the frame kept its centre: {after:?} -> {grown:?}");
         driver.run(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
         driver.frames(2);
         assert!(!driver.app.overview_open, "Esc closes it");
@@ -4757,6 +5074,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab() {
         let (mut driver, _) = Driver::new();
+        driver.ctx.enable_accesskit();
         driver.frames(3);
         assert!(driver.texts("N").is_empty(), "no key tips before Alt is tapped");
         let tap = |driver: &mut Driver| {
@@ -4767,6 +5085,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         };
         tap(&mut driver);
         assert!(!driver.texts("N").is_empty() && !driver.texts("H").is_empty() && !driver.texts("W").is_empty(), "a letter over the Insert, Home and View tabs");
+        assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Key tips: F File, H Home, N Insert")), "a screen reader hears the letters: {:?}", driver.named.iter().map(|(n, ..)| n).filter(|n| n.starts_with("Key tips")).collect::<Vec<_>>());
         // a letter picks the tab and puts the tips away
         let insert = driver.app.ribbon.tabs.iter().position(|tab| tab.name == "Insert").unwrap();
         assert_ne!(driver.app.ribbon_tab, insert);
@@ -4774,6 +5093,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(2);
         assert_eq!(driver.app.ribbon_tab, insert);
         assert!(driver.texts("N").is_empty(), "the tips are gone after a letter");
+        assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Key tips: ") && name.contains("Insert")), "the second-level letters are announced too");
         // Esc puts them away without choosing
         tap(&mut driver);
         assert!(!driver.texts("H").is_empty());
@@ -4786,6 +5106,159 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.modifiers = Modifiers::NONE;
         driver.frames(3);
         assert!(driver.texts("H").is_empty(), "Alt+Q does not show the tips");
+    }
+
+    #[test]
+    fn a_second_alt_key_tip_letter_runs_a_command_on_the_picked_tab() {
+        let (mut driver, _) = Driver::new();
+        driver.frames(3);
+        let tap = |driver: &mut Driver| {
+            driver.modifiers = Modifiers::ALT;
+            driver.frames(1);
+            driver.modifiers = Modifiers::NONE;
+            driver.frames(2);
+        };
+        tap(&mut driver);
+        // "h" picks Home, and the second level shows the letters of its commands
+        driver.run(vec![Event::Text("h".to_string())]);
+        driver.frames(2);
+        let home = driver.app.ribbon.tabs.iter().position(|tab| tab.name == "Home").unwrap();
+        assert_eq!(driver.app.ribbon_tab, home);
+        assert!(driver.app.command_key_tips && !driver.app.key_tips, "Home's command letters are shown after the tab is picked");
+        let letter = driver.app.key_tip_command_letters.iter().find(|(id, _)| id == "connectTool").expect("Connector has a letter").1;
+        driver.run(vec![Event::Text(letter.to_ascii_lowercase().to_string())]);
+        driver.frames(2);
+        assert!(driver.app.tool == super::Tool::Connector, "the letter ran Connector: {}", driver.app.status);
+        assert!(!driver.app.command_key_tips && !driver.app.key_tips, "the tips close after a command runs");
+        // Esc closes the second level without running anything
+        tap(&mut driver);
+        driver.run(vec![Event::Text("h".to_string())]);
+        driver.frames(2);
+        assert!(driver.app.command_key_tips);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(2);
+        assert!(!driver.app.command_key_tips && !driver.app.key_tips);
+        assert!(driver.app.tool == super::Tool::Connector, "nothing else ran");
+    }
+
+    #[test]
+    fn the_text_editor_underlines_misspelled_words_live() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.edit(0, 8, &format!("{}\nBackgroud recieve", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.open_text_editor();
+        driver.frames(4);
+        let editor = driver.app.text_editor.as_ref().expect("the editor is open");
+        assert_eq!(editor.spell_ranges.len(), 2, "two words underlined: {:?}", editor.spell_ranges);
+        let text = editor.text.clone();
+        assert_eq!(text, "Backgroud recieve");
+        let marked_text = |driver: &Driver, wanted: &str| -> Vec<String> {
+            let mut marked = Vec::new();
+            for clipped in &driver.drawn {
+                if let egui::Shape::Text(shown) = &clipped.shape {
+                    if shown.galley.job.text == wanted {
+                        for section in &shown.galley.job.sections {
+                            if section.format.underline != egui::Stroke::NONE {
+                                marked.push(shown.galley.job.text[section.byte_range.start.0..section.byte_range.end.0].to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            marked
+        };
+        assert_eq!(marked_text(&driver, &text), ["Backgroud", "recieve"], "the misspellings are underlined in the editor");
+        // typing a correction updates the marks without reopening the editor
+        if let Some(editor) = &mut driver.app.text_editor {
+            editor.text = "Background receive".to_string();
+        }
+        driver.frames(3);
+        assert!(driver.app.text_editor.as_ref().unwrap().spell_ranges.is_empty(), "the corrected text has no mark");
+        assert!(marked_text(&driver, "Background receive").is_empty(), "no underline remains after the correction");
+    }
+
+    #[test]
+    fn a_second_alt_key_tip_letter_runs_a_quick_access_toolbar_command() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.edit(0, 8, &format!("{}\nchanged", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.frames(3);
+        driver.modifiers = Modifiers::ALT;
+        driver.frames(1);
+        driver.modifiers = Modifiers::NONE;
+        driver.frames(2);
+        // "h" picks Home; the second level now also letters the quick access toolbar's commands
+        driver.run(vec![Event::Text("h".to_string())]);
+        driver.frames(2);
+        let letter = driver.app.key_tip_command_letters.iter().find(|(id, _)| id == "undo").expect("the quick access Undo has a letter").1;
+        let depth = driver.app.engine.undo_depth();
+        driver.run(vec![Event::Text(letter.to_ascii_lowercase().to_string())]);
+        driver.frames(2);
+        assert_eq!(driver.app.engine.undo_depth(), depth - 1, "the letter undid the last step: {}", driver.app.status);
+        assert!(!driver.app.command_key_tips && !driver.app.key_tips, "the tips close after the toolbar command runs");
+    }
+
+    #[test]
+    fn a_screen_tip_on_a_connector_is_shown_when_the_pointer_rests_on_it() {
+        let (mut driver, ids) = Driver::new();
+        let connector = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        driver.app.engine.page_op(46, 0, 0, &format!("{connector}|Feed from A")).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        assert_eq!(driver.app.hover_tip_of(&connector), "Feed from A", "the connector carries its own tip");
+        let route = driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).expect("the connector is drawn").1;
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let at = driver.app.scene_to_screen(route[0] + (route[1] - route[0]) * 0.5, image);
+        driver.run(vec![Event::PointerMoved(at)]);
+        driver.frames(10);
+        assert!(!driver.texts("Feed from A").is_empty(), "the connector's tip is shown while the pointer rests on it");
+        // a connector without a tip shows nothing
+        let _ = driver.app.engine.page_op(46, 0, 0, &format!("{connector}|")).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.app.hover_tip.borrow_mut().take();
+        driver.run(vec![Event::PointerMoved(pos2(at.x + 1.0, at.y))]);
+        driver.frames(10);
+        assert_eq!(driver.app.hover_tip_of(&connector), "");
+    }
+
+    #[test]
+    fn file_page_key_tips_letter_the_entries_and_a_letter_runs_one() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.frames(3);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.file_page_open());
+        let tap = |driver: &mut Driver| {
+            driver.modifiers = Modifiers::ALT;
+            driver.frames(1);
+            driver.modifiers = Modifiers::NONE;
+            driver.frames(2);
+        };
+        tap(&mut driver);
+        assert!(driver.app.key_tips, "the File page entries show letters after Alt");
+        assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Key tips: B Back, N New, T New tab")), "a screen reader hears the File page letters: {:?}", driver.named.iter().map(|(n, ..)| n).filter(|n| n.starts_with("Key tips")).collect::<Vec<_>>());
+        let entries = crate::filepage::file_page_commands(true, false);
+        let mut labels = vec!["\u{2190} Back"];
+        labels.extend(entries.iter().map(|(_, label, _)| *label));
+        let letters = crate::ribbon::label_key_tip_letters(&labels);
+        let options = entries.iter().position(|(_, label, _)| *label == "Options...").expect("the Options entry");
+        driver.run(vec![Event::Text(letters[options + 1].to_ascii_lowercase().to_string())]);
+        driver.frames(3);
+        assert!(driver.app.options_open, "the letter opened Options: {}", driver.app.status);
+        assert!(!driver.app.key_tips, "the tips close after a command");
+        assert!(!driver.app.file_page_open(), "the File page gave way to the tab before it");
+        // Esc closes the tips on the File page without leaving it
+        driver.app.options_open = false;
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        tap(&mut driver);
+        assert!(driver.app.key_tips);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.key_tips && driver.app.file_page_open(), "Esc closed only the tips");
     }
 
     #[test]
@@ -5823,12 +6296,164 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.hidden_commands.insert("paste".to_string());
         driver.app.rebuild_ribbon();
         assert!(!shown(&driver), "Paste is hidden");
+        // the simplified ribbon keeps about twenty everyday commands and drops the specialist tabs
+        let has = |driver: &Driver, id: &str| {
+            driver.app.ribbon.tabs.iter().flat_map(|tab| &tab.groups).flat_map(|group| &group.items).flat_map(|item| match item {
+                super::ribbon::Item::Command { id } => std::slice::from_ref(id),
+                super::ribbon::Item::Menu { ids, .. } => ids.as_slice(),
+            }).any(|have| have == id)
+        };
+        assert!(has(&driver, "opUnion") && has(&driver, "borderStyle"));
+        let simplified = *driver.texts("Simplified ribbon (everyday commands only)").first().expect("the simplified ribbon box");
+        driver.click(simplified.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.ribbon_simplified, "{}", driver.app.status);
+        assert!(has(&driver, "connectTool") && has(&driver, "insertTextBox") && has(&driver, "fit") && !has(&driver, "paste"), "everyday commands stay; hidden ones stay hidden");
+        assert!(!has(&driver, "opUnion") && !has(&driver, "borderStyle") && !has(&driver, "dataBtn"), "specialist commands are left out");
+        assert!(driver.app.ribbon.tabs.len() < 10, "empty tabs are left out: {}", driver.app.ribbon.tabs.len());
         // and the defaults bring everything back
         let at = *driver.texts("Restore the defaults").first().expect("the Restore button");
         driver.click(at.center(), Modifiers::NONE);
         driver.frames(3);
         assert_eq!(driver.app.qat_commands, ["save", "undo", "redo"]);
         assert!(driver.app.hidden_commands.is_empty() && shown(&driver));
+        assert!(!driver.app.ribbon_simplified && has(&driver, "opUnion") && has(&driver, "borderStyle"), "Restore the defaults brings the full ribbon back");
+    }
+
+    /// F7: spelling of the page's texts, a suggestion changes the word, a word can be added to the dictionary.
+    #[test]
+    fn f7_finds_misspellings_and_changes_or_ignores_them() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.edit(0, 8, &format!("{}\nBackgroud recieve", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.frames(2);
+        driver.key(Key::F7, Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.spellcheck_open, "{}", driver.app.status);
+        assert_eq!(driver.app.spellcheck_issues.len(), 2, "{}", driver.app.status);
+        let background = *driver.texts("Background").first().expect("the suggestion button");
+        driver.click(background.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.doc_shape(&ids[0]).is_some_and(|shape| shape.label == "Background recieve"), "{}", driver.app.status);
+        assert_eq!(driver.app.spellcheck_issues.len(), 1, "the corrected word is gone: {}", driver.app.status);
+        let receive = *driver.texts("receive").first().expect("the second suggestion");
+        driver.click(receive.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.doc_shape(&ids[0]).is_some_and(|shape| shape.label == "Background receive"), "{}", driver.app.status);
+        assert!(driver.app.spellcheck_issues.is_empty());
+        assert!(driver.app.status.contains("changed"), "{}", driver.app.status);
+    }
+
+    /// Check every page: a typo on another page is found and fixed (one undo step) without leaving the shown page.
+    #[test]
+    fn spell_check_can_check_every_page_and_fix_a_word_on_another_page() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.engine.page_op(1, 0, 0, "Second").unwrap();
+        let second = driver.app.engine.draw(1, 0, 1.0, 1.0, 4.0, 2.0).unwrap();
+        driver.app.engine.edit(1, 8, &format!("{second}\nBackgroud"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        driver.key(Key::F7, Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.spellcheck_open && driver.app.spellcheck_issues.is_empty(), "{}", driver.app.status);
+        let check = *driver.texts("Check every page").first().expect("the Check every page box");
+        driver.click(check.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.spellcheck_issues.len(), 1, "{}", driver.app.status);
+        assert_eq!(driver.app.spellcheck_issues[0].page, 1);
+        assert!(!driver.texts("Second").is_empty(), "the issue names its page");
+        let depth = driver.app.engine.undo_depth();
+        let suggestion = *driver.texts("Background").first().expect("the suggestion");
+        driver.click(suggestion.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.spellcheck_issues.is_empty(), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step");
+        assert_eq!(driver.app.page_index, 0, "the page shown did not change");
+        let info: serde_json::Value = serde_json::from_str(&driver.app.engine.text_info_json(1, &second).unwrap()).unwrap();
+        assert_eq!(info["text"], "Background", "{}", driver.app.status);
+    }
+
+    /// Review > Proofing > Spelling: the ribbon command runs the same check as F7.
+    #[test]
+    fn review_ribbon_spelling_button_opens_spell_check() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.engine.edit(0, 8, &format!("{}\nBackgroud", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.frames(3);
+        let review = *driver.texts("Review").first().expect("the Review tab");
+        driver.click(review.center(), Modifiers::NONE);
+        driver.frames(3);
+        let spelling = driver.named("Spelling");
+        assert!(!spelling.is_empty(), "Review > Proofing has a Spelling button named for assistive technology");
+        driver.click(spelling[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.spellcheck_open && driver.app.spellcheck_issues.len() == 1, "{}", driver.app.status);
+    }
+
+    /// T3-06 Options consolidation: the scattered settings sit in one window in sections and edit the same state.
+    #[test]
+    fn options_gathers_the_scattered_settings_and_changes_them() {
+        let (mut driver, _ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
+        driver.frames(3);
+        for wanted in [
+            "Ribbon and toolbar",
+            "Appearance and language",
+            "UI color mode",
+            "Files and folders",
+            "My Shapes folder",
+            "Template folder",
+            "A4 paper for built-in templates (otherwise US Letter)",
+            "Clear recent list",
+            "Language",
+            "SVG files",
+            "Dropped SVG files",
+            "This drawing",
+            "Connector ends attach where they are dropped",
+            "Connection points",
+            "AutoRecover",
+        ] {
+            assert!(!driver.texts(wanted).is_empty(), "Options shows {wanted}");
+        }
+        // the UI color mode is changed from Options, and says it under its new name
+        let system = *driver.texts("System").first().expect("the UI color mode choice");
+        driver.click(system.center(), Modifiers::NONE);
+        driver.frames(3);
+        let dark = *driver.texts("Dark").first().expect("the Dark mode choice");
+        driver.click(dark.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(ctx.options(|options| options.theme_preference), egui::ThemePreference::Dark);
+        assert!(driver.app.status.contains("UI color mode: Dark"), "{}", driver.app.status);
+        // the glue settings of the shown drawing are changed in one undo step
+        let depth = driver.app.engine.undo_depth();
+        let drop = *driver.texts("Connector ends attach where they are dropped").first().expect("the glue check box");
+        driver.click(drop.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.engine.glue_settings().glues(), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1);
+        // obstacle avoidance is a session switch: no undo step, off until chosen
+        assert!(!driver.app.engine.avoid_shapes());
+        let avoid = *driver.texts("Route connectors around other shapes").first().expect("the obstacle avoidance check box");
+        driver.click(avoid.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.engine.avoid_shapes(), "{}", driver.app.status);
+        assert!(driver.app.status.contains("around other shapes"), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "the routing switch is not a drawing edit");
+        // built-in template paper
+        let paper = *driver.texts("A4 paper for built-in templates (otherwise US Letter)").first().unwrap();
+        driver.click(paper.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.template_a4);
+        // the recent list can be cleared
+        driver.app.recent_dates = vec![(std::path::PathBuf::from("x.vsdx"), "just now".to_string())];
+        driver.frames(2);
+        let clear = *driver.texts("Clear recent list").first().expect("Clear recent list");
+        driver.click(clear.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.recent_dates.is_empty() && driver.app.status.contains("cleared"), "{}", driver.app.status);
+        // the language and SVG choices show their current values
+        assert!(!driver.texts("English").is_empty());
+        assert!(!driver.texts("Ask each time").is_empty());
     }
 
     #[test]
@@ -6283,6 +6908,64 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(png.starts_with(b"\x89PNG"), "the engine makes a PNG");
     }
 
+    /// The Export window offers a presentation (.pptx), and the desktop export path writes a presentation package, not the SVG fallback.
+    #[test]
+    fn the_export_window_offers_a_presentation() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.export_open = true;
+        driver.frames(3);
+        assert!(!driver.texts("Presentation (.pptx: every page as a slide picture, not editable shapes)").is_empty(), "the Export window lists the presentation");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pptx", false).expect("the page exports as a presentation");
+        assert!(bytes.starts_with(b"PK"), "the export path writes a presentation package, not the fallback SVG");
+        assert!(what.contains("slide(s)"), "the status line says what was made: {what}");
+    }
+
+    /// T1-08: fitting the page to the window is a view change; text near the page edge keeps its place in the exported SVG.
+    #[test]
+    fn fitting_the_page_does_not_move_svg_export_text() {
+        let (mut driver, _) = Driver::new();
+        let id = driver.app.engine.draw(0, 0, 9.1, 0.12, 10.85, 0.85).unwrap();
+        driver.app.engine.edit(0, 8, &format!("{id}\nEdge text"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let export = |driver: &mut Driver| {
+            let (bytes, _) = crate::desktop_export(&mut driver.app.engine, 0, "svg", false).expect("the page exports as SVG");
+            String::from_utf8(bytes).unwrap()
+        };
+        let text_at = |svg: &str, span: &str| -> (String, String) {
+            let at = svg.find(span).unwrap_or_else(|| panic!("no {span} in {svg}"));
+            let start = svg[..at].rfind("<text ").expect("a text element");
+            let tag = &svg[start..start + svg[start..].find('>').unwrap()];
+            let attr = |name: &str| -> String {
+                let key = format!("{name}=\"");
+                let value = tag.find(&key).unwrap_or_else(|| panic!("no {name} in {tag}")) + key.len();
+                tag[value..value + tag[value..].find('"').unwrap()].to_string()
+            };
+            (attr("x"), attr("y"))
+        };
+        let before = export(&mut driver);
+        let text_before = text_at(&before, "<tspan>Edge</tspan>");
+        driver.app.zoom = 0.5;
+        driver.app.fit_pending = true;
+        driver.frames(4);
+        assert!(!driver.app.fit_pending, "the fit was applied");
+        let after = export(&mut driver);
+        assert_eq!(text_before, text_at(&after, "<tspan>Edge</tspan>"), "the text near the page edge keeps its SVG position after fit");
+        assert_eq!(before, after, "the whole exported SVG is the same after fitting the window");
+    }
+
+    /// The Export window offers Mermaid text, and the desktop export path writes a flowchart of the page.
+    #[test]
+    fn the_export_window_offers_mermaid() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.export_open = true;
+        driver.frames(3);
+        assert!(!driver.texts("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)").is_empty(), "the Export window lists Mermaid");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "mmd", false).expect("the page exports as Mermaid text");
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.starts_with("flowchart "), "the export path writes Mermaid flowchart text: {text}");
+        assert!(text.contains("label"), "the shape text is in it");
+        assert!(what.contains("node(s)"), "the status line says what was made: {what}");
+    }
+
     /// The right-click menu of a connector offers to keep its route, and once kept, to give it back to the router.
     #[test]
     fn the_context_menu_of_a_connector_keeps_its_route_and_gives_it_back() {
@@ -6413,6 +7096,62 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.key(egui::Key::Escape, Modifiers::NONE);
         driver.frames(3);
         assert!(driver.app.command_search.is_empty());
+    }
+
+    #[test]
+    fn the_inspector_shows_the_selected_shape_data_in_order_and_hides_hidden_fields() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.edit(0, 17, &format!("{}\n{}", ids[0], serde_json::json!({"name":"Owner","label":"Owner","value":"Tariq","type":0})), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 17, &format!("{}\n{}", ids[0], serde_json::json!({"name":"Serial","label":"Serial number","value":"SN-42","type":0})), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 17, &format!("{}\n{}", ids[0], serde_json::json!({"name":"Secret","label":"Secret","value":"hiddenvalue","type":0,"invisible":true})), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.inspector_open = true;
+        driver.frames(4);
+        assert!(!driver.texts("Shape Data").is_empty(), "the selected shape's data is in the inspector");
+        assert!(!driver.texts("Owner:").is_empty() && !driver.texts("Tariq").is_empty());
+        assert!(!driver.texts("Serial number:").is_empty() && !driver.texts("SN-42").is_empty());
+        assert!(driver.texts("hiddenvalue").is_empty(), "hidden fields are not shown");
+        let owner = driver.texts("Owner:")[0];
+        let serial = driver.texts("Serial number:")[0];
+        assert!(owner.top() < serial.top(), "fields are in sort order (Owner, then Serial)");
+        // the panel's button opens the Shape Fields window for editing
+        let fields = *driver.texts("Shape Fields...").first().expect("the Shape Fields button");
+        driver.click(fields.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.data_pane.is_some(), "Shape Fields opens from the inspector");
+    }
+
+    #[test]
+    fn command_search_lists_recent_commands_when_empty_and_a_recent_one_runs() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.frames(3);
+        driver.run(vec![Event::Key { key: egui::Key::Q, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT }]);
+        driver.frames(3);
+        driver.run(vec![Event::Text("contain".to_string())]);
+        driver.frames(3);
+        let found = *driver.texts("Container").first().expect("the match is listed");
+        driver.click(found.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.recent_commands.first().map(String::as_str), Some("insertContainer"), "the command run is remembered");
+        // Alt+Q with an empty box lists the recent commands
+        driver.run(vec![Event::Key { key: egui::Key::Q, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT }]);
+        driver.frames(3);
+        assert!(driver.app.command_search.is_empty());
+        assert!(!driver.texts("Recent commands").is_empty(), "the recent list shows when the box opens empty");
+        let recent = *driver.texts("Container").first().expect("the recent command is listed");
+        let depth = driver.app.engine.undo_depth();
+        driver.click(recent.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.status.to_lowercase().contains("container") || driver.app.engine.undo_depth() > depth, "the recent Container command ran: {}", driver.app.status);
+        assert!(driver.texts("Recent commands").is_empty(), "the list closes after the command runs");
+        // Esc with an empty box closes the list too
+        driver.run(vec![Event::Key { key: egui::Key::Q, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT }]);
+        driver.frames(3);
+        assert!(!driver.texts("Recent commands").is_empty());
+        driver.key(egui::Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.texts("Recent commands").is_empty(), "Esc closes the recent list");
     }
 
     #[test]
@@ -6921,6 +7660,27 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             std::fs::write(&file, text).unwrap();
             driver.app.load(&ctx, &file);
             assert!(driver.app.status.contains("Not imported") && driver.app.status.contains(left_out), "{name}: {}", driver.app.status);
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn opening_mermaid_dot_or_graphml_draws_the_only_page_and_says_what_was_left_out() {
+        let (mut driver, _) = Driver::new();
+        let folder = std::env::temp_dir().join(format!("layoutcraft-diagrams-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let ctx = driver.ctx.clone();
+        let mermaid = "flowchart TD\nsubgraph One\nA[Start] --> B[End]\nend\nclassDef x fill:#f00\n";
+        let dot = "digraph G { a [label=\"A\"]; b [label=\"B\"]; a -> b [color=red] }";
+        let graphml = r#"<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><key id="l" for="node" attr.name="label"/><key id="c" for="node" attr.name="colour"/><graph id="G" edgedefault="directed"><node id="a"><data key="l">A</data><data key="c">red</data></node><node id="b"><data key="l">B</data></node><edge source="a" target="b"/></graph></graphml>"#;
+        for (name, text, kind, left_out) in [("flow.mmd", mermaid, "Mermaid", "classDef"), ("graph.dot", dot, "DOT", "colours"), ("graph.graphml", graphml, "GraphML", "colour")] {
+            let file = folder.join(name);
+            std::fs::write(&file, text).unwrap();
+            driver.app.load(&ctx, &file);
+            assert!(driver.app.status.contains(&format!("Drew 2 nodes and 1 connections from the {kind} file")), "{name}: {}", driver.app.status);
+            assert!(driver.app.status.contains(left_out), "{name}: {}", driver.app.status);
+            assert_eq!(driver.app.engine.page_count(), Some(1), "{name}: only the imported page is kept");
+            assert!(driver.app.dirty, "{name}: an imported drawing asks to be saved");
         }
         let _ = std::fs::remove_dir_all(folder);
     }
@@ -7491,6 +8251,40 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// A new empty page says what to do first; the hint goes once the page has a shape.
+    #[test]
+    fn an_empty_page_shows_a_hint_until_a_shape_is_placed() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.new_drawing(&ctx);
+        driver.frames(4);
+        assert!(driver.app.engine.document().unwrap().pages[0].shapes.is_empty());
+        assert!(!driver.texts("This page is empty").is_empty(), "an empty page shows the hint: {}", driver.app.status);
+        assert!(!driver.texts("Drop a shape from the Shapes panel, or pick one on the Draw tab.").is_empty());
+        driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.build_page(&ctx, false);
+        driver.frames(4);
+        assert!(driver.texts("This page is empty").is_empty(), "the hint goes when the page has a shape");
+    }
+
+    /// Help > What's New opens the notes of this build from the changelog.
+    #[test]
+    fn help_whats_new_shows_the_notes_of_this_build() {
+        let (mut driver, _) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let help_tab = *driver.texts("Help").first().expect("the Help tab");
+        driver.click(help_tab.center(), Modifiers::NONE);
+        driver.frames(3);
+        let button = driver.named("What's New");
+        assert!(!button.is_empty(), "the Help tab has a What's New button: {:?}", driver.named.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>());
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.whats_new_open, "{}", driver.app.status);
+        assert!(!driver.texts("What's new in this build").is_empty());
+        let notes = crate::help::whats_new_notes(crate::help::CHANGELOG);
+        assert!(!notes.is_empty() && !driver.texts(&format!("\u{2022} {}", notes[0])).is_empty(), "the first note is drawn: {:?}", notes.first());
+    }
+
     #[test]
     fn a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen() {
         let (mut driver, _ids) = Driver::new();
@@ -7590,6 +8384,26 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(!driver.texts("Line jumps").is_empty(), "the code choice is labelled");
         assert!(!driver.texts("Line jump style").is_empty(), "the style choice is labelled");
+        assert!(!driver.texts("Line jump width").is_empty(), "the width size is labelled");
+        assert!(!driver.texts("Line jump height").is_empty(), "the height size is labelled");
+        // dragging the width field changes the page's factor, one undo step (not one per pointer move)
+        let labels = ["Width", "Height", "Print orientation", "Units", "Background page", "Line jumps", "Line jump style", "Line jump width", "Line jump height"];
+        let column = labels.iter().filter_map(|text| driver.texts(text).first().map(|rect| rect.right())).fold(0.0_f32, f32::max) + 12.0;
+        let width = *driver.texts("Line jump width").first().unwrap();
+        let at = pos2(column, width.center().y);
+        let before = driver.app.engine.line_jump(0).unwrap();
+        let depth = driver.app.engine.undo_depth();
+        driver.drag(at, at + vec2(150.0, 0.0));
+        let after = driver.app.engine.line_jump(0).unwrap();
+        assert!(after.factor_x > before.factor_x + 0.5, "{before:?} -> {after:?} {}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step for the drag: {}", driver.app.status);
+        // and the field shows the page's new value after the drag
+        let height = *driver.texts("Line jump height").first().unwrap();
+        driver.app.page_setup_jump.factor_y = 1.5;
+        driver.frames(3);
+        let jump = driver.app.engine.line_jump(0).unwrap();
+        assert!((jump.factor_y - 1.5).abs() < 1e-6, "{jump:?} {}", driver.app.status);
+        assert!(height.center().y > width.center().y, "the height field sits below the width field");
     }
 
     #[test]
@@ -8605,7 +9419,7 @@ mod file_dialog {
 
     fn run(save: bool, title: &str, default_name: Option<&str>) -> Option<PathBuf> {
         let filter: Vec<u16> =
-            "Visio, Excalidraw, draw.io, BPMN and DXF files (*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf) *.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf All files (*.*) *.*  "
+            "Visio, Excalidraw, draw.io, BPMN, DXF, Mermaid, DOT and GraphML files (*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml) *.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml All files (*.*) *.*  "
                 .encode_utf16()
                 .collect();
         let title = wide(title);
@@ -8942,6 +9756,14 @@ fn resized_rect(start: egui::Rect, handle: Handle, pointer: egui::Pos2, min_side
     egui::Rect::from_min_max(min, max)
 }
 
+/// The page edges Ctrl+drag can resize: the right and bottom edges, or the corner where they meet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageEdge {
+    Right,
+    Bottom,
+    Corner,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DragMode {
     Move,
@@ -8970,6 +9792,8 @@ enum DragMode {
     Bow(usize),
     /// Drag the handle in the middle of segment `n` of the selected connector's route sideways: the route is kept (pinned) there.
     Segment(usize),
+    /// Ctrl+drag a page edge (`App::preview` is the page rect as it would be).
+    PageResize(PageEdge),
 }
 
 /// A connector end being dragged: which end, where the other end stays (scene px), and what that other end is glued to.
@@ -9139,10 +9963,44 @@ impl TableWindow {
             id_column: self.id_column.saturating_sub(1),
             label_column: self.label_column.saturating_sub(1),
             parent_column: self.parent_column.checked_sub(1),
+            id_header: None,
+            label_header: None,
+            parent_header: None,
             has_header: self.has_header,
             delimiter: None,
         }
     }
+}
+
+/// One column choice of the "Diagram from a table" window: the table's columns by number and header name; `allow_none` adds None (a grid).
+fn table_column_choice(ui: &mut egui::Ui, id_salt: &str, title: &str, value: &mut usize, columns: &[String], allow_none: bool) {
+    let label = ui.label(title);
+    let selected = if *value == 0 && allow_none {
+        "None".to_string()
+    } else if let Some(name) = columns.get(value.saturating_sub(1)) {
+        format!("{value}: {name}")
+    } else {
+        format!("{value}: Column {value}")
+    };
+    egui::ComboBox::from_id_salt(id_salt)
+        .width(150.0)
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            if allow_none {
+                ui.selectable_value(value, 0, "None");
+            }
+            if columns.is_empty() {
+                for n in 1..=8 {
+                    ui.selectable_value(value, n, format!("{n}: Column {n}"));
+                }
+            } else {
+                for (index, name) in columns.iter().enumerate() {
+                    ui.selectable_value(value, index + 1, format!("{}: {name}", index + 1));
+                }
+            }
+        })
+        .response
+        .labelled_by(label.id);
 }
 
 /// The window of the automatic layout (todo T3-02): the choices, and the shapes it is limited to (empty: the whole page).
@@ -9344,6 +10202,9 @@ struct TextEditor {
     range_pt: f64,
     range_colour: egui::Color32,
     range_font: String,
+    /// Live spelling underlines: the text the marks were made for and the byte ranges of its misspelled words.
+    spell_text: String,
+    spell_ranges: Vec<(usize, usize)>,
 }
 
 /// What `LayoutCraftApp::layer_cache` keeps for one page.
@@ -9353,6 +10214,136 @@ struct LayerCache {
     switches: Vec<layoutcraft_engine::LayerSwitches>,
     no_glue: Vec<String>,
     no_snap: Vec<String>,
+}
+
+/// The bytes of one export from the Export window and a short description for the status line.
+/// What the status line says after a Mermaid, DOT or GraphML diagram was drawn: its counts and what was left out.
+fn diagram_import_notice(kind: &str, made: &layoutcraft_engine::mermaid::Import) -> String {
+    let mut said = format!("Drew {} nodes and {} connections from the {kind} file", made.nodes, made.connectors);
+    if !made.losses.is_empty() {
+        said.push_str(". ");
+        said.push_str(&made.losses.join(" "));
+    }
+    said
+}
+
+/// A Mermaid, DOT or GraphML diagram opened from a file as a new drawing: an empty document, the diagram's new page, then the blank page it
+/// started from is removed, so only the imported page remains.
+fn open_diagram_text(kind: &str, text: &str, name: &str) -> Result<(Engine, String), String> {
+    let mut engine = Engine::default();
+    engine.new_blank(11.0, 8.5, false, "Page-1")?;
+    let made = match kind {
+        "Mermaid" => engine.import_mermaid(text, name)?,
+        "DOT" => engine.import_dot(text, name)?,
+        _ => engine.import_graphml(text, name)?,
+    };
+    if made.page > 0 {
+        engine.page_op(2, 0, 0, "")?;
+    }
+    let notice = diagram_import_notice(kind, &made);
+    Ok((engine, notice))
+}
+
+fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool) -> Result<(Vec<u8>, String), String> {
+    if ext == "pdf" {
+        engine.export_pdf(2.0).map(|p| {
+            let what = format!("{} page(s), {} as vector pages{}", p.pages, p.vector_pages, if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) });
+            (p.bytes, what)
+        })
+    } else if ext == "drawio" {
+        engine.export_drawio().map(|xml| {
+            let n = xml.matches("<mxCell ").count();
+            let notice = engine.export_notice("drawio", page).map(|n| format!(" ({n})")).unwrap_or_default();
+            (xml.into_bytes(), format!("{n} cells{notice}"))
+        })
+    } else if ext == "excalidraw" {
+        engine.export_excalidraw(page).and_then(|scene| {
+            let n = scene["elements"].as_array().map_or(0, Vec::len);
+            let notice = engine.export_notice("excalidraw", page).map(|n| format!(" ({n})")).unwrap_or_default();
+            serde_json::to_string_pretty(&scene).map(|text| (text.into_bytes(), format!("{n} elements{notice}"))).map_err(|e| e.to_string())
+        })
+    } else if ext == "bpmn" {
+        engine.export_bpmn(page).map(|made| {
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            (made.text.into_bytes(), format!("the page as a BPMN 2.0 file{notes}"))
+        })
+    } else if ext == "pptx" {
+        engine.export_pptx().map(|bytes| {
+            let pages = engine.page_count().unwrap_or(0);
+            (bytes, format!("a presentation of {pages} slide(s), each a picture of the page, not editable shapes"))
+        })
+    } else if ext == "mmd" {
+        engine.export_mermaid(page).map(|made| {
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            (made.text.into_bytes(), format!("{} node(s), {} link(s) in a Mermaid flowchart{notes}", made.nodes, made.links))
+        })
+    } else if ext == "png" {
+        match engine.png(page, 2.0) {
+            Some(Ok(bytes)) => Ok((bytes, "the page as a picture".to_string())),
+            Some(Err(error)) => Err(error),
+            None => Err("no document".to_string()),
+        }
+    } else if ext == "html" && share_file {
+        engine.export_share_file().map(|s| (s.html.into_bytes(), format!("a read-only share file: {} page(s), {} comment(s)", s.pages, s.comments)))
+    } else if ext == "html" {
+        engine.export_webpage().map(|w| (w.html.clone().into_bytes(), format!("{} link(s) in a web page", w.links)))
+    } else if ext == "dxf" {
+        engine.export_dxf(page).map(|d| (d.dxf.clone().into_bytes(), format!("{} polylines, {} circles, {} texts", d.polylines, d.circles, d.texts)))
+    } else {
+        match engine.svg_described(page, true) {
+            Some(Ok(text)) => Ok((text.into_bytes(), "the page".to_string())),
+            Some(Err(error)) => Err(error),
+            None => Err("no document".to_string()),
+        }
+    }
+}
+
+/// One inactive document tab: what the window held for another open drawing.
+struct ParkedDocument {
+    engine: Engine,
+    loaded_path: Option<PathBuf>,
+    path_input: String,
+    baseline: Option<Document>,
+    dirty: bool,
+    undo_labels: std::collections::BTreeMap<usize, String>,
+    page_index: usize,
+    selected: Option<String>,
+    extra_selected: Vec<String>,
+    picked_part: Option<String>,
+    page_history: Vec<usize>,
+    disk_seen: Option<filewatch::Seen>,
+    disk_changed: Option<filewatch::Finding>,
+}
+
+impl ParkedDocument {
+    fn empty() -> Self {
+        Self {
+            engine: Engine::default(),
+            loaded_path: None,
+            path_input: String::new(),
+            baseline: None,
+            dirty: false,
+            undo_labels: std::collections::BTreeMap::new(),
+            page_index: 0,
+            selected: None,
+            extra_selected: Vec::new(),
+            picked_part: None,
+            page_history: Vec::new(),
+            disk_seen: None,
+            disk_changed: None,
+        }
+    }
+}
+
+/// One misspelled word in the Spell Check window: the owner shape and the word's byte range in its text.
+#[derive(Clone, Debug)]
+struct SpellIssue {
+    page: usize,
+    owner: String,
+    word: String,
+    start: usize,
+    end: usize,
+    suggestions: Vec<String>,
 }
 
 struct LayoutCraftApp {
@@ -9400,6 +10391,8 @@ struct LayoutCraftApp {
     /// The selection when a drag on the page began: a drag that ends where it began is a click, which on a member of the group
     /// selected then selects that member (`Engine::click_target`).
     press_selection: Option<String>,
+    /// A Ctrl press on a selected shape: a release without movement toggles it out; a drag moves it (or copies it to another page).
+    toggle_on_click: Option<String>,
     /// A part of a group without a shape of its own (`Engine::group_of_part`) that was picked on its own, by clicking the
     /// group and then the part: while it is the selection, edits act on the part instead of standing for the whole group.
     picked_part: Option<String>,
@@ -9430,11 +10423,24 @@ struct LayoutCraftApp {
     ribbon_tab: usize,
     /// The tab to return to from the File page.
     tab_before_file: usize,
+    /// Where each page tab was drawn last frame: shapes dropped there move (with Ctrl, copy) to that page.
+    page_tab_rects: std::cell::RefCell<Vec<(usize, egui::Rect)>>,
+    /// The pages a page link came from, oldest first: Back returns to the last one.
+    page_history: Vec<usize>,
+    /// The "Link to page..." picker: the shape it links and its page.
+    page_link_picker: Option<(usize, String)>,
+    /// Tabs for the other open documents; the shown document lives in the fields above and its tab is a placeholder.
+    tabs: Vec<ParkedDocument>,
+    /// The tab of the document shown in the fields above.
+    active_tab: usize,
     ribbon_collapsed: bool,
     ribbon_peek: bool,
-    /// What is typed in the command search box of the tab row.
+    /// What is typed in the command search box of the tab row, and the commands run lately (newest first).
     command_search: String,
+    recent_commands: Vec<String>,
     ribbon_compact: bool,
+    /// The simplified ribbon (everyday commands only), kept in ribbon-simplified.txt.
+    ribbon_simplified: bool,
     /// The command being drawn is the large one of its group.
     ribbon_large: bool,
     /// While a column of the ribbon is drawn: the width every button of that column takes (0 = natural width).
@@ -9476,6 +10482,16 @@ struct LayoutCraftApp {
     overview_open: bool,
     /// Where the Page Overview drew its thumbnail last (for tests).
     overview_thumb: egui::Rect,
+    /// The Page Overview frame is being dragged at its border to zoom.
+    overview_resizing: bool,
+    /// The Spell Check window (F7), the words added by the person and the words ignored this session.
+    spellcheck_open: bool,
+    /// Spell Check looks at every page instead of only the shown one.
+    spellcheck_all_pages: bool,
+    spellcheck_loaded: bool,
+    spellcheck_custom: Vec<String>,
+    spellcheck_ignored: std::collections::HashSet<String>,
+    spellcheck_issues: Vec<SpellIssue>,
     /// A plain mouse wheel zooms instead of scrolling.
     wheel_zooms: bool,
     /// The zoom window, while it is open.
@@ -9658,6 +10674,9 @@ struct LayoutCraftApp {
     print_preview: Option<print::Preview>,
     /// The Options window is open; the quick access toolbar's commands and the ribbon commands left out.
     options_open: bool,
+    /// File > Options text fields, loaded when the window opens: My Shapes folder and template folder.
+    options_my_shapes: Option<String>,
+    options_template_folder: Option<String>,
     hidden_commands: std::collections::BTreeSet<String>,
     qat_commands: Vec<String>,
     print_printers: print::Printers,
@@ -9688,6 +10707,10 @@ struct LayoutCraftApp {
     page_setup_size: (f64, f64),
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
+    /// Page setup's line jump choices as edited; a change applies at once, one undo step, except while a size is dragged.
+    page_setup_jump: layoutcraft_model::LineJump,
+    /// The page, and its line jumps then, that Page setup's line jump fields were last filled from.
+    page_setup_jump_read: Option<(usize, layoutcraft_model::LineJump)>,
     comments_open: bool,
     /// The open file as it was last seen on disk, the time it was last looked at, and a change found by looking (the window asks what to do).
     disk_seen: Option<filewatch::Seen>,
@@ -9695,6 +10718,9 @@ struct LayoutCraftApp {
     /// Key tips (Alt tapped on its own): the letters over the ribbon tabs are shown, and a letter picks its tab. `alt_armed` is an Alt that went down and
     /// has not been used with another key yet.
     key_tips: bool,
+    /// Second-level key tips: the letters over the picked tab's command buttons, and the letters for the tab shown.
+    command_key_tips: bool,
+    key_tip_command_letters: Vec<(String, char)>,
     /// The built-in templates of File > New from template are made on A4 instead of US Letter.
     template_a4: bool,
     alt_armed: bool,
@@ -9708,6 +10734,8 @@ struct LayoutCraftApp {
     /// The comment whose text is being changed: its ID and the text in the field.
     comment_edit: Option<(String, String)>,
     help_about_open: bool,
+    /// Help > What's New is shown: the notes of this build from the changelog.
+    whats_new_open: bool,
     about_logo: help::Logo,
     mcp_open: bool,
     mcp_server: String,
@@ -9716,6 +10744,8 @@ struct LayoutCraftApp {
     ribbon_textures: BTreeMap<String, egui::TextureHandle>,
     /// Shift was held at the start of the frame (read once per frame).
     shift_down: bool,
+    /// Ctrl (or Command) was held at the start of the frame (read once per frame).
+    ctrl_down: bool,
     /// Shift or Ctrl is held: clicks and bands add to the selection.
     add_down: bool,
     status: String,
@@ -9762,6 +10792,7 @@ impl LayoutCraftApp {
             tool: Tool::Select,
             extra_selected: Vec::new(),
             press_selection: None,
+            toggle_on_click: None,
             picked_part: None,
             drag: None,
             preview: None,
@@ -9780,10 +10811,17 @@ impl LayoutCraftApp {
             ribbon: ribbon::Ribbon::for_desktop(),
             ribbon_tab: 1,
             tab_before_file: 1,
+            page_tab_rects: std::cell::RefCell::new(Vec::new()),
+            page_history: Vec::new(),
+            page_link_picker: None,
+            tabs: vec![ParkedDocument::empty()],
+            active_tab: 0,
             ribbon_collapsed: false,
             ribbon_peek: false,
             command_search: String::new(),
+            recent_commands: Vec::new(),
             ribbon_compact: false,
+            ribbon_simplified: false,
             ribbon_large: false,
             ribbon_width: 0.0,
             ribbon_unfolded: false,
@@ -9808,6 +10846,13 @@ impl LayoutCraftApp {
             snap_open: false,
             overview_open: false,
             overview_thumb: egui::Rect::NOTHING,
+            overview_resizing: false,
+            spellcheck_open: false,
+            spellcheck_all_pages: false,
+            spellcheck_loaded: false,
+            spellcheck_custom: Vec::new(),
+            spellcheck_ignored: std::collections::HashSet::new(),
+            spellcheck_issues: Vec::new(),
             wheel_zooms: false,
             zoom_draft: None,
             colour_draft: None,
@@ -9922,6 +10967,8 @@ impl LayoutCraftApp {
             print_preview_open: false,
             print_preview: None,
             options_open: false,
+            options_my_shapes: None,
+            options_template_folder: None,
             hidden_commands: Default::default(),
             qat_commands: options::default_qat(),
             print_printers: print::Printers::default(),
@@ -9948,14 +10995,18 @@ impl LayoutCraftApp {
             check_bpmn_error: None,
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
+            page_setup_jump: Default::default(),
+            page_setup_jump_read: None,
             comments_open: false,
             disk_seen: None,
             disk_checked: web_time::Instant::now(),
-            template_a4: false,
+            template_a4: templates::builtin_paper_a4(),
             key_tips: {
                 i18n::init();
                 false
             },
+            command_key_tips: false,
+            key_tip_command_letters: Vec::new(),
             alt_armed: false,
             alt_was_down: false,
             disk_changed: None,
@@ -9964,6 +11015,7 @@ impl LayoutCraftApp {
             comment_text: String::new(),
             comment_edit: None,
             help_about_open: false,
+            whats_new_open: false,
             about_logo: Default::default(),
             mcp_open: false,
             mcp_server: mcpinfo::server_placeholder().to_string(),
@@ -9971,6 +11023,7 @@ impl LayoutCraftApp {
             mcp_message: String::new(),
             ribbon_textures: BTreeMap::new(),
             shift_down: false,
+            ctrl_down: false,
             add_down: false,
             status: "Open a Visio drawing (.vsdx, or the older .vsd and .vdx) or drop one on the window.".to_string(),
         };
@@ -9991,9 +11044,10 @@ impl LayoutCraftApp {
         app
     }
 
-    /// Key tips: tapping Alt on its own shows a letter over each ribbon tab, the letter picks the tab, Esc or a click puts them away. An Alt that is used
+    /// Key tips: tapping Alt on its own shows a letter over each ribbon tab; a letter picks the tab and then shows the letters of the
+    /// command buttons on that tab (second level), where a letter runs the command. Esc or a click puts them away. An Alt that is used
     /// with another key (Alt+Q for the search, Alt+letter shortcuts) is not a tap. Nothing happens while a text box has the keyboard.
-    fn key_tip_input(&mut self, ctx: &egui::Context, letters: &[char]) {
+    fn key_tip_input(&mut self, ctx: &egui::Context, letters: &[char], action: &mut Option<Action>) {
         let (alt, typed, esc, pressed, alt_key) = ctx.input(|input| {
             let typed: Vec<char> = input.events.iter().filter_map(|event| if let egui::Event::Text(text) = event { text.chars().next() } else { None }).collect();
             let alt_key = input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.alt));
@@ -10008,15 +11062,32 @@ impl LayoutCraftApp {
         if !alt && self.alt_was_down {
             if self.alt_armed {
                 self.key_tips = !self.key_tips;
+                self.command_key_tips = false;
             }
             self.alt_armed = false;
         }
         self.alt_was_down = alt;
-        if !self.key_tips || alt {
+        if (!self.key_tips && !self.command_key_tips) || alt {
             return;
         }
         if esc || pressed {
             self.key_tips = false;
+            self.command_key_tips = false;
+            return;
+        }
+        if self.command_key_tips {
+            for c in typed {
+                let hit = self.key_tip_command_letters.iter().find(|(_, letter)| letter.eq_ignore_ascii_case(&c)).map(|(id, _)| id.clone());
+                if let Some(id) = hit {
+                    if let Some(native) = ribbon::native(&id).filter(|command| self.command_enabled(*command)) {
+                        self.press_command(native, self.command_selected(native), action);
+                        self.remember_recent_command(&id);
+                    }
+                    self.key_tips = false;
+                    self.command_key_tips = false;
+                    return;
+                }
+            }
             return;
         }
         for c in typed {
@@ -10024,8 +11095,47 @@ impl LayoutCraftApp {
                 self.ribbon_tab = index;
                 self.ribbon_peek = self.ribbon_collapsed;
                 self.key_tips = false;
+                self.command_key_tips = !self.ribbon_collapsed;
                 return;
             }
+        }
+    }
+
+    /// What a screen reader hears while key tips are shown: every tab (or, on the second level, every command of the picked tab and
+    /// the quick access toolbar) with its letter. None when no key tips are shown or the File page has its own.
+    fn key_tip_announcement(&self) -> Option<String> {
+        if self.file_page_open() {
+            return None;
+        }
+        if self.key_tips {
+            let names: Vec<&str> = self.ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
+            let letters = ribbon::key_tip_letters(&names);
+            let parts: Vec<String> = names.iter().zip(letters).map(|(name, letter)| format!("{letter} {name}")).collect();
+            if !parts.is_empty() {
+                return Some(format!("Key tips: {}. Press a letter, Escape closes them.", parts.join(", ")));
+            }
+        }
+        if self.command_key_tips {
+            let parts: Vec<String> = self.key_tip_command_letters.iter().map(|(id, letter)| format!("{letter} {}", ribbon::label(id))).collect();
+            if !parts.is_empty() {
+                return Some(format!("Key tips: {}. Press a letter, Escape closes them.", parts.join(", ")));
+            }
+        }
+        None
+    }
+
+    /// Keep `id` as the newest of the last five commands run (shown when the command search box opens empty), saved for the next run.
+    fn remember_recent_command(&mut self, id: &str) {
+        if ribbon::native(id).is_none() {
+            return;
+        }
+        self.recent_commands.retain(|known| known != id);
+        self.recent_commands.insert(0, id.to_string());
+        self.recent_commands.truncate(5);
+        #[cfg(not(test))]
+        {
+            let text: String = self.recent_commands.iter().map(|id| format!("{id}\n")).collect();
+            let _ = settings::write_text("recent-commands.txt", &text);
         }
     }
 
@@ -10097,6 +11207,205 @@ impl LayoutCraftApp {
         }
     }
 
+    /// The label of tab `index`: its file name, or "Untitled N" for a drawing never saved.
+    fn tab_label(&self, index: usize) -> String {
+        let path = if index == self.active_tab { self.loaded_path.as_ref() } else { self.tabs.get(index).and_then(|tab| tab.loaded_path.as_ref()) };
+        path.and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| format!("Untitled {}", index + 1))
+    }
+
+    /// Put the shown document into its tab slot, leaving the active fields empty and clean for the next one.
+    fn park_active(&mut self) {
+        if self.active_tab >= self.tabs.len() {
+            return;
+        }
+        let slot = &mut self.tabs[self.active_tab];
+        slot.engine = std::mem::replace(&mut self.engine, Engine::default());
+        slot.loaded_path = self.loaded_path.take();
+        slot.path_input = std::mem::take(&mut self.path_input);
+        slot.baseline = self.baseline.take();
+        slot.dirty = self.dirty;
+        self.dirty = false;
+        slot.undo_labels = std::mem::take(&mut self.undo_labels);
+        slot.page_index = self.page_index;
+        self.page_index = 0;
+        slot.selected = self.selected.take();
+        slot.extra_selected = std::mem::take(&mut self.extra_selected);
+        slot.picked_part = self.picked_part.take();
+        slot.page_history = std::mem::take(&mut self.page_history);
+        slot.disk_seen = self.disk_seen.take();
+        slot.disk_changed = self.disk_changed.take();
+    }
+
+    /// Load the parked document in tab `index` into the active fields and show its page (the active fields are empty).
+    fn restore_tab(&mut self, ctx: &egui::Context, index: usize) {
+        let slot = &mut self.tabs[index];
+        self.engine = std::mem::replace(&mut slot.engine, Engine::default());
+        self.loaded_path = slot.loaded_path.take();
+        self.path_input = std::mem::take(&mut slot.path_input);
+        self.baseline = slot.baseline.take();
+        self.dirty = slot.dirty;
+        slot.dirty = false;
+        self.undo_labels = std::mem::take(&mut slot.undo_labels);
+        self.page_index = slot.page_index;
+        self.selected = slot.selected.take();
+        self.extra_selected = std::mem::take(&mut slot.extra_selected);
+        self.picked_part = slot.picked_part.take();
+        self.page_history = std::mem::take(&mut slot.page_history);
+        self.disk_seen = slot.disk_seen.take();
+        self.disk_changed = slot.disk_changed.take();
+        self.active_tab = index;
+        // nothing half done of the earlier tab stays
+        self.drag = None;
+        self.preview = None;
+        self.guide_drag = None;
+        self.selected_guide = None;
+        self.conn_end = None;
+        self.connector_preview = None;
+        self.live_routes.clear();
+        self.joining.clear();
+        self.text_editor = None;
+        self.style_draft = None;
+        self.parts_list = None;
+        self.link_draft = None;
+        self.page_link_picker = None;
+        self.page_rename = None;
+        self.layer_rename = None;
+        self.layer_colour = None;
+        self.master_view = None;
+        self.armed_master = None;
+        self.sheet_pane = None;
+        self.data_pane = self.data_pane.as_ref().map(|_| DataPane::default());
+        self.name_field = NameField::default();
+        self.size_pos.key = None;
+        self.hover_tip.borrow_mut().take();
+        *self.links_cache.borrow_mut() = None;
+        self.disk_checked = web_time::Instant::now();
+        let pages = self.engine.page_count().unwrap_or(0);
+        self.page_index = self.page_index.min(pages.saturating_sub(1));
+        self.pending_open = None;
+        self.build_page(ctx, true);
+    }
+
+    fn switch_tab(&mut self, ctx: &egui::Context, to: usize) {
+        if to >= self.tabs.len() || to == self.active_tab || self.pending_open.is_some() {
+            return;
+        }
+        if self.master_view_blocks() {
+            return;
+        }
+        self.park_active();
+        self.restore_tab(ctx, to);
+        self.status = format!("Switched to {}.", self.tab_label(to));
+    }
+
+    fn new_tab(&mut self, ctx: &egui::Context) {
+        if self.master_view_blocks() {
+            return;
+        }
+        self.park_active();
+        let index = self.tabs.len();
+        self.tabs.push(ParkedDocument::empty());
+        self.active_tab = index;
+        if let Err(error) = self.engine.new_blank(11.0, 8.5, false, "Page-1") {
+            self.status = format!("Could not create a drawing: {error}");
+            return;
+        }
+        self.show_new_drawing(ctx, "New drawing in a new tab; Save as keeps it.".to_string());
+    }
+
+    fn open_in_new_tab_dialog(&mut self, ctx: &egui::Context) {
+        if cfg!(target_arch = "wasm32") {
+            #[cfg(target_arch = "wasm32")]
+            host::unavailable("Opening in a new tab here");
+            return;
+        }
+        let Some(path) = file_dialog::open() else { return };
+        self.open_path_in_new_tab(ctx, &path);
+    }
+
+    /// Open the drawing file at `path` in a new tab, leaving the shown tab as it is.
+    fn open_path_in_new_tab(&mut self, ctx: &egui::Context, path: &Path) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.status = format!("Could not read {}: {error}", path.display());
+                return;
+            }
+        };
+        let previous = self.active_tab;
+        self.park_active();
+        let index = self.tabs.len();
+        self.tabs.push(ParkedDocument::empty());
+        self.active_tab = index;
+        self.load_bytes(ctx, path, bytes);
+        if self.engine.document().is_none() {
+            // opening failed: drop the empty tab and show the earlier document again
+            self.tabs.pop();
+            self.active_tab = previous;
+            self.restore_tab(ctx, previous);
+        }
+    }
+
+    fn close_tab(&mut self, ctx: &egui::Context, index: usize) {
+        if self.tabs.len() <= 1 || index >= self.tabs.len() {
+            return;
+        }
+        let name = self.tab_label(index);
+        if index == self.active_tab {
+            if self.dirty {
+                self.status = format!("The tab {name} has unsaved changes; save it before closing the tab.");
+                return;
+            }
+            self.tabs.remove(index);
+            let next = index.min(self.tabs.len() - 1);
+            self.restore_tab(ctx, next);
+        } else {
+            if self.tabs[index].dirty {
+                self.status = format!("The tab {name} has unsaved changes; save it before closing the tab.");
+                return;
+            }
+            self.tabs.remove(index);
+            if index < self.active_tab {
+                self.active_tab -= 1;
+            }
+        }
+        self.status = format!("Closed the tab {name}.");
+    }
+
+    fn any_tab_dirty(&self) -> bool {
+        self.dirty || self.tabs.iter().enumerate().any(|(index, tab)| index != self.active_tab && tab.dirty)
+    }
+
+    /// The document tab strip, shown while more than one document is open.
+    fn document_tabs(&self, ui: &mut egui::Ui, action: &mut Option<Action>) {
+        egui::ScrollArea::horizontal().id_salt("document-tabs").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for index in 0..self.tabs.len() {
+                    let name = self.tab_label(index);
+                    let selected = index == self.active_tab;
+                    let tab = ui.add(egui::Button::new(name.as_str()).selected(selected));
+                    if tab.clicked() && !selected {
+                        *action = Some(Action::SwitchTab(index));
+                    }
+                    let close = ui.add(egui::Button::new("\u{d7}")).on_hover_text(format!("Close {name}"));
+                    name_control(ui, &close, &format!("Close {name}"));
+                    if close.clicked() {
+                        *action = Some(Action::CloseTab(index));
+                    }
+                    if index + 1 < self.tabs.len() {
+                        ui.separator();
+                    }
+                }
+                if ui.button("+").on_hover_text("New tab (Ctrl+T)").clicked() {
+                    *action = Some(Action::NewTab);
+                }
+            });
+        });
+    }
+
     fn load(&mut self, ctx: &egui::Context, path: &Path) {
         if self.master_view_blocks() {
             return;
@@ -10124,8 +11433,11 @@ impl LayoutCraftApp {
         let is_excalidraw = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("excalidraw"));
         let is_dxf = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dxf"));
         let is_bpmn = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("bpmn") || extension.eq_ignore_ascii_case("bpm"));
+        let is_mermaid = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mmd") || extension.eq_ignore_ascii_case("mermaid"));
+        let is_dot = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dot") || extension.eq_ignore_ascii_case("gv"));
+        let is_graphml = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("graphml"));
         let is_model = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
-        let is_scene = is_drawio || is_excalidraw || is_dxf || is_model || is_bpmn;
+        let is_scene = is_drawio || is_excalidraw || is_dxf || is_model || is_bpmn || is_mermaid || is_dot || is_graphml;
         // what an import made or left out, for the status line
         let mut import_notice = None;
         let opened: Result<(), String> = if is_drawio {
@@ -10137,6 +11449,15 @@ impl LayoutCraftApp {
             self.engine.import_dxf(&bytes).map(|summary| import_notice = Some(summary.notice()))
         } else if is_excalidraw {
             String::from_utf8(bytes).map_err(|_| "This is not an Excalidraw file (it is not UTF-8 text)".to_string()).and_then(|text| self.engine.import_excalidraw(&text).map(|summary| import_notice = summary.losses()))
+        } else if is_mermaid || is_dot || is_graphml {
+            let (kind, fallback) = if is_mermaid { ("Mermaid", "Flow") } else if is_dot { ("DOT", "Graph") } else { ("GraphML", "Graph") };
+            let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| fallback.to_string());
+            String::from_utf8(bytes).map_err(|_| format!("This is not a {kind} file (it is not UTF-8 text)")).and_then(|text| {
+                open_diagram_text(kind, &text, &name).map(|(engine, notice)| {
+                    self.engine = engine;
+                    import_notice = Some(notice);
+                })
+            })
         } else if is_model {
             self.engine.open_model_json(&bytes).map(|notice| import_notice = Some(notice))
         } else {
@@ -10296,6 +11617,11 @@ impl LayoutCraftApp {
         self.chosen_point = None;
         self.moving_point = None;
         self.link_draft = None;
+        self.page_history.clear();
+        self.page_link_picker = None;
+        self.spellcheck_open = false;
+        self.spellcheck_issues.clear();
+        self.undo_labels.clear();
         self.size_pos.key = None;
         self.text_editor = None;
         if self.style_pick.is_some() {
@@ -11557,9 +12883,25 @@ impl LayoutCraftApp {
         Some((top, top + up * ROTATE_STEM, centre))
     }
 
+    /// The page edge near `scene_pointer` for Ctrl+drag resizing: the right or bottom edge (or their corner).
+    fn page_edge_at(&self, scene_pointer: egui::Pos2) -> Option<PageEdge> {
+        let ppi = self.ppi() as f32;
+        let (w, h) = (self.page_width_in as f32 * ppi, self.page_height_in as f32 * ppi);
+        let reach = 7.0 / self.view_scale().max(0.01);
+        let near_right = (scene_pointer.x - w).abs() <= reach && scene_pointer.y >= -reach && scene_pointer.y <= h + reach;
+        let near_bottom = (scene_pointer.y - h).abs() <= reach && scene_pointer.x >= -reach && scene_pointer.x <= w + reach;
+        match (near_right, near_bottom) {
+            (true, true) => Some(PageEdge::Corner),
+            (true, false) => Some(PageEdge::Right),
+            (false, true) => Some(PageEdge::Bottom),
+            _ => None,
+        }
+    }
+
     fn begin_pointer(&mut self, pointer: egui::Pos2, image_rect: egui::Rect) {
         let scene_pointer = self.screen_to_scene(pointer, image_rect);
         let shift = self.add_down;
+        self.toggle_on_click = None;
         if self.tool == Tool::Hand || self.space_down {
             // the Hand tool and Space + drag move the view and touch nothing else
             self.drag = None;
@@ -11571,6 +12913,16 @@ impl LayoutCraftApp {
             self.drag = None;
             self.preview = None;
             return;
+        }
+        if self.tool == Tool::Select && self.ctrl_down {
+            if let Some(edge) = self.page_edge_at(scene_pointer) {
+                let ppi = self.ppi() as f32;
+                let page = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.page_width_in as f32 * ppi, self.page_height_in as f32 * ppi));
+                self.drag = Some(DragState { visio_id: String::new(), mode: DragMode::PageResize(edge), start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: page });
+                self.preview = Some(page);
+                self.status = "Drag the page edge to resize the page; release to apply.".to_string();
+                return;
+            }
         }
         if self.tool == Tool::Lasso {
             // the loop starts anywhere, on a shape too; Shift keeps what is selected and adds to it
@@ -11587,10 +12939,16 @@ impl LayoutCraftApp {
         }
         if shift && self.tool == Tool::Select && !self.on_end_handle(pointer, image_rect) {
             if let Some(id) = self.pick_shape(scene_pointer) {
-                self.toggle_selected(&id);
-                self.drag = None;
-                self.preview = None;
-                return;
+                // Ctrl on a shape already selected starts a drag (so Ctrl+drag can copy it to another page); a release without
+                // movement still toggles it out as a Ctrl+click does.
+                if self.ctrl_down && !self.shift_down && self.all_selected().contains(&id) {
+                    self.toggle_on_click = Some(id);
+                } else {
+                    self.toggle_selected(&id);
+                    self.drag = None;
+                    self.preview = None;
+                    return;
+                }
             }
         } else {
             // pressing a shape of a multi-selection keeps the selection: the drag then moves all of them
@@ -11877,6 +13235,7 @@ impl LayoutCraftApp {
         };
         let pointer = self.screen_to_scene(pointer, image_rect);
         let mut guides: (Option<f32>, Option<f32>) = (None, None);
+        let mut resize_status: Option<String> = None;
         let rect = match drag.mode {
             DragMode::Draw(kind) => {
                 if kind == DRAW_FREEFORM && self.stroke.last().is_none_or(|last| last.distance(pointer) >= 2.0) {
@@ -11907,6 +13266,16 @@ impl LayoutCraftApp {
                 start_rect
             }
             DragMode::TextBlock => egui::Rect::from_min_size(drag.start_rect.min + (pointer - drag.start_pointer), drag.start_rect.size()),
+            DragMode::PageResize(edge) => {
+                let ppi = self.ppi() as f32;
+                let start = drag.start_rect.size();
+                let delta = pointer - drag.start_pointer;
+                let clamp = |value: f32| value.clamp(0.5 * ppi, 200.0 * ppi);
+                let w = if matches!(edge, PageEdge::Right | PageEdge::Corner) { clamp(start.x + delta.x) } else { start.x };
+                let h = if matches!(edge, PageEdge::Bottom | PageEdge::Corner) { clamp(start.y + delta.y) } else { start.y };
+                resize_status = Some(format!("Page {:.2} x {:.2} in: release to resize (Ctrl+drag the right or bottom edge)", w / ppi, h / ppi));
+                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))
+            }
             DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) => egui::Rect::from_min_size(pointer, egui::Vec2::ZERO),
             DragMode::Move => {
                 let raw = pointer - drag.start_pointer;
@@ -11931,6 +13300,9 @@ impl LayoutCraftApp {
             }
         };
         self.preview = if matches!(drag.mode, DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) | DragMode::ShapeEnd | DragMode::Label) { None } else { Some(rect) };
+        if let Some(text) = resize_status {
+            self.status = text;
+        }
         self.snap_guide = guides;
         // the connectors glued to the shapes being moved follow live (Engine::preview_move keeps its editor between calls)
         let move_start = match &self.drag {
@@ -11982,6 +13354,38 @@ impl LayoutCraftApp {
             self.preview = None;
             return;
         };
+        let toggle_on_click = self.toggle_on_click.take();
+        // shapes dragged onto another page's tab move there; with Ctrl held they are copied and stay on this page
+        if drag.mode == DragMode::Move && !self.full_screen && self.texture.is_some() {
+            if let Some(at) = ctx.pointer_latest_pos() {
+                let target = self.page_tab_rects.borrow().iter().find(|(page, rect)| *page != self.page_index && rect.contains(at)).map(|(page, _)| *page);
+                if let Some(to) = target {
+                    let keep = ctx.input(|input| input.modifiers.ctrl || input.modifiers.command);
+                    self.preview = None;
+                    self.selection_to_page(ctx, to, keep);
+                    return;
+                }
+            }
+        }
+        if let DragMode::PageResize(edge) = drag.mode {
+            self.preview = None;
+            let ppi = self.ppi() as f32;
+            let start = drag.start_rect.size();
+            let delta = drag.end_pointer - drag.start_pointer;
+            let clamp = |value: f32| value.clamp(0.5 * ppi, 200.0 * ppi);
+            let w = if matches!(edge, PageEdge::Right | PageEdge::Corner) { clamp(start.x + delta.x) } else { start.x };
+            let h = if matches!(edge, PageEdge::Bottom | PageEdge::Corner) { clamp(start.y + delta.y) } else { start.y };
+            if (w - start.x).abs() < 0.5 && (h - start.y).abs() < 0.5 {
+                return;
+            }
+            let ppi = self.ppi();
+            let (w_in, h_in) = (f64::from(w) / ppi, f64::from(h) / ppi);
+            let result = self.engine.page_op(6, self.page_index, 0, &format!("{w_in:.4},{h_in:.4}")).map(|_| ());
+            let verb = format!("Resized the page to {w_in:.2} x {h_in:.2} in");
+            let selected = self.selected.clone();
+            self.finish_edit(ctx, result, &verb, selected);
+            return;
+        }
         if let DragMode::Bow(segment) = drag.mode {
             self.preview = None;
             if drag.end_pointer.distance(drag.start_pointer) < 0.5 {
@@ -12088,6 +13492,12 @@ impl LayoutCraftApp {
         let changed = (rect.min - drag.start_rect.min).length() > 0.4
             || (rect.size() - drag.start_rect.size()).length() > 0.4;
         if !changed {
+            // a Ctrl press on a selected shape without movement is a Ctrl+click: toggles it out of the selection
+            if let Some(id) = toggle_on_click {
+                self.toggle_selected(&id);
+                self.press_selection = None;
+                return;
+            }
             // a press and release without a move on a shape is a click: the group first, then the part under the pointer
             if drag.mode == DragMode::Move && self.extra_selected.is_empty() {
                 let before = self.press_selection.take();
@@ -12105,7 +13515,7 @@ impl LayoutCraftApp {
         let verb = match drag.mode {
             DragMode::Move => "Moved",
             DragMode::Resize(_) => "Resized",
-            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) => "Drew",
+            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) | DragMode::PageResize(_) => "Drew",
         };
         let resized = matches!(drag.mode, DragMode::Resize(_));
         self.commit_rect(ctx, &drag.visio_id, rect, verb, resized);
@@ -12589,8 +13999,13 @@ impl LayoutCraftApp {
 impl LayoutCraftApp {
     /// A request to close the window (the close button, Alt+F4, the window menu) with unsaved changes opens the question first.
     fn guard_quit(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| input.viewport().close_requested()) && self.dirty && !self.quit_confirmed {
+        if ctx.input(|input| input.viewport().close_requested()) && self.any_tab_dirty() && !self.quit_confirmed {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if !self.dirty {
+                if let Some(other) = (0..self.tabs.len()).find(|&index| index != self.active_tab && self.tabs[index].dirty) {
+                    self.switch_tab(ctx, other);
+                }
+            }
             self.quit_ask = true;
         }
     }
@@ -12614,8 +14029,14 @@ impl LayoutCraftApp {
         });
         if save {
             self.save();
-            // a cancelled file dialog or a refused save keeps the question open
-            quit = !self.dirty;
+            // a cancelled file dialog or a refused save keeps the question open; a saved tab with another dirty tab open shows it next
+            if !self.dirty {
+                if let Some(other) = (0..self.tabs.len()).find(|&index| index != self.active_tab && self.tabs[index].dirty) {
+                    self.switch_tab(ctx, other);
+                } else {
+                    quit = true;
+                }
+            }
         }
         if quit {
             self.quit_ask = false;
@@ -12777,7 +14198,7 @@ impl LayoutCraftApp {
         // the model keeps the size in px (96 per inch); the editor shows points
         let font_pt = (shape.font_size.unwrap_or(12.0 * 96.0 / 72.0) * 72.0 / 96.0 * 10.0).round() / 10.0;
         let range_font = shape.font_family.as_deref().map(first_font_name).unwrap_or_default();
-        self.text_editor = Some(TextEditor { visio_id: id, text, bold, italic, underline, font_pt, initial: (bold, italic, underline, font_pt), focus: true, selection: None, range_pt: font_pt, range_colour: egui::Color32::from_rgb(0xc0, 0x00, 0x00), range_font });
+        self.text_editor = Some(TextEditor { visio_id: id, text, bold, italic, underline, font_pt, initial: (bold, italic, underline, font_pt), focus: true, selection: None, range_pt: font_pt, range_colour: egui::Color32::from_rgb(0xc0, 0x00, 0x00), range_font, spell_text: String::new(), spell_ranges: Vec::new() });
     }
 
     /// Write the text (op 8) and, when given, the character format (op 10 style JSON) as ONE undo step.
@@ -12902,6 +14323,11 @@ impl LayoutCraftApp {
             self.ribbon_collapsed = !self.ribbon_collapsed;
             self.ribbon_peek = false;
         }
+        // the second-level key tip letters: the picked tab's command buttons and the quick access toolbar's commands
+        let shown_tab = self.ribbon_tab.min(self.ribbon.tabs.len().saturating_sub(1));
+        let mut command_letters = self.ribbon.tabs.get(shown_tab).map(ribbon::command_key_tip_letters).unwrap_or_default();
+        command_letters.extend(ribbon::qat_key_tip_letters(&self.qat_commands, &command_letters));
+        self.key_tip_command_letters = command_letters;
         // the top row: save, undo and redo (the quick access toolbar of the web ribbon). With the app's own title bar the row is the
         // title bar too: the app icon before the buttons, the drawing's name in the middle and the window buttons at the end
         let own = titlebar::own_title_bar();
@@ -12929,12 +14355,12 @@ impl LayoutCraftApp {
                 }
             }
         });
-        let mut search_field = None;
+        let mut search_field: Option<(egui::Rect, egui::Id, bool, bool)> = None;
         let tip_letters = {
             let names: Vec<&str> = self.ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
             ribbon::key_tip_letters(&names)
         };
-        self.key_tip_input(&ctx, &tip_letters);
+        self.key_tip_input(&ctx, &tip_letters, action);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             for index in 0..self.ribbon.tabs.len() {
@@ -12969,14 +14395,14 @@ impl LayoutCraftApp {
                 }
                 // Enter in the box is for the search alone: nothing else in the window acts on it
                 let entered = field.lost_focus() && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-                search_field = Some((field.rect, entered));
+                search_field = Some((field.rect, field.id, field.has_focus(), entered));
             });
         });
-        if let Some((field, entered)) = search_field {
+        if let Some((field, field_id, focused, entered)) = search_field {
             if entered {
                 self.run_first_match(action);
             }
-            self.draw_command_search(&ctx, field, action);
+            self.draw_command_search(&ctx, field, field_id, focused, action);
         }
         let tab = self.ribbon.tabs[self.ribbon_tab.min(self.ribbon.tabs.len() - 1)].clone();
         if !self.ribbon_collapsed {
@@ -13008,6 +14434,7 @@ impl LayoutCraftApp {
         match ribbon::native(&id).filter(|native| self.command_enabled(*native)) {
             Some(native) => {
                 self.press_command(native, self.command_selected(native), action);
+                self.remember_recent_command(&id);
                 self.command_search.clear();
             }
             None => self.status = format!("{}: Enter cannot run this here; use it in the list.", ribbon::label(&id)),
@@ -13016,30 +14443,50 @@ impl LayoutCraftApp {
 
     /// The list under the search box: each command that matches, as the control the ribbon itself draws for it, so that
     /// it does the same thing and is greyed out in the same cases. Using one, Escape, or a click elsewhere closes it.
-    fn draw_command_search(&mut self, ctx: &egui::Context, field: egui::Rect, action: &mut Option<Action>) {
-        if self.command_search.trim().is_empty() {
+    fn draw_command_search(&mut self, ctx: &egui::Context, field: egui::Rect, field_id: egui::Id, focused: bool, action: &mut Option<Action>) {
+        let query = self.command_search.trim();
+        let recent_only = query.is_empty();
+        if recent_only && !focused {
             return;
         }
-        let found = ribbon::search(&self.ribbon, &self.command_search);
+        let found = if recent_only { Vec::new() } else { ribbon::search(&self.ribbon, &self.command_search) };
+        let recent: Vec<String> = if recent_only {
+            self.recent_commands.iter().filter(|id| ribbon::native(id).is_some()).take(5).cloned().collect()
+        } else {
+            Vec::new()
+        };
         let area = egui::Area::new(egui::Id::unique("command-search")).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_TOP).fixed_pos(field.right_bottom() + egui::vec2(0.0, 2.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(320.0);
-                if found.is_empty() {
-                    ui.label("No command matches.");
-                }
                 let compact = std::mem::replace(&mut self.ribbon_compact, false);
-                for (tab, group, id) in found.iter().take(8) {
-                    ui.push_id(id, |ui| {
-                        ui.horizontal(|ui| {
-                            self.ribbon_button(ui, ctx, id, action);
-                            ui.weak(format!("{tab} \u{203a} {group}"));
+                if recent_only {
+                    if recent.is_empty() {
+                        ui.weak("Type to search commands. Commands you use are listed here.");
+                    } else {
+                        ui.weak("Recent commands");
+                        for id in &recent {
+                            ui.push_id(format!("recent-{id}"), |ui| {
+                                ui.horizontal(|ui| self.ribbon_button(ui, ctx, id, action));
+                            });
+                        }
+                    }
+                } else {
+                    if found.is_empty() {
+                        ui.label("No command matches.");
+                    }
+                    for (tab, group, id) in found.iter().take(8) {
+                        ui.push_id(id, |ui| {
+                            ui.horizontal(|ui| {
+                                self.ribbon_button(ui, ctx, id, action);
+                                ui.weak(format!("{tab} \u{203a} {group}"));
+                            });
                         });
-                    });
+                    }
+                    if found.len() > 8 {
+                        ui.weak(format!("{} more: type more of the name.", found.len() - 8));
+                    }
                 }
                 self.ribbon_compact = compact;
-                if found.len() > 8 {
-                    ui.weak(format!("{} more: type more of the name.", found.len() - 8));
-                }
             });
         });
         let rect = area.response.rect;
@@ -13047,6 +14494,10 @@ impl LayoutCraftApp {
         let outside = !egui::Popup::is_any_open(ctx) && ctx.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|at| !rect.contains(at) && !field.contains(at)));
         if action.is_some() || outside || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.command_search.clear();
+            if recent_only {
+                // an empty box would list the recent commands again on the next frame: let the field go
+                ctx.memory_mut(|memory| memory.surrender_focus(field_id));
+            }
         }
     }
 
@@ -13416,9 +14867,18 @@ impl LayoutCraftApp {
         } else {
             response.on_disabled_hover_text(format!("{label} (not in the native app yet)"))
         };
+        if self.command_key_tips {
+            if let Some((_, letter)) = self.key_tip_command_letters.iter().find(|(command, _)| command == id) {
+                // the second-level letter, in the top-right corner of the button
+                let badge = egui::Rect::from_min_size(response.rect.right_top() - egui::vec2(13.0, 1.0), egui::vec2(15.0, 15.0));
+                ui.painter().rect(badge, 3.0, ui.visuals().extreme_bg_color, ui.visuals().widgets.active.fg_stroke, egui::StrokeKind::Inside);
+                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, letter.to_string(), egui::FontId::proportional(11.0), ui.visuals().strong_text_color());
+            }
+        }
         if enabled && response.clicked() {
             if let Some(native) = native {
                 self.press_command(native, selected, action);
+                self.remember_recent_command(id);
             }
         }
     }
@@ -14086,11 +15546,13 @@ impl LayoutCraftApp {
             N::ShapeData => Action::ShapeData,
             N::Find => Action::Find,
             N::HelpAbout => Action::HelpAbout,
+            N::WhatsNew => Action::WhatsNew,
             N::HelpMcp => Action::HelpMcp,
             N::PageSetup => Action::PageSetup,
             N::Comments => Action::Comments,
             N::CheckDiagram => Action::CheckDiagram,
             N::CheckProcess => Action::CheckProcess,
+            N::Spelling => Action::SpellCheck,
             N::Compare => Action::Compare,
             N::Reports => Action::Reports,
             N::Borders => Action::Borders,
@@ -14834,6 +16296,106 @@ impl LayoutCraftApp {
         let selected = self.selected.clone();
         self.finish_edit(ctx, result, "Page size changed", selected);
         self.fit_pending |= changed;
+    }
+
+    /// The first page link of `shape` on `page`: its Sub-address and the page that has that name (None when no page does).
+    fn page_link_target(&self, page: usize, shape: &str) -> Option<(String, Option<usize>)> {
+        let links: Vec<serde_json::Value> = serde_json::from_str(&self.engine.hyperlinks_json(page, shape).ok()?).ok()?;
+        let document = self.engine.document()?;
+        for link in links {
+            let address = link.get("address").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            let sub = link.get("subAddress").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            if address.is_empty() && !sub.is_empty() {
+                let target = document.pages.iter().position(|page| page.name.eq_ignore_ascii_case(sub));
+                return Some((sub.to_string(), target));
+            }
+        }
+        None
+    }
+
+    /// Follow the page link of `shape` (a hyperlink with empty Address and a Sub-address naming a page): true when the shape has one
+    /// (a missing page is reported in the status line); false when it has no page link.
+    fn follow_page_link(&mut self, ctx: &egui::Context, shape: &str) -> bool {
+        let page = self.page_index;
+        let Some((name, target)) = self.page_link_target(page, shape) else { return false };
+        let Some(to) = target else {
+            self.status = format!("No page is named {name}.");
+            return true;
+        };
+        if to == page {
+            self.status = format!("Already on page {name}.");
+            return true;
+        }
+        self.page_history.push(page);
+        self.go_to_page(ctx, to);
+        self.status = format!("Followed the page link to {name} (Back returns to the page before).");
+        true
+    }
+
+    fn page_back(&mut self, ctx: &egui::Context) {
+        let pages = self.engine.document().map_or(0, |document| document.pages.len());
+        while let Some(to) = self.page_history.pop() {
+            if to < pages && to != self.page_index {
+                self.go_to_page(ctx, to);
+                let name = self.page_names().get(self.page_index).cloned().unwrap_or_default();
+                self.status = format!("Went back to {name}.");
+                return;
+            }
+        }
+    }
+
+    /// Make `shape` on `page` link to the page `target`: a hyperlink with empty Address and Sub-address `target` (other hyperlinks
+    /// stay; an earlier page link is replaced). One undo step.
+    fn set_page_link(&mut self, ctx: &egui::Context, page: usize, shape: &str, target: &str) {
+        if page != self.page_index {
+            return;
+        }
+        let mut links: Vec<serde_json::Value> = self.engine.hyperlinks_json(page, shape).ok().and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+        links.retain(|link| {
+            let address = link.get("address").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            let sub = link.get("subAddress").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            !(address.is_empty() && !sub.is_empty())
+        });
+        let mut link = blank_link();
+        link["subAddress"] = serde_json::Value::String(target.to_string());
+        links.push(link);
+        let result = self.engine.page_op(19, page, 0, &format!("{shape}|{}", serde_json::Value::Array(links))).map(|_| ());
+        let verb = format!("Linked shape {shape} to page {target}");
+        self.finish_edit(ctx, result, &verb, Some(shape.to_string()));
+    }
+
+    /// The "Link to page..." picker: choose the page the selected shape links to.
+    fn draw_page_link_picker(&mut self, ctx: &egui::Context) {
+        let Some((page, shape)) = self.page_link_picker.clone() else { return };
+        let names: Vec<String> = self.engine.document().map_or_else(Vec::new, |document| document.pages.iter().map(|page| page.name.clone()).collect());
+        let mut open = true;
+        let mut cancel = false;
+        let mut chosen: Option<usize> = None;
+        egui::Window::new("Link to page").open(&mut open).collapsible(false).default_width(300.0).show(ctx, |ui| {
+            ui.label(format!("Link shape {shape} to a page:"));
+            egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                for (at, name) in names.iter().enumerate() {
+                    if at == page {
+                        continue;
+                    }
+                    if ui.add(egui::Button::new(name)).clicked() {
+                        chosen = Some(at);
+                    }
+                }
+            });
+            if ui.button("Cancel").clicked() {
+                cancel = true;
+            }
+        });
+        if !open || cancel || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.page_link_picker = None;
+            return;
+        }
+        if let Some(to) = chosen {
+            let target = names.get(to).cloned().unwrap_or_default();
+            self.page_link_picker = None;
+            self.set_page_link(ctx, page, &shape, &target);
+        }
     }
 
     /// Open the Hyperlink window for the one selected shape.
@@ -15665,17 +17227,22 @@ impl LayoutCraftApp {
 
     /// The page tabs under the drawing: click to show a page, right-click for the page commands, drag to reorder.
     fn page_tabs(&self, ui: &mut egui::Ui, action: &mut Option<Action>) {
+        self.page_tab_rects.borrow_mut().clear();
         let Some(document) = self.engine.document.as_ref() else {
             return;
         };
         let count = document.pages.len();
         egui::ScrollArea::horizontal().id_salt("page-tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
+                if !self.page_history.is_empty() && ui.button("Back").on_hover_text("Go back to the page you came from (Alt+Left)").clicked() {
+                    *action = Some(Action::PageBack);
+                }
                 let mut spans = Vec::with_capacity(count);
                 let mut dropped = None;
                 for (at, page) in document.pages.iter().enumerate() {
                     let tab = ui.add(egui::Button::new(page.name.as_str()).selected(at == self.page_index).sense(egui::Sense::click_and_drag()));
                     spans.push((tab.rect.left(), tab.rect.right()));
+                    self.page_tab_rects.borrow_mut().push((at, tab.rect));
                     // the menu's commands work on the shown page, so a right click shows the tab's page first
                     if tab.clicked() || (tab.secondary_clicked() && at != self.page_index) {
                         *action = Some(Action::Page(at));
@@ -15684,7 +17251,7 @@ impl LayoutCraftApp {
                         dropped = ui.ctx().pointer_latest_pos().map(|pointer| (at, pointer));
                     }
                     tab.context_menu(|ui| {
-                        // the selected shapes of the shown page go to this one (Ctrl+drag onto the tab does the same, later)
+                        // the selected shapes of the shown page go to this one (dragging them onto the tab does the same)
                         let elsewhere = at != self.page_index && !self.all_selected().is_empty();
                         for (name, enabled, command) in [
                             ("Move the selection here", elsewhere, Action::SelectionToPage(at, false)),
@@ -16183,16 +17750,34 @@ impl LayoutCraftApp {
             let size = self.texture_size;
             let scale = (220.0 / size.x).min(180.0 / size.y);
             let (thumb, response) = ui.allocate_exact_size(size * scale, egui::Sense::click_and_drag());
-            let response = response.on_hover_text("Click or drag to move the view; turn the wheel to zoom");
+            let response = response.on_hover_text("Click or drag inside to move the view; drag the frame's border to zoom; turn the wheel to zoom");
             self.overview_thumb = thumb;
             let painter = ui.painter_at(thumb);
             painter.image(texture, thumb, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
             let chrome = appearance::chrome(ui.visuals().dark_mode);
             painter.rect_stroke(thumb, 0.0, egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color), egui::StrokeKind::Inside);
-            if let Some(at) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
-                self.pan = overview_pan(size, self.zoom, thumb, thumb.clamp(at));
-                self.fit_pending = false;
-                self.fit_width_pending = false;
+            let frame_before = self.last_viewport.is_positive().then(|| overview_frame(size, self.zoom, self.pan, self.last_viewport, thumb));
+            let pressed = response.is_pointer_button_down_on();
+            if let Some(at) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged() || response.drag_started() || pressed) {
+                let at = thumb.clamp(at);
+                if pressed && !response.dragged() {
+                    self.overview_resizing = frame_before.is_some_and(|frame| overview_on_border(frame, at, 6.0));
+                }
+                if response.dragged() && self.overview_resizing {
+                    if let Some((zoom, pan)) = frame_before.and_then(|frame| overview_resize(self.zoom, size, thumb, frame, at)) {
+                        self.zoom = zoom;
+                        self.pan = pan;
+                        self.fit_pending = false;
+                        self.fit_width_pending = false;
+                    }
+                } else if response.clicked() || response.dragged() {
+                    self.pan = overview_pan(size, self.zoom, thumb, at);
+                    self.fit_pending = false;
+                    self.fit_width_pending = false;
+                }
+            }
+            if !response.dragged() && !pressed {
+                self.overview_resizing = false;
             }
             if response.hovered() {
                 let factor = ui.input(|input| if input.smooth_scroll_delta.y.abs() > 0.0 { (1.0 + input.smooth_scroll_delta.y / 400.0).clamp(0.5, 2.0) } else { input.zoom_delta() });
@@ -16204,8 +17789,7 @@ impl LayoutCraftApp {
                     self.fit_pending = false;
                 }
             }
-            if self.last_viewport.is_positive() {
-                let frame = overview_frame(size, self.zoom, self.pan, self.last_viewport, thumb);
+            if let Some(frame) = if self.last_viewport.is_positive() { Some(overview_frame(size, self.zoom, self.pan, self.last_viewport, thumb)) } else { None } {
                 painter.rect_stroke(frame, 0.0, egui::Stroke::new(2.0, chrome.accent), egui::StrokeKind::Inside);
             }
             let mut percent = zoom_percent(self.zoom, raster_scale);
@@ -16220,6 +17804,180 @@ impl LayoutCraftApp {
         self.overview_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
     }
 
+    /// The words the person added to the dictionary (in the settings folder, read once); tests keep to their own list.
+    fn spellcheck_words(&mut self) -> Vec<String> {
+        if !self.spellcheck_loaded {
+            self.spellcheck_loaded = true;
+            if !cfg!(test) {
+                if let Some(text) = settings::read_text("dictionary.txt") {
+                    self.spellcheck_custom = text.lines().map(str::trim).filter(|word| !word.is_empty()).map(str::to_string).collect();
+                }
+            }
+        }
+        self.spellcheck_custom.clone()
+    }
+
+    fn save_spellcheck_words(&self) {
+        if !cfg!(test) {
+            let mut text = self.spellcheck_custom.join("\n");
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            let _ = settings::write_text("dictionary.txt", &text);
+        }
+    }
+
+    /// F7: check the texts of the shown page (or of every page with Check every page) with the engine's English dictionary and open the Spell Check window.
+    fn run_spellcheck(&mut self, ctx: &egui::Context) {
+        if self.engine.package.is_none() {
+            self.status = "Open a drawing first.".to_string();
+            return;
+        }
+        let words = self.spellcheck_words();
+        let all = self.spellcheck_all_pages;
+        let issues = match if all { self.engine.spellcheck_document_json(&words) } else { self.engine.spellcheck_page_json(self.page_index, &words) } {
+            Ok(text) => text,
+            Err(error) => {
+                self.status = format!("Could not check the spelling: {error}");
+                return;
+            }
+        };
+        let mut parsed: Vec<SpellIssue> = Vec::new();
+        if let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(&issues) {
+            for value in list {
+                let (Some(owner), Some(word), Some(start), Some(end)) = (
+                    value["owner"].as_str(),
+                    value["word"].as_str(),
+                    value["start"].as_u64(),
+                    value["end"].as_u64(),
+                ) else {
+                    continue;
+                };
+                let page = if all { value["page"].as_u64().unwrap_or(0) as usize } else { self.page_index };
+                let suggestions = value["suggestions"].as_array().map(|list| list.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                parsed.push(SpellIssue { page, owner: owner.to_string(), word: word.to_string(), start: start as usize, end: end as usize, suggestions });
+            }
+        }
+        parsed.retain(|issue| !self.spellcheck_ignored.contains(&issue.word.to_lowercase()));
+        let count = parsed.len();
+        self.spellcheck_issues = parsed;
+        self.spellcheck_open = true;
+        self.status = if count == 0 {
+            if all { "No spelling mistakes found in the drawing." } else { "No spelling mistakes found on this page." }.to_string()
+        } else {
+            format!("Spell check: {count} word(s) not in the dictionary.")
+        };
+        let _ = ctx;
+    }
+
+    fn change_spelling(&mut self, ctx: &egui::Context, issue: &SpellIssue, suggestion: &str) {
+        let page = issue.page;
+        let result = (|| -> Result<(), String> {
+            let info: serde_json::Value = serde_json::from_str(&self.engine.text_info_json(page, &issue.owner)?).map_err(|e| e.to_string())?;
+            let text = info["text"].as_str().ok_or("the shape has no text")?;
+            if issue.start > issue.end || issue.end > text.len() || !text.is_char_boundary(issue.start) || !text.is_char_boundary(issue.end) {
+                return Err("the text changed; check again".to_string());
+            }
+            let new = format!("{}{}{}", &text[..issue.start], suggestion, &text[issue.end..]);
+            self.engine.edit(page, 8, &format!("{}\n{new}", issue.owner), 0.0, 0.0, 0.0, 0.0, 0)
+        })();
+        let ok = result.is_ok();
+        let verb = format!("Spelling: changed \"{}\" to \"{}\"", issue.word, suggestion);
+        let selected = if page == self.page_index { Some(issue.owner.clone()) } else { self.selected.clone() };
+        self.finish_edit(ctx, result, &verb, selected);
+        if ok {
+            self.run_spellcheck(ctx);
+            self.status = format!("{verb}.");
+        }
+    }
+
+    /// The Spell Check window (F7): each word not in the dictionary with a button for each suggestion to change it,
+    /// and Ignore, Ignore all and Add to dictionary.
+    fn draw_spellcheck_window(&mut self, ctx: &egui::Context) {
+        if !self.spellcheck_open {
+            return;
+        }
+        let mut open = true;
+        let mut replace: Option<(usize, String)> = None;
+        let mut ignore: Option<usize> = None;
+        let mut ignore_all: Option<String> = None;
+        let mut add_word: Option<String> = None;
+        let mut recheck = false;
+        let page_names = self.page_names();
+        let mut check_all = self.spellcheck_all_pages;
+        egui::Window::new("Spell Check").open(&mut open).collapsible(false).resizable(true).default_width(520.0).show(ctx, |ui| {
+            if ui.checkbox(&mut check_all, "Check every page").on_hover_text("Check the texts of all pages, not only the page shown").changed() {
+                self.spellcheck_all_pages = check_all;
+                recheck = true;
+            }
+            if self.spellcheck_issues.is_empty() {
+                ui.label(if self.spellcheck_all_pages { "No spelling mistakes found in the drawing." } else { "No spelling mistakes found on this page." });
+            } else {
+                ui.label(format!("{} word(s) not in the dictionary. Choose a suggestion to change the text, or ignore it.", self.spellcheck_issues.len()));
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    for (idx, issue) in self.spellcheck_issues.iter().enumerate() {
+                        ui.horizontal_wrapped(|ui| {
+                            if self.spellcheck_all_pages {
+                                let name = page_names.get(issue.page).cloned().unwrap_or_else(|| format!("Page {}", issue.page + 1));
+                                ui.label(egui::RichText::new(name).weak());
+                            }
+                            ui.label(egui::RichText::new(&issue.word).strong());
+                            if issue.suggestions.is_empty() {
+                                ui.label(egui::RichText::new("no suggestion").weak());
+                            }
+                            for suggestion in &issue.suggestions {
+                                if ui.button(suggestion.as_str()).on_hover_text(format!("Change \"{}\" to \"{}\"", issue.word, suggestion)).clicked() {
+                                    replace = Some((idx, suggestion.clone()));
+                                }
+                            }
+                            if ui.button("Ignore").on_hover_text("Leave this word as it is").clicked() {
+                                ignore = Some(idx);
+                            }
+                            if ui.button("Ignore all").on_hover_text("Leave every occurrence of this word as it is for this session").clicked() {
+                                ignore_all = Some(issue.word.to_lowercase());
+                            }
+                            if ui.button("Add to dictionary").on_hover_text("Use this word in spell checks from now on, kept in your settings").clicked() {
+                                add_word = Some(issue.word.to_lowercase());
+                            }
+                        });
+                    }
+                });
+                ui.separator();
+                if ui.button("Check again").clicked() {
+                    recheck = true;
+                }
+            }
+        });
+        if let Some((idx, suggestion)) = replace {
+            if let Some(issue) = self.spellcheck_issues.get(idx).cloned() {
+                self.change_spelling(ctx, &issue, &suggestion);
+            }
+        }
+        if let Some(idx) = ignore {
+            if idx < self.spellcheck_issues.len() {
+                let word = self.spellcheck_issues.remove(idx).word;
+                self.status = format!("Spell check: \"{word}\" left as it is.");
+            }
+        }
+        if let Some(word) = ignore_all {
+            self.spellcheck_ignored.insert(word.clone());
+            self.spellcheck_issues.retain(|issue| issue.word.to_lowercase() != word);
+            self.status = format!("Spell check: \"{word}\" ignored for this session.");
+        }
+        if let Some(word) = add_word {
+            if !self.spellcheck_custom.iter().any(|known| known.eq_ignore_ascii_case(&word)) {
+                self.spellcheck_custom.push(word.clone());
+                self.save_spellcheck_words();
+            }
+            self.spellcheck_issues.retain(|issue| issue.word.to_lowercase() != word);
+            self.status = format!("Spell check: \"{word}\" added to the dictionary.");
+        }
+        if recheck {
+            self.run_spellcheck(ctx);
+        }
+        self.spellcheck_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
+    }
+
     /// The Snap and Attach window: what dragged shapes snap to, the grid, and what connector ends attach to (kept in the
     /// drawing, one undo step each). Changes apply at once; Esc closes.
     fn draw_snap_window(&mut self, ctx: &egui::Context) {
@@ -16230,6 +17988,8 @@ impl LayoutCraftApp {
         let mut guide_command: Option<u8> = None;
         let before = self.engine.glue_settings().0;
         let mut glue = before;
+        let before_avoid = self.engine.avoid_shapes();
+        let mut avoid = before_avoid;
         let has_drawing = self.engine.package.is_some();
         egui::Window::new("Snap and Attach").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.label("Dragged and drawn shapes snap to:");
@@ -16285,6 +18045,7 @@ impl LayoutCraftApp {
                         glue = if set { glue | bit } else { glue & !bit };
                     }
                 });
+                ui.checkbox(&mut avoid, "Route connectors around other shapes").on_hover_text("Off by default: a connector routed again after a glued shape moves may pass through other shapes. On: it keeps clear of them (worked out when a shape moves; until the drawing is closed)");
             });
         });
         if let Some(command) = guide_command {
@@ -16303,6 +18064,10 @@ impl LayoutCraftApp {
         if glue != before {
             let result = self.engine.set_glue_settings(glue);
             self.finish_edit(ctx, result, "Changed what connector ends attach to", self.selected.clone());
+        }
+        if avoid != before_avoid {
+            self.engine.set_avoid_shapes(avoid);
+            self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
         }
         self.snap_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
     }
@@ -16525,6 +18290,7 @@ impl eframe::App for LayoutCraftApp {
         self.apply_raster(&ctx);
         self.settle_raster(&ctx);
         self.shift_down = ctx.input(|input| input.modifiers.shift);
+        self.ctrl_down = ctx.input(|input| input.modifiers.ctrl || input.modifiers.command);
         self.add_down = ctx.input(|input| adds_to_selection(input.modifiers));
         if self.edit_points {
             self.refresh_edit_points();
@@ -16719,9 +18485,22 @@ impl eframe::App for LayoutCraftApp {
                 Some(ViewKey::FullScreen) => action = Some(Action::FullScreen),
                 Some(ViewKey::SnapDialog) => self.snap_open = !self.snap_open,
                 Some(ViewKey::Help) => action = Some(Action::HelpShortcuts),
+                Some(ViewKey::SpellCheck) => action = Some(Action::SpellCheck),
                 Some(ViewKey::ZoomIn) => action = Some(Action::ZoomIn),
                 Some(ViewKey::ZoomOut) => action = Some(Action::ZoomOut),
                 None => {}
+            }
+            if !self.focus_at_frame_start && !self.file_page_open() && !self.page_history.is_empty() && ctx.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft)) {
+                action = Some(Action::PageBack);
+            }
+            if !self.focus_at_frame_start && !self.file_page_open() {
+                if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::T)) {
+                    action = Some(Action::NewTab);
+                } else if self.tabs.len() > 1 && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::F6) || input.consume_key(egui::Modifiers::CTRL, egui::Key::Tab)) {
+                    action = Some(Action::SwitchTab((self.active_tab + 1) % self.tabs.len()));
+                } else if self.tabs.len() > 1 && ctx.input_mut(|input| input.consume_key(egui::Modifiers { shift: true, ..egui::Modifiers::CTRL }, egui::Key::Tab)) {
+                    action = Some(Action::SwitchTab((self.active_tab + self.tabs.len() - 1) % self.tabs.len()));
+                }
             }
             // a chosen guide (and no shape) moves with the arrows across itself, one undo step a press
             if self.selected.is_none() && !self.focus_at_frame_start {
@@ -16785,6 +18564,11 @@ impl eframe::App for LayoutCraftApp {
 
         // the full-screen view shows the drawing and the status bar only
         self.theme_hover = None;
+        if !self.full_screen && self.tabs.len() > 1 {
+            egui::Panel::top("document-tabs").show(ui, |ui| {
+                self.document_tabs(ui, &mut action);
+            });
+        }
         if !self.full_screen {
             egui::Panel::top("ribbon").show(ui, |ui| {
                 self.draw_ribbon(ui, &mut action);
@@ -16832,7 +18616,17 @@ impl eframe::App for LayoutCraftApp {
                     }
                 }
                 ui.separator();
-                ui.label(&self.status);
+                if let Some(spoken) = self.key_tip_announcement() {
+                    // key tips shown: the status line names them for a screen reader (a live status region that changes when they open)
+                    let response = ui.label(egui::RichText::new("Key tips: press a letter on a badge (Esc closes).").strong());
+                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                        node.set_role(egui::Role::Status);
+                        node.set_live(egui::accesskit::Live::Polite);
+                        node.set_label(spoken);
+                    });
+                } else {
+                    ui.label(&self.status);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add_enabled(self.texture.is_some(), egui::Button::new("Fit")).on_hover_text("Fit the page to the window (Ctrl+Shift+W)").clicked() {
                         action = Some(Action::Fit);
@@ -16919,12 +18713,35 @@ impl eframe::App for LayoutCraftApp {
                                 ui.label(egui::RichText::new(text).monospace());
                             }
                         }
-                        if let Some(shape) = self.doc_shape(&selected) {
+                        if let Some(shape) = self.doc_shape(&selected).cloned() {
                             ui.add_space(4.0);
                             if shape.group.is_some() {
                                 ui.label("Part of a group (click the group again to pick another part)");
                             } else if shape.rot.abs() >= 1e-6 {
                                 ui.label("Rotated: move only, resize disabled");
+                            }
+                            // the selection's Shape Data (the contextual properties panel of T3-11): visible fields, in sort order
+                            let mut rows = shape.data.clone();
+                            if let Some(order) = self.engine.data_rows_in_order(self.page_index, &selected).ok() {
+                                rows.sort_by_key(|row| order.iter().position(|name| *name == row.name).unwrap_or(usize::MAX));
+                            }
+                            if !rows.is_empty() {
+                                ui.separator();
+                                ui.label("Shape Data");
+                                let visible: Vec<&DataRow> = rows.iter().filter(|row| row.invisible == 0).collect();
+                                if visible.is_empty() {
+                                    ui.label(egui::RichText::new("All fields are hidden.").weak());
+                                }
+                                for row in visible {
+                                    let title = if row.label.is_empty() { &row.name } else { &row.label };
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(egui::RichText::new(format!("{title}:")).strong());
+                                        ui.label(if row.value.is_empty() { "(empty)" } else { &row.value });
+                                    });
+                                }
+                            }
+                            if ui.small_button("Shape Fields...").on_hover_text("Edit the shape's fields and screen tip").clicked() && self.data_pane.is_none() {
+                                self.data_pane = Some(DataPane::default());
                             }
                         }
                         self.shape_name_controls(ui, &selected, &mut field_commit);
@@ -17436,6 +19253,16 @@ impl eframe::App for LayoutCraftApp {
                     );
                     painter.image(detail.texture.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                 }
+                // an empty page says what to do first (a hint over the paper, not a control; it goes when the page has a shape)
+                let empty_page = self.theme_preview.is_none()
+                    && self.engine.document().is_some_and(|document| document.pages.get(self.page_index).is_some_and(|page| page.shapes.is_empty() && page.connectors.is_empty()));
+                let visible_page = image_rect.intersect(viewport);
+                if empty_page && visible_page.width() >= 420.0 && visible_page.height() >= 150.0 {
+                    let at = visible_page.center();
+                    painter.text(at - egui::vec2(0.0, 18.0), egui::Align2::CENTER_CENTER, "This page is empty", egui::FontId::proportional(20.0), appearance::mark::HINT_TITLE);
+                    painter.text(at + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "Drop a shape from the Shapes panel, or pick one on the Draw tab.", egui::FontId::proportional(14.0), appearance::mark::HINT_TEXT);
+                    painter.text(at + egui::vec2(0.0, 34.0), egui::Align2::CENTER_CENTER, "Connect shapes with the Connector tool. Save with Ctrl+S.", egui::FontId::proportional(14.0), appearance::mark::HINT_TEXT);
+                }
                 if rulers {
                     self.draw_rulers(ui, area, viewport, image_rect);
                     // a guide pulled out of a ruler: the top one gives a horizontal guide, the left one a vertical guide
@@ -17584,6 +19411,8 @@ impl eframe::App for LayoutCraftApp {
                 let route_pinned = self.selected.as_ref().and_then(|id| self.engine.connector_route_pinned(self.page_index, id));
                 let several = !self.extra_selected.is_empty();
                 let switches = self.selected.clone().map(|id| (self.handles_of(&id).actions, id));
+                let single_shape = if has_selection && !several { self.selected.clone() } else { None };
+                let page_link = single_shape.as_deref().and_then(|id| self.page_link_target(self.page_index, id));
                 let mut switched = None;
                 if !magnifier {
                     response.context_menu(|ui| {
@@ -17643,6 +19472,12 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Flip vertical", true, Action::Arrange(ArrangeCmd::Flip(true)));
                             ui.separator();
                             pick(ui, "Edit text", true, Action::EditText);
+                            if single_shape.is_some() {
+                                pick(ui, "Link to page...", true, Action::LinkToPage);
+                            }
+                            if page_link.is_some() {
+                                pick(ui, "Go to the linked page", true, Action::GoToPageLink);
+                            }
                             ui.separator();
                             if ui.button("Add to stencil...").clicked() {
                                 self.begin_master();
@@ -17771,7 +19606,9 @@ impl eframe::App for LayoutCraftApp {
                         if image_rect.contains(pointer) {
                             let scene_pointer = self.screen_to_scene(pointer, image_rect);
                             if let Some(id) = self.pick_shape(scene_pointer) {
-                                self.toggle_selected(&id);
+                                if !(self.ctrl_down && !self.shift_down && self.follow_page_link(&ctx, &id)) {
+                                    self.toggle_selected(&id);
+                                }
                             }
                         }
                     }
@@ -17945,6 +19782,11 @@ impl eframe::App for LayoutCraftApp {
                 if let (Some(DragState { mode: DragMode::TextBlock, .. }), Some(block)) = (&self.drag, self.preview) {
                     let block = self.scene_rect_to_screen(block, image_rect);
                     painter.rect_stroke(block, 0.0, egui::Stroke::new(1.5, appearance::mark::GUIDE), egui::StrokeKind::Inside);
+                }
+                // the page edge being dragged
+                if let (Some(DragState { mode: DragMode::PageResize(_), .. }), Some(page)) = (&self.drag, self.preview) {
+                    let page = self.scene_rect_to_screen(page, image_rect);
+                    painter.rect_stroke(page, 0.0, egui::Stroke::new(1.5, appearance::mark::GUIDE), egui::StrokeKind::Inside);
                 }
                 // the Edit Points handles
                 if self.edit_points {
@@ -18197,6 +20039,11 @@ impl eframe::App for LayoutCraftApp {
                             if !tip.is_empty() && self.drag.is_none() {
                                 response.clone().on_hover_text_at_pointer(tip);
                             }
+                        } else if let Some(connector) = self.pick_connector(scene_pointer) {
+                            let tip = self.hover_tip_of(&connector);
+                            if !tip.is_empty() && self.drag.is_none() {
+                                response.clone().on_hover_text_at_pointer(tip);
+                            }
                         }
                     }
                 }
@@ -18206,6 +20053,25 @@ impl eframe::App for LayoutCraftApp {
         let mut cancel_text = false;
         let mut format_range: Option<(String, String, (usize, usize), CharFormat)> = None;
         let families = if self.text_editor.is_some() { self.font_list.get_or_insert_with(installed_font_families).clone() } else { Vec::new() };
+        // live spelling marks: check the editor's text again only when it changed (no suggestions are worked out here)
+        if self.text_editor.as_ref().is_some_and(|editor| editor.spell_text != editor.text) {
+            let text = self.text_editor.as_ref().map(|editor| editor.text.clone()).unwrap_or_default();
+            let words = self.spellcheck_words();
+            let ignored = self.spellcheck_ignored.clone();
+            let mut ranges = Vec::new();
+            if let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(&self.engine.spellcheck_ranges_json(&text, &words)) {
+                for issue in list {
+                    let (Some(word), Some(start), Some(end)) = (issue["word"].as_str(), issue["start"].as_u64(), issue["end"].as_u64()) else { continue };
+                    if !ignored.contains(&word.to_lowercase()) {
+                        ranges.push((start as usize, end as usize));
+                    }
+                }
+            }
+            if let Some(editor) = &mut self.text_editor {
+                editor.spell_text = text;
+                editor.spell_ranges = ranges;
+            }
+        }
         if let Some(editor) = &mut self.text_editor {
             egui::Window::new("Edit text")
                 .collapsible(false)
@@ -18213,9 +20079,43 @@ impl eframe::App for LayoutCraftApp {
                 // the rows of buttons wrap at this width instead of making the window as wide as they are long
                 .default_width(400.0)
                 .show(&ctx, |ui| {
+                    // the text field with the misspelled words underlined (a red wavy-like mark: a red underline stroke)
+                    let ranges = editor.spell_ranges.clone();
+                    let mut layouter = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, wrap_width: f32| {
+                        let text = buffer.as_str();
+                        let font_id = egui::TextStyle::Body.resolve(ui.style());
+                        let colour = ui.visuals().text_color();
+                        let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font_id));
+                        let line_height = row_height + ui.spacing().extra_text_line_spacing;
+                        let mut plain = egui::text::TextFormat::simple(font_id, colour);
+                        plain.line_height = Some(line_height);
+                        let mut marked = plain.clone();
+                        marked.underline = egui::Stroke::new(1.5, ui.visuals().error_fg_color);
+                        let mut job = egui::text::LayoutJob::default();
+                        job.wrap.max_width = wrap_width;
+                        job.halign = egui::Align::LEFT;
+                        job.keep_trailing_whitespace = true;
+                        let mut at = 0usize;
+                        for &(start, end) in &ranges {
+                            let (start, end) = (start.min(text.len()), end.min(text.len()));
+                            if start < at || end <= start || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+                                continue;
+                            }
+                            if start > at {
+                                job.append(&text[at..start], 0.0, plain.clone());
+                            }
+                            job.append(&text[start..end], 0.0, marked.clone());
+                            at = end;
+                        }
+                        if at < text.len() || text.is_empty() {
+                            job.append(&text[at..], 0.0, plain);
+                        }
+                        ui.fonts_mut(|fonts| fonts.layout_job(job))
+                    };
                     let output = egui::TextEdit::multiline(&mut editor.text)
                         .desired_width(360.0)
                         .desired_rows(4)
+                        .layouter(&mut layouter)
                         .show(ui);
                     let field = output.response;
                     // the field reports its selection only while it has the keyboard: keep the last one for the buttons
@@ -18336,7 +20236,7 @@ impl eframe::App for LayoutCraftApp {
         if self.export_open {
             let mut open = true;
             let mut go = false;
-            const FORMATS: [(&str, &str, &str); 9] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files")];
+            const FORMATS: [(&str, &str, &str); 11] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files")];
             egui::Window::new("Export").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 ui.label("Export the current page as:");
                 for (i, (text, _, _)) in FORMATS.iter().enumerate() {
@@ -18350,47 +20250,7 @@ impl eframe::App for LayoutCraftApp {
                 let (_, ext, label) = FORMATS[self.export_format];
                 let page = self.page_index;
                 let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
-                let made: Result<(Vec<u8>, String), String> = if ext == "pdf" {
-                    self.engine.export_pdf(2.0).map(|p| {
-                        let what = format!("{} page(s), {} as vector pages{}", p.pages, p.vector_pages, if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) });
-                        (p.bytes, what)
-                    })
-                } else if ext == "drawio" {
-                    self.engine.export_drawio().map(|xml| {
-                        let n = xml.matches("<mxCell ").count();
-                        let notice = self.engine.export_notice("drawio", page).map(|n| format!(" ({n})")).unwrap_or_default();
-                        (xml.into_bytes(), format!("{n} cells{notice}"))
-                    })
-                } else if ext == "excalidraw" {
-                    self.engine.export_excalidraw(page).and_then(|scene| {
-                        let n = scene["elements"].as_array().map_or(0, Vec::len);
-                        let notice = self.engine.export_notice("excalidraw", page).map(|n| format!(" ({n})")).unwrap_or_default();
-                        serde_json::to_string_pretty(&scene).map(|text| (text.into_bytes(), format!("{n} elements{notice}"))).map_err(|e| e.to_string())
-                    })
-                } else if ext == "bpmn" {
-                    self.engine.export_bpmn(page).map(|made| {
-                        let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
-                        (made.text.into_bytes(), format!("the page as a BPMN 2.0 file{notes}"))
-                    })
-                } else if ext == "png" {
-                    match self.engine.png(page, 2.0) {
-                        Some(Ok(bytes)) => Ok((bytes, "the page as a picture".to_string())),
-                        Some(Err(error)) => Err(error),
-                        None => Err("no document".to_string()),
-                    }
-                } else if ext == "html" && self.export_format == 7 {
-                    self.engine.export_share_file().map(|s| (s.html.into_bytes(), format!("a read-only share file: {} page(s), {} comment(s)", s.pages, s.comments)))
-                } else if ext == "html" {
-                    self.engine.export_webpage().map(|w| (w.html.clone().into_bytes(), format!("{} link(s) in a web page", w.links)))
-                } else if ext == "dxf" {
-                    self.engine.export_dxf(page).map(|d| (d.dxf.clone().into_bytes(), format!("{} polylines, {} circles, {} texts", d.polylines, d.circles, d.texts)))
-                } else {
-                    match self.engine.svg_described(page, true) {
-                        Some(Ok(text)) => Ok((text.into_bytes(), "the page".to_string())),
-                        Some(Err(error)) => Err(error),
-                        None => Err("no document".to_string()),
-                    }
-                };
+                let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7);
                 match made {
                     Ok((text, what)) => {
                         if let Some(path) = file_dialog::save_ext(&format!("{stem}.{ext}"), label, ext) {
@@ -18726,6 +20586,13 @@ impl eframe::App for LayoutCraftApp {
             // the background page that is to be an ordinary page again
             let mut ordinary: Option<String> = None;
             let mut jump_change: Option<layoutcraft_model::LineJump> = None;
+            let jump = self.engine.line_jump(self.page_index).unwrap_or_default();
+            if self.page_setup_jump_read.as_ref() != Some(&(self.page_index, jump.clone())) {
+                self.page_setup_jump = jump.clone();
+                self.page_setup_jump_read = Some((self.page_index, jump.clone()));
+            }
+            let mut next = self.page_setup_jump.clone();
+            let mut factor_dragged = false;
             egui::Window::new("Page setup").open(&mut open).collapsible(false).show(&ctx, |ui| {
                 egui::Grid::new("page-setup").num_columns(2).show(ui, |ui| {
                     ui.label("Width");
@@ -18762,9 +20629,7 @@ impl eframe::App for LayoutCraftApp {
                             .on_hover_text("Shown beneath this page; choosing applies at once");
                     }
                     ui.end_row();
-                    // line jumps: which lines hop and how the hop looks (Page setup > Layout and Routing in Visio); chosen at once
-                    let jump = self.engine.line_jump(self.page_index).unwrap_or_default();
-                    let mut next = jump.clone();
+                    // line jumps: which lines hop, how the hop looks and its size (Page setup > Layout and Routing in Visio); chosen at once
                     let label = ui.label("Line jumps");
                     let codes = [(0, "Never"), (1, "Horizontal lines hop"), (2, "Vertical lines hop"), (3, "The last routed hops"), (5, "The first routed hops")];
                     egui::ComboBox::from_id_salt("line-jump-code")
@@ -18791,10 +20656,25 @@ impl eframe::App for LayoutCraftApp {
                         .labelled_by(label.id)
                         .on_hover_text("The shape of the jump; applies at once");
                     ui.end_row();
-                    if next != jump {
-                        jump_change = Some(next);
-                    }
+                    let label = ui.label("Line jump width");
+                    let response = ui
+                        .add(egui::DragValue::new(&mut next.factor_x).range(0.1..=10.0).speed(0.05).update_while_editing(false))
+                        .labelled_by(label.id)
+                        .on_hover_text("How wide a jump is, as a factor of the standard width (0.1 to 10); applies at once");
+                    factor_dragged |= response.dragged();
+                    ui.end_row();
+                    let label = ui.label("Line jump height");
+                    let response = ui
+                        .add(egui::DragValue::new(&mut next.factor_y).range(0.1..=10.0).speed(0.05).update_while_editing(false))
+                        .labelled_by(label.id)
+                        .on_hover_text("How high a jump rises, as a factor of the standard height (0.1 to 10); applies at once");
+                    factor_dragged |= response.dragged();
+                    ui.end_row();
                 });
+                self.page_setup_jump = next.clone();
+                if next != jump && !factor_dragged {
+                    jump_change = Some(next);
+                }
                 for page in backgrounds["backgrounds"].as_array().into_iter().flatten() {
                     if let (Some(id), Some(name)) = (page["id"].as_str(), page["name"].as_str()) {
                         if ui.button(format!("Make {name} an ordinary page")).on_hover_text("It gets a page tab again; pages that showed it no longer do").clicked() {
@@ -18811,6 +20691,8 @@ impl eframe::App for LayoutCraftApp {
             }
             if let Some(next) = jump_change {
                 let result = self.engine.set_line_jump(self.page_index, &next);
+                // the next frame fills the fields from the page again (the rounded values, or the old ones after a refusal)
+                self.page_setup_jump_read = None;
                 let selected = self.selected.clone();
                 self.finish_edit(&ctx, result, "Line jumps changed", selected);
             }
@@ -18958,12 +20840,14 @@ impl eframe::App for LayoutCraftApp {
         }
         self.draw_find(&ctx);
         self.draw_links(&ctx);
+        self.draw_page_link_picker(&ctx);
         self.guard_quit(&ctx);
         self.draw_quit_question(&ctx);
         self.draw_stencil_dialogs(&ctx);
         self.draw_snap_window(&ctx);
         self.draw_ruler_grid_window(&ctx);
         self.draw_overview_window(&ctx);
+        self.draw_spellcheck_window(&ctx);
         self.draw_container_window(&ctx);
         self.draw_background_window(&ctx);
         self.draw_paper_window(&ctx);
@@ -19002,6 +20886,24 @@ impl eframe::App for LayoutCraftApp {
             if !open {
                 self.about_logo = Default::default();
             }
+        }
+        if self.whats_new_open {
+            let mut open = true;
+            egui::Window::new("What's New").open(&mut open).collapsible(false).resizable(true).default_width(560.0).show(&ctx, |ui| {
+                ui.heading("What's new in this build");
+                let notes = help::whats_new_notes(help::CHANGELOG);
+                if notes.is_empty() {
+                    ui.label("No notes for this build.");
+                } else {
+                    egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                        for note in notes {
+                            ui.add(egui::Label::new(format!("\u{2022} {note}")).wrap());
+                            ui.add_space(4.0);
+                        }
+                    });
+                }
+            });
+            self.whats_new_open = open;
         }
         if self.mcp_open {
             let mut open = true;
@@ -19122,7 +21024,9 @@ impl eframe::App for LayoutCraftApp {
                             }
                         }
                     });
-                    ui.checkbox(&mut self.template_a4, "A4 paper (otherwise US Letter)");
+                    if ui.checkbox(&mut self.template_a4, "A4 paper (otherwise US Letter)").changed() {
+                        templates::remember_builtin_paper_a4(self.template_a4);
+                    }
                     ui.separator();
                     if window.found.is_empty() {
                         ui.label("No templates found. Choose a folder with .vstx files; the usual Office template folders are looked at too.");
@@ -19337,11 +21241,11 @@ impl eframe::App for LayoutCraftApp {
                     egui::ScrollArea::vertical().max_height(120.0).id_salt("table-text").show(ui, |ui| {
                         ui.add(egui::TextEdit::multiline(&mut window.text).desired_width(f32::INFINITY).desired_rows(5).font(egui::TextStyle::Monospace)).labelled_by(label.id);
                     });
-                    ui.horizontal(|ui| {
-                        for (name, value, least) in [("Id column", &mut window.id_column, 1), ("Label column", &mut window.label_column, 1), ("Parent column (0 = none)", &mut window.parent_column, 0)] {
-                            let label = ui.label(name);
-                            ui.add(egui::DragValue::new(value).range(least..=64)).labelled_by(label.id);
-                        }
+                    let columns = layoutcraft_engine::table_import::column_names(&window.text, window.has_header, None);
+                    ui.horizontal_wrapped(|ui| {
+                        table_column_choice(ui, "table-id-column", "Id column", &mut window.id_column, &columns, false);
+                        table_column_choice(ui, "table-label-column", "Label column", &mut window.label_column, &columns, false);
+                        table_column_choice(ui, "table-parent-column", "Parent column", &mut window.parent_column, &columns, true);
                         ui.checkbox(&mut window.has_header, "First row is a header");
                     });
                     ui.separator();
@@ -19780,6 +21684,23 @@ impl LayoutCraftApp {
             }
             Some(Action::HelpShortcuts) => self.help_shortcuts_open = true,
             Some(Action::Hyperlink) => self.open_links(),
+            Some(Action::PageBack) => self.page_back(&ctx),
+            Some(Action::NewTab) => self.new_tab(&ctx),
+            Some(Action::OpenInNewTab) => self.open_in_new_tab_dialog(&ctx),
+            Some(Action::SwitchTab(index)) => self.switch_tab(&ctx, index),
+            Some(Action::CloseTab(index)) => self.close_tab(&ctx, index),
+            Some(Action::LinkToPage) => {
+                if let [shape] = &self.all_selected()[..] {
+                    self.page_link_picker = Some((self.page_index, shape.clone()));
+                } else {
+                    self.status = "Select one shape to link to a page.".to_string();
+                }
+            }
+            Some(Action::GoToPageLink) => {
+                if let Some(shape) = self.selected.clone() {
+                    self.follow_page_link(&ctx, &shape);
+                }
+            }
             Some(Action::Layers) => self.layers_open = !self.layers_open,
             Some(Action::CopyPicture) => self.copy_page_picture(&ctx),
             // as a dropped file: unsaved changes are asked about first
@@ -19800,7 +21721,9 @@ impl LayoutCraftApp {
             Some(Action::Theme(op, ref value)) => self.apply_theme(&ctx, op, value),
             Some(Action::PageShape(w, h)) => self.set_page_shape(&ctx, w, h),
             Some(Action::Find) => self.open_find(),
+            Some(Action::SpellCheck) => self.run_spellcheck(&ctx),
             Some(Action::HelpAbout) => self.help_about_open = true,
+            Some(Action::WhatsNew) => self.whats_new_open = true,
             Some(Action::HelpMcp) => self.mcp_open = true,
             Some(Action::PageSetup) => {
                 let size = self.engine.page_size_json(self.page_index).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
@@ -19820,7 +21743,11 @@ impl LayoutCraftApp {
             Some(Action::Export) => self.export_open = true,
             Some(Action::Print) => self.open_print(),
             Some(Action::PrintPreview) => self.open_print_preview(),
-            Some(Action::Options) => self.options_open = true,
+            Some(Action::Options) => {
+                self.options_open = true;
+                self.options_my_shapes = None;
+                self.options_template_folder = None;
+            }
             Some(Action::Borders) => self.borders_open = true,
             Some(Action::Reports) => {
                 self.report_open = true;
@@ -20038,6 +21965,8 @@ enum Action {
     /// Set the shown page's width and height (inches).
     PageShape(f64, f64),
     Find,
+    /// F7: check the spelling of the texts of the shown page.
+    SpellCheck,
     /// Format the whole text of the selected shapes: `cells` and / or `para` of `Engine::edit` op 13.
     FormatText(serde_json::Value),
     Load,
@@ -20086,6 +22015,8 @@ enum Action {
     DocProps,
     HelpShortcuts,
     HelpAbout,
+    /// Help > What's New: the notes of this build.
+    WhatsNew,
     HelpMcp,
     PageSetup,
     Comments,
@@ -20129,6 +22060,20 @@ enum Action {
     /// Connect the selected shape to the next one, or two selected shapes (keyboard).
     ConnectShapes,
     Page(usize),
+    /// Back to the page a page link came from.
+    PageBack,
+    /// Open the "Link to page..." picker for the selected shape.
+    LinkToPage,
+    /// Follow the page link of the selected shape.
+    GoToPageLink,
+    /// Open a new empty drawing in a new tab.
+    NewTab,
+    /// Choose a file and open it in a new tab.
+    OpenInNewTab,
+    /// Show the document in this tab.
+    SwitchTab(usize),
+    /// Close the document in this tab.
+    CloseTab(usize),
     Fit,
     ActualSize,
     Undo,

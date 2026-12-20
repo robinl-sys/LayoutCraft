@@ -16,34 +16,57 @@ pub const MAX_ROWS: usize = 200;
 pub const MAX_COLUMNS: usize = 64;
 pub const MAX_BYTES: usize = 2_000_000;
 
-/// Which columns mean what. Columns are counted from 0.
+/// Which columns mean what. Columns are counted from 0; a column given by its header name is resolved against the header row
+/// (without case) when the table is previewed or imported.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableSpec {
     pub id_column: usize,
     pub label_column: usize,
     /// The column that names each row's parent by its id; `None`: no connectors, a grid.
     pub parent_column: Option<usize>,
+    /// Header names from the JSON (`{"idColumn": "name"}`); they take the place of the numbered columns above.
+    pub id_header: Option<String>,
+    pub label_header: Option<String>,
+    pub parent_header: Option<String>,
     pub has_header: bool,
     /// `,` `;` or a tab; `None` finds it from the first line.
     pub delimiter: Option<char>,
 }
 
+#[derive(Clone)]
+enum ColumnChoice {
+    Number(usize),
+    Name(String),
+}
+
 impl TableSpec {
     /// From the JSON a host passes: `idColumn`, `labelColumn`, `parentColumn` (null or missing: none), `hasHeader`, `delimiter` (one character), all optional.
-    /// Columns are counted from 1 there, as a person counts them, and from 0 in the struct.
+    /// A column is a number counted from 1, as a person counts them (and from 0 in the struct), or a header name (matched without case).
     pub fn from_json(text: &str) -> Result<Self, String> {
         let value: Value = if text.trim().is_empty() { json!({}) } else { serde_json::from_str(text).map_err(|e| format!("the table settings are not valid: {e}"))? };
-        let column = |key: &str| -> Result<Option<usize>, String> {
+        let choice = |key: &str| -> Result<Option<ColumnChoice>, String> {
             match value.get(key) {
                 None | Some(Value::Null) => Ok(None),
-                Some(number) => number.as_u64().filter(|n| (1..=MAX_COLUMNS as u64).contains(n)).map(|n| Some(n as usize - 1)).ok_or_else(|| format!("{key} must be a column number from 1 to {MAX_COLUMNS}")),
+                Some(Value::Number(number)) => number
+                    .as_u64()
+                    .filter(|n| (1..=MAX_COLUMNS as u64).contains(n))
+                    .map(|n| Some(ColumnChoice::Number(n as usize - 1)))
+                    .ok_or_else(|| format!("{key} must be a column number from 1 to {MAX_COLUMNS} or a header name")),
+                Some(Value::String(name)) if !name.trim().is_empty() => Ok(Some(ColumnChoice::Name(name.trim().to_string()))),
+                Some(_) => Err(format!("{key} must be a column number from 1 to {MAX_COLUMNS} or a header name")),
             }
         };
-        let defaults = Self::default();
-        Ok(Self {
-            id_column: column("idColumn")?.unwrap_or(defaults.id_column),
-            label_column: column("labelColumn")?.or(column("idColumn")?).unwrap_or(defaults.label_column),
-            parent_column: column("parentColumn")?,
+        let default = Self::default();
+        let id = choice("idColumn")?;
+        let label = choice("labelColumn")?.or_else(|| id.clone());
+        let parent = choice("parentColumn")?;
+        let mut spec = Self {
+            id_column: default.id_column,
+            label_column: default.label_column,
+            parent_column: None,
+            id_header: None,
+            label_header: None,
+            parent_header: None,
             has_header: value.get("hasHeader").and_then(Value::as_bool).unwrap_or(true),
             delimiter: match value.get("delimiter").and_then(Value::as_str) {
                 None | Some("") => None,
@@ -51,8 +74,54 @@ impl TableSpec {
                 Some(text) if text.chars().count() == 1 => text.chars().next(),
                 Some(_) => return Err("delimiter must be one character".to_string()),
             },
-        })
+        };
+        match id {
+            Some(ColumnChoice::Number(at)) => spec.id_column = at,
+            Some(ColumnChoice::Name(header)) => spec.id_header = Some(header),
+            None => {}
+        }
+        match label {
+            Some(ColumnChoice::Number(at)) => spec.label_column = at,
+            Some(ColumnChoice::Name(header)) => spec.label_header = Some(header),
+            None => {}
+        }
+        match parent {
+            Some(ColumnChoice::Number(at)) => spec.parent_column = Some(at),
+            Some(ColumnChoice::Name(header)) => spec.parent_header = Some(header),
+            None => {}
+        }
+        Ok(spec)
     }
+}
+
+/// Resolve header names in `spec` against the table's columns (the header row, or "Column 1" ... without one).
+fn resolve_names(spec: &TableSpec, columns: &[String]) -> Result<TableSpec, String> {
+    if spec.id_header.is_none() && spec.label_header.is_none() && spec.parent_header.is_none() {
+        return Ok(spec.clone());
+    }
+    let mut out = spec.clone();
+    out.id_header = None;
+    out.label_header = None;
+    out.parent_header = None;
+    let find = |kind: &str, wanted: &str| -> Result<usize, String> {
+        let lower = wanted.to_lowercase();
+        let hits: Vec<usize> = columns.iter().enumerate().filter(|(_, name)| name.to_lowercase() == lower).map(|(at, _)| at).collect();
+        match hits.as_slice() {
+            [] => Err(format!("no {kind} column is called \"{wanted}\" (the columns are: {})", columns.join(", "))),
+            [at] => Ok(*at),
+            _ => Err(format!("more than one column is called \"{wanted}\"")),
+        }
+    };
+    if let Some(header) = &spec.id_header {
+        out.id_column = find("id", header)?;
+    }
+    if let Some(header) = &spec.label_header {
+        out.label_column = find("label", header)?;
+    }
+    if let Some(header) = &spec.parent_header {
+        out.parent_column = Some(find("parent", header)?);
+    }
+    Ok(out)
 }
 
 impl TablePreview {
@@ -69,7 +138,23 @@ impl TableImport {
 
 impl Default for TableSpec {
     fn default() -> Self {
-        Self { id_column: 0, label_column: 0, parent_column: None, has_header: true, delimiter: None }
+        Self { id_column: 0, label_column: 0, parent_column: None, id_header: None, label_header: None, parent_header: None, has_header: true, delimiter: None }
+    }
+}
+
+/// The column names a table shows (its header row, or "Column 1" ... without one); empty when the text has no rows yet or cannot be read.
+pub fn column_names(text: &str, has_header: bool, delimiter: Option<char>) -> Vec<String> {
+    let rows = parse_csv(text, delimiter).unwrap_or_default();
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    header_names(&rows, has_header, width)
+}
+
+fn header_names(rows: &[Vec<String>], has_header: bool, width: usize) -> Vec<String> {
+    if has_header {
+        let first = rows.first();
+        (0..width).map(|at| first.and_then(|row| row.get(at)).map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("Column {}", at + 1))).collect()
+    } else {
+        (0..width).map(|at| format!("Column {}", at + 1)).collect()
     }
 }
 
@@ -224,12 +309,10 @@ fn split(text: &str, spec: &TableSpec) -> Result<(Vec<String>, Vec<Vec<String>>)
         return Err("the table has no rows".to_string());
     }
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let header: Vec<String> = if spec.has_header {
-        let first = rows.remove(0);
-        (0..width).map(|at| first.get(at).map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("Column {}", at + 1))).collect()
-    } else {
-        (0..width).map(|at| format!("Column {}", at + 1)).collect()
-    };
+    let header = header_names(&rows, spec.has_header, width);
+    if spec.has_header {
+        rows.remove(0);
+    }
     if rows.is_empty() {
         return Err("the table has a header and no rows".to_string());
     }
@@ -239,7 +322,8 @@ fn split(text: &str, spec: &TableSpec) -> Result<(Vec<String>, Vec<Vec<String>>)
 /// What `import_table` would make from `text`: the columns, the counts, a sample and the warnings.
 pub fn preview(text: &str, spec: &TableSpec) -> Result<TablePreview, String> {
     let (columns, rows) = split(text, spec)?;
-    let (found, warnings) = nodes(&rows, spec)?;
+    let spec = resolve_names(spec, &columns)?;
+    let (found, warnings) = nodes(&rows, &spec)?;
     Ok(TablePreview { columns, rows: rows.len(), boxes: found.len(), connectors: found.iter().filter(|node| node.parent.is_some()).count(), sample: rows.iter().take(5).cloned().collect(), warnings })
 }
 
@@ -303,8 +387,9 @@ impl Engine {
     /// Make a diagram of the table `text` on `page` (ONE undo step): a box per row, a connector from each row's parent to it, laid out as a tree
     /// (or a grid without parents) from the page's top left. The page is made larger when the diagram does not fit; nothing is moved or deleted.
     pub fn import_table(&mut self, page: usize, text: &str, spec: &TableSpec) -> Result<TableImport, String> {
-        let (_, rows) = split(text, spec)?;
-        let (found, warnings) = nodes(&rows, spec)?;
+        let (columns, rows) = split(text, spec)?;
+        let spec = resolve_names(spec, &columns)?;
+        let (found, warnings) = nodes(&rows, &spec)?;
         if found.is_empty() {
             return Err("no row has an id".to_string());
         }
@@ -412,5 +497,26 @@ mod tests {
     fn a_column_that_is_not_there_is_named() {
         let spec = TableSpec { label_column: 7, ..TableSpec::default() };
         assert!(preview("a,b\n1,2", &spec).unwrap_err().contains("label column 8"));
+        let by_name = TableSpec::from_json(r#"{"labelColumn":"nope"}"#).unwrap();
+        assert!(preview("a,b\n1,2", &by_name).unwrap_err().contains("no label column is called \"nope\""));
+    }
+
+    #[test]
+    fn header_names_choose_columns_and_an_ambiguous_name_is_refused() {
+        let text = "id,Name,Boss\na,Ada,\nb,Bo,a";
+        let spec = TableSpec::from_json(r#"{"idColumn":"id","labelColumn":"name","parentColumn":"BOSS"}"#).unwrap();
+        let p = preview(text, &spec).unwrap();
+        assert_eq!((p.rows, p.boxes, p.connectors), (2, 2, 1), "{p:?}");
+        // the label falls back to the id column's name when no label column is given
+        let from_id = TableSpec::from_json(r#"{"idColumn":"Name"}"#).unwrap();
+        let p = preview(text, &from_id).unwrap();
+        assert_eq!(p.boxes, 2, "{p:?}");
+        let twice = TableSpec::from_json(r#"{"idColumn":"name"}"#).unwrap();
+        assert!(preview("name,name\na,b", &twice).unwrap_err().contains("more than one column is called \"name\""));
+        // without a header the generated names "Column 1" ... can be used
+        let generated = TableSpec::from_json(r#"{"idColumn":"Column 2","labelColumn":"Column 1","hasHeader":false}"#).unwrap();
+        assert_eq!(preview("Ada,a\nBo,b", &generated).unwrap().boxes, 2);
+        assert_eq!(column_names("id,Name\na,b", true, None), ["id", "Name"]);
+        assert_eq!(column_names("a,b\nc,d", false, None), ["Column 1", "Column 2"]);
     }
 }

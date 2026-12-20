@@ -75,3 +75,19 @@ fn a_bad_table_changes_nothing_and_says_why() {
     assert!(preview("a,b\n1,2", &TableSpec::from_json(r#"{"parentColumn":9}"#).unwrap()).is_err());
     assert!(TableSpec::from_json(r#"{"idColumn":0}"#).is_err(), "columns count from 1");
 }
+
+#[test]
+fn columns_can_be_chosen_by_header_name() {
+    let mut engine = blank();
+    let spec = TableSpec::from_json(r#"{"idColumn":"id","labelColumn":"name","parentColumn":"boss"}"#).unwrap();
+    let made = engine.import_table(0, TREE, &spec).unwrap();
+    assert_eq!((made.boxes, made.connectors), (4, 3));
+    let texts: Vec<String> = engine.document().unwrap().pages[0].shapes.iter().map(|s| s.label.clone()).collect();
+    assert!(texts.iter().any(|t| t == "Ada, CEO") && !texts.iter().any(|t| t == "1"), "{texts:?}");
+    // the same columns in another order give the same diagram
+    let reordered = TableSpec::from_json(r#"{"idColumn":"id","labelColumn":"name","parentColumn":"boss"}"#).unwrap();
+    let p = preview("boss,name,id\n,Ada,1\n1,Bo,2\n1,Cy,3", &reordered).unwrap();
+    assert_eq!((p.boxes, p.connectors), (3, 2), "{p:?}");
+    let missing = TableSpec::from_json(r#"{"parentColumn":"manager"}"#).unwrap();
+    assert!(preview(TREE, &missing).unwrap_err().contains("no parent column is called \"manager\""));
+}

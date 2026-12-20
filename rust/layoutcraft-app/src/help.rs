@@ -5,6 +5,45 @@ use eframe::egui;
 
 pub const PRODUCT: &str = "LayoutCraft";
 
+/// The changelog of the program, shown by Help > What's New.
+pub const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+
+/// The notes of this build for Help > What's New: the bullets of the "Not released yet" section of the changelog, or of the newest
+/// release when nothing is pending. Markdown bold and code marks are removed for the window; continuation lines join their bullet.
+pub fn whats_new_notes(markdown: &str) -> Vec<String> {
+    let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+    let mut heading = String::new();
+    let mut lines: Vec<&str> = Vec::new();
+    for line in markdown.lines().chain(std::iter::once("## ")) {
+        if let Some(title) = line.strip_prefix("## ") {
+            let clean = |text: &str| text.replace("**", "").replace('`', "");
+            let mut bullets: Vec<String> = Vec::new();
+            for raw in std::mem::take(&mut lines) {
+                let trimmed = raw.trim();
+                if let Some(rest) = trimmed.strip_prefix("- ") {
+                    bullets.push(clean(rest.trim()));
+                } else if !trimmed.is_empty() && raw.starts_with("  ") {
+                    if let Some(last) = bullets.last_mut() {
+                        last.push(' ');
+                        last.push_str(&clean(trimmed));
+                    }
+                }
+            }
+            if !heading.is_empty() {
+                sections.push((heading.clone(), bullets));
+            }
+            heading = title.trim().to_string();
+        } else {
+            lines.push(line);
+        }
+    }
+    let unreleased = sections.iter().find(|(title, _)| title.eq_ignore_ascii_case("Not released yet")).filter(|(_, bullets)| !bullets.is_empty());
+    if let Some((_, bullets)) = unreleased {
+        return bullets.clone();
+    }
+    sections.into_iter().find(|(title, bullets)| !title.eq_ignore_ascii_case("Not released yet") && !bullets.is_empty()).map(|(_, bullets)| bullets).unwrap_or_default()
+}
+
 /// The logo of the About window, with a little extra for the curious.
 #[derive(Default)]
 pub struct Logo {
@@ -81,14 +120,14 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+X / Ctrl+C / Ctrl+V", "Cut / copy / paste"),
             ("Ctrl+D", "Duplicate"),
             ("Delete or Backspace", "Delete the selection"),
-            ("F2 or Ctrl+E", "Edit the text of the selected shape"), ("Type", "Add to the text of the one selected shape"), ("F2 or Ctrl+Enter while editing", "Keep the text and return to the shape"),
-            ("Ctrl+S", "Save (over the opened file)"), ("Ctrl+P", "Print"), ("Ctrl+B / Ctrl+I / Ctrl+U", "Bold / italic / underline"), ("Ctrl+Shift+> / Ctrl+Shift+<", "Larger / smaller font"), ("Ctrl+Shift+L / C / R / J", "Align text left / centre / right / justify"),
+            ("F2 or Ctrl+E", "Edit the text of the selected shape"), ("Type", "Add to the text of the one selected shape"), ("F2 or Ctrl+Enter while editing", "Keep the text and return to the shape"), ("F7", "Spell check the text of the page"),
+            ("Ctrl+S", "Save (over the opened file)"), ("Ctrl+T", "New tab (another drawing in the same window)"), ("Ctrl+P", "Print"), ("Ctrl+B / Ctrl+I / Ctrl+U", "Bold / italic / underline"), ("Ctrl+Shift+> / Ctrl+Shift+<", "Larger / smaller font"), ("Ctrl+Shift+L / C / R / J", "Align text left / centre / right / justify"),
         ],
     ),
     (
         "Shapes",
         &[
-            ("Click, Shift+click", "Select, add to or remove from the selection"), ("Ctrl+click", "Add to or remove from the selection"),
+            ("Click, Shift+click", "Select, add to or remove from the selection"), ("Ctrl+click", "Add to or remove from the selection; follow a page link on the shape"),
             ("Drag a shape", "Move it"), ("Shift while dragging", "Move straight, across or up and down"),
             ("Drag a corner handle", "Resize it"),
             ("Ctrl+A", "Select all"), ("Tab / Shift+Tab", "Next / previous shape (a shape selected on the page)"),
@@ -115,7 +154,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Enter with a draw tool", "Place the chosen shape at the centre of the view (next to the selected shape and connected when one is selected)"), ("Ctrl+Shift+Enter", "Connect the selected shape to the next shape, or two selected shapes"),
         ],
     ),
-    ("View", &[("Ctrl+F", "Find text on the page"), ("Alt+Q", "Search the commands"), ("Ctrl+K", "Hyperlinks of the selected shape"), ("F5, Esc", "Full screen, and leave it"), ("Page Down / Page Up (full screen)", "Next / previous page"), ("Alt+F9", "Snap and Attach"), ("F3", "Style settings of the selected shape, in the inspector"), ("F8", "Align buttons for the selected shapes, in the inspector"), ("F1", "This list of shortcuts"), ("Alt+F6 / Alt+Shift+F6", "Zoom in / out"), ("Ctrl+Shift+W", "Fit the page to the window"), ("Ctrl+Page Down / Ctrl+Page Up", "Next / previous page"), ("Ctrl+Plus / Ctrl+Minus", "Zoom in / out"), ("Mouse wheel, with Shift", "Scroll up and down, or sideways"), ("Ctrl+mouse wheel", "Zoom at the pointer"), ("Ctrl+Shift+click / right click", "Zoom in / out at the pointer"), ("Ctrl+Shift+drag", "Zoom into the box; with the right button, pan"), ("Drag the empty page", "Pan the page")]),
+    ("View", &[("Ctrl+F", "Find text on the page"), ("Ctrl+Tab / Ctrl+F6", "Next open tab"), ("Ctrl+Shift+Tab", "Previous open tab"), ("Alt+Q", "Search the commands"), ("Ctrl+K", "Hyperlinks of the selected shape"), ("Alt+Left", "Back to the page a page link came from"), ("F5, Esc", "Full screen, and leave it"), ("Page Down / Page Up (full screen)", "Next / previous page"), ("Alt+F9", "Snap and Attach"), ("F3", "Style settings of the selected shape, in the inspector"), ("F8", "Align buttons for the selected shapes, in the inspector"), ("F1", "This list of shortcuts"), ("Alt+F6 / Alt+Shift+F6", "Zoom in / out"), ("Ctrl+Shift+W", "Fit the page to the window"), ("Ctrl+Page Down / Ctrl+Page Up", "Next / previous page"), ("Ctrl+Plus / Ctrl+Minus", "Zoom in / out"), ("Mouse wheel, with Shift", "Scroll up and down, or sideways"), ("Ctrl+mouse wheel", "Zoom at the pointer"), ("Ctrl+Shift+click / right click", "Zoom in / out at the pointer"), ("Ctrl+Shift+drag", "Zoom into the box; with the right button, pan"), ("Drag the empty page", "Pan the page")]),
 ];
 
 #[cfg(test)]
@@ -147,5 +186,15 @@ mod tests {
     fn about_names_the_product_and_the_privacy_line() {
         assert_eq!(PRODUCT, "LayoutCraft");
         assert!(about_text().contains("never uploaded") && about_text().contains(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn whats_new_takes_the_unreleased_notes_or_the_latest_release() {
+        let sample = "# Changelog\n\n## Not released yet\n\n- First **change** with `code`.\n- Second change\n  continued here.\n\n## 1.0.0\n\n- Old.\n";
+        assert_eq!(whats_new_notes(sample), ["First change with code.", "Second change continued here."]);
+        let released = "# Changelog\n\n## Not released yet\n\n## 1.0.0\n\n- Old one.\n- Old two.\n";
+        assert_eq!(whats_new_notes(released), ["Old one.", "Old two."]);
+        assert!(whats_new_notes("# Changelog\n").is_empty());
+        assert!(!whats_new_notes(CHANGELOG).is_empty(), "this build has notes");
     }
 }

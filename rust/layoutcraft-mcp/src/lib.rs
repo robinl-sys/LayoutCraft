@@ -336,6 +336,12 @@ impl Server {
                 self.engine.new_blank(num("width", 11.0), num("height", 8.5), a.get("metric").and_then(Value::as_bool).unwrap_or(false), label)?;
                 Ok("new drawing".into())
             }
+            "new_from_template" => {
+                let id = a.get("template").and_then(Value::as_str).ok_or("template is required")?;
+                let metric = a.get("metric").and_then(Value::as_bool).unwrap_or(false);
+                self.engine.new_from_builtin(id, metric)?;
+                Ok(format!("new drawing from the built-in {id} template"))
+            }
             "open" => {
                 let full = self.inside(a.get("path"))?;
                 let bytes = std::fs::read(&full).map_err(|e| e.to_string())?;
@@ -398,6 +404,10 @@ impl Server {
                 }
                 Ok(pretty(&Value::Array(rows)))
             }
+            "page_breaks" => {
+                let p = self.page(a)?;
+                Ok(pretty(&serde_json::from_str::<Value>(&self.engine.page_breaks_json(p)?).map_err(|e| e.to_string())?))
+            }
             "list_shapes" => {
                 let p = self.page(a)?;
                 let size: Value = serde_json::from_str(&self.engine.page_size_json(p)?).map_err(|e| e.to_string())?;
@@ -429,7 +439,8 @@ impl Server {
                     "drawio" => self.engine.export_drawio()?,
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
                     "share" => self.engine.export_share_file()?.html,
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw or share".into()),
+                    "mermaid" => self.engine.export_mermaid(p)?.text,
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -941,6 +952,15 @@ impl Server {
                 let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Graph");
                 Ok(pretty(&self.engine.import_dot(&text, name)?.to_json()))
             }
+            "import_graphml" => {
+                let text = match (a.get("text").and_then(Value::as_str), a.get("path")) {
+                    (Some(text), None) => text.to_string(),
+                    (None, Some(path)) => std::fs::read_to_string(self.inside(Some(path))?).map_err(|e| format!("could not read the text: {e}"))?,
+                    _ => return Err("give the graph as either `text` or `path`".into()),
+                };
+                let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Graph");
+                Ok(pretty(&self.engine.import_graphml(&text, name)?.to_json()))
+            }
             "import_bpmn" => {
                 let full = self.inside(a.get("path"))?;
                 if !full.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("bpmn") || x.eq_ignore_ascii_case("bpm")) {
@@ -954,6 +974,21 @@ impl Server {
             "check_bpmn" => {
                 let issues = self.engine.check_bpmn(self.page(a)?)?;
                 Ok(pretty(&Value::Array(issues.iter().map(|i| i.to_json()).collect())))
+            }
+            "check_spelling" => {
+                let all = a.get("allPages").is_some_and(truthy);
+                let p = if all { 0 } else { self.page(a)? };
+                let extra: Vec<String> = match a.get("extraWords") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(Value::Array(words)) => words
+                        .iter()
+                        .map(|word| word.as_str().map(str::to_string).ok_or_else(|| "extraWords must be a list of words".to_string()))
+                        .collect::<Result<_, _>>()?,
+                    _ => return Err("extraWords must be a list of words".into()),
+                };
+                let text = if all { self.engine.spellcheck_document_json(&extra)? } else { self.engine.spellcheck_page_json(p, &extra)? };
+                let found: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+                Ok(pretty(&found))
             }
             "export_bpmn" => {
                 let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("an export needs a path")?;
@@ -1129,6 +1164,13 @@ impl Server {
                 self.engine.set_connector_ends(ends);
                 Ok(pretty(&json!({ "beginArrow": ends.begin, "endArrow": ends.end, "beginSize": ends.begin_size, "endSize": ends.end_size })))
             }
+            "set_avoid_shapes" => {
+                if let Some(given) = a.get("avoid").filter(|v| !v.is_null()) {
+                    let avoid = given.as_bool().ok_or("avoid must be true or false")?;
+                    self.engine.set_avoid_shapes(avoid);
+                }
+                Ok(pretty(&json!({ "avoidShapes": self.engine.avoid_shapes() })))
+            }
             "reverse_connector" => {
                 let p = self.page(a)?;
                 let id = a.get("id").map(id_text).ok_or("id is required")?;
@@ -1228,6 +1270,16 @@ impl Server {
                     self.engine.set_line_jump(p, &jump)?;
                 }
                 Ok(pretty(&json!({ "code": jump.code, "style": jump.style, "factorX": jump.factor_x, "factorY": jump.factor_y })))
+            }
+            "shape_tip" => {
+                let p = self.page(a)?;
+                let shape = required_text(a, "shape")?;
+                if let Some(text) = a.get("text").filter(|v| !v.is_null()) {
+                    let text = text.as_str().ok_or("text must be text")?;
+                    self.engine.page_op(46, p, 0, &format!("{shape}|{text}"))?;
+                }
+                let tip = self.engine.shape_tip(p, &shape)?;
+                Ok(pretty(&json!({ "shape": shape, "tip": tip })))
             }
             "layout_page" => {
                 let p = self.page(a)?;
@@ -1530,7 +1582,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 101);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 107);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1694,6 +1746,71 @@ mod tests {
     }
 
     #[test]
+    fn new_from_template_builds_a_built_in_template_drawing() {
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, out) = call(&mut s, "new_from_template", json!({"template":"basic-electrical"}));
+        assert!(!err, "{out}");
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let shapes = shapes.as_array().unwrap();
+        let labels: Vec<&str> = shapes.iter().filter_map(|r| r["text"].as_str()).filter(|t| !t.is_empty()).collect();
+        assert!(shapes.len() >= 5 && labels.contains(&"Ammeter") && labels.contains(&"Switch"), "the template's shapes and texts: {shapes:?}");
+        let connectors: Value = serde_json::from_str(&call(&mut s, "list_connectors", json!({})).1).unwrap();
+        assert!(connectors.as_array().unwrap().len() >= 5, "the template's connectors: {connectors}");
+        assert!(!call(&mut s, "new_from_template", json!({"template":"flowchart","metric":true})).0);
+        let size = s.engine.page_size_json(0).unwrap();
+        assert!(size.contains("11.693"), "metric paper is A4: {size}");
+        assert!(call(&mut s, "new_from_template", json!({"template":"no-such-template"})).0, "an unknown template is refused");
+        assert!(call(&mut s, "new_from_template", json!({})).0, "a template id is required");
+    }
+
+    #[test]
+    fn page_breaks_reports_cuts_for_a_page_larger_than_its_paper() {
+        let mut s = Server::new(std::env::temp_dir());
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        assert!(!call(&mut s, "set_page_size", json!({"width": 22, "height": 8.5})).0);
+        let (err, out) = call(&mut s, "page_breaks", json!({}));
+        assert!(!err, "{out}");
+        let breaks: Value = serde_json::from_str(&out).unwrap();
+        assert!(!breaks["x"].as_array().unwrap().is_empty(), "a wide page is cut across: {out}");
+        assert!(breaks["sheets"][0].as_u64().unwrap() >= 2, "{out}");
+        // a page that fits one sheet has no cuts
+        assert!(!call(&mut s, "new_drawing", json!({"width": 8.5, "height": 11})).0);
+        let fits: Value = serde_json::from_str(&call(&mut s, "page_breaks", json!({})).1).unwrap();
+        assert!(fits["x"].as_array().unwrap().is_empty() && fits["y"].as_array().unwrap().is_empty(), "{fits}");
+        assert!(call(&mut s, "page_breaks", json!({"page": 5})).0, "an unknown page is refused");
+    }
+
+    #[test]
+    fn check_spelling_reports_misspellings_and_accepts_extra_words() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":4,"y1":2})).1);
+        assert!(!call(&mut s, "set_text", json!({"id":a.clone(),"text":"Backgroud recieve with BPMN"})).0);
+        let (err, out) = call(&mut s, "check_spelling", json!({}));
+        assert!(!err, "{out}");
+        let found: Value = serde_json::from_str(&out).unwrap();
+        let words: Vec<&str> = found.as_array().unwrap().iter().map(|i| i["word"].as_str().unwrap()).collect();
+        assert_eq!(words, ["Backgroud", "recieve"], "{out}");
+        assert_eq!(found[0]["owner"].as_str(), Some(a.as_str()));
+        assert!(found[0]["suggestions"].as_array().unwrap().iter().any(|s| s == "Background"), "{out}");
+        let (err, out) = call(&mut s, "check_spelling", json!({"extraWords": ["Backgroud"]}));
+        assert!(!err, "{out}");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap().as_array().unwrap().len(), 1, "the added word is accepted");
+        assert!(call(&mut s, "check_spelling", json!({"extraWords": "Backgroud"})).0, "extraWords must be a list");
+        assert!(call(&mut s, "check_spelling", json!({"extraWords": [5]})).0, "extraWords must hold words");
+        assert!(call(&mut s, "check_spelling", json!({"page": 9})).0, "an unknown page is refused");
+        // every page: the issue on the second page carries its page index
+        assert!(!call(&mut s, "add_page", json!({"name": "Second"})).0);
+        assert!(!call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":4,"y1":2,"text":"recieve","page":1})).0);
+        let (err, out) = call(&mut s, "check_spelling", json!({"allPages": true}));
+        assert!(!err, "{out}");
+        let all: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(all.as_array().unwrap().len(), 3, "{out}");
+        assert_eq!((all[0]["page"].as_u64(), all[2]["page"].as_u64()), (Some(0), Some(1)));
+        assert_eq!(all[2]["word"], "recieve");
+    }
+
+    #[test]
     fn a_bizagi_bpm_file_is_drawn_through_import_bpmn() {
         let dir = std::env::temp_dir().join(format!("lc-bpm-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1727,6 +1844,38 @@ mod tests {
     }
 
     #[test]
+    fn export_mermaid_writes_the_page_as_flowchart_text_or_a_file_below_the_root() {
+        let dir = std::env::temp_dir().join(format!("lc-mcp-mermaid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Server::new(dir.clone());
+        let (err, out) = call(&mut s, "import_mermaid", json!({"text":"flowchart TD\nA[Start] --> B[End]"}));
+        assert!(!err, "{out}");
+        let (err, text) = call(&mut s, "export", json!({"format":"mermaid","page":1}));
+        assert!(!err, "{text}");
+        assert!(text.starts_with("flowchart TD") && text.contains("Start") && text.contains("End"), "{text}");
+        let (err, out) = call(&mut s, "export", json!({"format":"mermaid","page":1,"path":"flow.mmd"}));
+        assert!(!err && out.starts_with("wrote flow.mmd"), "{out}");
+        let text = std::fs::read_to_string(dir.join("flow.mmd")).unwrap();
+        assert!(text.starts_with("flowchart TD") && text.contains("Start"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_graphml_draws_a_new_page_reports_losses_and_stays_below_the_root() {
+        let graphml = r##"<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><key id="d0" for="node" attr.name="label"/><key id="d1" for="node" attr.name="colour"/><graph edgedefault="directed"><node id="a"><data key="d0">Start</data><data key="d1">red</data></node><node id="b"/><edge source="a" target="b"/></graph></graphml>"##;
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, out) = call(&mut s, "import_graphml", json!({"text":graphml,"name":"G"}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((out["nodes"].as_u64(), out["connectors"].as_u64()), (Some(2), Some(1)));
+        assert!(out["losses"].as_array().is_some_and(|l| l.iter().any(|line| line.as_str().is_some_and(|t| t.contains("colour")))), "the colour data is reported: {out}");
+        assert!(call(&mut s, "import_graphml", json!({"text":"digraph { a -> b }"})).0, "other text is refused");
+        assert!(call(&mut s, "import_graphml", json!({"path":"../g.graphml"})).0, "outside the root");
+        assert!(call(&mut s, "import_graphml", json!({})).0);
+    }
+
+    #[test]
     fn export_pptx_writes_a_presentation_below_the_root_only() {
         let dir = std::env::temp_dir().join(format!("lc-mcp-pptx-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1753,6 +1902,29 @@ mod tests {
         assert!(call(&mut s, "set_line_jumps", json!({"code":9})).0, "out of range is refused");
         let again: Value = serde_json::from_str(&call(&mut s, "set_line_jumps", json!({})).1).unwrap();
         assert_eq!(again["code"], 2, "the refused change changed nothing");
+    }
+
+    #[test]
+    fn shape_tip_reads_writes_and_removes_the_hover_tip() {
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, out) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":3,"y1":2,"text":"Box"}));
+        assert!(!err, "{out}");
+        let id = serde_json::from_str::<Value>(&out).unwrap()["id"].as_str().unwrap().to_string();
+        let call_tip = |s: &mut Server, args: Value| -> (bool, Value) {
+            let (err, out) = call(s, "shape_tip", args);
+            (err, serde_json::from_str(&out).unwrap_or(Value::String(out)))
+        };
+        let (err, read) = call_tip(&mut s, json!({"shape": id}));
+        assert!(!err && read["tip"] == "", "{read}");
+        let (err, set) = call_tip(&mut s, json!({"shape": id, "text": "Opens the form"}));
+        assert!(!err && set["tip"] == "Opens the form", "{set}");
+        let (_, read) = call_tip(&mut s, json!({"shape": id}));
+        assert_eq!(read["tip"], "Opens the form", "the tip is read back");
+        let (err, cleared) = call_tip(&mut s, json!({"shape": id, "text": ""}));
+        assert!(!err && cleared["tip"] == "", "an empty text removes the tip: {cleared}");
+        assert!(call(&mut s, "shape_tip", json!({"shape": "no-such-shape"})).0, "an unknown shape is refused");
+        assert!(call(&mut s, "shape_tip", json!({"shape": id, "text": 5})).0, "a number is not text");
+        assert!(call(&mut s, "shape_tip", json!({})).0, "shape is required");
     }
 
     #[test]
@@ -1978,6 +2150,14 @@ mod tests {
             sheet["cells"].as_array().unwrap().iter().find(|c| c["name"] == name).and_then(|c| c["value"].as_str()).unwrap_or("").to_string()
         };
         assert_eq!((cell(&s, "BeginArrow"), cell(&s, "EndArrow")), ("13".to_string(), "0".to_string()));
+        // obstacle avoidance: a session switch, off unless asked, read back and checked
+        let (err, text) = call(&mut s, "set_avoid_shapes", json!({}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["avoidShapes"] == false, "{text}");
+        let (err, text) = call(&mut s, "set_avoid_shapes", json!({"avoid":true}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["avoidShapes"] == true, "{text}");
+        assert!(s.engine.avoid_shapes());
+        assert!(call(&mut s, "set_avoid_shapes", json!({"avoid":"yes"})).0, "only true or false is accepted");
+        assert!(call(&mut s, "set_avoid_shapes", json!({"avoid":false})).0 == false && !s.engine.avoid_shapes());
         // reversing: the glued begin goes to the other shape
         let begin_x = |s: &mut Server| -> f64 {
             let all: Value = serde_json::from_str(&s.engine.connectors_json(0).unwrap()).unwrap();
@@ -2218,6 +2398,12 @@ mod tests {
         assert!(!bad, "{text}");
         let seen: Value = serde_json::from_str(&text).unwrap();
         assert_eq!((seen["boxes"].as_u64(), seen["connectors"].as_u64()), (Some(3), Some(2)), "{text}");
+        // the same columns by header name
+        let (bad, by_name) = call(&mut s, "import_table", json!({"path":"org.csv","idColumn":"id","labelColumn":"name","parentColumn":"boss","preview":true}));
+        assert!(!bad, "{by_name}");
+        let seen_by_name: Value = serde_json::from_str(&by_name).unwrap();
+        assert_eq!((seen_by_name["boxes"].as_u64(), seen_by_name["connectors"].as_u64()), (Some(3), Some(2)), "{by_name}");
+        assert!(call(&mut s, "import_table", json!({"path":"org.csv","parentColumn":"manager","preview":true})).0, "an unknown header name is refused");
         let (bad, text) = call(&mut s, "import_table", args);
         assert!(!bad, "{text}");
         let made: Value = serde_json::from_str(&text).unwrap();

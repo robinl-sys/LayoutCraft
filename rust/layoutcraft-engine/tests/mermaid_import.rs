@@ -50,6 +50,33 @@ fn left_to_right_runs_along_x() {
 }
 
 #[test]
+fn subgraphs_are_drawn_as_titled_frames_behind_their_nodes() {
+    let mut engine = blank();
+    let made = engine.import_mermaid("flowchart TD\nsubgraph outer[Outer]\nA --> B\nsubgraph inner[Inner]\nC\nend\nend\nD", "Groups").unwrap();
+    assert!(!made.losses.iter().any(|l| l.contains("subgraph")), "subgraphs are drawn: {:?}", made.losses);
+    let model: serde_json::Value = serde_json::from_str(&engine.json().unwrap()).unwrap();
+    let shapes = model["pages"][made.page]["shapes"].as_array().unwrap();
+    let at = |label: &str| shapes.iter().position(|shape| shape["label"].as_str() == Some(label)).unwrap_or_else(|| panic!("no {label} in {shapes:?}"));
+    let (outer, inner, a, b, c, d) = (at("Outer"), at("Inner"), at("A"), at("B"), at("C"), at("D"));
+    assert!(outer < inner && inner < a && outer < b && inner < c && outer < d, "frames come before the nodes they hold");
+    let holds = |frame: usize, node: usize| {
+        let (f, n) = (&shapes[frame], &shapes[node]);
+        for key in ["x", "y"] {
+            assert!(f[key].as_f64().unwrap() <= n[key].as_f64().unwrap() + 1e-6, "{f} does not hold {n}");
+        }
+        let (fw, fh, nw, nh) = (f["w"].as_f64().unwrap(), f["h"].as_f64().unwrap(), n["w"].as_f64().unwrap(), n["h"].as_f64().unwrap());
+        assert!(f["x"].as_f64().unwrap() + fw >= n["x"].as_f64().unwrap() + nw - 1e-6, "{f} does not hold {n} on the right");
+        assert!(f["y"].as_f64().unwrap() + fh >= n["y"].as_f64().unwrap() + nh - 1e-6, "{f} does not hold {n} at the bottom");
+    };
+    for node in [a, b, c] {
+        holds(outer, node);
+    }
+    holds(inner, c);
+    holds(outer, inner);
+    assert!(shapes[outer]["w"].as_f64().unwrap() > shapes[inner]["w"].as_f64().unwrap(), "the outer frame surrounds the inner one");
+}
+
+#[test]
 fn bad_text_adds_nothing_and_says_why() {
     let mut engine = blank();
     let before = engine.export().unwrap().to_vec();

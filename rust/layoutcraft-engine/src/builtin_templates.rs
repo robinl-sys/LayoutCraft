@@ -8,6 +8,10 @@ pub const BUILTIN_TEMPLATES: &[(&str, &str, &str)] = &[
     ("flowchart", "Flowchart", "Start, a step, a decision with a way back, and an end"),
     ("org-chart", "Org chart", "One head, three leads and two people under the first lead"),
     ("timeline", "Timeline", "A line with five milestones, labelled below"),
+    ("network", "Network", "A router, a switch and three connected devices"),
+    ("floor-plan", "Floor plan", "Three rooms around a hall, with a table in the hall"),
+    ("cross-functional", "Cross-functional flowchart", "Three lanes with a request, a check, an approval, an order and a shipment"),
+    ("basic-electrical", "Basic electrical", "A battery, a switch, a lamp, a resistor and an ammeter in one circuit"),
 ];
 
 const ROUNDED: i32 = 1;
@@ -25,6 +29,10 @@ impl Engine {
         match id {
             "flowchart" => self.template_flowchart(width, height)?,
             "org-chart" => self.template_org_chart(width, height)?,
+            "network" => self.template_network(width, height)?,
+            "floor-plan" => self.template_floor_plan(width, height)?,
+            "cross-functional" => self.template_cross_functional(width, height)?,
+            "basic-electrical" => self.template_electrical(width, height)?,
             _ => self.template_timeline(width, height)?,
         }
         self.history.clear();
@@ -82,6 +90,86 @@ impl Engine {
             self.template_shape(ELLIPSE, cx, y, 0.35, 0.35, "")?;
             self.template_shape(TEXTBOX, cx, y - 0.7, 1.6, 0.5, name)?;
         }
+        Ok(())
+    }
+
+    fn template_network(&mut self, width: f64, height: f64) -> Result<(), String> {
+        let x = width / 2.0;
+        let top = height - 1.2;
+        let router = self.template_shape(ROUNDED, x, top, 2.0, 0.8, "Router")?;
+        let switch = self.template_shape(RECTANGLE, x, top - 1.7, 2.6, 0.8, "Switch")?;
+        self.add_connector(0, &router, None, &switch, None)?;
+        for (n, name) in ["Server", "Workstation", "Printer"].iter().enumerate() {
+            let device = self.template_shape(RECTANGLE, x + (n as f64 - 1.0) * 3.0, top - 3.6, 2.0, 0.8, name)?;
+            self.add_connector(0, &switch, None, &device, None)?;
+        }
+        Ok(())
+    }
+
+    fn template_cross_functional(&mut self, width: f64, height: f64) -> Result<(), String> {
+        // three lanes side by side, each a header and a body; the steps lie across them, left to right
+        let margin = 0.5;
+        let lane_w = (width - 2.0 * margin) / 3.0;
+        let top = height - margin;
+        let header_h = 0.65;
+        let body_h = height - 2.0 * margin - header_h - 0.1;
+        let body_cy = top - header_h - 0.1 - body_h / 2.0;
+        let mut centers = Vec::new();
+        for (n, name) in ["Customer", "Operations", "Delivery"].iter().enumerate() {
+            let cx = margin + lane_w * (n as f64 + 0.5);
+            centers.push(cx);
+            self.template_shape(RECTANGLE, cx, top - header_h / 2.0, lane_w - 0.1, header_h, name)?;
+            self.template_shape(RECTANGLE, cx, body_cy, lane_w - 0.1, body_h, "")?;
+        }
+        let first = top - header_h - 0.1 - 0.9;
+        let second = first - 1.4;
+        let request = self.template_shape(ROUNDED, centers[0], first, 1.5, 0.7, "Request")?;
+        let check = self.template_shape(RECTANGLE, centers[0], second, 1.6, 0.7, "Check details")?;
+        let approve = self.template_shape(DIAMOND, centers[1], first, 1.7, 0.9, "Approve?")?;
+        let record = self.template_shape(RECTANGLE, centers[1], second, 1.6, 0.7, "Record order")?;
+        let ship = self.template_shape(ROUNDED, centers[2], first, 1.5, 0.7, "Ship")?;
+        self.add_connector(0, &request, None, &check, None)?;
+        self.add_connector(0, &check, None, &approve, None)?;
+        self.add_connector(0, &approve, None, &record, None)?;
+        self.add_connector(0, &record, None, &ship, None)?;
+        Ok(())
+    }
+
+    fn template_electrical(&mut self, width: f64, height: f64) -> Result<(), String> {
+        // one circuit loop: battery, switch and lamp along the top, resistor and ammeter along the bottom
+        let margin = 1.0;
+        let left = margin + 1.0;
+        let mid = width / 2.0;
+        let right = width - margin - 1.0;
+        let top = height - 1.6;
+        let bottom = 1.6;
+        let battery = self.template_shape(RECTANGLE, left, top, 2.0, 0.8, "Battery 12 V")?;
+        let switch = self.template_shape(ROUNDED, mid, top, 1.8, 0.7, "Switch")?;
+        let lamp = self.template_shape(ELLIPSE, right, top, 1.5, 0.9, "Lamp")?;
+        let resistor = self.template_shape(RECTANGLE, right, bottom, 2.0, 0.7, "Resistor")?;
+        let ammeter = self.template_shape(ELLIPSE, left, bottom, 1.5, 0.9, "Ammeter")?;
+        self.add_connector(0, &battery, None, &switch, None)?;
+        self.add_connector(0, &switch, None, &lamp, None)?;
+        self.add_connector(0, &lamp, None, &resistor, None)?;
+        self.add_connector(0, &resistor, None, &ammeter, None)?;
+        self.add_connector(0, &ammeter, None, &battery, None)?;
+        Ok(())
+    }
+
+    fn template_floor_plan(&mut self, width: f64, height: f64) -> Result<(), String> {
+        // three rooms along the top, a hall below them with a table; walls are plain rectangles, our own drawing
+        let margin = 1.0;
+        let room_w = (width - 2.0 * margin) / 3.0;
+        let room_h = (height - 2.0 * margin) * 0.45;
+        let top = height - margin;
+        for (n, name) in ["Office", "Meeting room", "Storage"].iter().enumerate() {
+            let cx = margin + room_w * (n as f64 + 0.5);
+            self.template_shape(RECTANGLE, cx, top - room_h / 2.0, room_w - 0.15, room_h, name)?;
+        }
+        let hall_h = height - 2.0 * margin - room_h - 0.15;
+        let hall_cy = margin + hall_h / 2.0;
+        self.template_shape(RECTANGLE, width / 2.0, hall_cy, width - 2.0 * margin, hall_h, "Hall")?;
+        self.template_shape(RECTANGLE, width / 2.0, hall_cy, 3.2, 0.9, "Table")?;
         Ok(())
     }
 }

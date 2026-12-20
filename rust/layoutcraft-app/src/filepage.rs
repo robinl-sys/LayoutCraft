@@ -2,7 +2,7 @@
 //! to open and the drawings opened lately. Choosing something, Back or Esc return to the tab that was shown before.
 use eframe::egui;
 
-use super::{iso_from_unix, name_control, read_recent, recent_file, Action, LayoutCraftApp};
+use super::{iso_from_unix, name_control, read_recent, recent_file, ribbon, Action, LayoutCraftApp};
 
 /// The empty drawings offered: name, paper, page width and height in inches, and whether it measures in millimetres.
 /// The first is what "New" makes.
@@ -93,6 +93,36 @@ mod tests {
     }
 }
 
+/// The command entries of the File page's left column: enabled, label and action.
+pub(crate) fn file_page_commands(open: bool, saved: bool) -> Vec<(bool, &'static str, Action)> {
+    vec![
+        (true, "New", Action::NewDrawing),
+        (true, "New tab", Action::NewTab),
+        (true, "New from template...", Action::NewFromTemplate),
+        (true, "Diagram from a table...", Action::DiagramFromTable),
+        (true, "Link data to shapes...", Action::LinkData),
+        (true, "Review changes...", Action::ReviewChanges),
+        (true, "Undo history...", Action::UndoHistory),
+        (true, "Version history...", Action::VersionHistory),
+        (true, "Open...", Action::OpenDialog),
+        (true, "Open in new tab...", Action::OpenInNewTab),
+        (true, "Open model JSON...", Action::OpenModelJson),
+        (true, "Check a file...", Action::CheckFile),
+        (true, "Open and Repair...", Action::OpenRepaired),
+        (saved, "Reload", Action::Reload),
+        (open, "Save", Action::Save),
+        (saved, "Save a copy", Action::SaveCopy),
+        (open, "Save as...", Action::SaveAs),
+        (open, "Save model JSON...", Action::SaveModelJson),
+        (open, "Export...", Action::Export),
+        (open, "Print...", Action::Print),
+        (open, "Print Preview...", Action::PrintPreview),
+        (open, "Copy as Picture", Action::CopyPicture),
+        (open, "Document Properties", Action::DocProps),
+        (true, "Options...", Action::Options),
+    ]
+}
+
 impl LayoutCraftApp {
     /// Whether the File page is what the window shows.
     pub(crate) fn file_page_open(&self) -> bool {
@@ -103,46 +133,98 @@ impl LayoutCraftApp {
     pub(crate) fn file_page(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let ctx = ui.ctx().clone();
         let mut action = None;
-        let mut back = !self.focus_at_frame_start && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let (open, saved) = (self.engine.export().is_some(), self.loaded_path.is_some());
+        let entries = file_page_commands(open, saved);
+        let mut labels: Vec<&str> = vec!["\u{2190} Back"];
+        labels.extend(entries.iter().map(|(_, label, _)| *label));
+        let letters = ribbon::label_key_tip_letters(&labels);
+        // key tips on the File page: Alt tapped on its own letters these entries; a letter runs an enabled one, Esc or a click closes
+        let (alt, typed, esc_key, pressed, alt_key) = ctx.input(|input| {
+            let typed: Vec<char> = input.events.iter().filter_map(|event| if let egui::Event::Text(text) = event { text.chars().next() } else { None }).collect();
+            let alt_key = input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.alt));
+            (input.modifiers.alt, typed, input.key_pressed(egui::Key::Escape), input.pointer.any_pressed(), alt_key)
+        });
+        if alt && !self.alt_was_down {
+            self.alt_armed = !ctx.egui_wants_keyboard_input();
+        }
+        if alt_key && alt {
+            self.alt_armed = false;
+        }
+        if !alt && self.alt_was_down {
+            if self.alt_armed {
+                self.key_tips = !self.key_tips;
+                self.command_key_tips = false;
+            }
+            self.alt_armed = false;
+        }
+        self.alt_was_down = alt;
+        let tips_esc = self.key_tips && esc_key;
+        let mut tip_entry: Option<usize> = None;
+        let mut tip_back = false;
+        if self.key_tips && (esc_key || pressed) {
+            self.key_tips = false;
+        } else if self.key_tips && !alt {
+            for c in typed {
+                if let Some(index) = letters.iter().position(|letter| letter.eq_ignore_ascii_case(&c)) {
+                    if index == 0 {
+                        tip_back = true;
+                    } else if entries[index - 1].0 {
+                        tip_entry = Some(index - 1);
+                    }
+                    self.key_tips = false;
+                    break;
+                }
+            }
+        }
+        let mut back = tip_back || (!tips_esc && !self.focus_at_frame_start && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)));
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
             action = Some(Action::Save);
         }
-        let (open, saved) = (self.engine.export().is_some(), self.loaded_path.is_some());
+        let mut clicked_entry: Option<usize> = None;
         egui::Panel::left("file-commands").resizable(false).default_size(190.0).show(ui, |ui| {
             let wide = egui::vec2(ui.available_width(), 30.0);
-            let command = |ui: &mut egui::Ui, enabled: bool, label: &str| ui.add_enabled(enabled, egui::Button::new(label).frame(false).min_size(wide)).clicked();
+            let command = |ui: &mut egui::Ui, enabled: bool, label: &str, tip: Option<char>| -> bool {
+                let response = ui.add_enabled(enabled, egui::Button::new(label).frame(false).min_size(wide));
+                if let Some(letter) = tip {
+                    // the letter sits at the right end of the row, in a small box so that it reads on any background
+                    let badge = egui::Rect::from_center_size(egui::pos2(response.rect.right() - 14.0, response.rect.center().y), egui::vec2(16.0, 16.0));
+                    ui.painter().rect(badge, 3.0, ui.visuals().extreme_bg_color, ui.visuals().widgets.active.fg_stroke, egui::StrokeKind::Inside);
+                    ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, letter.to_string(), egui::FontId::proportional(12.0), ui.visuals().strong_text_color());
+                }
+                response.clicked()
+            };
             ui.add_space(8.0);
-            back |= command(ui, true, "\u{2190} Back");
+            back |= command(ui, true, "\u{2190} Back", self.key_tips.then(|| letters[0]));
             ui.separator();
-            for (enabled, label, chosen) in [
-                (true, "New", Action::NewDrawing),
-                (true, "New from template...", Action::NewFromTemplate),
-                (true, "Diagram from a table...", Action::DiagramFromTable),
-                (true, "Link data to shapes...", Action::LinkData),
-                (true, "Review changes...", Action::ReviewChanges),
-                (true, "Undo history...", Action::UndoHistory),
-                (true, "Version history...", Action::VersionHistory),
-                (true, "Open...", Action::OpenDialog),
-                (true, "Open model JSON...", Action::OpenModelJson),
-                (true, "Check a file...", Action::CheckFile),
-                (true, "Open and Repair...", Action::OpenRepaired),
-                (saved, "Reload", Action::Reload),
-                (open, "Save", Action::Save),
-                (saved, "Save a copy", Action::SaveCopy),
-                (open, "Save as...", Action::SaveAs),
-                (open, "Save model JSON...", Action::SaveModelJson),
-                (open, "Export...", Action::Export),
-                (open, "Print...", Action::Print),
-                (open, "Print Preview...", Action::PrintPreview),
-                (open, "Copy as Picture", Action::CopyPicture),
-                (open, "Document Properties", Action::DocProps),
-                (true, "Options...", Action::Options),
-            ] {
-                if command(ui, enabled, label) {
-                    action = Some(chosen);
+            for (index, (enabled, label, _)) in entries.iter().enumerate() {
+                if command(ui, *enabled, label, self.key_tips.then(|| letters[index + 1])) {
+                    clicked_entry = Some(index);
                 }
             }
+            if self.key_tips {
+                // the letters for a screen reader (a live status region that changes when the tips open)
+                let spoken = format!(
+                    "Key tips: {}. Press a letter, Escape closes them.",
+                    labels
+                        .iter()
+                        .zip(&letters)
+                        .map(|(label, letter)| format!("{letter} {}", label.trim_start_matches("\u{2190} ")))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                let response = ui.label(egui::RichText::new("Key tips: press a letter (Esc closes).").small().strong());
+                ui.ctx().accesskit_node_builder(response.id, |node| {
+                    node.set_role(egui::Role::Status);
+                    node.set_live(egui::accesskit::Live::Polite);
+                    node.set_label(spoken);
+                });
+            }
         });
+        if action.is_none() {
+            if let Some(index) = clicked_entry.or(tip_entry) {
+                action = Some(entries.into_iter().nth(index).expect("the entry exists").2);
+            }
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(8.0);
@@ -187,6 +269,7 @@ impl LayoutCraftApp {
         if back || action.is_some() {
             self.ribbon_tab = self.tab_before_file;
             self.ribbon_peek = false;
+            self.key_tips = false;
             // read the dates afresh the next time
             self.recent_dates.clear();
         }

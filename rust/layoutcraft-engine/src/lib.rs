@@ -28,7 +28,10 @@ pub mod review;
 pub mod sharefile;
 pub mod bpmn;
 pub mod mermaid;
+pub mod mermaid_export;
+pub mod spellcheck;
 pub mod dot;
+pub mod graphml;
 pub mod pptx;
 pub mod table_import;
 pub mod svgpdf;
@@ -920,6 +923,10 @@ impl Engine {
                     font_family: text("fontFamily"),
                     text_color: text("textColor"),
                     v_align: text("vAlign"),
+                    left_margin_px: value.get("leftMargin").and_then(|v| v.as_f64()),
+                    right_margin_px: value.get("rightMargin").and_then(|v| v.as_f64()),
+                    top_margin_px: value.get("topMargin").and_then(|v| v.as_f64()),
+                    bottom_margin_px: value.get("bottomMargin").and_then(|v| v.as_f64()),
                     fill_trans: value.get("fillTrans").and_then(|v| v.as_f64()),
                     line_trans: value.get("lineTrans").and_then(|v| v.as_f64()),
                     shadow: value.get("shadow").and_then(|v| v.as_bool()),

@@ -19,9 +19,11 @@ The desktop app's keyboard commands. The table is the app's own list (Help > Key
 | Ctrl+D | Duplicate |
 | Delete or Backspace | Delete the selection |
 | F2 or Ctrl+E | Edit the text of the selected shape |
+| F7 | Spell check the text of the page |
 | Type | Add to the text of the one selected shape |
 | F2 or Ctrl+Enter while editing | Keep the text and return to the shape |
 | Ctrl+S | Save (over the opened file) |
+| Ctrl+T | New tab (another drawing in the same window) |
 | Ctrl+P | Print |
 | Ctrl+B / Ctrl+I / Ctrl+U | Bold / italic / underline |
 | Ctrl+Shift+> / Ctrl+Shift+< | Larger / smaller font |
@@ -32,7 +34,7 @@ The desktop app's keyboard commands. The table is the app's own list (Help > Key
 | Keys | What it does |
 |---|---|
 | Click, Shift+click | Select, add to or remove from the selection |
-| Ctrl+click | Add to or remove from the selection |
+| Ctrl+click | Add to or remove from the selection; follow a page link on the shape |
 | Drag a shape | Move it |
 | Shift while dragging | Move straight, across or up and down |
 | Drag a corner handle | Resize it |
@@ -68,8 +70,11 @@ The desktop app's keyboard commands. The table is the app's own list (Help > Key
 | Keys | What it does |
 |---|---|
 | Ctrl+F | Find text on the page |
+| Ctrl+Tab / Ctrl+F6 | Next open tab |
+| Ctrl+Shift+Tab | Previous open tab |
 | Alt+Q | Search the commands |
 | Ctrl+K | Hyperlinks of the selected shape |
+| Alt+Left | Back to the page a page link came from |
 | F5, Esc | Full screen, and leave it |
 | Page Down / Page Up (full screen) | Next / previous page |
 | Alt+F9 | Snap and Attach |

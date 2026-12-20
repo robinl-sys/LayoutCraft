@@ -37,7 +37,7 @@ Differences from a Visio-made blank drawing noted then (none caused a dialog; al
 | A metafile or TIFF picture that cannot be decoded is not previewed | Code | `media.rs`. EMF and WMF are converted to SVG, TIFF to PNG (the first page of a multi-page TIFF) |
 | DXF import draws lines, arcs, circles, ellipses, polylines, splines, solids, text, block references and dimensions; hatches, pictures, viewports, external references, line types and paper space are not imported | Code | `dxf_import.rs`. Curves become short straight segments, text placement is approximate, a drawing longer than 44 in is scaled down to fit; the summary says what was left out. Only drawings made by this repository's tests have been tried, none from a CAD program |
 | Embedded OLE objects and ink are not edited | Code | An OLE object is shown as its preview picture. An embedded R13/R14 or R2000 DWG is drawn from its lines, arcs, circles, light polylines, points, solids, 3D faces, ellipses, sampled splines, rays and xlines, 2D/3D polylines, TEXT/MTEXT, solid hatches, block inserts, MINSERT arrays and visible ATTRIB values (with layer colours and, for R2000 and later, line weights) instead; an R2004 DWG is drawn the same way (a gradient hatch as the closest model gradient: linear, cylinder, spherical or hemispherical, with the curved, hemisphere and shift forms approximate and a one-colour tint approximated towards white); an R2007 DWG is drawn the same way, with its UTF-16 string stream; an R2010 DWG is drawn the same way, with its R2010 handle-size object header; an R2013 DWG is drawn the same way, with the R2013 DS binary-data flag; an R2018 DWG is drawn the same way, with its BLL graphic-image size; a pattern hatch is a light fill and block inserts and later DWG versions keep the preview ([64](64-dwg-reader.md)). Ink is not shown. Dimensions, leaders, images, wipeouts, MLINE, text styles, line types and paper space are not drawn. Package parts that are not edited are kept when saving |
-| Old binary drawings lose formulas; version 5 and older are refused | Code | [47](47-legacy-formats.md). 414 of the local samples are version 5 (measured) |
+| Old binary drawings lose formulas; Visio 4 and older are refused | Code | [47](47-legacy-formats.md). Version 5 is read (pages, shapes, outlines, pictures, formatting, connection points, shape data, text block settings and formulas, custom colour table entries, master instances, hatched fills and text fields); not read there: formula-driven shape data values. 414 of the local samples are version 5 (measured; 412 open, 2026-12-01) |
 | Connector glue that a binary drawing only inherits from a master is not restored | Measured | About 0.9 % of the connections in the paired samples ([47](47-legacy-formats.md)) |
 | Most zipped stencils cannot be opened as drawings: all 12 `.vssx` and 10 of 12 `.vssm` samples tried | Measured | Stencils are meant to be opened in the Shapes panel |
 | Rich text: text-level hyperlink runs, some field formats | Unverified | |
@@ -89,7 +89,7 @@ setup are not carried over; connectors keep only their current route; the theme 
 | Printing on Windows only opens the drawing as a PDF in the system's viewer; on Linux and macOS File > Print hands the PDF to CUPS (`lp`), with a printer and copies and no other settings | Code | `layoutcraft-app/src/print.rs` |
 | The model's own JSON file could not be opened or saved from the hosts | Fixed 2026-12-13 | The desktop app opens and saves `.layoutcraft.json` (File > Open model JSON / Save model JSON). The file is the model, not the package: picture bytes, master definitions and package-only parts are not in it, and the save says so. The browser host opens it with File > Open model JSON and saves it as a download. |
 | Container commands in the desktop app are a menu, not a tab, with one plain container look; no callouts, lists or swimlane editing | Code | Insert > Container and the container's right-click menu (select contents, fit to contents, settings, disband, lock membership) exist since 2026-12-12; [52](52-desktop-todo.md), [45](45-containers.md) |
-| Connector routing: no obstacle avoidance by default (`Engine::set_avoid_shapes` keeps a bent route clear of third shapes, measured in Visio, off until the conformance gate has run); walk preference and some route settings are not fully used | Partly | docs/66 |
+| Connector routing: obstacle avoidance off by default (switches in Options > This drawing, Snap and Attach and MCP `set_avoid_shapes`; keeps a bent route clear of third shapes, measured in Visio, default changes only after the conformance gate); walk preference and some route settings are not fully used | Partly | docs/66 |
 
 ## 6. Browser/platform gaps
 
@@ -108,7 +108,7 @@ setup are not carried over; connectors keep only their current route; the theme 
 | No Visio round trip in CI | Partly | CI has no Visio, so a maintainer records what Visio makes of the public fixtures (`tools/record-visio-roundtrip.ps1` writes `fixtures/public/visio-recorded.json`: Visio opens each file, reports pages, top-level shapes, connectors and texts, and saves a copy) and CI compares our reading with it (`layoutcraft-conformance` test `visio_recorded`). Recorded 2026-12-17 with Visio 16: all 7 fixtures agree. Visio hung when asked to open its own saved copy again under automation, so that step is not recorded. The record must be made again when a fixture is added or changed |
 | No XSD validation against [MS-VSDX] | Code | The package layer of [53](53-package-check.md) exists; required elements and attributes are not checked |
 | Tests that need the private corpus do not run without it | Code | `cfg(private_fixtures)`, [38](38-private-fixtures.md) |
-| Very large documents and memory use | Measured 2026-12-18 (section "Large drawings" at the end): edits and page batches stay fast at 2000 shapes; opening and drawing take under a second, and a one-command-at-a-time build is still quadratic | The browser build and Visio were not measured |
+| Very large documents and memory use | Measured 2026-12-20 (section "Large drawings" at the end, with generated public fixtures): edits and page batches stay fast at 2000 shapes; opening and drawing take under a second, and a one-command-at-a-time build is still quadratic | The browser build and Visio were not measured |
 | Accessibility review of the canvas and ribbon | Done by tests and reading on 2026-12-16 ([69](69-accessibility-review.md)); no screen reader tried | Keyboard-only create and connect and shapes for screen readers are built (2026-12-18, #340); reading by a real screen reader is still untested |
 | Windows builds are not code-signed | Code | [36](36-packaging.md), [50](50-code-signing-policy.md) |
 
@@ -119,7 +119,7 @@ Suggested order, from the items above:
 1. Glued connector ends with a loose other end follow their shape since 2026-12-12 (section 3); check a larger set of drawings, and turned connectors, which are still left alone.
 2. Repeat the Visio acceptance run on files written by the Rust writer (section 1) and record it.
 3. Check the **unverified** rows, and remove or confirm them.
-4. Decide on a version 5 reader ([47](47-legacy-formats.md)).
+4. Version 5 binary files are read since 2026-12-01 ([47](47-legacy-formats.md)), shape data, text block settings and formulas, master instances, hatched fills and fields since 2026-12-19; what is left there is formula-driven shape data values.
 
 Out of scope unless explicitly approved: a full Visio formula or automation model, 3-D rendering beyond the current bevel
 approximation, and running OLE, ink or VBA.
@@ -210,6 +210,22 @@ What it says:
 - Not measured: a drag with the pointer in the app (the engine is called once per drop, not per mouse move), zoom and pan, drawings with
   many pictures, the browser build, and Visio on the same drawings, so there is no claim against Visio here.
 - Filed as issues #324 (edit cost) and #325 (the quadratic cost of building a drawing by commands, MCP and scripted use); both are fixed.
+
+### Generated public fixtures and timings, 2026-12-20
+
+The drawings the table measures can be written out as public `.vsdx` fixtures by our own writer (no third-party file, deterministic):
+`tools/bench-large-drawings.sh [fixture-dir]` (or `large_drawing_bench --write DIR 100 500 2000`) writes `large-100.vsdx` (23,196 bytes),
+`large-500.vsdx` (86,094 bytes) and `large-2000.vsdx` (317,105 bytes) into `rust/target/large-fixtures` by default, then runs the timing table.
+They are build output regenerated from the public generator, not committed binaries. This is measurement only: no test asserts a timing.
+
+Measured 2026-12-20 on the same machine (Intel Core i5-8250U, 16 GB, Windows 11 Pro, release build, median of three runs; engine only, editor and
+browser not timed):
+
+| Shapes | Build (batch) | Save | Open | SVG | PNG (0.5x) | Move 10 | Undo | Peak memory |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 0.1 s | cached | 28 ms | 3 ms | 19 ms | 12 ms | 6 ms | 37 MB |
+| 500 | 0.4 s | cached | 137 ms | 16 ms | 104 ms | 27 ms | 15 ms | 125 MB |
+| 2000 | 2.8 s | cached | 530 ms | 66 ms | 375 ms | 82 ms | 52 ms | 478 MB |
 
 ## Browser preferences between visits (todo T2-12), checked 2026-12-16
 

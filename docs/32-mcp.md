@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 49 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 107 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -37,13 +37,15 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `review_begin`, `review_changes`, `review_accept`, `review_reject` | review a batch of edits: mark Before, list what was added, removed or changed (and the Before picture of a page), then keep the batch as one undo step or put the drawing back ([52](52-desktop-todo.md)) |
 | `reply_comment` | answer a comment: a comment on the same page and shape that names its parent (`parent` in `list_comments`); deleting a comment deletes its replies ([52](52-desktop-todo.md)) |
 | `import_mermaid` | draw a Mermaid flowchart (text or a file below the root) on a new page as one undo step; returns {page, nodes, connectors, losses} ([48](48-features.md)) |
-| `import_table` | draw a diagram from CSV text or a file below the root (a box per row, a connector from each row's parent; `preview` true only reports) as one undo step ([48](48-features.md)) |
+| `import_table` | draw a diagram from CSV text or a file below the root (a box per row, a connector from each row's parent; columns by number or header name; `preview` true only reports) as one undo step ([48](48-features.md)) |
 | `validate_package` | check a Visio package below the root without opening it: ZIP, content types, relationships, XML; returns `{opens, errors, warnings, diagnostics}` in a fixed order ([53](53-package-check.md)) | Tool | What it does |
 |---|---|
 | `new_drawing` | empty drawing, `width`, `height` (inches), `metric`, `name` |
+| `new_from_template` | a new drawing from a built-in template of our own: `template` one of `flowchart`, `org-chart`, `timeline`, `network`, `floor-plan`, `cross-functional`, `basic-electrical`; `metric` true for A4 paper (otherwise US Letter) ([52](52-desktop-todo.md)) |
 | `open` / `save` | `.vsdx`, `.drawio`, `.excalidraw`, `.dxf` (open; a `.dxf` becomes a new drawing and the answer says what was not imported) and `.vsdx` (save), below the root |
-| `export` | `svg`, `png`, `dxf` (one page), `drawio` (all pages), `excalidraw` (one page); with `path` it writes the file, without it returns the text (`png` needs a path; `scale` 0.1 to 8) |
+| `export` | `svg`, `png`, `dxf`, `excalidraw` or `mermaid` (one page), `drawio` (all pages), `pptx` (all pages as slides, needs a path), `share` (read-only HTML); with `path` it writes the file, without it returns the text (`png` and `pptx` need a path; `scale` 0.1 to 8) |
 | `list_pages`, `list_shapes` | pages with sizes and shape counts; shapes with id, type, x, y, w, h, rotation, text, fill, line |
+| `page_breaks` | where the printer cuts a page into sheets: `x` and `y` cut positions in inches from the lower left, `sheets` [across, down]; empty when one sheet holds it ([52](52-desktop-todo.md)) |
 | `draw_shape` | `kind` rectangle / rounded / ellipse / diamond / triangle / textbox / line, corners `x0 y0 x1 y1`, optional `text` and `style` |
 | `draw_path` | `kind` polyline / polygon / curve / arc through `points` (`bow` for an arc), optional `text` and `style` |
 | `edit_points` | `action` list / move / insert / delete / bend on the points of a freeform shape |
@@ -55,6 +57,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `list_connectors` | the connectors of a page and what they are glued to |
 | `apply_quick_style` | give shapes one quick style of the Shape Styles gallery (`Plain`, `Soft fill`, `Blue accent`, `Green accent`, `Orange accent`, `Shadow`, `Dark`): fill, line, text colour and shadow together, one undo step |
 | `set_connector_ends` | the line ends connectors made from now on get, for the session: `beginArrow` / `endArrow` 0-45, `beginSize` / `endSize` 0-6; not an edit; answers the ends in use |
+| `set_avoid_shapes` | route connectors round the other shapes of the page when a move or resize routes them again: `avoid` true or false for the session (off by default; not an edit); without it, answers `{avoidShapes}` |
 | `reverse_connector` | begin and end of a connector trade places, glue included; the line ends stay at their end of the line |
 | `page_picture` | a picture of a page as an MCP image (base64 PNG) with its size in pixels, so an assistant can look at the result of an edit; `scale` 0.1-4 pixels per 96th of an inch (default 1); more than 3000 pixels on a side or 3 MB is refused with the reason. No crop box or selection yet |
 | `shape_parts` | the painted parts of one stencil or master shape (a server symbol: body, front, lights), each with the id of the page-level shape that holds its paint, its fill and line colour, and whether it can be recoloured. Pass that id to `style_shapes` to recolour the part alone; the other parts and the other instances stay as they are. Parts without such a shape, and tint parts, are listed but not editable. The desktop app shows the same list in the inspector (Parts) |
@@ -115,7 +118,13 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 
 `import_dot` (text or path, name): draw a Graphviz DOT graph on a new page, one undo step; what is not drawn is in `losses`.
 
+`import_graphml` (text or path, name): draw a GraphML graph on a new page, one undo step; the text of the `label` or `name` data key labels a node or edge, a `shape` key picks the shape; what is not drawn (layout, colours, other data, ports, undirected arrows, nested graph frames, other vocabularies) is in `losses`.
+
 `set_line_jumps` (code, style, factorX, factorY, all optional): read or set the line jump settings of a page; connectors get their hops again, one undo step.
+
+`shape_tip` (shape, optional text, page): read or set the hover tip (screen tip) of a shape, kept in Visio's Comment cell; an empty text removes it; setting is one undo step; returns `{shape, tip}`.
+
+`check_spelling` (optional page, optional extraWords, optional allPages): check the texts of a page, or of every page with `allPages: true`, with the engine's built-in English word list and return `[{owner, word, start, end, suggestions}]` (shape or text owner, word, byte range in the owner's text, up to 5 suggestions; every page then, each issue also has `page`); `extraWords` are accepted as spelled correctly; changes nothing.
 
 ## One program (2026-12-17, issue 332)
 

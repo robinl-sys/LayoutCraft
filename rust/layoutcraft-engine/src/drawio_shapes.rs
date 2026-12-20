@@ -23,10 +23,10 @@ pub struct ShapeGeometry {
 }
 
 /// The shapes this module draws, in the order of the web's `KNOWN_SHAPES` set.
-pub const KNOWN_SHAPES: [&str; 41] = [
+pub const KNOWN_SHAPES: [&str; 43] = [
     "parallelogram", "trapezoid", "trapezoidDown", "hexagon", "step", "process", "cylinder3", "cloud", "document", "note", "card", "folder", "tape", "actor", "umlActor", "delay", "display", "cube", "cross",
     "star", "pentagon", "octagon", "singleArrow", "doubleArrow", "callout", "terminator", "manualInput", "internalStorage", "offPageConnector", "loopLimit", "dataStorage", "sumEllipse", "orEllipse", "swimlane",
-    "component", "umlLifeline", "bpmnGateway", "bpmnEvent", "module", "curlyBracket", "umlFrame",
+    "component", "umlLifeline", "bpmnGateway", "bpmnEvent", "module", "curlyBracket", "umlFrame", "annotation1", "annotation2",
 ];
 
 /// The flowchart / basic stencil names of draw.io mapped to the base shapes.
@@ -54,6 +54,8 @@ pub fn canonical_name(name: &str) -> &str {
         "mxgraph.flowchart.loop_limit" => "loopLimit",
         "mxgraph.flowchart.paper_tape" => "tape",
         "mxgraph.flowchart.manual_operation" => "trapezoidDown",
+        "mxgraph.flowchart.annotation_1" => "annotation1",
+        "mxgraph.flowchart.annotation_2" => "annotation2",
         "mxgraph.basic.star" => "star",
         "mxgraph.basic.pentagon" => "pentagon",
         "mxgraph.basic.octagon2" => "octagon",
@@ -358,6 +360,20 @@ pub fn shape_geometry(raw_name: &str, style: &HashMap<String, String>, w: f64, h
             let cut = 8.0f64.min(th / 2.0).min(tw / 2.0);
             geom(rect, vec![Detail { pts: vec![[0.0, 0.0], [tw, 0.0], [tw, th - cut], [tw - cut, th], [0.0, th]], closed: true }])
         }
+        "annotation1" => {
+            // an open-right bracket box: top and bottom lines and a left line, no right edge (draw.io renders it unfilled)
+            ShapeGeometry { outline: rect, invisible_main: true, hr: None, details: vec![line(&[[w, 0.0], [0.0, 0.0], [0.0, h], [w, h]])] }
+        }
+        "annotation2" => {
+            // a bracket box on the right half (open on its right) with a leader line from the left edge to the middle of its left side
+            let mid = w / 2.0;
+            ShapeGeometry {
+                outline: rect,
+                invisible_main: true,
+                hr: None,
+                details: vec![line(&[[w, 0.0], [mid, 0.0], [mid, h], [w, h]]), line(&[[0.0, h / 2.0], [mid, h / 2.0]])],
+            }
+        }
         "curlyBracket" => {
             // an open "{" drawn through the box: two rounded corners at each end, the point in the middle of the left edge
             let r = (h / 4.0) * frac("size", 0.5, 1.0);
@@ -437,6 +453,21 @@ mod tests {
         let process = shape_geometry("process", &HashMap::new(), 80.0, 40.0).unwrap();
         assert_eq!(process.details.len(), 2);
         assert_eq!(process.details[0].pts, vec![[10.0, 0.0], [10.0, 40.0]]);
+    }
+
+    #[test]
+    fn annotation_stencils_are_open_bracket_lines() {
+        let one = shape_geometry("mxgraph.flowchart.annotation_1", &HashMap::new(), 100.0, 50.0).unwrap();
+        assert!(one.invisible_main);
+        assert_eq!(one.details.len(), 1);
+        assert!(!one.details[0].closed);
+        // top, left and bottom: no right edge
+        assert_eq!(one.details[0].pts, vec![[100.0, 0.0], [0.0, 0.0], [0.0, 50.0], [100.0, 50.0]]);
+        let two = shape_geometry("mxgraph.flowchart.annotation_2", &HashMap::new(), 100.0, 50.0).unwrap();
+        assert!(two.invisible_main);
+        assert_eq!(two.details.len(), 2);
+        assert_eq!(two.details[0].pts, vec![[100.0, 0.0], [50.0, 0.0], [50.0, 50.0], [100.0, 50.0]]);
+        assert_eq!(two.details[1].pts, vec![[0.0, 25.0], [50.0, 25.0]]);
     }
 
     #[test]

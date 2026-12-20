@@ -240,6 +240,11 @@ pub struct StyleEdit {
     pub text_color: Option<String>,
     /// Where the text stands in its block from top to bottom: "top", "middle" or "bottom" (`VerticalAlign`).
     pub v_align: Option<String>,
+    /// Text block margins in pixels (`LeftMargin`, `RightMargin`, `TopMargin`, `BottomMargin`); 0 or more.
+    pub left_margin_px: Option<f64>,
+    pub right_margin_px: Option<f64>,
+    pub top_margin_px: Option<f64>,
+    pub bottom_margin_px: Option<f64>,
     /// Fill / line transparency, 0 (opaque) to 1 (invisible): `FillForegndTrans` / `LineColorTrans`.
     pub fill_trans: Option<f64>,
     pub line_trans: Option<f64>,
@@ -2116,6 +2121,18 @@ impl GroupEditor {
                 return Err(Error("the font size must be between 1 and 1000 points".to_string()));
             }
         }
+        for (name, value) in [
+            ("left margin", edit.left_margin_px),
+            ("right margin", edit.right_margin_px),
+            ("top margin", edit.top_margin_px),
+            ("bottom margin", edit.bottom_margin_px),
+        ] {
+            if let Some(px) = value {
+                if !px.is_finite() || px < 0.0 || px > 4000.0 {
+                    return Err(Error(format!("the {name} must be between 0 and 4000 pixels")));
+                }
+            }
+        }
         for (name, value) in [("fill transparency", edit.fill_trans), ("line transparency", edit.line_trans)] {
             if let Some(t) = value {
                 if !t.is_finite() || !(0.0..=1.0).contains(&t) {
@@ -2302,6 +2319,17 @@ impl GroupEditor {
                 if let Some(place) = v_align {
                     patch = patch.set("VerticalAlign", place);
                     any = true;
+                }
+                for (cell, value) in [
+                    ("LeftMargin", edit.left_margin_px),
+                    ("RightMargin", edit.right_margin_px),
+                    ("TopMargin", edit.top_margin_px),
+                    ("BottomMargin", edit.bottom_margin_px),
+                ] {
+                    if let Some(px) = value {
+                        patch = patch.set(cell, fmt(px / 96.0));
+                        any = true;
+                    }
                 }
                 if let Some(t) = edit.fill_trans {
                     patch = patch.set("FillForegndTrans", fmt(t));

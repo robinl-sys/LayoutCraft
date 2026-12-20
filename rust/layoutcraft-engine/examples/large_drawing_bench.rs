@@ -1,12 +1,14 @@
 //! Times the everyday steps on generated drawings of 100, 500 and 2000 shapes with glued connectors: build, save, open, draw the page (SVG and
 //! PNG), move a selection, undo. Prints a Markdown table (median of the runs) and, on Windows, the peak memory of the process.
 //!
-//! usage: cargo run --release -p layoutcraft-engine --example large_drawing_bench -- [--runs N] [--commands] [sizes...]
+//! usage: cargo run --release -p layoutcraft-engine --example large_drawing_bench -- [--runs N] [--commands] [--write DIR] [sizes...]
 //! The drawing is built inside one page batch (`begin_batch`/`end_batch`, one undo step); `--commands` builds it one
-//! command at a time instead.
+//! command at a time instead. `--write DIR` writes the generated drawings as `.vsdx` files (our own writer) into DIR
+//! and exits without timing, so the same public fixtures can be used with other programs or measurements.
 //!
 //! The drawings are made here (a grid of boxes with a label each, a connector from every box to the next), so no third-party file is used.
 //! Timing code lives in this example, not in the library (AGENTS.md rule 9).
+use std::path::PathBuf;
 use std::time::Instant;
 
 use layoutcraft_engine::{Engine, EndTarget};
@@ -68,18 +70,32 @@ fn main() {
     let mut runs = 3usize;
     let mut sizes = Vec::new();
     let mut commands = false;
+    let mut write_dir: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--runs" {
             runs = args.next().and_then(|n| n.parse().ok()).unwrap_or(3);
         } else if arg == "--commands" {
             commands = true;
+        } else if arg == "--write" {
+            write_dir = args.next().map(PathBuf::from);
         } else if let Ok(n) = arg.parse::<usize>() {
             sizes.push(n);
         }
     }
     if sizes.is_empty() {
         sizes = vec![100, 500, 2000];
+    }
+    if let Some(dir) = &write_dir {
+        std::fs::create_dir_all(dir).unwrap();
+        for &count in &sizes {
+            let engine = build(count, false);
+            let bytes = engine.export().unwrap();
+            let path = dir.join(format!("large-{count}.vsdx"));
+            std::fs::write(&path, &bytes).unwrap();
+            println!("{} ({} bytes)", path.display(), bytes.len());
+        }
+        return;
     }
     println!("| shapes | build s | save ms | open ms | svg ms | png ms | move 10 ms | undo ms | peak MB |");
     println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");

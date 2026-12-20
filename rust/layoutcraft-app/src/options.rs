@@ -7,7 +7,7 @@ use std::path::Path;
 
 use eframe::egui;
 
-use super::{appearance, autorecover, i18n, myshapes, quick_shapes, ribbon, settings, svgimport, templates, LayoutCraftApp};
+use super::{appearance, autorecover, i18n, myshapes, quick_shapes, ribbon, settings, shortcuts, svgimport, templates, LayoutCraftApp};
 
 /// The commands the quick access toolbar holds until the user changes them.
 const QAT_DEFAULT: [&str; 3] = ["save", "undo", "redo"];
@@ -65,6 +65,12 @@ impl LayoutCraftApp {
             if let Some(text) = settings::read_text("recent-commands.txt") {
                 self.recent_commands = parse_ids(&text).into_iter().take(5).collect();
             }
+            if let Some(text) = settings::read_text("shortcuts.txt") {
+                self.key_bindings.load(&text);
+            }
+            if let Some(text) = settings::read_text("ribbon-size.txt") {
+                self.ribbon_size = ribbon::RibbonSize::parse(&text);
+            }
         }
         self.rebuild_ribbon();
     }
@@ -92,14 +98,17 @@ impl LayoutCraftApp {
             let _ = settings::write_text("qat.txt", &ids_text(&self.qat_commands));
             let _ = settings::write_text("ribbon-hidden.txt", &ids_text(&self.hidden_commands.iter().cloned().collect::<Vec<_>>()));
             let _ = settings::write_text("ribbon-simplified.txt", if self.ribbon_simplified { "on\n" } else { "off\n" });
+            let _ = settings::write_text("ribbon-size.txt", &format!("{}\n", self.ribbon_size.stored()));
         }
     }
 
-    /// The Options window, in one scrollable window with a section for each group of settings.
-    pub(super) fn options_window(&mut self, ctx: &egui::Context) {
+    /// The Options pane shown in the File page in place of its New view (T3-11: not a window of its own, which overflowed short
+    /// screens): one scrolling column with a section for each group of settings.
+    pub(super) fn options_pane(&mut self, ui: &mut egui::Ui) {
         if !self.options_open {
             return;
         }
+        let ctx = ui.ctx().clone();
         if self.options_my_shapes.is_none() {
             self.options_my_shapes = Some(if cfg!(test) {
                 String::new()
@@ -110,8 +119,9 @@ impl LayoutCraftApp {
         if self.options_template_folder.is_none() {
             self.options_template_folder = Some(if cfg!(test) { String::new() } else { templates::remembered_folder().unwrap_or_default() });
         }
-        let (mut open, mut changed, mut restore) = (true, false, false);
+        let (mut changed, mut restore) = (false, false);
         let (mut remove, mut up, mut down, mut add) = (None, None, None, None);
+        let (mut shortcut_capture, mut reset_shortcut, mut reset_all_shortcuts) = (None, None, false);
         let mut apply_my_shapes = false;
         let mut apply_template_folder = false;
         let mut clear_recent = false;
@@ -124,7 +134,9 @@ impl LayoutCraftApp {
         let before_avoid = self.engine.avoid_shapes();
         let mut avoid = before_avoid;
         let has_drawing = self.engine.package.is_some();
-        egui::Window::new("Options").open(&mut open).collapsible(false).resizable(true).default_width(620.0).show(ctx, |ui| {
+        ui.heading("Options");
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(760.0);
             ui.heading("Ribbon and toolbar");
             ui.label(egui::RichText::new("Quick access toolbar").strong());
             ui.label("The commands above the ribbon, in this order.");
@@ -183,6 +195,21 @@ impl LayoutCraftApp {
                 changed = true;
                 self.status = if self.ribbon_simplified { "Simplified ribbon: on".to_string() } else { "Full ribbon".to_string() };
             }
+            ui.horizontal(|ui| {
+                let label = ui.label("Ribbon size").on_hover_text("The height of the ribbon's command area: Small leaves the most room for the drawing; Normal is the default");
+                let before = self.ribbon_size;
+                egui::ComboBox::from_id_salt("options-ribbon-size").selected_text(self.ribbon_size.label()).show_ui(ui, |ui| {
+                    for size in ribbon::RibbonSize::ALL {
+                        ui.selectable_value(&mut self.ribbon_size, size, size.label());
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+                if self.ribbon_size != before {
+                    changed = true;
+                    self.status = format!("Ribbon size: {}.", self.ribbon_size.label());
+                }
+            });
             ui.label("Clear a command to leave it out of its tab.");
             let all = ribbon::Ribbon::for_desktop();
             egui::CollapsingHeader::new("Commands on the ribbon").default_open(false).show(ui, |ui| {
@@ -213,6 +240,8 @@ impl LayoutCraftApp {
             if ui.button("Restore the defaults").clicked() {
                 restore = true;
             }
+            ui.separator();
+
             ui.separator();
 
             ui.heading("Appearance and language");
@@ -358,6 +387,42 @@ impl LayoutCraftApp {
                     self.autorecover.save();
                 }
             });
+            ui.separator();
+
+            ui.heading("Keyboard shortcuts");
+            ui.label("Choose Change and press the new keys (Ctrl or Alt with one key); Esc cancels. The Tools, Arrange, Text and View keys below can be changed; the editing keys (Ctrl+C, Ctrl+V, Ctrl+Z, F2 ...) stay fixed.");
+            let capturing = self.shortcut_capture.is_some();
+            for (group, rows) in shortcuts::groups() {
+                egui::CollapsingHeader::new(group).default_open(true).show(ui, |ui| {
+                    egui::Grid::new(format!("shortcut-editor-{group}")).num_columns(4).show(ui, |ui| {
+                        for shortcut in rows {
+                            ui.label(shortcut.label);
+                            ui.monospace(self.key_bindings.binding(shortcut.id).map(|binding| binding.display()).unwrap_or_default());
+                            if self.shortcut_capture.as_deref() == Some(shortcut.id) {
+                                ui.label(egui::RichText::new("Press keys (Esc cancels)...").strong());
+                            } else {
+                                let change = ui.add_enabled(!capturing, egui::Button::new("Change"));
+                                ui.ctx().accesskit_node_builder(change.id, |node| node.set_label(format!("Change {}", shortcut.label)));
+                                if change.clicked() {
+                                    shortcut_capture = Some(shortcut.id.to_string());
+                                }
+                            }
+                            let reset = ui.add_enabled(self.key_bindings.is_custom(shortcut.id) && !capturing, egui::Button::new("Reset"));
+                            ui.ctx().accesskit_node_builder(reset.id, |node| node.set_label(format!("Reset {} to its default", shortcut.label)));
+                            if reset.clicked() {
+                                reset_shortcut = Some(shortcut.id.to_string());
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+            }
+            if !self.shortcut_message.is_empty() {
+                ui.label(egui::RichText::new(&self.shortcut_message).strong());
+            }
+            if ui.button("Reset all shortcuts").clicked() {
+                reset_all_shortcuts = true;
+            }
         });
         if let Some(index) = remove {
             self.qat_commands.remove(index);
@@ -381,6 +446,7 @@ impl LayoutCraftApp {
             self.hidden_commands.clear();
             self.qat_commands = default_qat();
             self.ribbon_simplified = false;
+            self.ribbon_size = ribbon::RibbonSize::default();
             changed = true;
         }
         if changed {
@@ -449,18 +515,29 @@ impl LayoutCraftApp {
         }
         if glue != before_glue {
             let result = self.engine.set_glue_settings(glue);
-            self.finish_edit(ctx, result, "Changed what connector ends attach to", self.selected.clone());
+            self.finish_edit(&ctx, result, "Changed what connector ends attach to", self.selected.clone());
         }
         if avoid != before_avoid {
             self.engine.set_avoid_shapes(avoid);
             self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
         }
-        let still_open = open && !ctx.input(|input| input.key_pressed(egui::Key::Escape));
-        if !still_open {
-            self.options_my_shapes = None;
-            self.options_template_folder = None;
+        if let Some(id) = shortcut_capture {
+            self.shortcut_capture = Some(id);
+            self.shortcut_message.clear();
         }
-        self.options_open = still_open;
+        if let Some(id) = reset_shortcut {
+            self.key_bindings.reset(&id);
+            if let Some(shortcut) = shortcuts::find(&id) {
+                self.shortcut_message = format!("{}: back to {}.", shortcut.label, self.key_bindings.binding(&id).map(|binding| binding.display()).unwrap_or_default());
+            }
+            self.save_shortcuts();
+        }
+        if reset_all_shortcuts {
+            self.key_bindings.reset_all();
+            self.shortcut_capture = None;
+            self.shortcut_message = "Every listed shortcut is back to its default.".to_string();
+            self.save_shortcuts();
+        }
     }
 }
 

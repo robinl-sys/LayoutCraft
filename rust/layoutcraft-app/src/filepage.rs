@@ -132,18 +132,58 @@ impl LayoutCraftApp {
     /// Draw the File page; what was chosen is returned, and then (as for Back) the earlier tab is shown again.
     pub(crate) fn file_page(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let ctx = ui.ctx().clone();
-        let mut action = None;
+        let mut action: Option<Action> = None;
+        // The same top row in the same panel frame as the ribbon's: quick access toolbar buttons and, with the app's own title
+        // bar, the app icon, the drawing's name and the window buttons. The File page covers the ribbon, so it draws the row.
+        let frame = egui::Frame::side_top_panel(ui.style());
+        egui::Panel::top("file-titlebar").frame(frame).show(ui, |ui| {
+            self.window_top_row(ui, &ctx, &mut action);
+        });
         let (open, saved) = (self.engine.export().is_some(), self.loaded_path.is_some());
         let entries = file_page_commands(open, saved);
         let mut labels: Vec<&str> = vec!["\u{2190} Back"];
         labels.extend(entries.iter().map(|(_, label, _)| *label));
         let letters = ribbon::label_key_tip_letters(&labels);
+        // a shortcut being recorded in the Options pane takes the next key press (Esc cancels it and does not leave the page)
+        let mut capture_consumed = false;
+        if self.shortcut_capture.is_some() {
+            let mut taken: Option<(egui::Key, egui::Modifiers)> = None;
+            let mut cancel = false;
+            ctx.input(|input| {
+                for event in &input.events {
+                    if let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = event {
+                        if *key == egui::Key::Escape && !modifiers.ctrl && !modifiers.alt && !modifiers.shift {
+                            cancel = true;
+                        } else {
+                            taken = Some((*key, *modifiers));
+                        }
+                        break;
+                    }
+                }
+            });
+            if cancel || taken.is_some() {
+                if cancel {
+                    self.shortcut_capture = None;
+                    self.shortcut_message = "Shortcut change cancelled.".to_string();
+                } else if let Some((key, modifiers)) = taken {
+                    self.finish_shortcut_capture(key, modifiers);
+                }
+                capture_consumed = true;
+            }
+            // the keys belong to the shortcut editor: no text field, key tip or page key sees them
+            ctx.input_mut(|input| input.events.retain(|event| !matches!(event, egui::Event::Key { .. } | egui::Event::Text(_))));
+        }
         // key tips on the File page: Alt tapped on its own letters these entries; a letter runs an enabled one, Esc or a click closes
-        let (alt, typed, esc_key, pressed, alt_key) = ctx.input(|input| {
-            let typed: Vec<char> = input.events.iter().filter_map(|event| if let egui::Event::Text(text) = event { text.chars().next() } else { None }).collect();
-            let alt_key = input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.alt));
-            (input.modifiers.alt, typed, input.key_pressed(egui::Key::Escape), input.pointer.any_pressed(), alt_key)
-        });
+        let taking_shortcut = capture_consumed || self.shortcut_capture.is_some();
+        let (alt, typed, esc_key, pressed, alt_key) = if taking_shortcut {
+            (false, Vec::new(), false, false, false)
+        } else {
+            ctx.input(|input| {
+                let typed: Vec<char> = input.events.iter().filter_map(|event| if let egui::Event::Text(text) = event { text.chars().next() } else { None }).collect();
+                let alt_key = input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.alt));
+                (input.modifiers.alt, typed, input.key_pressed(egui::Key::Escape), input.pointer.any_pressed(), alt_key)
+            })
+        };
         if alt && !self.alt_was_down {
             self.alt_armed = !ctx.egui_wants_keyboard_input();
         }
@@ -196,36 +236,102 @@ impl LayoutCraftApp {
             ui.add_space(8.0);
             back |= command(ui, true, "\u{2190} Back", self.key_tips.then(|| letters[0]));
             ui.separator();
-            for (index, (enabled, label, _)) in entries.iter().enumerate() {
-                if command(ui, *enabled, label, self.key_tips.then(|| letters[index + 1])) {
-                    clicked_entry = Some(index);
+            // the command list can be taller than a window: it scrolls, so the entries at the bottom (Options...) stay reachable
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for (index, (enabled, label, _)) in entries.iter().enumerate() {
+                    if command(ui, *enabled, label, self.key_tips.then(|| letters[index + 1])) {
+                        clicked_entry = Some(index);
+                    }
                 }
-            }
-            if self.key_tips {
-                // the letters for a screen reader (a live status region that changes when the tips open)
-                let spoken = format!(
-                    "Key tips: {}. Press a letter, Escape closes them.",
-                    labels
-                        .iter()
-                        .zip(&letters)
-                        .map(|(label, letter)| format!("{letter} {}", label.trim_start_matches("\u{2190} ")))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-                let response = ui.label(egui::RichText::new("Key tips: press a letter (Esc closes).").small().strong());
-                ui.ctx().accesskit_node_builder(response.id, |node| {
-                    node.set_role(egui::Role::Status);
-                    node.set_live(egui::accesskit::Live::Polite);
-                    node.set_label(spoken);
-                });
-            }
+                if self.key_tips {
+                    // the letters for a screen reader (a live status region that changes when the tips open)
+                    let spoken = format!(
+                        "Key tips: {}. Press a letter, Escape closes them.",
+                        labels
+                            .iter()
+                            .zip(&letters)
+                            .map(|(label, letter)| format!("{letter} {}", label.trim_start_matches("\u{2190} ")))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    let response = ui.label(egui::RichText::new("Key tips: press a letter (Esc closes).").small().strong());
+                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                        node.set_role(egui::Role::Status);
+                        node.set_live(egui::accesskit::Live::Polite);
+                        node.set_label(spoken);
+                    });
+                }
+            });
         });
         if action.is_none() {
             if let Some(index) = clicked_entry.or(tip_entry) {
-                action = Some(entries.into_iter().nth(index).expect("the entry exists").2);
+                if index == 0 && (self.options_open || self.print_open || self.doc_props_open || self.export_open) {
+                    // "New" while the Options, Print, Document properties or Export pane is shown brings back the New view
+                    self.options_open = false;
+                    self.print_open = false;
+                    self.doc_props_open = false;
+                    self.doc_props_draft = None;
+                    self.doc_props_message.clear();
+                    self.export_open = false;
+                    self.export_message.clear();
+                } else {
+                    action = Some(entries.into_iter().nth(index).expect("the entry exists").2);
+                }
             }
         }
+        // Options and Print are panes of the File page (in place of the New view), not separate windows that can overflow a short screen
+        if matches!(action, Some(Action::Options)) {
+            self.options_open = true;
+            self.print_open = false;
+            self.doc_props_open = false;
+            self.export_open = false;
+            self.options_my_shapes = None;
+            self.options_template_folder = None;
+            action = None;
+        }
+        if matches!(action, Some(Action::Print)) {
+            self.options_open = false;
+            self.doc_props_open = false;
+            self.export_open = false;
+            self.print_open = false;
+            self.open_print();
+            action = None;
+        }
+        if matches!(action, Some(Action::DocProps)) {
+            self.options_open = false;
+            self.print_open = false;
+            self.export_open = false;
+            self.doc_props_open = true;
+            self.doc_props_draft = None;
+            self.doc_props_message.clear();
+            action = None;
+        }
+        if matches!(action, Some(Action::Export)) {
+            self.options_open = false;
+            self.print_open = false;
+            self.doc_props_open = false;
+            self.export_open = true;
+            self.export_message.clear();
+            action = None;
+        }
+        let mut leave_print = false;
         egui::CentralPanel::default().show(ui, |ui| {
+            if self.options_open {
+                self.options_pane(ui);
+                return;
+            }
+            if self.print_open {
+                leave_print = self.print_pane(ui);
+                return;
+            }
+            if self.doc_props_open {
+                self.doc_props_pane(ui);
+                return;
+            }
+            if self.export_open {
+                self.export_pane(ui);
+                return;
+            }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(8.0);
                 ui.heading("New");
@@ -266,10 +372,21 @@ impl LayoutCraftApp {
                 }
             });
         });
-        if back || action.is_some() {
+        if back || leave_print || action.is_some() {
             self.ribbon_tab = self.tab_before_file;
             self.ribbon_peek = false;
             self.key_tips = false;
+            self.options_open = false;
+            self.print_open = false;
+            self.doc_props_open = false;
+            self.doc_props_draft = None;
+            self.doc_props_message.clear();
+            self.export_open = false;
+            self.export_message.clear();
+            self.options_my_shapes = None;
+            self.options_template_folder = None;
+            // a command's own dialog may still be cancelled: then the File page comes back (see `file_page_cancel`)
+            self.file_page_command = action.is_some();
             // read the dates afresh the next time
             self.recent_dates.clear();
         }

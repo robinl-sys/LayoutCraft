@@ -499,13 +499,16 @@ impl super::LayoutCraftApp {
         }
     }
 
-    /// The Print dialog, while it is open.
-    pub(super) fn print_window(&mut self, ctx: &egui::Context) {
+    /// The Print pane of the File page (T3-11: shown in place of the New view, not a separate window that can overflow a short
+    /// screen). Returns true when the page should close back to the drawing (printed, opened as a PDF, or the preview opened).
+    pub(super) fn print_pane(&mut self, ui: &mut egui::Ui) -> bool {
         if !self.print_open {
-            return;
+            return false;
         }
-        let (mut open, mut go, mut cancel, mut preview, mut viewer) = (true, false, false, false, false);
-        egui::Window::new("Print").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+        let (mut go, mut cancel, mut preview, mut viewer) = (false, false, false, false);
+        ui.heading("Print");
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(760.0);
             {
                 #[cfg(not(windows))]
                 ui.label("Every page of the drawing goes to the print queue, as the PDF that File > Export makes.");
@@ -567,17 +570,25 @@ impl super::LayoutCraftApp {
         });
         if go {
             self.print_now();
+            self.print_open = false;
+            return true;
         }
         #[cfg(windows)]
         if viewer {
             self.print_in_viewer();
+            self.print_open = false;
+            return true;
         }
         let _ = viewer;
         if preview {
             self.print_open = false;
             self.open_print_preview();
+            return true;
         }
-        self.print_open = open && !go && !cancel && !preview && !viewer;
+        if cancel {
+            self.print_open = false;
+        }
+        false
     }
 
     /// Windows: print through the spooler. Nothing is exported as a PDF on this route.

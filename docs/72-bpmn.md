@@ -84,13 +84,13 @@ whether it is read, written, kept as written, drawn, validated and tested.
   no notation for (messages, errors, item definitions, ...). Elements the diagram never showed are carried along; an element that was drawn and
   deleted by hand stays deleted. A drawing that did not come from a file is written with ids made from its shapes.
 - **MCP.** `import_bpmn` (a `.bpmn` file below the root, drawn on a new page, returns the losses) and `export_bpmn` (writes a `.bpmn` file below the
-  root, returns the notes); both refuse paths outside the roots the server started with (101 tools).
+  root, returns the notes); both refuse paths outside the roots the server started with (107 tools).
 - **Desktop app.** File > Open takes `.bpmn` (the drawing is not tied to the file, so Ctrl+S never writes a drawing over it; the status line says what
   was not drawn), and File > Export has "BPMN 2.0" for the current page. Not built: a browser-shell entry (wasm), Save as `.bpmn` as the normal save.
 - **Checks.** `layoutcraft-bpmn/src/check.rs` states the rules by element name, in our own words: start and end events present and used as such,
   nothing leading to or from a flow node without reason, boundary events with a host and a trigger, gateway ways out with a condition or a default,
   event-based gateway targets, sequence flows that stay inside their process, message flows between pools, default flows, unique ids. `Engine::check_bpmn`
-  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (101 tools), and the desktop app's Process > Check Process
+  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (107 tools), and the desktop app's Process > Check Process
   window shows them for the shown page (each with its severity and rule in words, a link that selects the shape, and a CSV list to save). Passing the
   checks does not make a model complete or executable, and the checks are not a conformance claim.
 - **Details as Shape Data.** A drawn element carries rows a person can read and edit: `BPMN_Condition` (a sequence flow, or a conditional event),

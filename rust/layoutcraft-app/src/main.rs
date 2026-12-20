@@ -38,6 +38,7 @@ mod quick_shapes;
 mod options;
 mod ribbon;
 mod settings;
+mod shortcuts;
 mod staging;
 mod templates;
 mod stencilhandles;
@@ -396,30 +397,11 @@ mod nudge_tests {
     }
 }
 
-/// The keys of the arrange commands. The first key listed for a command is the one Visio documents (`docs/43-ui-parity.md` 4.1);
-/// egui ignores an extra Shift when it matches a shortcut, so a Shift binding comes before a plain one on the same key.
-/// Plain letters are not shortcuts: typing them on a selected shape edits its text.
-const ARRANGE_KEYS: &[(egui::Modifiers, egui::Key, ArrangeCmd)] = &[
-    (CTRL_SHIFT, egui::Key::U, ArrangeCmd::Ungroup),
-    (egui::Modifiers::CTRL, egui::Key::G, ArrangeCmd::Group),
-    (CTRL_SHIFT, egui::Key::F, ArrangeCmd::Order(2)),
-    (CTRL_SHIFT, egui::Key::B, ArrangeCmd::Order(3)),
-    (egui::Modifiers::CTRL, egui::Key::L, ArrangeCmd::RotateLeft),
-    (egui::Modifiers::CTRL, egui::Key::R, ArrangeCmd::RotateQuarter),
-    (egui::Modifiers::CTRL, egui::Key::H, ArrangeCmd::Flip(false)),
-    (egui::Modifiers::CTRL, egui::Key::J, ArrangeCmd::Flip(true)),
-];
-
 const CTRL_SHIFT: egui::Modifiers = egui::Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: false };
-
-/// Takes the first arrange shortcut pressed in this frame out of the input.
-fn consume_arrange_key(input: &mut egui::InputState) -> Option<ArrangeCmd> {
-    ARRANGE_KEYS.iter().find(|(modifiers, key, _)| input.consume_key(*modifiers, *key)).map(|(_, _, command)| *command)
-}
 
 #[cfg(test)]
 mod arrange_key_tests {
-    use super::{consume_arrange_key, ArrangeCmd};
+    use super::{consume_edit_key, shortcuts::ShortcutMap, ArrangeCmd, EditKey};
     use eframe::egui::{self, Key, Modifiers};
 
     fn press(key: Key, ctrl: bool, shift: bool) -> Option<ArrangeCmd> {
@@ -428,7 +410,10 @@ mod arrange_key_tests {
         let event = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
         let mut input = egui::InputState::default();
         input.events.push(event);
-        consume_arrange_key(&mut input)
+        match consume_edit_key(&mut input, &ShortcutMap::default()) {
+            Some(EditKey::Arrange(command)) => Some(command),
+            _ => None,
+        }
     }
 
     #[test]
@@ -474,46 +459,61 @@ enum ViewKey {
     ZoomOut,
 }
 
-/// Tool and view shortcuts for features the app has, with Visio's documented keys (`docs/43-ui-parity.md` 4.1). The draw
-/// numbers are the positions in the ribbon's draw tools: 0 rectangle, 2 ellipse, 6 line.
-const VIEW_KEYS: &[(egui::Modifiers, egui::Key, ViewKey)] = &[
-    // before Ctrl+1: egui ignores an extra Shift; some keyboards report Shift+1 as "!"
-    (CTRL_SHIFT, egui::Key::Num1, ViewKey::Tool(Tool::ConnectionPoint)),
-    (CTRL_SHIFT, egui::Key::Exclamationmark, ViewKey::Tool(Tool::ConnectionPoint)),
-    (egui::Modifiers::CTRL, egui::Key::Num1, ViewKey::Tool(Tool::Select)),
-    // the text block tool (moves the text inside a shape); the Shift binding before any Ctrl+4 that may come
-    (CTRL_SHIFT, egui::Key::Num4, ViewKey::Tool(Tool::TextBlock)),
-    // the text tool draws a text box
-    (egui::Modifiers::CTRL, egui::Key::Num2, ViewKey::Tool(Tool::Draw(5))),
-    (egui::Modifiers::CTRL, egui::Key::Num3, ViewKey::Tool(Tool::Connector)),
-    (egui::Modifiers::CTRL, egui::Key::Num4, ViewKey::Tool(Tool::Draw(DRAW_PENCIL))),
-    (egui::Modifiers::CTRL, egui::Key::Num5, ViewKey::Tool(Tool::Draw(DRAW_FREEFORM))),
-    (egui::Modifiers::CTRL, egui::Key::Num6, ViewKey::Tool(Tool::Draw(6))),
-    (egui::Modifiers::CTRL, egui::Key::Num7, ViewKey::Tool(Tool::Draw(DRAW_ARC))),
-    (egui::Modifiers::CTRL, egui::Key::Num8, ViewKey::Tool(Tool::Draw(0))),
-    (egui::Modifiers::CTRL, egui::Key::Num9, ViewKey::Tool(Tool::Draw(2))),
-    (CTRL_SHIFT, egui::Key::W, ViewKey::FitPage),
-    (egui::Modifiers::CTRL, egui::Key::PageDown, ViewKey::NextPage),
-    (egui::Modifiers::CTRL, egui::Key::PageUp, ViewKey::PreviousPage),
-    (egui::Modifiers::CTRL, egui::Key::F, ViewKey::Find),
-    (egui::Modifiers::CTRL, egui::Key::K, ViewKey::Hyperlink),
-    (egui::Modifiers::NONE, egui::Key::F3, ViewKey::StyleSettings),
-    (egui::Modifiers::NONE, egui::Key::F5, ViewKey::FullScreen),
-    (egui::Modifiers::NONE, egui::Key::F8, ViewKey::AlignButtons),
-    (egui::Modifiers::ALT, egui::Key::F9, ViewKey::SnapDialog),
-    (egui::Modifiers::NONE, egui::Key::F7, ViewKey::SpellCheck),
-    // Ctrl+F1 (collapse the ribbon) is taken before these keys are read
-    (egui::Modifiers::NONE, egui::Key::F1, ViewKey::Help),
-    // the Shift binding first: egui ignores an extra Shift
-    (ALT_SHIFT, egui::Key::F6, ViewKey::ZoomOut),
-    (egui::Modifiers::ALT, egui::Key::F6, ViewKey::ZoomIn),
+/// Tool and view shortcuts for features the app has, with their editable ids (`shortcuts.rs`): Visio's documented keys
+/// (`docs/43-ui-parity.md` 4.1) by default. The draw numbers are the positions in the ribbon's draw tools: 0 rectangle,
+/// 2 ellipse, 6 line.
+const VIEW_KEY_ROWS: &[(&str, ViewKey)] = &[
+    ("tool.connectionPoint", ViewKey::Tool(Tool::ConnectionPoint)),
+    ("tool.select", ViewKey::Tool(Tool::Select)),
+    ("tool.textBlock", ViewKey::Tool(Tool::TextBlock)),
+    ("tool.text", ViewKey::Tool(Tool::Draw(5))),
+    ("tool.connector", ViewKey::Tool(Tool::Connector)),
+    ("tool.pencil", ViewKey::Tool(Tool::Draw(DRAW_PENCIL))),
+    ("tool.freeform", ViewKey::Tool(Tool::Draw(DRAW_FREEFORM))),
+    ("tool.line", ViewKey::Tool(Tool::Draw(6))),
+    ("tool.arc", ViewKey::Tool(Tool::Draw(DRAW_ARC))),
+    ("tool.rectangle", ViewKey::Tool(Tool::Draw(0))),
+    ("tool.ellipse", ViewKey::Tool(Tool::Draw(2))),
+    ("view.fit", ViewKey::FitPage),
+    ("view.nextPage", ViewKey::NextPage),
+    ("view.previousPage", ViewKey::PreviousPage),
+    ("view.find", ViewKey::Find),
+    ("view.hyperlink", ViewKey::Hyperlink),
+    ("view.styleSettings", ViewKey::StyleSettings),
+    ("view.fullScreen", ViewKey::FullScreen),
+    ("view.alignButtons", ViewKey::AlignButtons),
+    ("view.snapDialog", ViewKey::SnapDialog),
+    ("view.spellCheck", ViewKey::SpellCheck),
+    ("view.shortcuts", ViewKey::Help),
+    ("view.zoomIn", ViewKey::ZoomIn),
+    ("view.zoomOut", ViewKey::ZoomOut),
 ];
 
-const ALT_SHIFT: egui::Modifiers = egui::Modifiers { alt: true, ctrl: false, shift: true, mac_cmd: false, command: false };
+/// The rows of `rows` with their current bindings, the more specific bindings first (egui's `consume_key` ignores an extra
+/// Shift or Alt, so Ctrl+Shift+W has to be tried before Ctrl+W), ties in their listed order.
+fn sorted_by_specificity<'a, T: Copy>(rows: &'a [(&'a str, T)], keys: &shortcuts::ShortcutMap) -> Vec<(u8, &'a str, T)> {
+    let mut out: Vec<(u8, usize, &str, T)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (id, command))| Some((keys.binding(id)?.specificity(), index, *id, *command)))
+        .collect();
+    out.sort_by_key(|(specificity, index, ..)| (std::cmp::Reverse(*specificity), *index));
+    out.into_iter().map(|(specificity, _, id, command)| (specificity, id, command)).collect()
+}
 
-/// Takes the first tool or view shortcut pressed in this frame out of the input.
-fn consume_view_key(input: &mut egui::InputState) -> Option<ViewKey> {
-    VIEW_KEYS.iter().find(|(modifiers, key, _)| input.consume_key(*modifiers, *key)).map(|(_, _, command)| *command)
+/// Takes the first tool or view shortcut pressed in this frame out of the input, using the person's bindings.
+fn consume_view_key(input: &mut egui::InputState, keys: &shortcuts::ShortcutMap) -> Option<ViewKey> {
+    // some keyboards report Shift+1 as "!": the connection point tool answers it too while its binding is still the default
+    let connection_point_default = shortcuts::find("tool.connectionPoint").map(|shortcut| shortcut.default.clone());
+    if keys.binding("tool.connectionPoint").is_some() && keys.binding("tool.connectionPoint") == connection_point_default && input.consume_key(CTRL_SHIFT, egui::Key::Exclamationmark) {
+        return Some(ViewKey::Tool(Tool::ConnectionPoint));
+    }
+    for (_, id, command) in sorted_by_specificity(VIEW_KEY_ROWS, keys) {
+        if keys.consume(input, id) {
+            return Some(command);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -521,11 +521,17 @@ mod view_key_tests {
     use super::{consume_view_key, Tool, ViewKey};
     use eframe::egui::{self, Key, Modifiers};
 
-    fn press(key: Key, ctrl: bool, shift: bool) -> Option<ViewKey> {
+    use super::shortcuts::ShortcutMap;
+
+    fn press_with(key: Key, ctrl: bool, shift: bool, keys: &ShortcutMap) -> Option<ViewKey> {
         let modifiers = Modifiers { alt: false, ctrl, shift, mac_cmd: false, command: ctrl };
         let mut input = egui::InputState::default();
         input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
-        consume_view_key(&mut input)
+        consume_view_key(&mut input, keys)
+    }
+
+    fn press(key: Key, ctrl: bool, shift: bool) -> Option<ViewKey> {
+        press_with(key, ctrl, shift, &ShortcutMap::default())
     }
 
     #[test]
@@ -555,17 +561,34 @@ mod view_key_tests {
         assert!(press(Key::F9, false, false).is_none());
         let mut input = egui::InputState::default();
         input.events.push(egui::Event::Key { key: Key::F9, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT });
-        assert!(consume_view_key(&mut input) == Some(ViewKey::SnapDialog));
+        assert!(consume_view_key(&mut input, &ShortcutMap::default()) == Some(ViewKey::SnapDialog));
         let alt = |key: Key, shift: bool| {
             let mut input = egui::InputState::default();
             input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers { shift, ..Modifiers::ALT } });
-            consume_view_key(&mut input)
+            consume_view_key(&mut input, &ShortcutMap::default())
         };
         assert!(alt(Key::F6, false) == Some(ViewKey::ZoomIn) && alt(Key::F6, true) == Some(ViewKey::ZoomOut));
         assert!(press(Key::F6, false, false).is_none());
         // F1 is help; Ctrl+F1 belongs to the ribbon
         assert!(press(Key::F1, false, false) == Some(ViewKey::Help) && press(Key::F1, true, false).is_none());
         assert!(press(Key::F7, false, false) == Some(ViewKey::SpellCheck), "F7 checks the spelling");
+    }
+
+    #[test]
+    fn changed_bindings_are_used_and_shift_bindings_do_not_swallow_plain_ones() {
+        let mut keys = ShortcutMap::default();
+        keys.set("view.find", super::shortcuts::Binding::parse("Ctrl+G").unwrap());
+        assert!(press_with(Key::G, true, false, &keys) == Some(ViewKey::Find));
+        assert!(press_with(Key::F, true, false, &keys).is_none(), "the old key no longer finds");
+        // the connection point tool's "!" alias goes away when it is rebound
+        keys.set("tool.connectionPoint", super::shortcuts::Binding::parse("Ctrl+Shift+P").unwrap());
+        assert!(press_with(Key::P, true, true, &keys) == Some(ViewKey::Tool(Tool::ConnectionPoint)));
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key { key: Key::Num1, physical_key: None, pressed: true, repeat: false, modifiers: super::CTRL_SHIFT });
+        assert!(consume_view_key(&mut input, &keys) == Some(ViewKey::Tool(Tool::Select)), "Ctrl+Shift+1 is no longer the connection point tool (the pointer tool matches it without Shift)");
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key { key: Key::Exclamationmark, physical_key: None, pressed: true, repeat: false, modifiers: super::CTRL_SHIFT });
+        assert!(consume_view_key(&mut input, &keys).is_none(), "the ! alias went with the old connection point binding");
     }
 }
 
@@ -1330,11 +1353,11 @@ fn shape_tile(ui: &egui::Ui, rect: egui::Rect, response: &egui::Response, pictur
 /// The path text that stands for a built-in template in `Action::UseTemplate` (a real path never starts with it).
 const BUILTIN_PREFIX: &str = "builtin:";
 
-fn ribbon_tab(ui: &mut egui::Ui, name: &str, chosen: bool) -> egui::Response {
+fn ribbon_tab(ui: &mut egui::Ui, name: &str, chosen: bool, height: f32) -> egui::Response {
     let text = if chosen { fonts::bold(name) } else { egui::RichText::new(name) };
     // as wide as the name in bold, chosen or not, so that the tabs stay where they are when another one is picked
     let width = fonts::bold_width(ui, name) + 2.0 * ui.spacing().button_padding.x;
-    let response = ui.add(egui::Button::new(text).frame(false).min_size(egui::vec2(width.max(36.0), 24.0)));
+    let response = ui.add(egui::Button::new(text).frame(false).min_size(egui::vec2(width.max(36.0), height)));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(chosen));
     let line = if chosen {
         egui::Stroke::new(3.0, ui.visuals().selection.stroke.color)
@@ -1362,7 +1385,7 @@ enum Kind {
 }
 
 /// A ribbon command with its icon over its name, as high as a group.
-fn large_button(ui: &mut egui::Ui, icon: &egui::TextureHandle, label: &str, enabled: bool, selected: bool) -> egui::Response {
+fn large_button(ui: &mut egui::Ui, icon: &egui::TextureHandle, label: &str, enabled: bool, selected: bool, size: ribbon::RibbonSize) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
         // names of more than one word may take two lines; the icon and the two lines are centred in the group's height, so
         // the second line stays inside the button's box (Check Drawing, Check Process)
@@ -1370,20 +1393,19 @@ fn large_button(ui: &mut egui::Ui, icon: &egui::TextureHandle, label: &str, enab
         job.halign = egui::Align::Center;
         let galley = ui.painter().layout_job(job);
         let width = (galley.size().x + 12.0).max(46.0);
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, ribbon::ITEMS_HEIGHT), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, size.items_height()), egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
         let visuals = ui.style().interact_selectable(&response, selected);
         if selected || response.hovered() || response.has_focus() {
             ui.painter().rect(rect, visuals.corner_radius, visuals.weak_bg_fill, visuals.bg_stroke, egui::StrokeKind::Inside);
         }
-        const ICON: f32 = 28.0;
-        const GAP: f32 = 2.0;
-        let top = (ribbon::ITEMS_HEIGHT - (ICON + GAP + galley.size().y)) / 2.0;
-        let image = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + top + ICON / 2.0), egui::vec2(ICON, ICON));
+        let (icon_side, gap) = (size.large_icon(), size.large_gap());
+        let top = ((size.items_height() - (icon_side + gap + galley.size().y)) / 2.0).max(0.0);
+        let image = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + top + icon_side / 2.0), egui::vec2(icon_side, icon_side));
         let tint = if enabled { egui::Color32::WHITE } else { egui::Color32::from_white_alpha(110) };
         ui.painter().image(icon.id(), image, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
         // centred lines are laid out around x = 0
-        let at = egui::pos2(rect.center().x, rect.top() + top + ICON + GAP);
+        let at = egui::pos2(rect.center().x, rect.top() + top + icon_side + gap);
         ui.painter().galley(at, galley, visuals.text_color());
         response
     })
@@ -2422,9 +2444,6 @@ enum EditKey {
     Size(i8),
 }
 
-/// Font size keys: Ctrl+Shift with the `>` / `<` keys, which the toolkit reports as the period and comma keys.
-const SIZE_KEYS: [(egui::Key, i8); 2] = [(egui::Key::Period, 1), (egui::Key::Comma, -1)];
-
 /// The font sizes, in points, that can be typed into the ribbon.
 const FONT_SIZES: std::ops::RangeInclusive<f64> = 1.0..=1000.0;
 
@@ -2434,24 +2453,35 @@ fn stepped_font_size(px: Option<f64>, delta: f64) -> f64 {
     (points + delta).max(1.0)
 }
 
-/// Text alignment keys. They are taken before the arrange keys: egui ignores an extra Shift when it matches a shortcut, so
-/// Ctrl+J (flip) would otherwise swallow Ctrl+Shift+J.
-const ALIGN_KEYS: [(egui::Key, &str); 4] = [(egui::Key::L, "0"), (egui::Key::C, "1"), (egui::Key::R, "2"), (egui::Key::J, "3")];
-/// Text style keys. They are taken after the arrange keys, which own Ctrl+Shift+B and Ctrl+Shift+U.
-const STYLE_KEYS: [(egui::Key, &str); 3] = [(egui::Key::B, "bold"), (egui::Key::I, "italic"), (egui::Key::U, "underline")];
+/// The selection shortcuts (text alignment and size first, then arrange, then text style), with their editable ids.
+const EDIT_KEY_ROWS: &[(&str, EditKey)] = &[
+    ("text.alignLeft", EditKey::Align("0")),
+    ("text.alignCenter", EditKey::Align("1")),
+    ("text.alignRight", EditKey::Align("2")),
+    ("text.alignJustify", EditKey::Align("3")),
+    ("text.larger", EditKey::Size(1)),
+    ("text.smaller", EditKey::Size(-1)),
+    ("arrange.ungroup", EditKey::Arrange(ArrangeCmd::Ungroup)),
+    ("arrange.group", EditKey::Arrange(ArrangeCmd::Group)),
+    ("arrange.front", EditKey::Arrange(ArrangeCmd::Order(2))),
+    ("arrange.back", EditKey::Arrange(ArrangeCmd::Order(3))),
+    ("arrange.rotateLeft", EditKey::Arrange(ArrangeCmd::RotateLeft)),
+    ("arrange.rotateRight", EditKey::Arrange(ArrangeCmd::RotateQuarter)),
+    ("arrange.flipH", EditKey::Arrange(ArrangeCmd::Flip(false))),
+    ("arrange.flipV", EditKey::Arrange(ArrangeCmd::Flip(true))),
+    ("text.bold", EditKey::Style("bold")),
+    ("text.italic", EditKey::Style("italic")),
+    ("text.underline", EditKey::Style("underline")),
+];
 
-/// Takes the first selection shortcut pressed in this frame out of the input.
-fn consume_edit_key(input: &mut egui::InputState) -> Option<EditKey> {
-    if let Some((_, cell)) = ALIGN_KEYS.iter().find(|(key, _)| input.consume_key(CTRL_SHIFT, *key)) {
-        return Some(EditKey::Align(cell));
+/// Takes the first selection shortcut pressed in this frame out of the input, using the person's bindings.
+fn consume_edit_key(input: &mut egui::InputState, keys: &shortcuts::ShortcutMap) -> Option<EditKey> {
+    for (_, id, command) in sorted_by_specificity(EDIT_KEY_ROWS, keys) {
+        if keys.consume(input, id) {
+            return Some(command);
+        }
     }
-    if let Some((_, delta)) = SIZE_KEYS.iter().find(|(key, _)| input.consume_key(CTRL_SHIFT, *key)) {
-        return Some(EditKey::Size(*delta));
-    }
-    if let Some(command) = consume_arrange_key(input) {
-        return Some(EditKey::Arrange(command));
-    }
-    STYLE_KEYS.iter().find(|(key, _)| input.consume_key(egui::Modifiers::CTRL, *key)).map(|(_, name)| EditKey::Style(name))
+    None
 }
 
 #[cfg(test)]
@@ -2463,7 +2493,7 @@ mod edit_key_tests {
         let modifiers = Modifiers { alt: false, ctrl: true, shift, mac_cmd: false, command: true };
         let mut input = egui::InputState::default();
         input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
-        consume_edit_key(&mut input)
+        consume_edit_key(&mut input, &super::shortcuts::ShortcutMap::default())
     }
 
     #[test]
@@ -2490,6 +2520,21 @@ mod edit_key_tests {
         assert!(press(Key::I, false) == Some(EditKey::Style("italic")));
         assert!(press(Key::Period, true) == Some(EditKey::Size(1)) && press(Key::Comma, true) == Some(EditKey::Size(-1)));
         assert!(press(Key::Period, false).is_none());
+    }
+
+    #[test]
+    fn a_changed_selection_key_is_used() {
+        let mut keys = super::shortcuts::ShortcutMap::default();
+        keys.set("text.bold", super::shortcuts::Binding::parse("Ctrl+Alt+B").unwrap());
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key { key: Key::B, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::ALT });
+        assert!(consume_edit_key(&mut input, &keys) == Some(EditKey::Style("bold")));
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key { key: Key::B, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL });
+        assert!(consume_edit_key(&mut input, &keys).is_none(), "Ctrl+B is free again");
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key { key: Key::B, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::SHIFT });
+        assert!(consume_edit_key(&mut input, &keys) == Some(EditKey::Arrange(ArrangeCmd::Order(3))), "Ctrl+Shift+B still sends to back");
     }
 }
 
@@ -4264,22 +4309,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.template_window = Some(crate::TemplateWindow { folder: String::new(), query: String::new(), found: Vec::new() });
         look(&mut driver, "templates");
         driver.app.template_window = None;
-        driver.app.print_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Print));
         look(&mut driver, "print");
-        assert!(!driver.texts("Header").is_empty(), "the print dialog with its header and footer fields was drawn");
+        assert!(driver.app.file_page_open() && !driver.texts("Header").is_empty(), "the Print pane with its header and footer fields was drawn on the File page");
         driver.app.print_open = false;
+        driver.frames(3);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
         driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "id,name,boss\n1,Ada,\n2,Bo,1".to_string(), id_column: 1, label_column: 2, parent_column: 3, has_header: true, note: String::new() });
         look(&mut driver, "table");
         assert!(!driver.texts("Draw the diagram").is_empty(), "the table window with a preview and its button was drawn");
         driver.app.table_window = None;
-        driver.app.export_open = true;
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         look(&mut driver, "export");
-        assert!(!driver.texts("Export\u{2026}").is_empty(), "the Export window was drawn");
+        assert!(driver.app.file_page_open() && !driver.texts("Export\u{2026}").is_empty(), "the Export pane was drawn on the File page");
         driver.app.export_open = false;
-        driver.app.options_open = true;
+        driver.frames(3);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
         look(&mut driver, "options");
-        assert!(!driver.texts("Quick access toolbar").is_empty(), "the Options window was drawn");
+        assert!(driver.app.file_page_open() && !driver.texts("Quick access toolbar").is_empty(), "the Options pane was drawn on the File page");
         driver.app.options_open = false;
+        driver.frames(3);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
         driver.app.package_report = Some(("check.vsdx".into(), serde_json::json!({"opens": true, "errors": 0, "warnings": 0, "diagnostics": []})));
         look(&mut driver, "check a file");
         assert!(!driver.texts("Nothing found.").is_empty(), "the Check a file window was drawn");
@@ -5246,19 +5301,255 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let options = entries.iter().position(|(_, label, _)| *label == "Options...").expect("the Options entry");
         driver.run(vec![Event::Text(letters[options + 1].to_ascii_lowercase().to_string())]);
         driver.frames(3);
-        assert!(driver.app.options_open, "the letter opened Options: {}", driver.app.status);
+        assert!(driver.app.options_open && driver.app.file_page_open(), "the letter opened Options in the File page: {}", driver.app.status);
         assert!(!driver.app.key_tips, "the tips close after a command");
-        assert!(!driver.app.file_page_open(), "the File page gave way to the tab before it");
-        // Esc closes the tips on the File page without leaving it
-        driver.app.options_open = false;
-        let file = *driver.texts("File").first().expect("the File tab");
-        driver.click(file.center(), Modifiers::NONE);
+        assert!(!driver.texts("Quick access toolbar").is_empty(), "the Options pane replaced the New view");
+        assert!(driver.texts("Blank drawing").is_empty(), "the New view is replaced by Options");
+        // New in the list brings the New view back
+        let new = *driver.texts("New").iter().find(|rect| rect.center().x < 200.0).expect("the New entry");
+        driver.click(new.center(), Modifiers::NONE);
         driver.frames(3);
+        assert!(!driver.app.options_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "New returns to the New view: {}", driver.app.status);
+        // Esc closes the tips on the File page without leaving it
         tap(&mut driver);
         assert!(driver.app.key_tips);
         driver.key(Key::Escape, Modifiers::NONE);
         driver.frames(3);
         assert!(!driver.app.key_tips && driver.app.file_page_open(), "Esc closed only the tips");
+    }
+
+    #[test]
+    fn the_file_page_command_list_scrolls_to_reach_options_in_a_short_window() {
+        let (mut driver, _ids) = Driver::new();
+        driver.frames(3);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.file_page_open());
+        // the list is taller than the window: the wheel over the left column scrolls it until Options is in view
+        driver.run(vec![Event::PointerMoved(pos2(80.0, 400.0))]);
+        for _ in 0..6 {
+            driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -600.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+            driver.frames(2);
+        }
+        let options = *driver.texts("Options...").first().expect("the Options entry is laid out");
+        assert!(options.center().y > 0.0 && options.center().y < 900.0, "Options scrolled into the window: {options:?}");
+        driver.click(options.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.options_open && driver.app.file_page_open(), "the Options pane opens in the File page after scrolling: {}", driver.app.status);
+        assert!(!driver.texts("Quick access toolbar").is_empty(), "the Options pane is shown in place of the New view");
+        // New returns to the New view without starting a drawing
+        let shapes = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        let new = *driver.texts("New").iter().find(|rect| rect.center().x < 200.0).expect("the New entry");
+        driver.click(new.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.options_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "New returns to the New view");
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), shapes, "New from the Options pane only returns to the New view");
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open() && !driver.app.options_open, "Esc leaves the File page");
+    }
+
+    #[test]
+    fn options_shortcut_editor_changes_a_binding_refuses_conflicts_and_resets() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.frames(3);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
+        driver.frames(4);
+        assert!(driver.app.file_page_open() && driver.app.options_open);
+        // the shortcut editor is below the other settings: wheel the Options pane down to it
+        let scroll_to_shortcuts = |driver: &mut Driver| {
+            driver.run(vec![Event::PointerMoved(pos2(700.0, 400.0))]);
+            for _ in 0..10 {
+                driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, 900.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+                driver.frames(2);
+            }
+            driver.run(vec![Event::PointerMoved(pos2(700.0, 400.0))]);
+            for _ in 0..20 {
+                driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -900.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+                driver.frames(2);
+            }
+        };
+        scroll_to_shortcuts(&mut driver);
+        let named = |driver: &Driver, name: &str| driver.named.iter().find(|(label, ..)| label == name).unwrap_or_else(|| panic!("no control named {name}")).1;
+        // change the Zoom out shortcut (near the end of the editor, in view at the bottom)
+        let change = named(&driver, "Change Zoom out");
+        driver.click(change.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.shortcut_capture.as_deref(), Some("view.zoomOut"));
+        assert!(!driver.texts("Press keys (Esc cancels)...").is_empty(), "the row asks for the new keys in place");
+        driver.run(vec![Event::Key { key: Key::P, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::ALT }]);
+        driver.frames(3);
+        assert!(driver.app.shortcut_capture.is_none(), "the key was taken");
+        assert_eq!(driver.app.key_bindings.binding("view.zoomOut").map(|b| b.display()).as_deref(), Some("Ctrl+Alt+P"));
+        assert_eq!(driver.app.shortcut_message, "Zoom out: Ctrl+Alt+P.", "the editor reports the new keys");
+        driver.run(vec![Event::PointerMoved(pos2(700.0, 400.0))]);
+        driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -300.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+        driver.frames(3);
+        assert!(!driver.texts("Zoom out: Ctrl+Alt+P.").is_empty(), "the report is shown in the pane");
+        assert!(driver.app.file_page_open() && driver.app.options_open, "the Options pane stays open");
+        // a key another listed command has is refused
+        let change = named(&driver, "Change Zoom out");
+        driver.click(change.center(), Modifiers::NONE);
+        driver.frames(2);
+        driver.run(vec![Event::Key { key: Key::Num3, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL }]);
+        driver.frames(3);
+        assert_eq!(driver.app.key_bindings.binding("view.zoomOut").map(|b| b.display()).as_deref(), Some("Ctrl+Alt+P"), "the conflict left the binding as it was");
+        assert!(driver.app.shortcut_message.contains("Connector tool"), "the conflict names the other command: {:?}", driver.app.shortcut_message);
+        // Esc cancels a capture without leaving the File page
+        let change = named(&driver, "Change Zoom out");
+        driver.click(change.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(driver.app.shortcut_capture.is_some());
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.shortcut_capture.is_none() && driver.app.file_page_open() && driver.app.options_open, "Esc only cancelled the capture");
+        assert!(driver.app.shortcut_message.contains("cancelled"));
+        // Reset puts one shortcut back; Reset all puts every shortcut back
+        let reset = named(&driver, "Reset Zoom out to its default");
+        driver.click(reset.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.key_bindings.binding("view.zoomOut").map(|b| b.display()).as_deref(), Some("Alt+Shift+F6"));
+        assert!(!driver.app.key_bindings.is_custom("view.zoomOut"));
+        driver.app.key_bindings.set("view.find", crate::shortcuts::Binding::parse("Ctrl+G").unwrap());
+        driver.frames(2);
+        // the editor is long: wheel the Options pane down to its last button
+        driver.run(vec![Event::PointerMoved(pos2(700.0, 400.0))]);
+        for _ in 0..6 {
+            driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -600.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+            driver.frames(2);
+        }
+        let reset_all = *driver.texts("Reset all shortcuts").first().expect("the Reset all button");
+        driver.click(reset_all.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.key_bindings.is_custom("view.find") && !driver.app.key_bindings.is_custom("tool.select"));
+        assert!(driver.app.shortcut_message.contains("Every listed shortcut"));
+    }
+
+    #[test]
+    fn the_keyboard_shortcuts_window_scrolls_to_its_last_rows() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.help_shortcuts_open = true;
+        driver.frames(4);
+        let title = *driver.texts("Keyboard shortcuts").first().expect("the window title");
+        // one table for every group: the action column starts at the same x in every group
+        let left = |text: &str| driver.texts(text).first().map(|rect| rect.left()).unwrap_or_else(|| panic!("no row {text}"));
+        let (editing, shapes) = (left("Undo"), left("Move it"));
+        assert!((editing - shapes).abs() < 1.0, "actions align across groups: editing {editing}, shapes {shapes}");
+        let inside = pos2(title.center().x + 120.0, title.center().y + 120.0);
+        driver.run(vec![Event::PointerMoved(inside)]);
+        for _ in 0..8 {
+            driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -300.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+            driver.frames(2);
+        }
+        let last = *driver.texts("Drag the empty page").first().expect("the last row is in the scrolled list");
+        assert!(last.center().y > 0.0 && last.center().y < 900.0, "the last row scrolled into the window: {last:?}");
+    }
+
+    #[test]
+    fn the_file_page_shows_the_own_title_bar_and_its_window_buttons() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.frames(3);
+        let before = driver.named("Save").first().map(|(rect, _)| *rect).expect("the quick access Save button");
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.file_page_open());
+        // the File page draws the same top row as the ribbon: the quick access toolbar buttons and the window buttons at the same place
+        let after = driver.named("Save").first().map(|(rect, _)| *rect).expect("the quick access Save button on the File page");
+        assert!((before.top() - after.top()).abs() < 0.5 && (before.height() - after.height()).abs() < 0.5, "the top row matches the ribbon's: before {before:?}, after {after:?}");
+        if crate::titlebar::own_title_bar() {
+            for name in ["Minimize", "Maximize", "Close"] {
+                assert!(!driver.named(name).is_empty(), "the File page has the {name} window button");
+            }
+        }
+    }
+
+    #[test]
+    fn the_export_pane_opens_on_the_file_page_and_new_or_cancel_returns_to_the_new_view() {
+        let (mut driver, _ids) = Driver::new();
+        driver.frames(3);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(4);
+        assert!(driver.app.file_page_open() && driver.app.export_open, "{}", driver.app.status);
+        assert!(!driver.texts("Export\u{2026}").is_empty() && driver.texts("Blank drawing").is_empty(), "the Export pane took the New view's place");
+        // New returns to the New view without exporting
+        let new = *driver.texts("New").iter().find(|rect| rect.center().x < 200.0).expect("the New entry");
+        driver.click(new.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.export_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "New returns to the New view");
+        // Cancel returns to the New view too
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(4);
+        assert!(driver.app.export_open);
+        let cancel = *driver.texts("Cancel").first().expect("Cancel in the Export pane");
+        driver.click(cancel.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.export_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "Cancel returns to the New view");
+        // Esc leaves the File page and closes the pane
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(4);
+        assert!(driver.app.export_open);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open() && !driver.app.export_open, "Esc leaves the File page");
+    }
+
+    #[test]
+    fn the_file_pages_title_bar_follows_the_theme_and_tabs_sit_below_the_title_bar() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.frames(3);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.file_page_open());
+        // the title bar row is filled with the theme's panel colour (it was transparent, so the window behind showed dark)
+        let light = driver.ctx.style_of(egui::Theme::Light).visuals.panel_fill;
+        let dark = driver.ctx.style_of(egui::Theme::Dark).visuals.panel_fill;
+        let filled = driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if (rect.fill == light || rect.fill == dark) && rect.rect.top() <= 0.5 && rect.rect.height() >= 22.0 && rect.rect.width() > 100.0));
+        assert!(filled, "the File page title bar is filled with the theme's panel colour");
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open());
+        // with two documents, the document tabs are below the own title bar row, not over it
+        let ctx = driver.ctx.clone();
+        driver.app.new_tab(&ctx);
+        driver.frames(4);
+        assert!(driver.app.tabs.len() > 1);
+        if crate::titlebar::own_title_bar() {
+            let close = driver.named("Close").first().map(|(rect, _)| *rect).expect("the title bar Close button");
+            assert!(close.top() >= -0.5 && close.top() < 5.0, "the window buttons are at the window's top: {close:?}");
+            let tab = driver.texts("Untitled 1").first().copied().or_else(|| driver.texts("Untitled 2").first().copied()).expect("a document tab is drawn");
+            assert!(close.bottom() <= tab.top() + 1.0, "the tab strip sits below the title bar row: close {close:?}, tab {tab:?}");
+        }
+    }
+
+    #[test]
+    fn options_ribbon_size_sets_the_height_of_the_ribbon_and_restores_the_default() {
+        let (mut driver, _ids) = Driver::new();
+        driver.frames(3);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
+        driver.frames(4);
+        assert!(driver.app.file_page_open() && driver.app.options_open);
+        assert_eq!(driver.app.ribbon_size, crate::ribbon::RibbonSize::Normal, "Normal is the default ribbon size");
+        let normal = *driver.texts("Normal").first().expect("the Ribbon size choice");
+        driver.click(normal.center(), Modifiers::NONE);
+        driver.frames(3);
+        let small = *driver.texts("Small").first().expect("the Small choice");
+        driver.click(small.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.ribbon_size, crate::ribbon::RibbonSize::Small);
+        assert_eq!(driver.app.status, "Ribbon size: Small.");
+        let restore = *driver.texts("Restore the defaults").first().expect("Restore the defaults");
+        driver.click(restore.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.ribbon_size, crate::ribbon::RibbonSize::Normal, "Restore the defaults brings the normal ribbon size back");
     }
 
     #[test]
@@ -5853,11 +6144,14 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         // a command closes the page and is carried out
         open(&mut driver, "File");
         open(&mut driver, "Document Properties");
-        assert!(!driver.app.file_page_open() && driver.app.doc_props_open);
-        // its window lies over the tabs
-        driver.app.doc_props_open = false;
+        assert!(driver.app.file_page_open() && driver.app.doc_props_open, "Document properties is a pane of the File page");
+        assert!(!driver.texts("Title").is_empty() && !driver.texts("Apply").is_empty(), "the pane shows the properties and Apply");
+        assert!(driver.texts("Blank drawing").is_empty(), "the New view is replaced by the properties pane");
+        // New returns to the New view; Blank drawing then starts a new drawing
+        let new = *driver.texts("New").iter().find(|rect| rect.center().x < 200.0).expect("the New entry");
+        driver.click(new.center(), Modifiers::NONE);
         driver.frames(3);
-        open(&mut driver, "File");
+        assert!(!driver.app.doc_props_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "New returns to the New view");
         driver.app.dirty = false;
         open(&mut driver, "Blank drawing");
         assert!(!driver.app.file_page_open() && shapes(&driver) == 0, "{}", driver.app.status);
@@ -6277,8 +6571,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn options_customise_the_quick_toolbar_and_the_ribbon() {
         let (mut driver, _ids) = Driver::new();
-        driver.app.options_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
         driver.frames(3);
+        assert!(driver.app.file_page_open() && driver.app.options_open);
         assert!(!driver.texts("Quick access toolbar").is_empty() && !driver.texts("Restore the defaults").is_empty());
         assert_eq!(driver.app.qat_commands, ["save", "undo", "redo"]);
         let remove = *driver.texts("Remove").first().expect("the first Remove button");
@@ -6879,31 +7175,40 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         }
     }
 
-    /// The document properties window edits the properties; Apply writes them as one step that undo takes back.
+    /// The Document properties pane of the File page edits the properties; Apply writes them as one step that undo takes back.
     #[test]
-    fn the_document_properties_window_edits_and_applies() {
+    fn the_document_properties_pane_edits_and_applies() {
         let (mut driver, _ids) = Driver::new();
-        driver.app.doc_props_open = true;
-        driver.frames(3);
-        let draft = driver.app.doc_props_draft.as_mut().expect("the window fills its fields from the document");
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::DocProps));
+        driver.frames(4);
+        assert!(driver.app.file_page_open() && driver.app.doc_props_open, "{}", driver.app.status);
+        let draft = driver.app.doc_props_draft.as_mut().expect("the pane fills its fields from the document");
         draft.iter_mut().find(|(key, _)| *key == "title").unwrap().1 = "Network plan".to_string();
         let apply = *driver.texts("Apply").first().expect("an Apply button");
         driver.click(apply.center(), Modifiers::NONE);
         driver.frames(3);
         let props: serde_json::Value = serde_json::from_str(&driver.app.engine.doc_props_json().unwrap()).unwrap();
         assert_eq!(props["title"], "Network plan", "{}", driver.app.status);
+        assert!(!driver.texts("Properties applied.").is_empty(), "the pane says the properties were applied");
         assert!(driver.app.engine.undo().unwrap());
         let props: serde_json::Value = serde_json::from_str(&driver.app.engine.doc_props_json().unwrap()).unwrap();
         assert_ne!(props["title"], "Network plan", "one undo takes the properties back");
+        // Esc leaves the File page and closes the pane
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open() && !driver.app.doc_props_open);
     }
 
     /// The Export window offers PNG, and the engine makes a real picture of the page for it.
     #[test]
     fn the_export_window_offers_png() {
         let (mut driver, _ids) = Driver::new();
-        driver.app.export_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         driver.frames(3);
-        assert!(!driver.texts("PNG (the current page as a picture, twice the screen size)").is_empty(), "the Export window lists PNG");
+        assert!(driver.app.file_page_open() && driver.app.export_open, "Export is a pane of the File page");
+        assert!(!driver.texts("PNG (the current page as a picture, twice the screen size)").is_empty(), "the Export pane lists PNG");
         let png = driver.app.engine.png(0, 2.0).unwrap().unwrap();
         assert!(png.starts_with(b"\x89PNG"), "the engine makes a PNG");
     }
@@ -6912,9 +7217,11 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn the_export_window_offers_a_presentation() {
         let (mut driver, _ids) = Driver::new();
-        driver.app.export_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         driver.frames(3);
-        assert!(!driver.texts("Presentation (.pptx: every page as a slide picture, not editable shapes)").is_empty(), "the Export window lists the presentation");
+        assert!(driver.app.file_page_open() && driver.app.export_open);
+        assert!(!driver.texts("Presentation (.pptx: every page as a slide picture, not editable shapes)").is_empty(), "the Export pane lists the presentation");
         let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pptx", false).expect("the page exports as a presentation");
         assert!(bytes.starts_with(b"PK"), "the export path writes a presentation package, not the fallback SVG");
         assert!(what.contains("slide(s)"), "the status line says what was made: {what}");
@@ -6956,9 +7263,11 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn the_export_window_offers_mermaid() {
         let (mut driver, _ids) = Driver::new();
-        driver.app.export_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         driver.frames(3);
-        assert!(!driver.texts("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)").is_empty(), "the Export window lists Mermaid");
+        assert!(driver.app.file_page_open() && driver.app.export_open);
+        assert!(!driver.texts("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)").is_empty(), "the Export pane lists Mermaid");
         let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "mmd", false).expect("the page exports as Mermaid text");
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.starts_with("flowchart "), "the export path writes Mermaid flowchart text: {text}");
@@ -9042,15 +9351,100 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let (mut driver, _) = Driver::new();
         let before = driver.app.status.clone();
         driver.key(Key::P, Modifiers::CTRL);
-        assert!(driver.app.print_open, "{}", driver.app.status);
+        assert!(driver.app.print_open && driver.app.file_page_open(), "Ctrl+P shows the Print pane in the File page: {}", driver.app.status);
         #[cfg(not(windows))]
         for label in ["Printer", "Copies", "Print"] {
-            assert!(!driver.texts(label).is_empty(), "the dialog shows {label}");
+            assert!(!driver.texts(label).is_empty(), "the pane shows {label}");
         }
         let cancel = *driver.texts("Cancel").first().expect("a Cancel button");
         driver.click(cancel.center(), Modifiers::NONE);
-        assert!(!driver.app.print_open, "Cancel closes the dialog");
+        driver.frames(3);
+        assert!(!driver.app.print_open, "Cancel closes the pane");
+        assert!(driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "Cancel returns to the File page's New view");
         assert_eq!(driver.app.status, before, "nothing was printed");
+    }
+
+    #[test]
+    fn file_page_file_commands_stay_on_the_page_when_their_dialog_is_cancelled() {
+        let (mut driver, _ids) = Driver::new();
+        driver.frames(3);
+        let entries = crate::filepage::file_page_commands(true, false);
+        let mut labels = vec!["\u{2190} Back"];
+        labels.extend(entries.iter().map(|(_, label, _)| *label));
+        let letters = crate::ribbon::label_key_tip_letters(&labels);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        let tap = |driver: &mut Driver| {
+            driver.modifiers = Modifiers::ALT;
+            driver.frames(1);
+            driver.modifiers = Modifiers::NONE;
+            driver.frames(2);
+        };
+        for wanted in ["Open...", "Open in new tab...", "Open model JSON...", "Check a file...", "Open and Repair...", "Save", "Save as...", "Save model JSON..."] {
+            let index = entries.iter().position(|(_, label, _)| *label == wanted).unwrap_or_else(|| panic!("no entry {wanted}"));
+            assert!(entries[index].0, "{wanted} is enabled for a drawing");
+            tap(&mut driver);
+            assert!(driver.app.key_tips, "key tips on the File page");
+            driver.run(vec![Event::Text(letters[index + 1].to_ascii_lowercase().to_string())]);
+            driver.frames(3);
+            assert!(driver.app.file_page_open(), "{wanted} cancelled: still on the File page ({})", driver.app.status);
+            assert!(!driver.app.options_open && !driver.app.print_open && !driver.app.key_tips);
+            assert!(!driver.texts("Blank drawing").is_empty(), "{wanted} cancelled: the File page's New view is shown");
+            assert!(driver.app.engine.document().is_some(), "{wanted} cancelled: the drawing is still open");
+        }
+        // Back still leaves the File page
+        let back = *driver.texts("\u{2190} Back").first().expect("the Back entry");
+        driver.click(back.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open());
+    }
+
+    #[test]
+    fn the_print_pane_opens_on_the_file_page_and_new_or_cancel_returns_to_the_new_view() {
+        let (mut driver, _) = Driver::new();
+        driver.frames(3);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        let scroll_bottom = |driver: &mut Driver| {
+            driver.run(vec![Event::PointerMoved(pos2(80.0, 400.0))]);
+            for _ in 0..6 {
+                driver.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -600.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+                driver.frames(2);
+            }
+        };
+        scroll_bottom(&mut driver);
+        let print = *driver.texts("Print...").first().expect("the Print entry");
+        assert!(print.center().y > 0.0 && print.center().y < 900.0, "Print... scrolled into view: {print:?}");
+        driver.click(print.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert!(driver.app.print_open && driver.app.file_page_open(), "{}", driver.app.status);
+        assert!(!driver.texts("Header").is_empty() && driver.texts("Blank drawing").is_empty(), "the Print pane took the New view's place");
+        // New goes back to the New view without printing
+        let new = *driver.texts("New").iter().find(|rect| rect.center().x < 200.0).expect("the New entry");
+        driver.click(new.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.print_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "New returns to the New view");
+        // Cancel returns to the New view too
+        scroll_bottom(&mut driver);
+        let print = *driver.texts("Print...").first().expect("the Print entry");
+        driver.click(print.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert!(driver.app.print_open);
+        let cancel = *driver.texts("Cancel").first().expect("the Cancel button");
+        driver.click(cancel.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.print_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "Cancel returns to the New view");
+        // Print pane then Esc leaves the File page
+        scroll_bottom(&mut driver);
+        let print = *driver.texts("Print...").first().expect("the Print entry");
+        driver.click(print.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert!(driver.app.print_open);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.print_open && !driver.app.file_page_open(), "Esc leaves the File page");
     }
 }
 
@@ -9560,6 +9954,9 @@ mod file_dialog {
     }
 
     pub fn open_package() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         run_ext(false, "Check a file", None, "Visio files", "vsdx;*.vssx;*.vstx;*.vsdm;*.vssm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx")
     }
 
@@ -9572,18 +9969,30 @@ mod file_dialog {
     }
 
     pub fn open() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         run(false, "Open Visio drawing", None)
     }
 
     pub fn save_as(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         run(true, "Save Visio drawing as", Some(default_name))
     }
 
     pub fn save_model_json(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         run_ext(true, "Save model JSON as", Some(default_name), "LayoutCraft model files", "json")
     }
 
     pub fn open_model_json() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         run_ext(false, "Open model JSON", None, "LayoutCraft model files", "json")
     }
 }
@@ -9615,6 +10024,9 @@ mod file_dialog {
     const DRAWINGS: &[&str] = &["vsdx", "vstx", "vsdm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx", "excalidraw", "drawio", "bpmn", "bpm", "dxf", "json"];
 
     pub fn open() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         FileDialog::new()
             .set_title("Open Visio drawing")
             .add_filter("Visio, Excalidraw, draw.io, DXF and LayoutCraft model files", DRAWINGS)
@@ -9622,6 +10034,9 @@ mod file_dialog {
             .pick_file()
     }
     pub fn save_as(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         FileDialog::new()
             .set_title("Save Visio drawing as")
             .set_file_name(default_name)
@@ -9629,9 +10044,15 @@ mod file_dialog {
             .save_file()
     }
     pub fn save_model_json(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         FileDialog::new().set_title("Save model JSON as").set_file_name(default_name).add_filter("LayoutCraft model files", &["json"]).save_file()
     }
     pub fn open_model_json() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         FileDialog::new().set_title("Open model JSON").add_filter("LayoutCraft model files", &["json"]).pick_file()
     }
     pub fn save_csv(default_name: &str) -> Option<PathBuf> {
@@ -9644,6 +10065,9 @@ mod file_dialog {
         FileDialog::new().set_title("Open stencil").add_filter("Visio stencils", &["vssx", "vss", "vsx"]).pick_file()
     }
     pub fn open_package() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         FileDialog::new()
             .set_title("Check a file")
             .add_filter("Visio files", &["vsdx", "vssx", "vstx", "vsdm", "vssm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx"])
@@ -10453,8 +10877,10 @@ struct LayoutCraftApp {
     /// The fonts of the open page that are not installed here, with what is drawn instead.
     font_warnings: Vec<FontSubstitution>,
     doc_props_open: bool,
-    /// What is typed in the document properties window (key, text) while it is open; `None` until it is filled from the document.
+    /// What is typed in the Document properties pane of the File page (key, text); `None` until it is filled from the document.
     doc_props_draft: Option<Vec<(&'static str, String)>>,
+    /// The last message of the Document properties pane ("Properties applied." or why not).
+    doc_props_message: String,
     /// The result of File > Check a file: the file's name and the report of the package check, shown in a window.
     package_report: Option<(String, serde_json::Value)>,
     /// File > New from template: the folder shown, the search text and the templates found.
@@ -10474,6 +10900,13 @@ struct LayoutCraftApp {
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
     repair_report: Option<(String, serde_json::Value)>,
     help_shortcuts_open: bool,
+    /// The editable keyboard shortcuts (Tools, Arrange, Text, View): defaults changed by the person in Options (`shortcuts.txt`).
+    key_bindings: shortcuts::ShortcutMap,
+    /// The height of the ribbon's command area (File > Options, kept in `ribbon-size.txt`).
+    ribbon_size: ribbon::RibbonSize,
+    /// The shortcut waiting for its new keys in Options, and the last message of the shortcut editor.
+    shortcut_capture: Option<String>,
+    shortcut_message: String,
     /// A widget had the keyboard when this frame began.
     focus_at_frame_start: bool,
     /// The Snap and Attach window is open.
@@ -10667,13 +11100,18 @@ struct LayoutCraftApp {
     arrow_shape: Option<String>,
     line_ends_read: Option<connectors::LineEndsRead>,
     export_open: bool,
+    /// The last message of the Export pane of the File page ("Exported ... to ..." or why not).
+    export_message: String,
     /// File > Print: the dialog, and what it was set to (print.rs).
     print_open: bool,
     /// The Print Preview window is open, and what it shows.
     print_preview_open: bool,
     print_preview: Option<print::Preview>,
-    /// The Options window is open; the quick access toolbar's commands and the ribbon commands left out.
+    /// The Options pane (in place of the File page's New view) is shown; the quick access toolbar's commands and the ribbon
+    /// commands left out.
     options_open: bool,
+    /// The last command was chosen on the File page: if its dialog is cancelled the File page comes back.
+    file_page_command: bool,
     /// File > Options text fields, loaded when the window opens: My Shapes folder and template folder.
     options_my_shapes: Option<String>,
     options_template_folder: Option<String>,
@@ -10830,6 +11268,7 @@ impl LayoutCraftApp {
             font_warnings: Vec::new(),
             doc_props_open: false,
             doc_props_draft: None,
+            doc_props_message: String::new(),
             package_report: None,
             template_window: None,
             layout_window: None,
@@ -10842,6 +11281,10 @@ impl LayoutCraftApp {
             hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
             help_shortcuts_open: false,
+            key_bindings: shortcuts::ShortcutMap::default(),
+            ribbon_size: ribbon::RibbonSize::default(),
+            shortcut_capture: None,
+            shortcut_message: String::new(),
             focus_at_frame_start: false,
             snap_open: false,
             overview_open: false,
@@ -10963,10 +11406,12 @@ impl LayoutCraftApp {
             stencil_textures: Default::default(),
             armed_master: None,
             export_open: false,
+            export_message: String::new(),
             print_open: false,
             print_preview_open: false,
             print_preview: None,
             options_open: false,
+            file_page_command: false,
             options_my_shapes: None,
             options_template_folder: None,
             hidden_commands: Default::default(),
@@ -11098,6 +11543,151 @@ impl LayoutCraftApp {
                 self.command_key_tips = !self.ribbon_collapsed;
                 return;
             }
+        }
+    }
+
+    /// Keep the changed shortcuts in `shortcuts.txt`.
+    fn save_shortcuts(&self) {
+        #[cfg(not(test))]
+        {
+            let _ = settings::write_text("shortcuts.txt", &self.key_bindings.save_text());
+        }
+    }
+
+    /// Finish capturing a shortcut key in Options: accept it (unless another listed command has it) or show why not.
+    fn finish_shortcut_capture(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        let Some(id) = self.shortcut_capture.take() else {
+            return;
+        };
+        let label = shortcuts::find(&id).map_or(id.as_str(), |shortcut| shortcut.label);
+        match shortcuts::captured_binding(modifiers, key) {
+            Err(problem) => self.shortcut_message = problem,
+            Ok(binding) => {
+                if let Some(other) = self.key_bindings.conflict(&id, &binding) {
+                    self.shortcut_message = format!("{} is already used by {other}. {label} stays {}.", binding.display(), self.key_bindings.binding(&id).map(|b| b.display()).unwrap_or_default());
+                } else {
+                    self.key_bindings.set(&id, binding.clone());
+                    self.shortcut_message = format!("{label}: {}.", binding.display());
+                    self.save_shortcuts();
+                }
+            }
+        }
+    }
+
+    /// The Document properties pane of the File page (shown in place of the New view): the drawing's title, subject, creator,
+    /// keywords, description, category, manager and company. Apply writes them as one undo step; New returns to the New view.
+    /// The Export pane of the File page (shown in place of the New view): choose a format, Export… writes it and Cancel or New
+    /// returns to the New view; cancelling the save dialog stays in the pane.
+    fn export_pane(&mut self, ui: &mut egui::Ui) {
+        if !self.export_open {
+            return;
+        }
+        const FORMATS: [(&str, &str, &str); 11] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files")];
+        let (mut go, mut cancel) = (false, false);
+        ui.heading("Export");
+        ui.label("Export the current page as:");
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(760.0);
+            for (i, (text, _, _)) in FORMATS.iter().enumerate() {
+                ui.radio_value(&mut self.export_format, i, *text);
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Export\u{2026}").clicked() {
+                    go = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+            if !self.export_message.is_empty() {
+                ui.label(egui::RichText::new(&self.export_message).strong());
+            }
+        });
+        if cancel {
+            self.export_open = false;
+            self.export_message.clear();
+            return;
+        }
+        if go {
+            let (_, ext, label) = FORMATS[self.export_format];
+            let page = self.page_index;
+            let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
+            let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7);
+            let message = match made {
+                Ok((text, what)) => {
+                    if let Some(path) = file_dialog::save_ext(&format!("{stem}.{ext}"), label, ext) {
+                        match host::write_file(&path, &text) {
+                            Ok(()) => format!("Exported {what} to {}", path.display()),
+                            Err(error) => format!("Could not save {}: {error}", path.display()),
+                        }
+                    } else {
+                        "Export cancelled.".to_string()
+                    }
+                }
+                Err(error) => format!("Cannot export: {error}"),
+            };
+            self.status = message.clone();
+            self.export_message = message;
+        }
+    }
+
+    fn doc_props_pane(&mut self, ui: &mut egui::Ui) {
+        if !self.doc_props_open {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        const FIELDS: [(&str, &str); 8] = [("Title", "title"), ("Subject", "subject"), ("Creator", "creator"), ("Keywords", "keywords"), ("Description", "description"), ("Category", "category"), ("Manager", "manager"), ("Company", "company")];
+        if self.doc_props_draft.is_none() {
+            let props = self.engine.doc_props_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+            self.doc_props_draft = Some(FIELDS.iter().map(|(_, key)| (*key, props.as_ref().and_then(|props| props.get(*key)).and_then(|value| value.as_str()).unwrap_or("").to_string())).collect());
+        }
+        let mut apply = false;
+        ui.heading("Document properties");
+        ui.label("These describe the whole drawing; Apply writes them as one undo step.");
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(760.0);
+            if let Some(draft) = self.doc_props_draft.as_mut() {
+                egui::Grid::new("doc-props").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    for ((label, _), (_, value)) in FIELDS.iter().zip(draft.iter_mut()) {
+                        let name = ui.label(*label).id;
+                        let edit = if *label == "Description" { egui::TextEdit::multiline(value).desired_rows(3) } else { egui::TextEdit::singleline(value) };
+                        ui.add(edit.desired_width(420.0)).labelled_by(name);
+                        ui.end_row();
+                    }
+                });
+            }
+            if ui.button("Apply").clicked() {
+                apply = true;
+            }
+            if !self.doc_props_message.is_empty() {
+                ui.label(egui::RichText::new(&self.doc_props_message).strong());
+            }
+        });
+        if apply {
+            let json: serde_json::Map<String, serde_json::Value> = self.doc_props_draft.iter().flatten().map(|(key, value)| ((*key).to_string(), serde_json::Value::String(value.clone()))).collect();
+            let result = self.engine.page_op(11, self.page_index, 0, &serde_json::Value::Object(json).to_string()).map(|_| ());
+            let failure = result.as_ref().err().cloned();
+            let selected = self.selected.clone();
+            self.finish_edit(&ctx, result, "Changed the document properties", selected);
+            self.doc_props_message = match failure {
+                Some(error) => format!("Could not apply: {error}"),
+                None => "Properties applied.".to_string(),
+            };
+        }
+    }
+
+    /// A File page command's dialog was cancelled (or nothing was chosen): bring the File page back instead of leaving the user
+    /// on the canvas. Does nothing for the same command started from elsewhere (Ctrl+O, the command search).
+    fn file_page_cancel(&mut self) {
+        if !self.file_page_command {
+            return;
+        }
+        if let Some(index) = self.ribbon.tabs.iter().position(|tab| tab.name == "File") {
+            self.ribbon_tab = index;
+            self.options_open = false;
+            self.print_open = false;
+            self.key_tips = false;
+            self.command_key_tips = false;
         }
     }
 
@@ -11317,9 +11907,13 @@ impl LayoutCraftApp {
         if cfg!(target_arch = "wasm32") {
             #[cfg(target_arch = "wasm32")]
             host::unavailable("Opening in a new tab here");
+            self.file_page_cancel();
             return;
         }
-        let Some(path) = file_dialog::open() else { return };
+        let Some(path) = file_dialog::open() else {
+            self.file_page_cancel();
+            return;
+        };
         self.open_path_in_new_tab(ctx, &path);
     }
 
@@ -14054,6 +14648,7 @@ impl LayoutCraftApp {
             return;
         }
         let Some(path) = file_dialog::open() else {
+            self.file_page_cancel();
             return;
         };
         self.path_input = path.display().to_string();
@@ -14067,6 +14662,7 @@ impl LayoutCraftApp {
     /// File > Open and Repair...: choose a file, repair it on a copy and open the copy.
     fn open_repaired_dialog(&mut self, ctx: &egui::Context) {
         let Some(path) = file_dialog::open_package() else {
+            self.file_page_cancel();
             return;
         };
         if self.dirty {
@@ -14133,6 +14729,7 @@ impl LayoutCraftApp {
             .unwrap_or("drawing.vsdx")
             .to_string();
         let Some(path) = file_dialog::save_as(&default_name) else {
+            self.file_page_cancel();
             return;
         };
         // What is written is a .vsdx package: never under an old format's name, which could be the file that was opened.
@@ -14167,6 +14764,7 @@ impl LayoutCraftApp {
             .and_then(|stem| stem.to_str())
             .map_or_else(|| "drawing.layoutcraft.json".to_string(), |stem| format!("{stem}.layoutcraft.json"));
         let Some(path) = file_dialog::save_model_json(&default_name) else {
+            self.file_page_cancel();
             return;
         };
         let path = model_json_name(&path);
@@ -14310,6 +14908,36 @@ impl LayoutCraftApp {
 
     /// The ribbon: tab strip and the groups of the chosen tab, from the web ribbon's data (`ribbon.rs`). Commands the native app has are
     /// live, the others are greyed out with a tooltip.
+    /// The window's top row: the quick access toolbar buttons and, with the app's own title bar, the app icon before them, the
+    /// drawing's name in the middle and the window buttons at the end. The ribbon and the File page draw this same row.
+    fn window_top_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, action: &mut Option<Action>) {
+        let own = titlebar::own_title_bar();
+        ui.horizontal(|ui| {
+            if own {
+                titlebar::app_icon(ui, ui.spacing().interact_size.y + 4.0);
+            }
+            let compact = std::mem::replace(&mut self.ribbon_compact, true);
+            for id in self.qat_commands.clone() {
+                self.ribbon_button(ui, ctx, &id, action);
+            }
+            self.ribbon_compact = compact;
+            if own {
+                // up to the window's top and right border (over the panel's margin), so that the corner is the close button
+                let window = ctx.content_rect();
+                let row = ui.min_rect();
+                let top = window.top();
+                let buttons = egui::Rect::from_min_max(egui::pos2(window.right() - 3.0 * 46.0, top), egui::pos2(window.right(), row.bottom()));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::right_to_left(egui::Align::Min)), |ui| {
+                    titlebar::window_buttons(ui, buttons.height());
+                });
+                let free = egui::Rect::from_min_max(egui::pos2(row.right() + 8.0, top), egui::pos2(buttons.left(), row.bottom()));
+                if free.width() > 0.0 {
+                    titlebar::drag_area(ui, free, &self.shown_title);
+                }
+            }
+        });
+    }
+
     fn draw_ribbon(&mut self, ui: &mut egui::Ui, action: &mut Option<Action>) {
         let ctx = ui.ctx().clone();
         // in a narrow window the buttons that have an icon and a text show only the icon, on the two tabs that would not
@@ -14328,33 +14956,7 @@ impl LayoutCraftApp {
         let mut command_letters = self.ribbon.tabs.get(shown_tab).map(ribbon::command_key_tip_letters).unwrap_or_default();
         command_letters.extend(ribbon::qat_key_tip_letters(&self.qat_commands, &command_letters));
         self.key_tip_command_letters = command_letters;
-        // the top row: save, undo and redo (the quick access toolbar of the web ribbon). With the app's own title bar the row is the
-        // title bar too: the app icon before the buttons, the drawing's name in the middle and the window buttons at the end
-        let own = titlebar::own_title_bar();
-        ui.horizontal(|ui| {
-            if own {
-                titlebar::app_icon(ui, ui.spacing().interact_size.y + 4.0);
-            }
-            let compact = std::mem::replace(&mut self.ribbon_compact, true);
-            for id in self.qat_commands.clone() {
-                self.ribbon_button(ui, &ctx, &id, action);
-            }
-            self.ribbon_compact = compact;
-            if own {
-                // up to the window's top and right border (over the panel's margin), so that the corner is the close button
-                let window = ctx.content_rect();
-                let row = ui.min_rect();
-                let top = window.top();
-                let buttons = egui::Rect::from_min_max(egui::pos2(window.right() - 3.0 * 46.0, top), egui::pos2(window.right(), row.bottom()));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::right_to_left(egui::Align::Min)), |ui| {
-                    titlebar::window_buttons(ui, buttons.height());
-                });
-                let free = egui::Rect::from_min_max(egui::pos2(row.right() + 8.0, top), egui::pos2(buttons.left(), row.bottom()));
-                if free.width() > 0.0 {
-                    titlebar::drag_area(ui, free, &self.shown_title);
-                }
-            }
-        });
+        self.window_top_row(ui, &ctx, action);
         let mut search_field: Option<(egui::Rect, egui::Id, bool, bool)> = None;
         let tip_letters = {
             let names: Vec<&str> = self.ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
@@ -14365,7 +14967,7 @@ impl LayoutCraftApp {
             ui.spacing_mut().item_spacing.x = 12.0;
             for index in 0..self.ribbon.tabs.len() {
                 let name = self.ribbon.tabs[index].name.clone();
-                let response = ribbon_tab(ui, &name, self.ribbon_tab == index);
+                let response = ribbon_tab(ui, &name, self.ribbon_tab == index, self.ribbon_size.tab_height());
                 if self.key_tips {
                     // the letter sits under the tab's name, in a small box so that it reads on any background
                     let badge = egui::Rect::from_center_size(egui::pos2(response.rect.center().x, response.rect.bottom() + 2.0), egui::vec2(16.0, 16.0));
@@ -14527,6 +15129,7 @@ impl LayoutCraftApp {
                     }
                 }
                 let group_ui = ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = self.ribbon_size.group_spacing();
                     // a menu with room to stand open in the ribbon: its own rows instead of the drop-down
                     let rows = match cells.as_slice() {
                         [Cell::Menu(label, _)] => ribbon::unfolded(label, ctx.content_rect().width()),
@@ -14535,8 +15138,9 @@ impl LayoutCraftApp {
                     let large: Vec<bool> = cells.iter().map(|cell| matches!(cell, Cell::Command(id) if ribbon::is_large(id))).collect();
                     let items = ui.horizontal_top(|ui| {
                         // every group is as high as its tallest, so the names under them stand on one line
-                        ui.set_min_height(ribbon::ITEMS_HEIGHT);
-                        ui.spacing_mut().interact_size.y = (ribbon::ITEMS_HEIGHT - ui.spacing().item_spacing.y) / 2.0;
+                        let items_height = self.ribbon_size.items_height();
+                        ui.set_min_height(items_height);
+                        ui.spacing_mut().interact_size.y = (items_height - ui.spacing().item_spacing.y) / 2.0;
                         if let Some(rows) = rows {
                             ui.vertical(|ui| {
                                 self.ribbon_unfolded = true;
@@ -14664,7 +15268,7 @@ impl LayoutCraftApp {
                     });
                     // the group name centred under the items (the label takes the width of the items, not the whole row)
                     let width = items.response.rect.width().max(40.0);
-                    ui.allocate_ui_with_layout(egui::vec2(width, 14.0), egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(width, self.ribbon_size.label_height()), egui::Layout::top_down(egui::Align::Center), |ui| {
                         ui.label(egui::RichText::new(&group.name).small().weak());
                     });
                 });
@@ -14841,7 +15445,7 @@ impl LayoutCraftApp {
                 let mut on = selected;
                 ui.add_enabled(enabled, egui::Checkbox::new(&mut on, label.clone()))
             }
-            Some(texture) if large => large_button(ui, &texture, &label, enabled, selected),
+            Some(texture) if large => large_button(ui, &texture, &label, enabled, selected, self.ribbon_size),
             Some(texture) => {
                 let image = egui::Image::new(egui::load::SizedTexture::new(texture.id(), egui::vec2(18.0, 18.0)));
                 let mut button = if compact { egui::Button::image(image) } else { egui::Button::image_and_text(image, label.clone()) };
@@ -18346,6 +18950,7 @@ impl eframe::App for LayoutCraftApp {
         if self.file_page_open() {
             let chosen = self.file_page(ui);
             self.run_action(&ctx, None, chosen);
+            self.file_page_command = false;
             return;
         }
         self.tab_before_file = self.ribbon_tab;
@@ -18431,7 +19036,7 @@ impl eframe::App for LayoutCraftApp {
                 }
             }
             // text and arrange keys (`consume_edit_key`), then select all, zoom, F2 and the arrow nudge
-            if let Some(command) = ctx.input_mut(consume_edit_key) {
+            if let Some(command) = ctx.input_mut(|input| consume_edit_key(input, &self.key_bindings)) {
                 action = Some(match command {
                     EditKey::Arrange(command) => Action::Arrange(command),
                     EditKey::Size(delta) => {
@@ -18466,7 +19071,7 @@ impl eframe::App for LayoutCraftApp {
                     }
                 }
             }
-            match ctx.input_mut(consume_view_key) {
+            match ctx.input_mut(|input| consume_view_key(input, &self.key_bindings)) {
                 Some(ViewKey::Tool(tool)) => self.take_tool(tool),
                 Some(ViewKey::AlignButtons) => {
                     if !self.full_screen && self.selected.is_some() && !self.extra_selected.is_empty() {
@@ -18562,9 +19167,11 @@ impl eframe::App for LayoutCraftApp {
             }
         }
 
-        // the full-screen view shows the drawing and the status bar only
+        // the full-screen view shows the drawing and the status bar only. With the app's own title bar the ribbon row is the
+        // title bar and has to be the topmost row, so the document tabs sit under it; with the system title bar the tabs stay above.
         self.theme_hover = None;
-        if !self.full_screen && self.tabs.len() > 1 {
+        let own_title_bar = titlebar::own_title_bar();
+        if !self.full_screen && self.tabs.len() > 1 && !own_title_bar {
             egui::Panel::top("document-tabs").show(ui, |ui| {
                 self.document_tabs(ui, &mut action);
             });
@@ -18572,6 +19179,11 @@ impl eframe::App for LayoutCraftApp {
         if !self.full_screen {
             egui::Panel::top("ribbon").show(ui, |ui| {
                 self.draw_ribbon(ui, &mut action);
+            });
+        }
+        if !self.full_screen && self.tabs.len() > 1 && own_title_bar {
+            egui::Panel::top("document-tabs").show(ui, |ui| {
+                self.document_tabs(ui, &mut action);
             });
         }
         self.settle_theme_preview(&ctx);
@@ -20233,41 +20845,7 @@ impl eframe::App for LayoutCraftApp {
             self.text_editor = None;
         }
 
-        if self.export_open {
-            let mut open = true;
-            let mut go = false;
-            const FORMATS: [(&str, &str, &str); 11] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files")];
-            egui::Window::new("Export").open(&mut open).collapsible(false).show(&ctx, |ui| {
-                ui.label("Export the current page as:");
-                for (i, (text, _, _)) in FORMATS.iter().enumerate() {
-                    ui.radio_value(&mut self.export_format, i, *text);
-                }
-                if ui.button("Export…").clicked() {
-                    go = true;
-                }
-            });
-            if go {
-                let (_, ext, label) = FORMATS[self.export_format];
-                let page = self.page_index;
-                let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
-                let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7);
-                match made {
-                    Ok((text, what)) => {
-                        if let Some(path) = file_dialog::save_ext(&format!("{stem}.{ext}"), label, ext) {
-                            self.status = match host::write_file(&path, &text) {
-                                Ok(()) => format!("Exported {what} to {}", path.display()),
-                                Err(error) => format!("Could not save {}: {error}", path.display()),
-                            };
-                        }
-                    }
-                    Err(error) => self.status = format!("Cannot export: {error}"),
-                }
-            }
-            self.export_open = open;
-        }
-        self.print_window(&ctx);
         self.print_preview_window(&ctx);
-        self.options_window(&ctx);
         self.draw_svg_question(&ctx);
         if self.borders_open {
             let mut open = true;
@@ -20858,18 +21436,27 @@ impl eframe::App for LayoutCraftApp {
         self.draw_data_pane(&ctx);
         if self.help_shortcuts_open {
             let mut open = true;
-            egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).show(&ctx, |ui| {
-                for (group, rows) in help::SHORTCUTS {
-                    ui.strong(*group);
-                    egui::Grid::new(format!("shortcuts-{group}")).num_columns(2).show(ui, |ui| {
-                        for (keys, what) in *rows {
-                            ui.monospace(*keys);
-                            ui.label(*what);
+            egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).resizable(true).default_width(900.0).default_height(600.0).show(&ctx, |ui| {
+                // the list is longer than a 1080p screen: scroll inside the window; one table for every group keeps the
+                // keys and the actions in one pair of columns (each group's own grid would size its columns apart)
+                let max_height = (ctx.content_rect().height() - 140.0).clamp(180.0, 620.0);
+                egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(max_height).show(ui, |ui| {
+                    egui::Grid::new("shortcuts-table").num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
+                        for (group, rows) in help::SHORTCUTS {
+                            ui.strong(*group);
+                            ui.label("");
+                            ui.end_row();
+                            for (keys, what) in *rows {
+                                ui.monospace(*keys);
+                                ui.label(*what);
+                                ui.end_row();
+                            }
+                            ui.label("");
+                            ui.label("");
                             ui.end_row();
                         }
                     });
-                    ui.add_space(6.0);
-                }
+                });
             });
             self.help_shortcuts_open = open;
         }
@@ -20959,42 +21546,6 @@ impl eframe::App for LayoutCraftApp {
             }
             self.mcp_open = open;
         }
-        if self.doc_props_open {
-            const FIELDS: [(&str, &str); 8] = [("Title", "title"), ("Subject", "subject"), ("Creator", "creator"), ("Keywords", "keywords"), ("Description", "description"), ("Category", "category"), ("Manager", "manager"), ("Company", "company")];
-            if self.doc_props_draft.is_none() {
-                let props = self.engine.doc_props_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-                self.doc_props_draft = Some(FIELDS.iter().map(|(_, key)| (*key, props.as_ref().and_then(|props| props.get(*key)).and_then(|value| value.as_str()).unwrap_or("").to_string())).collect());
-            }
-            let mut open = true;
-            let mut apply = false;
-            if let Some(draft) = self.doc_props_draft.as_mut() {
-                egui::Window::new("Document properties").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| {
-                    ui.set_max_width(480.0);
-                    egui::Grid::new("doc-props").num_columns(2).show(ui, |ui| {
-                        for ((label, _), (_, value)) in FIELDS.iter().zip(draft.iter_mut()) {
-                            let name = ui.label(*label).id;
-                            let edit = if *label == "Description" { egui::TextEdit::multiline(value).desired_rows(3) } else { egui::TextEdit::singleline(value) };
-                            ui.add(edit.desired_width(340.0)).labelled_by(name);
-                            ui.end_row();
-                        }
-                    });
-                    if ui.button("Apply").clicked() {
-                        apply = true;
-                    }
-                });
-            }
-            if apply {
-                let json: serde_json::Map<String, serde_json::Value> = self.doc_props_draft.iter().flatten().map(|(key, value)| ((*key).to_string(), serde_json::Value::String(value.clone()))).collect();
-                let result = self.engine.page_op(11, self.page_index, 0, &serde_json::Value::Object(json).to_string()).map(|_| ());
-                let selected = self.selected.clone();
-                self.finish_edit(&ctx, result, "Changed the document properties", selected);
-            }
-            if !open {
-                self.doc_props_draft = None;
-            }
-            self.doc_props_open = open;
-        }
-
         if self.template_window.is_some() {
             let mut open = true;
             let mut chosen = None;
@@ -21568,6 +22119,8 @@ impl LayoutCraftApp {
                     host::request_pick(ctx, host::Pick::Model);
                 } else if let Some(path) = file_dialog::open_model_json() {
                     self.load(&ctx, &path);
+                } else {
+                    self.file_page_cancel();
                 }
             }
             Some(Action::SaveAs) => self.save_as_dialog(),
@@ -21671,7 +22224,22 @@ impl LayoutCraftApp {
                     self.new_drawing_sized(&ctx, width, height, metric);
                 }
             }
-            Some(Action::DocProps) => self.doc_props_open = true,
+            Some(Action::DocProps) => {
+                // Document properties is a pane of the File page (in place of its New view), like Options and Print
+                if !self.file_page_open() {
+                    self.tab_before_file = self.ribbon_tab;
+                    if let Some(index) = self.ribbon.tabs.iter().position(|tab| tab.name == "File") {
+                        self.ribbon_tab = index;
+                    }
+                }
+                self.options_open = false;
+                self.print_open = false;
+                self.doc_props_open = true;
+                self.doc_props_draft = None;
+                self.doc_props_message.clear();
+                self.export_open = false;
+                self.export_message.clear();
+            }
             Some(Action::OpenRepaired) => self.open_repaired_dialog(&ctx),
             Some(Action::CheckFile) => {
                 if let Some(path) = file_dialog::open_package() {
@@ -21680,6 +22248,8 @@ impl LayoutCraftApp {
                         Ok(bytes) => self.package_report = serde_json::from_str(&Engine::validate_package(&bytes)).ok().map(|report| (name, report)),
                         Err(error) => self.status = format!("Could not read {name}: {error}"),
                     }
+                } else {
+                    self.file_page_cancel();
                 }
             }
             Some(Action::HelpShortcuts) => self.help_shortcuts_open = true,
@@ -21740,11 +22310,56 @@ impl LayoutCraftApp {
                     self.open_builtin_stencil();
                 }
             }
-            Some(Action::Export) => self.export_open = true,
-            Some(Action::Print) => self.open_print(),
+            Some(Action::Export) => {
+                // Export is a pane of the File page (in place of its New view), like Options, Print and Document properties
+                if !self.file_page_open() {
+                    self.tab_before_file = self.ribbon_tab;
+                    if let Some(index) = self.ribbon.tabs.iter().position(|tab| tab.name == "File") {
+                        self.ribbon_tab = index;
+                    }
+                }
+                self.options_open = false;
+                self.print_open = false;
+                self.doc_props_open = false;
+                self.doc_props_draft = None;
+                self.doc_props_message.clear();
+                self.export_open = true;
+                self.export_message.clear();
+            }
+            Some(Action::Print) => {
+                // Print is a pane of the File page (in place of its New view), like Options
+                if self.engine.export().is_some() {
+                    if !self.file_page_open() {
+                        self.tab_before_file = self.ribbon_tab;
+                        if let Some(index) = self.ribbon.tabs.iter().position(|tab| tab.name == "File") {
+                            self.ribbon_tab = index;
+                        }
+                    }
+                    self.options_open = false;
+                    self.doc_props_open = false;
+                    self.doc_props_draft = None;
+                    self.export_open = false;
+                    self.export_message.clear();
+                    self.open_print();
+                } else {
+                    self.status = "Open a drawing to print it.".to_string();
+                }
+            }
             Some(Action::PrintPreview) => self.open_print_preview(),
             Some(Action::Options) => {
+                // Options is a pane of the File page (in place of its New view)
+                if !self.file_page_open() {
+                    self.tab_before_file = self.ribbon_tab;
+                    if let Some(index) = self.ribbon.tabs.iter().position(|tab| tab.name == "File") {
+                        self.ribbon_tab = index;
+                    }
+                }
                 self.options_open = true;
+                self.print_open = false;
+                self.doc_props_open = false;
+                self.doc_props_draft = None;
+                self.export_open = false;
+                self.export_message.clear();
                 self.options_my_shapes = None;
                 self.options_template_folder = None;
             }

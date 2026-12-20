@@ -5139,6 +5139,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_screen_tip_on_a_connector_is_shown_when_the_pointer_rests_on_it() {
+        let (mut driver, ids) = Driver::new();
+        let connector = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        driver.app.engine.page_op(46, 0, 0, &format!("{connector}|Feed from A")).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        assert_eq!(driver.app.hover_tip_of(&connector), "Feed from A", "the connector carries its own tip");
+        let route = driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).expect("the connector is drawn").1;
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let at = driver.app.scene_to_screen(route[0] + (route[1] - route[0]) * 0.5, image);
+        driver.run(vec![Event::PointerMoved(at)]);
+        driver.frames(10);
+        assert!(!driver.texts("Feed from A").is_empty(), "the connector's tip is shown while the pointer rests on it");
+        // a connector without a tip shows nothing
+        let _ = driver.app.engine.page_op(46, 0, 0, &format!("{connector}|")).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.app.hover_tip.borrow_mut().take();
+        driver.run(vec![Event::PointerMoved(pos2(at.x + 1.0, at.y))]);
+        driver.frames(10);
+        assert_eq!(driver.app.hover_tip_of(&connector), "");
+    }
+
+    #[test]
     fn a_file_changed_on_disk_is_never_written_over_without_asking() {
         let (mut driver, _) = Driver::new();
         let ctx = driver.ctx.clone();
@@ -19751,6 +19774,11 @@ impl eframe::App for LayoutCraftApp {
                         if let Some(under) = self.pick_shape(scene_pointer) {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                             let tip = self.hover_tip_of(&under);
+                            if !tip.is_empty() && self.drag.is_none() {
+                                response.clone().on_hover_text_at_pointer(tip);
+                            }
+                        } else if let Some(connector) = self.pick_connector(scene_pointer) {
+                            let tip = self.hover_tip_of(&connector);
                             if !tip.is_empty() && self.drag.is_none() {
                                 response.clone().on_hover_text_at_pointer(tip);
                             }

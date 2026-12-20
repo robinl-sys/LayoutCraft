@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Screen tips on connectors: resting the pointer on a connector in the desktop canvas shows its screen tip (Visio's Comment cell), as shapes already did.
 - Key tips: after tapping Alt and picking a ribbon tab with its letter, the letters of that tab's command buttons appear and a letter runs the command; Esc or a click closes them.
 - Options: an opt-in Simplified ribbon keeps about twenty everyday commands (File, Home, Insert, Review and View) and drops the specialist tabs; untick it or Restore the defaults for the full ribbon.
 - draw.io import: the flowchart annotation stencils (`mxgraph.flowchart.annotation_1` and `annotation_2`) are drawn as their open bracket lines and leader instead of plain boxes.

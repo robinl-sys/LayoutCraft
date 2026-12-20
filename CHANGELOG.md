@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Spell check in the Edit text window underlines misspelled words live as you type, honouring words added to the dictionary and ignored words.
 - Performance measurements: `tools/bench-large-drawings.sh` and `large_drawing_bench --write` write the generated 100, 500 and 2000-shape public fixtures and time build, open, render, move and undo; timings re-measured 2026-12-20 in docs/07.
 - Screen tips on connectors: resting the pointer on a connector in the desktop canvas shows its screen tip (Visio's Comment cell), as shapes already did.
 - Key tips: after tapping Alt and picking a ribbon tab with its letter, the letters of that tab's command buttons appear and a letter runs the command; Esc or a click closes them.

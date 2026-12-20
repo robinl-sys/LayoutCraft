@@ -54,6 +54,24 @@ fn whole_document_check_reports_each_page() {
 }
 
 #[test]
+fn any_text_can_be_checked_for_live_underlines() {
+    let engine = Engine::default();
+    let text = "Backgroud recieve with BPMN and the";
+    let ranges: serde_json::Value = serde_json::from_str(&engine.spellcheck_ranges_json(text, &[])).unwrap();
+    let issues = ranges.as_array().unwrap();
+    let words: Vec<&str> = issues.iter().map(|i| i["word"].as_str().unwrap()).collect();
+    assert_eq!(words, ["Backgroud", "recieve"]);
+    for issue in issues {
+        let (start, end) = (issue["start"].as_u64().unwrap() as usize, issue["end"].as_u64().unwrap() as usize);
+        assert_eq!(&text[start..end], issue["word"].as_str().unwrap());
+        assert!(issue.get("suggestions").is_none(), "ranges only, no slow suggestions: {issue}");
+    }
+    let fewer: serde_json::Value = serde_json::from_str(&engine.spellcheck_ranges_json(text, &["Backgroud".to_string()])).unwrap();
+    assert_eq!(fewer.as_array().unwrap().len(), 1);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&engine.spellcheck_ranges_json("Background receive", &[])).unwrap().as_array().unwrap().len(), 0);
+}
+
+#[test]
 fn no_document_is_an_error() {
     let engine = Engine::default();
     assert!(engine.spellcheck_page_json(0, &[]).is_err());

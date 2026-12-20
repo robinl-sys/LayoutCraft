@@ -275,8 +275,7 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   changes the text on that page as one undo step without switching the page shown. Tests: `spellcheck.rs` unit tests,
   `layoutcraft-engine/tests/spellcheck.rs` (including the whole-document check), the app tests `f7_finds_misspellings_and_changes_or_ignores_them`,
   `review_ribbon_spelling_button_opens_spell_check` for the Review tab button (its own icon `spelling.svg`, drawn for this project), and
-  `spell_check_can_check_every_page_and_fix_a_word_on_another_page`. Limits: English only (a language's own dictionary is not built yet), no live
-  underlines in the text editor.
+  `spell_check_can_check_every_page_and_fix_a_word_on_another_page`. Live underlines (2026-12-20): the Edit text window underlines misspelled words as you type, using `Engine::spellcheck_ranges_json(text, extra)` (words and byte ranges only, no slow suggestions; words added to the dictionary and ignored words are honoured). Test: `the_text_editor_underlines_misspelled_words_live` in `layoutcraft-app` and `any_text_can_be_checked_for_live_underlines` in `layoutcraft-engine/tests/spellcheck.rs`. Limits: English only (a language's own dictionary is not built yet; multi-language dictionaries wait for the language and native-review decision).
 - **Options consolidation (2026-12-19):** done per the maintainer's choices: UI color mode (renamed from Palette), Files and folders (My Shapes folder, template folder, built-in template paper, Clear recent list), Language choice, the remembered SVG choice (with Ask each time to forget it), and a This drawing section with the Snap and Attach glue settings; mirrored controls stay where they were. Still not in Options: view toggles and snap strength, wheel zoom, per-page Ruler & Grid, container settings and page setup.
 
 ## Languages: the message table (todo T3-05 step 1)

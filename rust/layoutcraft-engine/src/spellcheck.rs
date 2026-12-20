@@ -209,10 +209,17 @@ impl Engine {
         Ok(Value::Array(issues).to_string())
     }
 
+    /// The misspelled words in any text (the text editor's live underlines), in text order, as JSON:
+    /// `[{"word", "start", "end"}]`, byte ranges into `text`; no suggestions are worked out, so it is quick to
+    /// call as the text changes. `extra_words` are words added by the person. Needs no document.
+    pub fn spellcheck_ranges_json(&self, text: &str, extra_words: &[String]) -> String {
+        Value::Array(spell_issues(text, &normalised_extra(extra_words), None, false)).to_string()
+    }
+
     fn page_spelling_issues(&self, page: usize, extra_words: &[String]) -> Result<Vec<Value>, String> {
         let document = self.document.as_ref().ok_or("no document")?;
         let page_data = document.pages.get(page).ok_or("no such page")?;
-        let extra: Vec<String> = extra_words.iter().map(|word| word.trim().to_lowercase()).filter(|word| !word.is_empty()).collect();
+        let extra = normalised_extra(extra_words);
         let mut seen: HashSet<String> = HashSet::new();
         let mut issues: Vec<Value> = Vec::new();
         for shape in &page_data.shapes {
@@ -223,25 +230,42 @@ impl Engine {
             if !seen.insert(owner.to_string()) {
                 continue;
             }
-            for (start, end, word) in words_in(text) {
-                if skip(word) {
-                    continue;
-                }
-                let lower = word.to_lowercase();
-                if is_known_lower(&lower, &extra) {
-                    continue;
-                }
-                issues.push(json!({
-                    "owner": owner,
-                    "word": word,
-                    "start": start,
-                    "end": end,
-                    "suggestions": suggestions(word, &extra),
-                }));
-            }
+            issues.extend(spell_issues(text, &extra, Some(owner), true));
         }
         Ok(issues)
     }
+}
+
+fn normalised_extra(extra_words: &[String]) -> Vec<String> {
+    extra_words.iter().map(|word| word.trim().to_lowercase()).filter(|word| !word.is_empty()).collect()
+}
+
+/// The misspellings of one text, in order; with `owner` the issue names the shape (page checks), without it only the word and its
+/// byte range (the text editor); `with_suggestions` works out the suggestions, which is slow for a long text.
+fn spell_issues(text: &str, extra: &[String], owner: Option<&str>, with_suggestions: bool) -> Vec<Value> {
+    let mut issues = Vec::new();
+    for (start, end, word) in words_in(text) {
+        if skip(word) {
+            continue;
+        }
+        let lower = word.to_lowercase();
+        if is_known_lower(&lower, extra) {
+            continue;
+        }
+        issues.push(match (owner, with_suggestions) {
+            (Some(owner), true) => json!({
+                "owner": owner,
+                "word": word,
+                "start": start,
+                "end": end,
+                "suggestions": suggestions(word, extra),
+            }),
+            (Some(owner), false) => json!({"owner": owner, "word": word, "start": start, "end": end}),
+            (None, true) => json!({"word": word, "start": start, "end": end, "suggestions": suggestions(word, extra)}),
+            (None, false) => json!({"word": word, "start": start, "end": end}),
+        });
+    }
+    issues
 }
 
 #[cfg(test)]

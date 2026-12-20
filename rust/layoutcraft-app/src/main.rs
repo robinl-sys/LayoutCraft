@@ -5139,6 +5139,43 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_text_editor_underlines_misspelled_words_live() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.edit(0, 8, &format!("{}\nBackgroud recieve", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.open_text_editor();
+        driver.frames(4);
+        let editor = driver.app.text_editor.as_ref().expect("the editor is open");
+        assert_eq!(editor.spell_ranges.len(), 2, "two words underlined: {:?}", editor.spell_ranges);
+        let text = editor.text.clone();
+        assert_eq!(text, "Backgroud recieve");
+        let marked_text = |driver: &Driver, wanted: &str| -> Vec<String> {
+            let mut marked = Vec::new();
+            for clipped in &driver.drawn {
+                if let egui::Shape::Text(shown) = &clipped.shape {
+                    if shown.galley.job.text == wanted {
+                        for section in &shown.galley.job.sections {
+                            if section.format.underline != egui::Stroke::NONE {
+                                marked.push(shown.galley.job.text[section.byte_range.start.0..section.byte_range.end.0].to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            marked
+        };
+        assert_eq!(marked_text(&driver, &text), ["Backgroud", "recieve"], "the misspellings are underlined in the editor");
+        // typing a correction updates the marks without reopening the editor
+        if let Some(editor) = &mut driver.app.text_editor {
+            editor.text = "Background receive".to_string();
+        }
+        driver.frames(3);
+        assert!(driver.app.text_editor.as_ref().unwrap().spell_ranges.is_empty(), "the corrected text has no mark");
+        assert!(marked_text(&driver, "Background receive").is_empty(), "no underline remains after the correction");
+    }
+
+    #[test]
     fn a_screen_tip_on_a_connector_is_shown_when_the_pointer_rests_on_it() {
         let (mut driver, ids) = Driver::new();
         let connector = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
@@ -10046,6 +10083,9 @@ struct TextEditor {
     range_pt: f64,
     range_colour: egui::Color32,
     range_font: String,
+    /// Live spelling underlines: the text the marks were made for and the byte ranges of its misspelled words.
+    spell_text: String,
+    spell_ranges: Vec<(usize, usize)>,
 }
 
 /// What `LayoutCraftApp::layer_cache` keeps for one page.
@@ -13998,7 +14038,7 @@ impl LayoutCraftApp {
         // the model keeps the size in px (96 per inch); the editor shows points
         let font_pt = (shape.font_size.unwrap_or(12.0 * 96.0 / 72.0) * 72.0 / 96.0 * 10.0).round() / 10.0;
         let range_font = shape.font_family.as_deref().map(first_font_name).unwrap_or_default();
-        self.text_editor = Some(TextEditor { visio_id: id, text, bold, italic, underline, font_pt, initial: (bold, italic, underline, font_pt), focus: true, selection: None, range_pt: font_pt, range_colour: egui::Color32::from_rgb(0xc0, 0x00, 0x00), range_font });
+        self.text_editor = Some(TextEditor { visio_id: id, text, bold, italic, underline, font_pt, initial: (bold, italic, underline, font_pt), focus: true, selection: None, range_pt: font_pt, range_colour: egui::Color32::from_rgb(0xc0, 0x00, 0x00), range_font, spell_text: String::new(), spell_ranges: Vec::new() });
     }
 
     /// Write the text (op 8) and, when given, the character format (op 10 style JSON) as ONE undo step.
@@ -19791,6 +19831,25 @@ impl eframe::App for LayoutCraftApp {
         let mut cancel_text = false;
         let mut format_range: Option<(String, String, (usize, usize), CharFormat)> = None;
         let families = if self.text_editor.is_some() { self.font_list.get_or_insert_with(installed_font_families).clone() } else { Vec::new() };
+        // live spelling marks: check the editor's text again only when it changed (no suggestions are worked out here)
+        if self.text_editor.as_ref().is_some_and(|editor| editor.spell_text != editor.text) {
+            let text = self.text_editor.as_ref().map(|editor| editor.text.clone()).unwrap_or_default();
+            let words = self.spellcheck_words();
+            let ignored = self.spellcheck_ignored.clone();
+            let mut ranges = Vec::new();
+            if let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(&self.engine.spellcheck_ranges_json(&text, &words)) {
+                for issue in list {
+                    let (Some(word), Some(start), Some(end)) = (issue["word"].as_str(), issue["start"].as_u64(), issue["end"].as_u64()) else { continue };
+                    if !ignored.contains(&word.to_lowercase()) {
+                        ranges.push((start as usize, end as usize));
+                    }
+                }
+            }
+            if let Some(editor) = &mut self.text_editor {
+                editor.spell_text = text;
+                editor.spell_ranges = ranges;
+            }
+        }
         if let Some(editor) = &mut self.text_editor {
             egui::Window::new("Edit text")
                 .collapsible(false)
@@ -19798,9 +19857,43 @@ impl eframe::App for LayoutCraftApp {
                 // the rows of buttons wrap at this width instead of making the window as wide as they are long
                 .default_width(400.0)
                 .show(&ctx, |ui| {
+                    // the text field with the misspelled words underlined (a red wavy-like mark: a red underline stroke)
+                    let ranges = editor.spell_ranges.clone();
+                    let mut layouter = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, wrap_width: f32| {
+                        let text = buffer.as_str();
+                        let font_id = egui::TextStyle::Body.resolve(ui.style());
+                        let colour = ui.visuals().text_color();
+                        let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font_id));
+                        let line_height = row_height + ui.spacing().extra_text_line_spacing;
+                        let mut plain = egui::text::TextFormat::simple(font_id, colour);
+                        plain.line_height = Some(line_height);
+                        let mut marked = plain.clone();
+                        marked.underline = egui::Stroke::new(1.5, ui.visuals().error_fg_color);
+                        let mut job = egui::text::LayoutJob::default();
+                        job.wrap.max_width = wrap_width;
+                        job.halign = egui::Align::LEFT;
+                        job.keep_trailing_whitespace = true;
+                        let mut at = 0usize;
+                        for &(start, end) in &ranges {
+                            let (start, end) = (start.min(text.len()), end.min(text.len()));
+                            if start < at || end <= start || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+                                continue;
+                            }
+                            if start > at {
+                                job.append(&text[at..start], 0.0, plain.clone());
+                            }
+                            job.append(&text[start..end], 0.0, marked.clone());
+                            at = end;
+                        }
+                        if at < text.len() || text.is_empty() {
+                            job.append(&text[at..], 0.0, plain);
+                        }
+                        ui.fonts_mut(|fonts| fonts.layout_job(job))
+                    };
                     let output = egui::TextEdit::multiline(&mut editor.text)
                         .desired_width(360.0)
                         .desired_rows(4)
+                        .layouter(&mut layouter)
                         .show(ui);
                     let field = output.response;
                     // the field reports its selection only while it has the keyboard: keep the last one for the buttons

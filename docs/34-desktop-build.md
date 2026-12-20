@@ -144,3 +144,14 @@ Export: a frame or a module with the default style sizes is recognised and writt
 
 Connector labels: labels stay upright on horizontal, vertical and diagonal connectors and survive a draw.io export and import again (tests `a_label_on_a_vertical_connector_is_read_upright` and `labels_stay_upright_on_horizontal_vertical_and_diagonal_connectors_and_survive_export`). Tests: `layoutcraft-engine/tests/drawio_extra_shapes.rs` (a file of our own).
 
+### Annotation stencils (todo T2-07), 2026-12-20
+
+`drawio_shapes.rs` draws draw.io's two flowchart annotation stencils from plain geometry:
+
+| draw.io style | Drawn as |
+|---|---|
+| `mxgraph.flowchart.annotation_1` | an open-right bracket across the whole box: top, left and bottom lines, no right edge |
+| `mxgraph.flowchart.annotation_2` | a bracket open on the right over the right half of the box (top, right-half bottom, middle vertical) with a leader line from the left edge to the middle of that vertical |
+
+Shape and outline were taken from a rendered page of a hand-written file in the draw.io desktop app (`draw.io.exe -x -f png` 2026-12-20, nothing sent anywhere): neither shape shows a right-hand closing line, `annotation_2`'s bracket starts at half the width with the leader at mid-height, and both render unfilled even with a `fillColor` set. Each is imported as an invisible box carrying the centred label plus open line paths (fill none); neither is reported as approximated. The label stays centred across the whole box as draw.io draws it. Tests: unit test `annotation_stencils_are_open_bracket_lines` in `drawio_shapes.rs` and `draw_io_flowchart_annotation_stencils_are_drawn_as_themselves` in `tests/drawio_extra_shapes.rs`.
+

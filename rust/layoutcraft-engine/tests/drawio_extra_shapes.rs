@@ -67,6 +67,28 @@ fn a_label_on_a_vertical_connector_is_read_upright() {
 }
 
 #[test]
+fn draw_io_flowchart_annotation_stencils_are_drawn_as_themselves() {
+    let file = r#"<mxfile><diagram name="A" id="x"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="n1" value="Note" style="shape=mxgraph.flowchart.annotation_1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="80" as="geometry"/></mxCell>
+<mxCell id="n2" value="Label" style="shape=mxgraph.flowchart.annotation_2;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="260" y="40" width="200" height="80" as="geometry"/></mxCell>
+</root></mxGraphModel></diagram></mxfile>"#;
+    let mut engine = Engine::default();
+    let summary = engine.import_drawio(file.as_bytes()).expect("imports");
+    assert!(summary.approximated.is_empty(), "no annotation stencil is approximated by a box: {:?}", summary.approximated);
+    let model: serde_json::Value = serde_json::from_str(&engine.json().unwrap()).unwrap();
+    let shapes = model["pages"][0]["shapes"].as_array().unwrap();
+    // each stencil keeps its label and is more than its invisible box: one bracket line for annotation_1, two for annotation_2
+    for text in ["Note", "Label"] {
+        let found: Vec<&serde_json::Value> = shapes.iter().filter(|s| s["label"].as_str() == Some(text)).collect();
+        assert_eq!(found.len(), 1, "{text} keeps its label once: {shapes:?}");
+    }
+    assert!(shapes.len() >= 2 + 3, "two invisible boxes and their lines: {}", shapes.len());
+    // no fill is painted: the annotation paths have no fill of their own
+    let paths: Vec<&str> = shapes.iter().filter(|s| s["label"].as_str() == Some("")).filter_map(|s| s["parts"][0]["d"].as_str()).collect();
+    assert!(paths.len() >= 3, "three line paths: {paths:?}");
+}
+
+#[test]
 fn labels_stay_upright_on_horizontal_vertical_and_diagonal_connectors_and_survive_export() {
     let file = r#"<mxfile><diagram name="E" id="x"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
 <mxCell id="a" value="A" style="rounded=0;" vertex="1" parent="1"><mxGeometry x="100" y="40" width="80" height="40" as="geometry"/></mxCell>

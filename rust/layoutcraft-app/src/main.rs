@@ -8039,6 +8039,24 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.texts("This page is empty").is_empty(), "the hint goes when the page has a shape");
     }
 
+    /// Help > What's New opens the notes of this build from the changelog.
+    #[test]
+    fn help_whats_new_shows_the_notes_of_this_build() {
+        let (mut driver, _) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let help_tab = *driver.texts("Help").first().expect("the Help tab");
+        driver.click(help_tab.center(), Modifiers::NONE);
+        driver.frames(3);
+        let button = driver.named("What's New");
+        assert!(!button.is_empty(), "the Help tab has a What's New button: {:?}", driver.named.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>());
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.whats_new_open, "{}", driver.app.status);
+        assert!(!driver.texts("What's new in this build").is_empty());
+        let notes = crate::help::whats_new_notes(crate::help::CHANGELOG);
+        assert!(!notes.is_empty() && !driver.texts(&format!("\u{2022} {}", notes[0])).is_empty(), "the first note is drawn: {:?}", notes.first());
+    }
+
     #[test]
     fn a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen() {
         let (mut driver, _ids) = Driver::new();
@@ -10479,6 +10497,8 @@ struct LayoutCraftApp {
     /// The comment whose text is being changed: its ID and the text in the field.
     comment_edit: Option<(String, String)>,
     help_about_open: bool,
+    /// Help > What's New is shown: the notes of this build from the changelog.
+    whats_new_open: bool,
     about_logo: help::Logo,
     mcp_open: bool,
     mcp_server: String,
@@ -10754,6 +10774,7 @@ impl LayoutCraftApp {
             comment_text: String::new(),
             comment_edit: None,
             help_about_open: false,
+            whats_new_open: false,
             about_logo: Default::default(),
             mcp_open: false,
             mcp_server: mcpinfo::server_placeholder().to_string(),
@@ -15188,6 +15209,7 @@ impl LayoutCraftApp {
             N::ShapeData => Action::ShapeData,
             N::Find => Action::Find,
             N::HelpAbout => Action::HelpAbout,
+            N::WhatsNew => Action::WhatsNew,
             N::HelpMcp => Action::HelpMcp,
             N::PageSetup => Action::PageSetup,
             N::Comments => Action::Comments,
@@ -20437,6 +20459,24 @@ impl eframe::App for LayoutCraftApp {
                 self.about_logo = Default::default();
             }
         }
+        if self.whats_new_open {
+            let mut open = true;
+            egui::Window::new("What's New").open(&mut open).collapsible(false).resizable(true).default_width(560.0).show(&ctx, |ui| {
+                ui.heading("What's new in this build");
+                let notes = help::whats_new_notes(help::CHANGELOG);
+                if notes.is_empty() {
+                    ui.label("No notes for this build.");
+                } else {
+                    egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                        for note in notes {
+                            ui.add(egui::Label::new(format!("\u{2022} {note}")).wrap());
+                            ui.add_space(4.0);
+                        }
+                    });
+                }
+            });
+            self.whats_new_open = open;
+        }
         if self.mcp_open {
             let mut open = true;
             let mut copy_text: Option<String> = None;
@@ -21255,6 +21295,7 @@ impl LayoutCraftApp {
             Some(Action::Find) => self.open_find(),
             Some(Action::SpellCheck) => self.run_spellcheck(&ctx),
             Some(Action::HelpAbout) => self.help_about_open = true,
+            Some(Action::WhatsNew) => self.whats_new_open = true,
             Some(Action::HelpMcp) => self.mcp_open = true,
             Some(Action::PageSetup) => {
                 let size = self.engine.page_size_json(self.page_index).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
@@ -21546,6 +21587,8 @@ enum Action {
     DocProps,
     HelpShortcuts,
     HelpAbout,
+    /// Help > What's New: the notes of this build.
+    WhatsNew,
     HelpMcp,
     PageSetup,
     Comments,

@@ -67,7 +67,7 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - **Restore the defaults** resets the quick access toolbar and hidden ribbon commands only, as before.
 - Tests: `options_gathers_the_scattered_settings_and_changes_them` (every section and label, UI color mode changes the theme and says its new name, glue change one undo step, template paper, clear recent, language and SVG choices shown); the control-name test opens Options and finds every control named; `options_customise_the_quick_toolbar_and_the_ribbon` still passes.
 
-- Keyboard shortcuts are listed under Help > Keyboard shortcuts.
+- Keyboard shortcuts are listed under Help > Keyboard shortcuts; Help > What's New shows the notes of this build from the changelog (the pending entries, or the newest release after a release).
 
 ## Browser version
 

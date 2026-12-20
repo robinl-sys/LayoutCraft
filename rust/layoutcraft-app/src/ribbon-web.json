@@ -524,6 +524,9 @@
       },
       {
        "id": "helpAbout"
+      },
+      {
+       "id": "whatsNew"
       }
      ]
     },
@@ -623,6 +626,7 @@
   "helpShortcuts": "keyboard",
   "helpAbout": "about",
   "mcpInfo": "mcp",
-  "spellCheck": "spelling"
+  "spellCheck": "spelling",
+  "whatsNew": "whats-new"
  }
 }

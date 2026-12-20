@@ -5,6 +5,45 @@ use eframe::egui;
 
 pub const PRODUCT: &str = "LayoutCraft";
 
+/// The changelog of the program, shown by Help > What's New.
+pub const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+
+/// The notes of this build for Help > What's New: the bullets of the "Not released yet" section of the changelog, or of the newest
+/// release when nothing is pending. Markdown bold and code marks are removed for the window; continuation lines join their bullet.
+pub fn whats_new_notes(markdown: &str) -> Vec<String> {
+    let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+    let mut heading = String::new();
+    let mut lines: Vec<&str> = Vec::new();
+    for line in markdown.lines().chain(std::iter::once("## ")) {
+        if let Some(title) = line.strip_prefix("## ") {
+            let clean = |text: &str| text.replace("**", "").replace('`', "");
+            let mut bullets: Vec<String> = Vec::new();
+            for raw in std::mem::take(&mut lines) {
+                let trimmed = raw.trim();
+                if let Some(rest) = trimmed.strip_prefix("- ") {
+                    bullets.push(clean(rest.trim()));
+                } else if !trimmed.is_empty() && raw.starts_with("  ") {
+                    if let Some(last) = bullets.last_mut() {
+                        last.push(' ');
+                        last.push_str(&clean(trimmed));
+                    }
+                }
+            }
+            if !heading.is_empty() {
+                sections.push((heading.clone(), bullets));
+            }
+            heading = title.trim().to_string();
+        } else {
+            lines.push(line);
+        }
+    }
+    let unreleased = sections.iter().find(|(title, _)| title.eq_ignore_ascii_case("Not released yet")).filter(|(_, bullets)| !bullets.is_empty());
+    if let Some((_, bullets)) = unreleased {
+        return bullets.clone();
+    }
+    sections.into_iter().find(|(title, bullets)| !title.eq_ignore_ascii_case("Not released yet") && !bullets.is_empty()).map(|(_, bullets)| bullets).unwrap_or_default()
+}
+
 /// The logo of the About window, with a little extra for the curious.
 #[derive(Default)]
 pub struct Logo {
@@ -147,5 +186,15 @@ mod tests {
     fn about_names_the_product_and_the_privacy_line() {
         assert_eq!(PRODUCT, "LayoutCraft");
         assert!(about_text().contains("never uploaded") && about_text().contains(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn whats_new_takes_the_unreleased_notes_or_the_latest_release() {
+        let sample = "# Changelog\n\n## Not released yet\n\n- First **change** with `code`.\n- Second change\n  continued here.\n\n## 1.0.0\n\n- Old.\n";
+        assert_eq!(whats_new_notes(sample), ["First change with code.", "Second change continued here."]);
+        let released = "# Changelog\n\n## Not released yet\n\n## 1.0.0\n\n- Old one.\n- Old two.\n";
+        assert_eq!(whats_new_notes(released), ["Old one.", "Old two."]);
+        assert!(whats_new_notes("# Changelog\n").is_empty());
+        assert!(!whats_new_notes(CHANGELOG).is_empty(), "this build has notes");
     }
 }

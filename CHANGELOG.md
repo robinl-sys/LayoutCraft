@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Ribbon height: the ribbon is shorter by default (items 58 px instead of 70, smaller large buttons and icons, tighter button borders and text spacing, shorter group labels and smaller tabs); File > Options > Ribbon and toolbar has a Ribbon size choice (Small / Normal / Large) kept in `ribbon-size.txt`.
 - File page and title bar: the File page's title bar row takes the app theme's panel colour (instead of showing dark behind), and with the app's own title bar the document tabs now sit below the title bar row instead of overlapping it.
 - Keyboard shortcuts window: one aligned table for every group, and a 600 px default height with scroll so it fits a 1080p screen.
 - File page: with the app's own title bar, the File page now shows it too (app icon, drawing name, minimise, maximise and close buttons), so the window can be moved and closed from there.

@@ -366,8 +366,94 @@ pub fn unfolded(menu: &str, width: f32) -> Option<&'static [&'static [&'static s
     }
 }
 
-/// The height of a group's commands: a large button, or two small ones above each other.
-pub const ITEMS_HEIGHT: f32 = 70.0;
+/// The size of the ribbon's command area, chosen in File > Options (kept in `ribbon-size.txt`). Normal (the default) is
+/// tighter than the ribbon used to be, with smaller buttons and icons; Small leaves the most room for the drawing and Large
+/// is roomier.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RibbonSize {
+    Small,
+    Normal,
+    Large,
+}
+
+impl Default for RibbonSize {
+    fn default() -> Self {
+        Self::Normal
+    }
+}
+
+impl RibbonSize {
+    pub const ALL: [RibbonSize; 3] = [Self::Small, Self::Normal, Self::Large];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Normal => "Normal",
+            Self::Large => "Large",
+        }
+    }
+    pub fn stored(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Normal => "normal",
+            Self::Large => "large",
+        }
+    }
+    pub fn parse(text: &str) -> Self {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "small" => Self::Small,
+            "large" => Self::Large,
+            _ => Self::Normal,
+        }
+    }
+    /// The height of a group's commands: a large button, or two small ones above each other.
+    pub fn items_height(self) -> f32 {
+        match self {
+            Self::Small => 52.0,
+            Self::Normal => 58.0,
+            Self::Large => 68.0,
+        }
+    }
+    /// The side of a large button's icon.
+    pub fn large_icon(self) -> f32 {
+        match self {
+            Self::Small => 18.0,
+            Self::Normal => 22.0,
+            Self::Large => 28.0,
+        }
+    }
+    /// The gap between a large button's icon and its name.
+    pub fn large_gap(self) -> f32 {
+        match self {
+            Self::Small => 0.0,
+            Self::Normal => 0.0,
+            Self::Large => 2.0,
+        }
+    }
+    /// The room under the items for the group's name.
+    pub fn label_height(self) -> f32 {
+        match self {
+            Self::Small => 12.0,
+            Self::Normal => 12.0,
+            Self::Large => 14.0,
+        }
+    }
+    /// The vertical gap between the items and the group's name.
+    pub fn group_spacing(self) -> f32 {
+        match self {
+            Self::Small => 0.5,
+            Self::Normal => 1.0,
+            Self::Large => 2.0,
+        }
+    }
+    /// The height of the ribbon tabs.
+    pub fn tab_height(self) -> f32 {
+        match self {
+            Self::Small => 20.0,
+            Self::Normal => 22.0,
+            Self::Large => 24.0,
+        }
+    }
+}
 
 /// The commands shown large (icon over name, the full height of the group): the main command of a group.
 pub fn is_large(id: &str) -> bool {
@@ -763,6 +849,20 @@ mod tests {
         assert_eq!(columns(&[false, true, false]), [vec![0], vec![1], vec![2]]);
         assert_eq!(columns(&[true, true]), [vec![0], vec![1]]);
         assert!(columns(&[]).is_empty());
+    }
+
+    #[test]
+    fn ribbon_sizes_shrink_the_ribbon_height_in_order_and_normal_is_default() {
+        assert_eq!(RibbonSize::default(), RibbonSize::Normal);
+        assert!(RibbonSize::Small.items_height() < RibbonSize::Normal.items_height() && RibbonSize::Normal.items_height() < RibbonSize::Large.items_height());
+        assert!(RibbonSize::Normal.items_height() < 70.0, "the default ribbon is shorter than the old 70 px items");
+        assert!(RibbonSize::Small.large_icon() < RibbonSize::Normal.large_icon() && RibbonSize::Normal.large_icon() < RibbonSize::Large.large_icon());
+        assert!(RibbonSize::Small.tab_height() <= RibbonSize::Normal.tab_height() && RibbonSize::Normal.tab_height() <= RibbonSize::Large.tab_height());
+        assert!(RibbonSize::Small.group_spacing() <= RibbonSize::Normal.group_spacing());
+        for size in RibbonSize::ALL {
+            assert_eq!(RibbonSize::parse(size.stored()), size);
+        }
+        assert_eq!(RibbonSize::parse("something else"), RibbonSize::Normal);
     }
 
     #[test]

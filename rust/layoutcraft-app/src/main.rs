@@ -1353,11 +1353,11 @@ fn shape_tile(ui: &egui::Ui, rect: egui::Rect, response: &egui::Response, pictur
 /// The path text that stands for a built-in template in `Action::UseTemplate` (a real path never starts with it).
 const BUILTIN_PREFIX: &str = "builtin:";
 
-fn ribbon_tab(ui: &mut egui::Ui, name: &str, chosen: bool) -> egui::Response {
+fn ribbon_tab(ui: &mut egui::Ui, name: &str, chosen: bool, height: f32) -> egui::Response {
     let text = if chosen { fonts::bold(name) } else { egui::RichText::new(name) };
     // as wide as the name in bold, chosen or not, so that the tabs stay where they are when another one is picked
     let width = fonts::bold_width(ui, name) + 2.0 * ui.spacing().button_padding.x;
-    let response = ui.add(egui::Button::new(text).frame(false).min_size(egui::vec2(width.max(36.0), 24.0)));
+    let response = ui.add(egui::Button::new(text).frame(false).min_size(egui::vec2(width.max(36.0), height)));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(chosen));
     let line = if chosen {
         egui::Stroke::new(3.0, ui.visuals().selection.stroke.color)
@@ -1385,7 +1385,7 @@ enum Kind {
 }
 
 /// A ribbon command with its icon over its name, as high as a group.
-fn large_button(ui: &mut egui::Ui, icon: &egui::TextureHandle, label: &str, enabled: bool, selected: bool) -> egui::Response {
+fn large_button(ui: &mut egui::Ui, icon: &egui::TextureHandle, label: &str, enabled: bool, selected: bool, size: ribbon::RibbonSize) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
         // names of more than one word may take two lines; the icon and the two lines are centred in the group's height, so
         // the second line stays inside the button's box (Check Drawing, Check Process)
@@ -1393,20 +1393,19 @@ fn large_button(ui: &mut egui::Ui, icon: &egui::TextureHandle, label: &str, enab
         job.halign = egui::Align::Center;
         let galley = ui.painter().layout_job(job);
         let width = (galley.size().x + 12.0).max(46.0);
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, ribbon::ITEMS_HEIGHT), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, size.items_height()), egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
         let visuals = ui.style().interact_selectable(&response, selected);
         if selected || response.hovered() || response.has_focus() {
             ui.painter().rect(rect, visuals.corner_radius, visuals.weak_bg_fill, visuals.bg_stroke, egui::StrokeKind::Inside);
         }
-        const ICON: f32 = 28.0;
-        const GAP: f32 = 2.0;
-        let top = (ribbon::ITEMS_HEIGHT - (ICON + GAP + galley.size().y)) / 2.0;
-        let image = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + top + ICON / 2.0), egui::vec2(ICON, ICON));
+        let (icon_side, gap) = (size.large_icon(), size.large_gap());
+        let top = ((size.items_height() - (icon_side + gap + galley.size().y)) / 2.0).max(0.0);
+        let image = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + top + icon_side / 2.0), egui::vec2(icon_side, icon_side));
         let tint = if enabled { egui::Color32::WHITE } else { egui::Color32::from_white_alpha(110) };
         ui.painter().image(icon.id(), image, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
         // centred lines are laid out around x = 0
-        let at = egui::pos2(rect.center().x, rect.top() + top + ICON + GAP);
+        let at = egui::pos2(rect.center().x, rect.top() + top + icon_side + gap);
         ui.painter().galley(at, galley, visuals.text_color());
         response
     })
@@ -5490,6 +5489,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             let tab = driver.texts("Untitled 1").first().copied().or_else(|| driver.texts("Untitled 2").first().copied()).expect("a document tab is drawn");
             assert!(close.bottom() <= tab.top() + 1.0, "the tab strip sits below the title bar row: close {close:?}, tab {tab:?}");
         }
+    }
+
+    #[test]
+    fn options_ribbon_size_sets_the_height_of_the_ribbon_and_restores_the_default() {
+        let (mut driver, _ids) = Driver::new();
+        driver.frames(3);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
+        driver.frames(4);
+        assert!(driver.app.file_page_open() && driver.app.options_open);
+        assert_eq!(driver.app.ribbon_size, crate::ribbon::RibbonSize::Normal, "Normal is the default ribbon size");
+        let normal = *driver.texts("Normal").first().expect("the Ribbon size choice");
+        driver.click(normal.center(), Modifiers::NONE);
+        driver.frames(3);
+        let small = *driver.texts("Small").first().expect("the Small choice");
+        driver.click(small.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.ribbon_size, crate::ribbon::RibbonSize::Small);
+        assert_eq!(driver.app.status, "Ribbon size: Small.");
+        let restore = *driver.texts("Restore the defaults").first().expect("Restore the defaults");
+        driver.click(restore.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.ribbon_size, crate::ribbon::RibbonSize::Normal, "Restore the defaults brings the normal ribbon size back");
     }
 
     #[test]
@@ -10824,6 +10846,8 @@ struct LayoutCraftApp {
     help_shortcuts_open: bool,
     /// The editable keyboard shortcuts (Tools, Arrange, Text, View): defaults changed by the person in Options (`shortcuts.txt`).
     key_bindings: shortcuts::ShortcutMap,
+    /// The height of the ribbon's command area (File > Options, kept in `ribbon-size.txt`).
+    ribbon_size: ribbon::RibbonSize,
     /// The shortcut waiting for its new keys in Options, and the last message of the shortcut editor.
     shortcut_capture: Option<String>,
     shortcut_message: String,
@@ -11199,6 +11223,7 @@ impl LayoutCraftApp {
             repair_report: None,
             help_shortcuts_open: false,
             key_bindings: shortcuts::ShortcutMap::default(),
+            ribbon_size: ribbon::RibbonSize::default(),
             shortcut_capture: None,
             shortcut_message: String::new(),
             focus_at_frame_start: false,
@@ -14776,7 +14801,7 @@ impl LayoutCraftApp {
             ui.spacing_mut().item_spacing.x = 12.0;
             for index in 0..self.ribbon.tabs.len() {
                 let name = self.ribbon.tabs[index].name.clone();
-                let response = ribbon_tab(ui, &name, self.ribbon_tab == index);
+                let response = ribbon_tab(ui, &name, self.ribbon_tab == index, self.ribbon_size.tab_height());
                 if self.key_tips {
                     // the letter sits under the tab's name, in a small box so that it reads on any background
                     let badge = egui::Rect::from_center_size(egui::pos2(response.rect.center().x, response.rect.bottom() + 2.0), egui::vec2(16.0, 16.0));
@@ -14938,6 +14963,7 @@ impl LayoutCraftApp {
                     }
                 }
                 let group_ui = ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = self.ribbon_size.group_spacing();
                     // a menu with room to stand open in the ribbon: its own rows instead of the drop-down
                     let rows = match cells.as_slice() {
                         [Cell::Menu(label, _)] => ribbon::unfolded(label, ctx.content_rect().width()),
@@ -14946,8 +14972,9 @@ impl LayoutCraftApp {
                     let large: Vec<bool> = cells.iter().map(|cell| matches!(cell, Cell::Command(id) if ribbon::is_large(id))).collect();
                     let items = ui.horizontal_top(|ui| {
                         // every group is as high as its tallest, so the names under them stand on one line
-                        ui.set_min_height(ribbon::ITEMS_HEIGHT);
-                        ui.spacing_mut().interact_size.y = (ribbon::ITEMS_HEIGHT - ui.spacing().item_spacing.y) / 2.0;
+                        let items_height = self.ribbon_size.items_height();
+                        ui.set_min_height(items_height);
+                        ui.spacing_mut().interact_size.y = (items_height - ui.spacing().item_spacing.y) / 2.0;
                         if let Some(rows) = rows {
                             ui.vertical(|ui| {
                                 self.ribbon_unfolded = true;
@@ -15075,7 +15102,7 @@ impl LayoutCraftApp {
                     });
                     // the group name centred under the items (the label takes the width of the items, not the whole row)
                     let width = items.response.rect.width().max(40.0);
-                    ui.allocate_ui_with_layout(egui::vec2(width, 14.0), egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(width, self.ribbon_size.label_height()), egui::Layout::top_down(egui::Align::Center), |ui| {
                         ui.label(egui::RichText::new(&group.name).small().weak());
                     });
                 });
@@ -15252,7 +15279,7 @@ impl LayoutCraftApp {
                 let mut on = selected;
                 ui.add_enabled(enabled, egui::Checkbox::new(&mut on, label.clone()))
             }
-            Some(texture) if large => large_button(ui, &texture, &label, enabled, selected),
+            Some(texture) if large => large_button(ui, &texture, &label, enabled, selected, self.ribbon_size),
             Some(texture) => {
                 let image = egui::Image::new(egui::load::SizedTexture::new(texture.id(), egui::vec2(18.0, 18.0)));
                 let mut button = if compact { egui::Button::image(image) } else { egui::Button::image_and_text(image, label.clone()) };

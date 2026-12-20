@@ -68,6 +68,9 @@ impl LayoutCraftApp {
             if let Some(text) = settings::read_text("shortcuts.txt") {
                 self.key_bindings.load(&text);
             }
+            if let Some(text) = settings::read_text("ribbon-size.txt") {
+                self.ribbon_size = ribbon::RibbonSize::parse(&text);
+            }
         }
         self.rebuild_ribbon();
     }
@@ -95,6 +98,7 @@ impl LayoutCraftApp {
             let _ = settings::write_text("qat.txt", &ids_text(&self.qat_commands));
             let _ = settings::write_text("ribbon-hidden.txt", &ids_text(&self.hidden_commands.iter().cloned().collect::<Vec<_>>()));
             let _ = settings::write_text("ribbon-simplified.txt", if self.ribbon_simplified { "on\n" } else { "off\n" });
+            let _ = settings::write_text("ribbon-size.txt", &format!("{}\n", self.ribbon_size.stored()));
         }
     }
 
@@ -191,6 +195,21 @@ impl LayoutCraftApp {
                 changed = true;
                 self.status = if self.ribbon_simplified { "Simplified ribbon: on".to_string() } else { "Full ribbon".to_string() };
             }
+            ui.horizontal(|ui| {
+                let label = ui.label("Ribbon size").on_hover_text("The height of the ribbon's command area: Small leaves the most room for the drawing; Normal is the default");
+                let before = self.ribbon_size;
+                egui::ComboBox::from_id_salt("options-ribbon-size").selected_text(self.ribbon_size.label()).show_ui(ui, |ui| {
+                    for size in ribbon::RibbonSize::ALL {
+                        ui.selectable_value(&mut self.ribbon_size, size, size.label());
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+                if self.ribbon_size != before {
+                    changed = true;
+                    self.status = format!("Ribbon size: {}.", self.ribbon_size.label());
+                }
+            });
             ui.label("Clear a command to leave it out of its tab.");
             let all = ribbon::Ribbon::for_desktop();
             egui::CollapsingHeader::new("Commands on the ribbon").default_open(false).show(ui, |ui| {
@@ -427,6 +446,7 @@ impl LayoutCraftApp {
             self.hidden_commands.clear();
             self.qat_commands = default_qat();
             self.ribbon_simplified = false;
+            self.ribbon_size = ribbon::RibbonSize::default();
             changed = true;
         }
         if changed {

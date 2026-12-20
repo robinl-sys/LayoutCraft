@@ -108,7 +108,7 @@ setup are not carried over; connectors keep only their current route; the theme 
 | No Visio round trip in CI | Partly | CI has no Visio, so a maintainer records what Visio makes of the public fixtures (`tools/record-visio-roundtrip.ps1` writes `fixtures/public/visio-recorded.json`: Visio opens each file, reports pages, top-level shapes, connectors and texts, and saves a copy) and CI compares our reading with it (`layoutcraft-conformance` test `visio_recorded`). Recorded 2026-12-17 with Visio 16: all 7 fixtures agree. Visio hung when asked to open its own saved copy again under automation, so that step is not recorded. The record must be made again when a fixture is added or changed |
 | No XSD validation against [MS-VSDX] | Code | The package layer of [53](53-package-check.md) exists; required elements and attributes are not checked |
 | Tests that need the private corpus do not run without it | Code | `cfg(private_fixtures)`, [38](38-private-fixtures.md) |
-| Very large documents and memory use | Measured 2026-12-18 (section "Large drawings" at the end): edits and page batches stay fast at 2000 shapes; opening and drawing take under a second, and a one-command-at-a-time build is still quadratic | The browser build and Visio were not measured |
+| Very large documents and memory use | Measured 2026-12-20 (section "Large drawings" at the end, with generated public fixtures): edits and page batches stay fast at 2000 shapes; opening and drawing take under a second, and a one-command-at-a-time build is still quadratic | The browser build and Visio were not measured |
 | Accessibility review of the canvas and ribbon | Done by tests and reading on 2026-12-16 ([69](69-accessibility-review.md)); no screen reader tried | Keyboard-only create and connect and shapes for screen readers are built (2026-12-18, #340); reading by a real screen reader is still untested |
 | Windows builds are not code-signed | Code | [36](36-packaging.md), [50](50-code-signing-policy.md) |
 
@@ -210,6 +210,22 @@ What it says:
 - Not measured: a drag with the pointer in the app (the engine is called once per drop, not per mouse move), zoom and pan, drawings with
   many pictures, the browser build, and Visio on the same drawings, so there is no claim against Visio here.
 - Filed as issues #324 (edit cost) and #325 (the quadratic cost of building a drawing by commands, MCP and scripted use); both are fixed.
+
+### Generated public fixtures and timings, 2026-12-20
+
+The drawings the table measures can be written out as public `.vsdx` fixtures by our own writer (no third-party file, deterministic):
+`tools/bench-large-drawings.sh [fixture-dir]` (or `large_drawing_bench --write DIR 100 500 2000`) writes `large-100.vsdx` (23,196 bytes),
+`large-500.vsdx` (86,094 bytes) and `large-2000.vsdx` (317,105 bytes) into `rust/target/large-fixtures` by default, then runs the timing table.
+They are build output regenerated from the public generator, not committed binaries. This is measurement only: no test asserts a timing.
+
+Measured 2026-12-20 on the same machine (Intel Core i5-8250U, 16 GB, Windows 11 Pro, release build, median of three runs; engine only, editor and
+browser not timed):
+
+| Shapes | Build (batch) | Save | Open | SVG | PNG (0.5x) | Move 10 | Undo | Peak memory |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 0.1 s | cached | 28 ms | 3 ms | 19 ms | 12 ms | 6 ms | 37 MB |
+| 500 | 0.4 s | cached | 137 ms | 16 ms | 104 ms | 27 ms | 15 ms | 125 MB |
+| 2000 | 2.8 s | cached | 530 ms | 66 ms | 375 ms | 82 ms | 52 ms | 478 MB |
 
 ## Browser preferences between visits (todo T2-12), checked 2026-12-16
 

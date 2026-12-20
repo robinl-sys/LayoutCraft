@@ -84,6 +84,7 @@ pub const ICON_SVGS: &[(&str, &str)] = &[
     ("send-backward", include_str!("../assets/icons/send-backward.svg")),
     ("send-to-back", include_str!("../assets/icons/send-to-back.svg")),
     ("shape-data", include_str!("../assets/icons/shape-data.svg")),
+    ("spelling", include_str!("../assets/icons/spelling.svg")),
     ("styles", include_str!("../assets/icons/styles.svg")),
     ("text-box", include_str!("../assets/icons/text-box.svg")),
     ("undo", include_str!("../assets/icons/undo.svg")),

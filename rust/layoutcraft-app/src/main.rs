@@ -6144,6 +6144,23 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.app.status.contains("changed"), "{}", driver.app.status);
     }
 
+    /// Review > Proofing > Spelling: the ribbon command runs the same check as F7.
+    #[test]
+    fn review_ribbon_spelling_button_opens_spell_check() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.engine.edit(0, 8, &format!("{}\nBackgroud", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.frames(3);
+        let review = *driver.texts("Review").first().expect("the Review tab");
+        driver.click(review.center(), Modifiers::NONE);
+        driver.frames(3);
+        let spelling = driver.named("Spelling");
+        assert!(!spelling.is_empty(), "Review > Proofing has a Spelling button named for assistive technology");
+        driver.click(spelling[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.spellcheck_open && driver.app.spellcheck_issues.len() == 1, "{}", driver.app.status);
+    }
+
     /// T3-06 Options consolidation: the scattered settings sit in one window in sections and edit the same state.
     #[test]
     fn options_gathers_the_scattered_settings_and_changes_them() {
@@ -15066,6 +15083,7 @@ impl LayoutCraftApp {
             N::Comments => Action::Comments,
             N::CheckDiagram => Action::CheckDiagram,
             N::CheckProcess => Action::CheckProcess,
+            N::Spelling => Action::SpellCheck,
             N::Compare => Action::Compare,
             N::Reports => Action::Reports,
             N::Borders => Action::Borders,

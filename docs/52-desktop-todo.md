@@ -121,7 +121,7 @@ into the lists above when it is picked.
   open decision. Auto Align of connector lines (P3).
 - Callouts (P2): under "Waiting on a Visio measurement" above.
 - Process: sub-processes, import and export of a workflow (P3).
-- Review: tracked markup, language (P3). Spelling is only the browser text editor's own check.
+- Review: tracked markup, language (P3). Spelling is built (Review > Proofing > Spelling or F7; see below).
 - Insert: icons (would need our own set), fields and symbols in text, picture crop (P3).
 - Developer: Behavior settings (P3; Protection is partly there through Home > Arrange > Lock), the document stencil and
   drawing explorer (P3). Macros and Visual Basic are not planned.
@@ -266,10 +266,11 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   `PROVENANCE.md`), decompressed on first use, so it works offline in the desktop app and the browser build. `Engine::spellcheck_page_json(page, extra)`
   returns `{owner, word, start, end, suggestions}` for words in the texts of the shown page that are not in the list (or the words added to it);
   contractions, all-capitals acronyms, mixed-case words and one-letter words are left alone, simple endings (`-s`, `-ed`, `-ing`, ...) are known, and
-  suggestions are one edit away (`Backgroud` -> `Background`) or two when none is. F7 opens the Spell Check window: each word with a button for each
+  suggestions are one edit away (`Backgroud` -> `Background`) or two when none is. F7 or Review > Proofing > Spelling opens the Spell Check window: each word with a button for each
   suggestion (changes the text as one undo step), `Ignore`, `Ignore all` (for the session), `Add to dictionary` (kept in `dictionary.txt` in the
   settings folder) and `Check again`. Tests: `spellcheck.rs` unit tests, `layoutcraft-engine/tests/spellcheck.rs`, the app test
-  `f7_finds_misspellings_and_changes_or_ignores_them`. Limits: English only (a language's own dictionary is not built yet), no live underlines in the
+  `f7_finds_misspellings_and_changes_or_ignores_them`, and `review_ribbon_spelling_button_opens_spell_check` for the Review tab button (its own icon
+  `spelling.svg`, drawn for this project). Limits: English only (a language's own dictionary is not built yet), no live underlines in the
   text editor, and no whole-document check (one page at a time).
 - **Options consolidation (2026-12-19):** done per the maintainer's choices: UI color mode (renamed from Palette), Files and folders (My Shapes folder, template folder, built-in template paper, Clear recent list), Language choice, the remembered SVG choice (with Ask each time to forget it), and a This drawing section with the Snap and Attach glue settings; mirrored controls stay where they were. Still not in Options: view toggles and snap strength, wheel zoom, per-page Ruler & Grid, container settings and page setup.
 

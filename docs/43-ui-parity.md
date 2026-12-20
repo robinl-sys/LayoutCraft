@@ -262,7 +262,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Comments: New Comment | S15 | newComment | present | present | Desktop: the Comments window adds a comment to the page or the selected shape | P1 |
 | Comments: Comments Pane | S15 | showComments | partial | present | Desktop: a window that lists, changes and deletes comments; no replies, not docked | P1 |
 | Markup: Track Markup | S15 (not on the tab by default) | - | missing | missing | | P3 |
-| Proofing: spelling | S4 | - | F7 Spell Check window (suggestions, Ignore, Ignore all, Add to dictionary) | partial (browser relies on the text editor's own check) | Desktop English dictionary built in; docs/52 | P3 |
+| Proofing: spelling | S4 | - | Review > Spelling or F7 opens the Spell Check window (suggestions, Ignore, Ignore all, Add to dictionary) | same app; use the Review > Spelling button where the browser keeps F7 | English dictionary built in; docs/52 | P3 |
 | Language | S4 | - | missing | missing | | P3 |
 | Reports | unverified | reportBtn | present | present | LayoutCraft inventory report | P3 |
 

@@ -353,8 +353,16 @@
   },
   {
    "name": "Review",
-   "note": "Spelling is the browser's own check inside the text editor; reports are LayoutCraft's own simple Inventory report.",
+   "note": "Spell check uses the built-in English word list; reports are LayoutCraft's own simple Inventory report.",
    "groups": [
+    {
+     "name": "Proofing",
+     "items": [
+      {
+       "id": "spellCheck"
+      }
+     ]
+    },
     {
      "name": "Comments",
      "items": [
@@ -614,6 +622,7 @@
   "newWindow": "new-window",
   "helpShortcuts": "keyboard",
   "helpAbout": "about",
-  "mcpInfo": "mcp"
+  "mcpInfo": "mcp",
+  "spellCheck": "spelling"
  }
 }

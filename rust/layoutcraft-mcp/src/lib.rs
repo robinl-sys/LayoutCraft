@@ -2353,6 +2353,12 @@ mod tests {
         assert!(!bad, "{text}");
         let seen: Value = serde_json::from_str(&text).unwrap();
         assert_eq!((seen["boxes"].as_u64(), seen["connectors"].as_u64()), (Some(3), Some(2)), "{text}");
+        // the same columns by header name
+        let (bad, by_name) = call(&mut s, "import_table", json!({"path":"org.csv","idColumn":"id","labelColumn":"name","parentColumn":"boss","preview":true}));
+        assert!(!bad, "{by_name}");
+        let seen_by_name: Value = serde_json::from_str(&by_name).unwrap();
+        assert_eq!((seen_by_name["boxes"].as_u64(), seen_by_name["connectors"].as_u64()), (Some(3), Some(2)), "{by_name}");
+        assert!(call(&mut s, "import_table", json!({"path":"org.csv","parentColumn":"manager","preview":true})).0, "an unknown header name is refused");
         let (bad, text) = call(&mut s, "import_table", args);
         assert!(!bad, "{text}");
         let made: Value = serde_json::from_str(&text).unwrap();

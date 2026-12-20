@@ -4329,6 +4329,33 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "one undo takes the diagram back");
     }
 
+    /// The table window lists the columns by header name; picking them by name draws the same tree.
+    #[test]
+    fn table_columns_can_be_picked_by_header_name() {
+        let (mut driver, _) = Driver::new();
+        let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "boss,name,id\n,Ada,1\n1,Bo,2\n1,Cy,3".to_string(), id_column: 1, label_column: 2, parent_column: 0, has_header: true, note: String::new() });
+        driver.frames(3);
+        let press = |driver: &mut Driver, label: &str| {
+            let at = *driver.texts(label).first().unwrap_or_else(|| panic!("nothing says {label:?}"));
+            driver.click(at.center(), Modifiers::NONE);
+            driver.frames(2);
+        };
+        press(&mut driver, "1: boss");
+        press(&mut driver, "3: id");
+        press(&mut driver, "None");
+        press(&mut driver, "1: boss");
+        let window = driver.app.table_window.as_ref().unwrap();
+        assert_eq!((window.id_column, window.label_column, window.parent_column), (3, 2, 1));
+        let draw = driver.texts("Draw the diagram");
+        assert!(!draw.is_empty(), "the preview offers the button: {}", driver.app.status);
+        driver.click(draw[0].center(), Modifiers::NONE);
+        driver.frames(3);
+        let after = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        assert_eq!(after, before + 3, "three boxes");
+        assert!(driver.app.status.contains("2 connector"), "{}", driver.app.status);
+    }
+
     #[test]
     fn number_and_date_fields_are_added_renamed_and_moved_up() {
         let (mut driver, ids) = Driver::new();
@@ -9674,10 +9701,44 @@ impl TableWindow {
             id_column: self.id_column.saturating_sub(1),
             label_column: self.label_column.saturating_sub(1),
             parent_column: self.parent_column.checked_sub(1),
+            id_header: None,
+            label_header: None,
+            parent_header: None,
             has_header: self.has_header,
             delimiter: None,
         }
     }
+}
+
+/// One column choice of the "Diagram from a table" window: the table's columns by number and header name; `allow_none` adds None (a grid).
+fn table_column_choice(ui: &mut egui::Ui, id_salt: &str, title: &str, value: &mut usize, columns: &[String], allow_none: bool) {
+    let label = ui.label(title);
+    let selected = if *value == 0 && allow_none {
+        "None".to_string()
+    } else if let Some(name) = columns.get(value.saturating_sub(1)) {
+        format!("{value}: {name}")
+    } else {
+        format!("{value}: Column {value}")
+    };
+    egui::ComboBox::from_id_salt(id_salt)
+        .width(150.0)
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            if allow_none {
+                ui.selectable_value(value, 0, "None");
+            }
+            if columns.is_empty() {
+                for n in 1..=8 {
+                    ui.selectable_value(value, n, format!("{n}: Column {n}"));
+                }
+            } else {
+                for (index, name) in columns.iter().enumerate() {
+                    ui.selectable_value(value, index + 1, format!("{}: {name}", index + 1));
+                }
+            }
+        })
+        .response
+        .labelled_by(label.id);
 }
 
 /// The window of the automatic layout (todo T3-02): the choices, and the shapes it is limited to (empty: the whole page).
@@ -20686,11 +20747,11 @@ impl eframe::App for LayoutCraftApp {
                     egui::ScrollArea::vertical().max_height(120.0).id_salt("table-text").show(ui, |ui| {
                         ui.add(egui::TextEdit::multiline(&mut window.text).desired_width(f32::INFINITY).desired_rows(5).font(egui::TextStyle::Monospace)).labelled_by(label.id);
                     });
-                    ui.horizontal(|ui| {
-                        for (name, value, least) in [("Id column", &mut window.id_column, 1), ("Label column", &mut window.label_column, 1), ("Parent column (0 = none)", &mut window.parent_column, 0)] {
-                            let label = ui.label(name);
-                            ui.add(egui::DragValue::new(value).range(least..=64)).labelled_by(label.id);
-                        }
+                    let columns = layoutcraft_engine::table_import::column_names(&window.text, window.has_header, None);
+                    ui.horizontal_wrapped(|ui| {
+                        table_column_choice(ui, "table-id-column", "Id column", &mut window.id_column, &columns, false);
+                        table_column_choice(ui, "table-label-column", "Label column", &mut window.label_column, &columns, false);
+                        table_column_choice(ui, "table-parent-column", "Parent column", &mut window.parent_column, &columns, true);
                         ui.checkbox(&mut window.has_header, "First row is a header");
                     });
                     ui.separator();

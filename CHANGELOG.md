@@ -32,6 +32,7 @@ the GitHub releases page.
 - Spelling check (F7 and Review > Spelling): the engine carries a public-domain English word list and finds misspelled words in the shown page's texts; the Spell Check window offers suggestions to change them (one undo step), Ignore, Ignore all and Add to dictionary (kept in the settings folder).
 - Line jump sizes in Page setup: Line jump width and Line jump height set the page's horizontal and vertical size factors (0.1 to 10), applied at once as one undo step; a drag applies when it is let go.
 - Spell check every page: tick Check every page in the Spell Check window (or pass `allPages` to MCP `check_spelling`) to check the whole drawing; each issue shows its page and a suggestion fixes it there as one undo step without switching the page shown.
+- Table diagrams choose columns by header name: the Diagram from a table window lists each column as `1: id`, `2: name`, ... (and None for no parent), and MCP `import_table` accepts a header name for `idColumn`, `labelColumn` or `parentColumn`; an unknown or repeated name is refused with the columns listed.
 - MCP `check_spelling`: checks the texts of a page with the same built-in English word list and returns each word not found with its byte range and suggestions; `extraWords` accepts words as correct, and the drawing is not changed.
 
 ## 0.3.0 (18 December 2026)

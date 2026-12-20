@@ -1004,6 +1004,20 @@ pub fn import_drawio(engine: &mut Engine, input: &[u8], margin: f64) -> Result<D
                     ctx.skip("label alignment");
                 }
             }
+            // draw.io's vertical alignment and `spacing*` label padding (px) move the text block inside the shape.
+            let spacing = |key: &str| st.get(key).map(|v| js_parse_float(v)).filter(|n| n.is_finite() && *n >= 0.0);
+            let mut boxed = Map::new();
+            if let Some(v) = st.get("verticalAlign").map(String::as_str).filter(|v| matches!(*v, "top" | "middle" | "bottom")) {
+                boxed.insert("vAlign".into(), json!(v));
+            }
+            for (key, cell) in [("spacingLeft", "leftMargin"), ("spacingRight", "rightMargin"), ("spacingTop", "topMargin"), ("spacingBottom", "bottomMargin")] {
+                if let Some(px) = spacing(key) {
+                    boxed.insert(cell.into(), json!(px));
+                }
+            }
+            if !boxed.is_empty() && ctx.style_shapes(&[id], &boxed).is_err() {
+                ctx.skip("label placement");
+            }
             Ok(())
         };
 
@@ -1087,6 +1101,31 @@ pub fn import_drawio(engine: &mut Engine, input: &[u8], margin: f64) -> Result<D
                     extras.push(did);
                 }
                 write_label(&mut ctx, &id, &st, raw)?;
+                if canon == "umlFrame" {
+                    // draw.io keeps a frame's label inside its top-left tab; the text block covers the tab only.
+                    let tw = number_of(st.get("width").map(String::as_str), 60.0).max(0.0).min(b.2);
+                    let th = number_of(st.get("height").map(String::as_str), 30.0).max(0.0).min(b.3);
+                    let given = |key: &str| st.get(key).map(|v| js_parse_float(v)).is_some_and(|n| n.is_finite() && n >= 0.0);
+                    let mut m = Map::new();
+                    if !given("spacingLeft") {
+                        m.insert("leftMargin".into(), json!(0.0));
+                    }
+                    if !given("spacingRight") {
+                        m.insert("rightMargin".into(), json!((b.2 - tw).max(0.0)));
+                    }
+                    if !given("spacingTop") {
+                        m.insert("topMargin".into(), json!(0.0));
+                    }
+                    if !given("spacingBottom") {
+                        m.insert("bottomMargin".into(), json!((b.3 - th).max(0.0)));
+                    }
+                    if !st.contains_key("verticalAlign") {
+                        m.insert("vAlign".into(), json!("middle"));
+                    }
+                    if ctx.style_shapes(&[&id], &m).is_err() {
+                        ctx.skip("label placement");
+                    }
+                }
                 id
             } else {
                 let id = ctx.engine.draw(pi, kind, xf(b.0), yf(b.1 + b.3), xf(b.0 + b.2), yf(b.1))?;

@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- draw.io import: label placement follows the file's style — padding (`spacingLeft` and the other `spacing*` values) moves the label, `verticalAlign` places it, a UML frame's label sits in its tab, and a module's label with `spacingLeft` starts to the right of its tabs; connector labels stay upright on horizontal, vertical and diagonal lines.
 - New from template: a built-in Basic electrical template of our own (a battery, a switch, a lamp, a resistor and an ammeter in one circuit loop).
 - Export a presentation (`.pptx`) from the desktop app: File > Export offers Presentation..., one slide per page, each a picture of the page (not editable shapes).
 - GraphML graphs: MCP `import_graphml` draws a GraphML file on a new page as boxes, connectors and labels, and reports what it did not draw (layout, colours, other data, ports, undirected arrows, nested graph frames, other vocabularies).

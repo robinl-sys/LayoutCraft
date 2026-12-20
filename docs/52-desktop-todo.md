@@ -262,7 +262,8 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 
 - **Second level (2026-12-20):** after a tab is picked by its letter, the letters of its command buttons appear in their top-right corners
   (`ribbon::command_key_tip_letters`: each command takes the first free letter of its name, Q stays for the search, drop-down menu buttons have none) and a letter runs that command; Esc or a click closes both levels, and a collapsed ribbon only picks the tab. Tests: ribbon unit test and app test `a_second_alt_key_tip_letter_runs_a_command_on_the_picked_tab`.
-- **Not built:** the second level over the quick access toolbar, a screen reader announcement of the letters, and the letters of the File page entries.
+- **Quick access toolbar (2026-12-20):** the same second level letters the toolbar's commands too (`ribbon::qat_key_tip_letters`: a letter avoids the tab's letters and Q, and a command that is also on the tab keeps the tab's letter), and a letter runs the toolbar command. Tests: ribbon unit test and app test `a_second_alt_key_tip_letter_runs_a_quick_access_toolbar_command`.
+- **Not built:** a screen reader announcement of the letters, and the letters of the File page entries.
 - **Spell check (F7), 2026-12-20:** the engine (`layoutcraft-engine/src/spellcheck.rs`) carries an English dictionary of its own from the public-domain
   `words_alpha.txt` list of `dwyl/english-words` (Unlicense, gzip in `rust/layoutcraft-engine/assets/english-words.txt.gz`; provenance in
   `PROVENANCE.md`), decompressed on first use, so it works offline in the desktop app and the browser build. `Engine::spellcheck_page_json(page, extra)`

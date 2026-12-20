@@ -290,6 +290,30 @@ pub fn command_key_tip_letters(tab: &Tab) -> Vec<(String, char)> {
     out
 }
 
+/// The second-level key tip letters for the quick access toolbar commands, avoiding the letters of `tab` (and Q for the search).
+/// A command that is also on the tab keeps the tab's letter, so one command never shows two letters.
+pub fn qat_key_tip_letters(ids: &[String], tab: &[(String, char)]) -> Vec<(String, char)> {
+    let mut used: Vec<char> = tab.iter().map(|(_, letter)| *letter).collect();
+    used.push('Q');
+    let mut out = Vec::new();
+    for id in ids {
+        if native(id).is_none() {
+            continue;
+        }
+        if let Some(letter) = tab.iter().find(|(known, _)| known == id).map(|(_, letter)| *letter) {
+            out.push((id.clone(), letter));
+            continue;
+        }
+        let letters: Vec<char> = label(id).chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).collect();
+        let pick = letters.first().copied().filter(|c| !used.contains(c)).or_else(|| letters.iter().copied().find(|c| !used.contains(c))).or_else(|| ('A'..='Z').find(|c| !used.contains(c)));
+        if let Some(letter) = pick {
+            used.push(letter);
+            out.push((id.clone(), letter));
+        }
+    }
+    out
+}
+
 pub fn is_check(id: &str) -> bool {
     matches!(id, "paneInspector" | "showRulers" | "showGrid" | "showGuides" | "snapGrid" | "snapShapes" | "snapGuides" | "autoConnectToggle" | "lockShape" | "textBlockTool" | "showBreaks")
 }
@@ -770,6 +794,18 @@ mod tests {
         assert_eq!(unique.len(), home_letters.len(), "no command letter is used twice: {home_letters:?}");
         assert!(!unique.contains(&'Q'), "Q stays free for the command search");
         assert!(home_letters.iter().any(|(id, _)| id == "connectTool"), "Home's Connector button has a letter");
+    }
+
+    #[test]
+    fn quick_access_toolbar_key_tips_avoid_the_tab_letters_and_reuse_a_shared_command() {
+        let tab = vec![("save".to_string(), 'S'), ("paste".to_string(), 'P')];
+        let qat = vec!["save".to_string(), "undo".to_string(), "redo".to_string()];
+        let letters = qat_key_tip_letters(&qat, &tab);
+        assert_eq!(letters, vec![("save".to_string(), 'S'), ("undo".to_string(), 'U'), ("redo".to_string(), 'R')]);
+        let mut all: Vec<char> = tab.iter().map(|(_, c)| *c).chain(letters.iter().map(|(_, c)| *c)).collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 4, "one letter per command, Save shared with the tab: {letters:?}");
     }
 
     #[test]

@@ -5176,6 +5176,26 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn a_second_alt_key_tip_letter_runs_a_quick_access_toolbar_command() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.edit(0, 8, &format!("{}\nchanged", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.frames(3);
+        driver.modifiers = Modifiers::ALT;
+        driver.frames(1);
+        driver.modifiers = Modifiers::NONE;
+        driver.frames(2);
+        // "h" picks Home; the second level now also letters the quick access toolbar's commands
+        driver.run(vec![Event::Text("h".to_string())]);
+        driver.frames(2);
+        let letter = driver.app.key_tip_command_letters.iter().find(|(id, _)| id == "undo").expect("the quick access Undo has a letter").1;
+        let depth = driver.app.engine.undo_depth();
+        driver.run(vec![Event::Text(letter.to_ascii_lowercase().to_string())]);
+        driver.frames(2);
+        assert_eq!(driver.app.engine.undo_depth(), depth - 1, "the letter undid the last step: {}", driver.app.status);
+        assert!(!driver.app.command_key_tips && !driver.app.key_tips, "the tips close after the toolbar command runs");
+    }
+
+    #[test]
     fn a_screen_tip_on_a_connector_is_shown_when_the_pointer_rests_on_it() {
         let (mut driver, ids) = Driver::new();
         let connector = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
@@ -14163,6 +14183,11 @@ impl LayoutCraftApp {
             self.ribbon_collapsed = !self.ribbon_collapsed;
             self.ribbon_peek = false;
         }
+        // the second-level key tip letters: the picked tab's command buttons and the quick access toolbar's commands
+        let shown_tab = self.ribbon_tab.min(self.ribbon.tabs.len().saturating_sub(1));
+        let mut command_letters = self.ribbon.tabs.get(shown_tab).map(ribbon::command_key_tip_letters).unwrap_or_default();
+        command_letters.extend(ribbon::qat_key_tip_letters(&self.qat_commands, &command_letters));
+        self.key_tip_command_letters = command_letters;
         // the top row: save, undo and redo (the quick access toolbar of the web ribbon). With the app's own title bar the row is the
         // title bar too: the app icon before the buttons, the drawing's name in the middle and the window buttons at the end
         let own = titlebar::own_title_bar();
@@ -14195,8 +14220,6 @@ impl LayoutCraftApp {
             let names: Vec<&str> = self.ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
             ribbon::key_tip_letters(&names)
         };
-        let shown = self.ribbon_tab.min(self.ribbon.tabs.len().saturating_sub(1));
-        self.key_tip_command_letters = self.ribbon.tabs.get(shown).map(ribbon::command_key_tip_letters).unwrap_or_default();
         self.key_tip_input(&ctx, &tip_letters, action);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;

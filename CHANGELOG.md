@@ -31,6 +31,7 @@ the GitHub releases page.
 - Mermaid subgraph frames: `subgraph ... end` in a Mermaid flowchart is drawn as a titled light frame behind its nodes, with nested subgraphs framed inside their parents, instead of being reported as left out.
 - Spelling check (F7): the engine carries a public-domain English word list and finds misspelled words in the shown page's texts; the Spell Check window offers suggestions to change them (one undo step), Ignore, Ignore all and Add to dictionary (kept in the settings folder).
 - Line jump sizes in Page setup: Line jump width and Line jump height set the page's horizontal and vertical size factors (0.1 to 10), applied at once as one undo step; a drag applies when it is let go.
+- MCP `check_spelling`: checks the texts of a page with the same built-in English word list and returns each word not found with its byte range and suggestions; `extraWords` accepts words as correct, and the drawing is not changed.
 
 ## 0.3.0 (18 December 2026)
 

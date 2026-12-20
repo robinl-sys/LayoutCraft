@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 49 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 105 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -121,6 +121,8 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 `set_line_jumps` (code, style, factorX, factorY, all optional): read or set the line jump settings of a page; connectors get their hops again, one undo step.
 
 `shape_tip` (shape, optional text, page): read or set the hover tip (screen tip) of a shape, kept in Visio's Comment cell; an empty text removes it; setting is one undo step; returns `{shape, tip}`.
+
+`check_spelling` (optional page, optional extraWords): check the texts of a page with the engine's built-in English word list and return `[{owner, word, start, end, suggestions}]` (shape or text owner, word, byte range in the owner's text, up to 5 suggestions); `extraWords` are accepted as spelled correctly; changes nothing.
 
 ## One program (2026-12-17, issue 332)
 

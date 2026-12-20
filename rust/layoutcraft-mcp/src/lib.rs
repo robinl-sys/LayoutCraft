@@ -965,6 +965,19 @@ impl Server {
                 let issues = self.engine.check_bpmn(self.page(a)?)?;
                 Ok(pretty(&Value::Array(issues.iter().map(|i| i.to_json()).collect())))
             }
+            "check_spelling" => {
+                let p = self.page(a)?;
+                let extra: Vec<String> = match a.get("extraWords") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(Value::Array(words)) => words
+                        .iter()
+                        .map(|word| word.as_str().map(str::to_string).ok_or_else(|| "extraWords must be a list of words".to_string()))
+                        .collect::<Result<_, _>>()?,
+                    _ => return Err("extraWords must be a list of words".into()),
+                };
+                let found: Value = serde_json::from_str(&self.engine.spellcheck_page_json(p, &extra)?).map_err(|e| e.to_string())?;
+                Ok(pretty(&found))
+            }
             "export_bpmn" => {
                 let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("an export needs a path")?;
                 if !shown.to_ascii_lowercase().ends_with(".bpmn") {
@@ -1557,7 +1570,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 104);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 105);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1718,6 +1731,27 @@ mod tests {
         assert!(call(&mut s, "import_bpmn", json!({"path":"../in.bpmn"})).0, "outside the root");
         assert!(call(&mut s, "import_bpmn", json!({"path":"out/back.txt"})).0, "wrong extension");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn check_spelling_reports_misspellings_and_accepts_extra_words() {
+        let mut s = Server::new(std::env::temp_dir());
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let a = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":4,"y1":2})).1);
+        assert!(!call(&mut s, "set_text", json!({"id":a.clone(),"text":"Backgroud recieve with BPMN"})).0);
+        let (err, out) = call(&mut s, "check_spelling", json!({}));
+        assert!(!err, "{out}");
+        let found: Value = serde_json::from_str(&out).unwrap();
+        let words: Vec<&str> = found.as_array().unwrap().iter().map(|i| i["word"].as_str().unwrap()).collect();
+        assert_eq!(words, ["Backgroud", "recieve"], "{out}");
+        assert_eq!(found[0]["owner"].as_str(), Some(a.as_str()));
+        assert!(found[0]["suggestions"].as_array().unwrap().iter().any(|s| s == "Background"), "{out}");
+        let (err, out) = call(&mut s, "check_spelling", json!({"extraWords": ["Backgroud"]}));
+        assert!(!err, "{out}");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap().as_array().unwrap().len(), 1, "the added word is accepted");
+        assert!(call(&mut s, "check_spelling", json!({"extraWords": "Backgroud"})).0, "extraWords must be a list");
+        assert!(call(&mut s, "check_spelling", json!({"extraWords": [5]})).0, "extraWords must hold words");
+        assert!(call(&mut s, "check_spelling", json!({"page": 9})).0, "an unknown page is refused");
     }
 
     #[test]

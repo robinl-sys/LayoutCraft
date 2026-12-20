@@ -4276,10 +4276,14 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         look(&mut driver, "export");
         assert!(!driver.texts("Export\u{2026}").is_empty(), "the Export window was drawn");
         driver.app.export_open = false;
-        driver.app.options_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
         look(&mut driver, "options");
-        assert!(!driver.texts("Quick access toolbar").is_empty(), "the Options window was drawn");
+        assert!(driver.app.file_page_open() && !driver.texts("Quick access toolbar").is_empty(), "the Options pane was drawn on the File page");
         driver.app.options_open = false;
+        driver.frames(3);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
         driver.app.package_report = Some(("check.vsdx".into(), serde_json::json!({"opens": true, "errors": 0, "warnings": 0, "diagnostics": []})));
         look(&mut driver, "check a file");
         assert!(!driver.texts("Nothing found.").is_empty(), "the Check a file window was drawn");
@@ -5246,14 +5250,16 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let options = entries.iter().position(|(_, label, _)| *label == "Options...").expect("the Options entry");
         driver.run(vec![Event::Text(letters[options + 1].to_ascii_lowercase().to_string())]);
         driver.frames(3);
-        assert!(driver.app.options_open, "the letter opened Options: {}", driver.app.status);
+        assert!(driver.app.options_open && driver.app.file_page_open(), "the letter opened Options in the File page: {}", driver.app.status);
         assert!(!driver.app.key_tips, "the tips close after a command");
-        assert!(!driver.app.file_page_open(), "the File page gave way to the tab before it");
-        // Esc closes the tips on the File page without leaving it
-        driver.app.options_open = false;
-        let file = *driver.texts("File").first().expect("the File tab");
-        driver.click(file.center(), Modifiers::NONE);
+        assert!(!driver.texts("Quick access toolbar").is_empty(), "the Options pane replaced the New view");
+        assert!(driver.texts("Blank drawing").is_empty(), "the New view is replaced by Options");
+        // New in the list brings the New view back
+        let new = *driver.texts("New").iter().find(|rect| rect.center().x < 200.0).expect("the New entry");
+        driver.click(new.center(), Modifiers::NONE);
         driver.frames(3);
+        assert!(!driver.app.options_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "New returns to the New view: {}", driver.app.status);
+        // Esc closes the tips on the File page without leaving it
         tap(&mut driver);
         assert!(driver.app.key_tips);
         driver.key(Key::Escape, Modifiers::NONE);
@@ -5279,7 +5285,18 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(options.center().y > 0.0 && options.center().y < 900.0, "Options scrolled into the window: {options:?}");
         driver.click(options.center(), Modifiers::NONE);
         driver.frames(3);
-        assert!(driver.app.options_open, "the Options window opens after scrolling: {}", driver.app.status);
+        assert!(driver.app.options_open && driver.app.file_page_open(), "the Options pane opens in the File page after scrolling: {}", driver.app.status);
+        assert!(!driver.texts("Quick access toolbar").is_empty(), "the Options pane is shown in place of the New view");
+        // New returns to the New view without starting a drawing
+        let shapes = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        let new = *driver.texts("New").iter().find(|rect| rect.center().x < 200.0).expect("the New entry");
+        driver.click(new.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.options_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "New returns to the New view");
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), shapes, "New from the Options pane only returns to the New view");
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open() && !driver.app.options_open, "Esc leaves the File page");
     }
 
     #[test]
@@ -6298,8 +6315,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn options_customise_the_quick_toolbar_and_the_ribbon() {
         let (mut driver, _ids) = Driver::new();
-        driver.app.options_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
         driver.frames(3);
+        assert!(driver.app.file_page_open() && driver.app.options_open);
         assert!(!driver.texts("Quick access toolbar").is_empty() && !driver.texts("Restore the defaults").is_empty());
         assert_eq!(driver.app.qat_commands, ["save", "undo", "redo"]);
         let remove = *driver.texts("Remove").first().expect("the first Remove button");
@@ -20288,7 +20307,6 @@ impl eframe::App for LayoutCraftApp {
         }
         self.print_window(&ctx);
         self.print_preview_window(&ctx);
-        self.options_window(&ctx);
         self.draw_svg_question(&ctx);
         if self.borders_open {
             let mut open = true;
@@ -21765,6 +21783,13 @@ impl LayoutCraftApp {
             Some(Action::Print) => self.open_print(),
             Some(Action::PrintPreview) => self.open_print_preview(),
             Some(Action::Options) => {
+                // Options is a pane of the File page (in place of its New view)
+                if !self.file_page_open() {
+                    self.tab_before_file = self.ribbon_tab;
+                    if let Some(index) = self.ribbon.tabs.iter().position(|tab| tab.name == "File") {
+                        self.ribbon_tab = index;
+                    }
+                }
                 self.options_open = true;
                 self.options_my_shapes = None;
                 self.options_template_folder = None;

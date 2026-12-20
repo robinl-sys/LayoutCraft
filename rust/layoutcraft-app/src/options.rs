@@ -95,11 +95,13 @@ impl LayoutCraftApp {
         }
     }
 
-    /// The Options window, in one scrollable window with a section for each group of settings.
-    pub(super) fn options_window(&mut self, ctx: &egui::Context) {
+    /// The Options pane shown in the File page in place of its New view (T3-11: not a window of its own, which overflowed short
+    /// screens): one scrolling column with a section for each group of settings.
+    pub(super) fn options_pane(&mut self, ui: &mut egui::Ui) {
         if !self.options_open {
             return;
         }
+        let ctx = ui.ctx().clone();
         if self.options_my_shapes.is_none() {
             self.options_my_shapes = Some(if cfg!(test) {
                 String::new()
@@ -110,7 +112,7 @@ impl LayoutCraftApp {
         if self.options_template_folder.is_none() {
             self.options_template_folder = Some(if cfg!(test) { String::new() } else { templates::remembered_folder().unwrap_or_default() });
         }
-        let (mut open, mut changed, mut restore) = (true, false, false);
+        let (mut changed, mut restore) = (false, false);
         let (mut remove, mut up, mut down, mut add) = (None, None, None, None);
         let mut apply_my_shapes = false;
         let mut apply_template_folder = false;
@@ -124,7 +126,9 @@ impl LayoutCraftApp {
         let before_avoid = self.engine.avoid_shapes();
         let mut avoid = before_avoid;
         let has_drawing = self.engine.package.is_some();
-        egui::Window::new("Options").open(&mut open).collapsible(false).resizable(true).default_width(620.0).show(ctx, |ui| {
+        ui.heading("Options");
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(760.0);
             ui.heading("Ribbon and toolbar");
             ui.label(egui::RichText::new("Quick access toolbar").strong());
             ui.label("The commands above the ribbon, in this order.");
@@ -449,18 +453,12 @@ impl LayoutCraftApp {
         }
         if glue != before_glue {
             let result = self.engine.set_glue_settings(glue);
-            self.finish_edit(ctx, result, "Changed what connector ends attach to", self.selected.clone());
+            self.finish_edit(&ctx, result, "Changed what connector ends attach to", self.selected.clone());
         }
         if avoid != before_avoid {
             self.engine.set_avoid_shapes(avoid);
             self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
         }
-        let still_open = open && !ctx.input(|input| input.key_pressed(egui::Key::Escape));
-        if !still_open {
-            self.options_my_shapes = None;
-            self.options_template_folder = None;
-        }
-        self.options_open = still_open;
     }
 }
 

@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Options now opens as a pane of the File page in place of the New view (scrollable, not a separate window that can overflow short screens); choosing New in the File page's left column brings the New view back.
 - File page: the left-hand command list scrolls when it is taller than the window, so Options... and the entries below the fold stay reachable.
 - AI assistant (MCP): the new `page_breaks` tool reports where a page is cut into printed sheets (`x`, `y` positions in inches and `sheets` across/down), the same rule the View > Page Breaks switch draws.
 - Inspector panel: the right-hand Inspector shows the selected shape's Shape Data fields (visible ones, in their sort order) and a Shape Fields button to edit them, with its size, position, style and text.

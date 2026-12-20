@@ -225,10 +225,26 @@ impl LayoutCraftApp {
         });
         if action.is_none() {
             if let Some(index) = clicked_entry.or(tip_entry) {
-                action = Some(entries.into_iter().nth(index).expect("the entry exists").2);
+                if index == 0 && self.options_open {
+                    // "New" while the Options pane is shown brings back the File page's New view
+                    self.options_open = false;
+                } else {
+                    action = Some(entries.into_iter().nth(index).expect("the entry exists").2);
+                }
             }
         }
+        // Options is a pane of the File page (in place of the New view), not a separate window that can overflow the screen
+        if matches!(action, Some(Action::Options)) {
+            self.options_open = true;
+            self.options_my_shapes = None;
+            self.options_template_folder = None;
+            action = None;
+        }
         egui::CentralPanel::default().show(ui, |ui| {
+            if self.options_open {
+                self.options_pane(ui);
+                return;
+            }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(8.0);
                 ui.heading("New");
@@ -273,6 +289,9 @@ impl LayoutCraftApp {
             self.ribbon_tab = self.tab_before_file;
             self.ribbon_peek = false;
             self.key_tips = false;
+            self.options_open = false;
+            self.options_my_shapes = None;
+            self.options_template_folder = None;
             // read the dates afresh the next time
             self.recent_dates.clear();
         }

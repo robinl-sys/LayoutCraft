@@ -314,6 +314,23 @@ pub fn qat_key_tip_letters(ids: &[String], tab: &[(String, char)]) -> Vec<(Strin
     out
 }
 
+/// The key tip letters for a list of command labels (the File page entries): each label takes the first letter of its first word
+/// that no earlier label took, then a later word's first letter, then any free letter of the label, then the first free A..Z.
+/// Q stays free for the command search.
+pub fn label_key_tip_letters(labels: &[&str]) -> Vec<char> {
+    let mut taken = vec!['Q'];
+    labels
+        .iter()
+        .map(|label| {
+            let initials: Vec<char> = label.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphabetic()).map(|c| c.to_ascii_uppercase())).collect();
+            let letters: Vec<char> = label.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).collect();
+            let pick = initials.iter().copied().find(|c| !taken.contains(c)).or_else(|| letters.iter().copied().find(|c| !taken.contains(c))).or_else(|| ('A'..='Z').find(|c| !taken.contains(c))).unwrap_or(' ');
+            taken.push(pick);
+            pick
+        })
+        .collect()
+}
+
 pub fn is_check(id: &str) -> bool {
     matches!(id, "paneInspector" | "showRulers" | "showGrid" | "showGuides" | "snapGrid" | "snapShapes" | "snapGuides" | "autoConnectToggle" | "lockShape" | "textBlockTool" | "showBreaks")
 }
@@ -806,6 +823,25 @@ mod tests {
         all.sort_unstable();
         all.dedup();
         assert_eq!(all.len(), 4, "one letter per command, Save shared with the tab: {letters:?}");
+    }
+
+    #[test]
+    fn file_page_labels_get_unique_letters_from_their_words() {
+        let letters = label_key_tip_letters(&["\u{2190} Back", "New", "New tab", "New from template...", "Open...", "Open in new tab...", "Save", "Save as...", "Save a copy"]);
+        assert_eq!(letters[0], 'B');
+        assert_eq!(letters[1], 'N');
+        assert_eq!(letters[2], 'T', "second word of New tab");
+        assert_eq!(letters[3], 'F', "second word of New from template");
+        assert_eq!(letters[4], 'O');
+        assert_eq!(letters[5], 'I', "second word of Open in new tab");
+        assert_eq!(letters[6], 'S');
+        assert_eq!(letters[7], 'A', "second word of Save as");
+        assert_eq!(letters[8], 'C', "third word of Save a copy");
+        let mut unique = letters.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), letters.len(), "no label letter is used twice: {letters:?}");
+        assert!(!unique.contains(&'Q'));
     }
 
     #[test]

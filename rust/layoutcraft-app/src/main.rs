@@ -5219,6 +5219,44 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn file_page_key_tips_letter_the_entries_and_a_letter_runs_one() {
+        let (mut driver, _ids) = Driver::new();
+        driver.frames(3);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.file_page_open());
+        let tap = |driver: &mut Driver| {
+            driver.modifiers = Modifiers::ALT;
+            driver.frames(1);
+            driver.modifiers = Modifiers::NONE;
+            driver.frames(2);
+        };
+        tap(&mut driver);
+        assert!(driver.app.key_tips, "the File page entries show letters after Alt");
+        let entries = crate::filepage::file_page_commands(true, false);
+        let mut labels = vec!["\u{2190} Back"];
+        labels.extend(entries.iter().map(|(_, label, _)| *label));
+        let letters = crate::ribbon::label_key_tip_letters(&labels);
+        let options = entries.iter().position(|(_, label, _)| *label == "Options...").expect("the Options entry");
+        driver.run(vec![Event::Text(letters[options + 1].to_ascii_lowercase().to_string())]);
+        driver.frames(3);
+        assert!(driver.app.options_open, "the letter opened Options: {}", driver.app.status);
+        assert!(!driver.app.key_tips, "the tips close after a command");
+        assert!(!driver.app.file_page_open(), "the File page gave way to the tab before it");
+        // Esc closes the tips on the File page without leaving it
+        driver.app.options_open = false;
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        tap(&mut driver);
+        assert!(driver.app.key_tips);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.key_tips && driver.app.file_page_open(), "Esc closed only the tips");
+    }
+
+    #[test]
     fn a_file_changed_on_disk_is_never_written_over_without_asking() {
         let (mut driver, _) = Driver::new();
         let ctx = driver.ctx.clone();

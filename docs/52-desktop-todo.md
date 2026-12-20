@@ -256,6 +256,8 @@ Keyboard shortcuts (T3-11, 2026-12-20): the Help > Keyboard shortcuts window has
 
 Ribbon size (T3-11, 2026-12-20): File > Options > Ribbon and toolbar has a Ribbon size choice (Small / Normal / Large), kept in `ribbon-size.txt`; the default Normal is shorter than the old 70 px ribbon (58 px items, 22 px large icons with no gap, tighter small-button borders and group name row, 22 px tabs), Small is 52 px / 18 px / 20 px tabs and Large 68 px / 28 px / 24 px tabs. Tests: `ribbon_sizes_shrink_the_ribbon_height_in_order_and_normal_is_default`, `options_ribbon_size_sets_the_height_of_the_ribbon_and_restores_the_default`.
 
+Export pane (T3-11, 2026-12-20): File > Export... now replaces the File page's New view with the Export pane (format list, Export..., Cancel returning to the New view; cancelling the save dialog stays and says "Export cancelled."); the File page top row is the same shared top row and panel frame as the ribbon (QAT buttons, own title bar icon/name/window buttons), tested by the_file_page_shows_the_own_title_bar_and_its_window_buttons and the_export_pane_opens_on_the_file_page_and_new_or_cancel_returns_to_the_new_view.
+
 Document properties pane (T3-11, 2026-12-20): File > Document Properties now replaces the File page's New view with a Document properties pane (title, subject, creator, keywords, description, category, manager, company; Apply one undo step, "Properties applied."); New returns to the New view, Back/Esc leaves the page. Test: the_document_properties_pane_edits_and_applies and the_file_tab_is_a_page_that_returns_to_the_earlier_tab.
 
 ## Key tips (todo T3-06 step 1)

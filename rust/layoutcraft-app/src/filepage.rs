@@ -2,7 +2,7 @@
 //! to open and the drawings opened lately. Choosing something, Back or Esc return to the tab that was shown before.
 use eframe::egui;
 
-use super::{iso_from_unix, name_control, read_recent, recent_file, ribbon, titlebar, Action, LayoutCraftApp};
+use super::{iso_from_unix, name_control, read_recent, recent_file, ribbon, Action, LayoutCraftApp};
 
 /// The empty drawings offered: name, paper, page width and height in inches, and whether it measures in millimetres.
 /// The first is what "New" makes.
@@ -132,29 +132,13 @@ impl LayoutCraftApp {
     /// Draw the File page; what was chosen is returned, and then (as for Back) the earlier tab is shown again.
     pub(crate) fn file_page(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let ctx = ui.ctx().clone();
-        // With the app's own title bar the File page covers the ribbon row: draw the window's row here too (app icon, the
-        // drawing's name, and the minimise, maximise and close buttons), so the window can still be moved and closed.
-        if titlebar::own_title_bar() {
-            let height = 34.0;
-            egui::Panel::top("file-titlebar").exact_size(height).frame(egui::Frame::NONE.fill(ui.visuals().panel_fill)).show(ui, |ui| {
-                let window = ctx.content_rect();
-                let top = window.top();
-                ui.horizontal(|ui| {
-                    ui.set_min_height(height);
-                    titlebar::app_icon(ui, height);
-                    let row = ui.min_rect();
-                    let buttons = egui::Rect::from_min_max(egui::pos2(window.right() - 3.0 * 46.0, top), egui::pos2(window.right(), row.bottom()));
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::right_to_left(egui::Align::Min)), |ui| {
-                        titlebar::window_buttons(ui, buttons.height());
-                    });
-                    let free = egui::Rect::from_min_max(egui::pos2(row.right() + 8.0, top), egui::pos2(buttons.left(), row.bottom()));
-                    if free.width() > 0.0 {
-                        titlebar::drag_area(ui, free, &self.shown_title);
-                    }
-                });
-            });
-        }
-        let mut action = None;
+        let mut action: Option<Action> = None;
+        // The same top row in the same panel frame as the ribbon's: quick access toolbar buttons and, with the app's own title
+        // bar, the app icon, the drawing's name and the window buttons. The File page covers the ribbon, so it draws the row.
+        let frame = egui::Frame::side_top_panel(ui.style());
+        egui::Panel::top("file-titlebar").frame(frame).show(ui, |ui| {
+            self.window_top_row(ui, &ctx, &mut action);
+        });
         let (open, saved) = (self.engine.export().is_some(), self.loaded_path.is_some());
         let entries = file_page_commands(open, saved);
         let mut labels: Vec<&str> = vec!["\u{2190} Back"];
@@ -281,13 +265,15 @@ impl LayoutCraftApp {
         });
         if action.is_none() {
             if let Some(index) = clicked_entry.or(tip_entry) {
-                if index == 0 && (self.options_open || self.print_open || self.doc_props_open) {
-                    // "New" while the Options, Print or Document properties pane is shown brings back the New view
+                if index == 0 && (self.options_open || self.print_open || self.doc_props_open || self.export_open) {
+                    // "New" while the Options, Print, Document properties or Export pane is shown brings back the New view
                     self.options_open = false;
                     self.print_open = false;
                     self.doc_props_open = false;
                     self.doc_props_draft = None;
                     self.doc_props_message.clear();
+                    self.export_open = false;
+                    self.export_message.clear();
                 } else {
                     action = Some(entries.into_iter().nth(index).expect("the entry exists").2);
                 }
@@ -298,6 +284,7 @@ impl LayoutCraftApp {
             self.options_open = true;
             self.print_open = false;
             self.doc_props_open = false;
+            self.export_open = false;
             self.options_my_shapes = None;
             self.options_template_folder = None;
             action = None;
@@ -305,6 +292,7 @@ impl LayoutCraftApp {
         if matches!(action, Some(Action::Print)) {
             self.options_open = false;
             self.doc_props_open = false;
+            self.export_open = false;
             self.print_open = false;
             self.open_print();
             action = None;
@@ -312,9 +300,18 @@ impl LayoutCraftApp {
         if matches!(action, Some(Action::DocProps)) {
             self.options_open = false;
             self.print_open = false;
+            self.export_open = false;
             self.doc_props_open = true;
             self.doc_props_draft = None;
             self.doc_props_message.clear();
+            action = None;
+        }
+        if matches!(action, Some(Action::Export)) {
+            self.options_open = false;
+            self.print_open = false;
+            self.doc_props_open = false;
+            self.export_open = true;
+            self.export_message.clear();
             action = None;
         }
         let mut leave_print = false;
@@ -329,6 +326,10 @@ impl LayoutCraftApp {
             }
             if self.doc_props_open {
                 self.doc_props_pane(ui);
+                return;
+            }
+            if self.export_open {
+                self.export_pane(ui);
                 return;
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -380,6 +381,8 @@ impl LayoutCraftApp {
             self.doc_props_open = false;
             self.doc_props_draft = None;
             self.doc_props_message.clear();
+            self.export_open = false;
+            self.export_message.clear();
             self.options_my_shapes = None;
             self.options_template_folder = None;
             // a command's own dialog may still be cancelled: then the File page comes back (see `file_page_cancel`)

@@ -4321,10 +4321,13 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         look(&mut driver, "table");
         assert!(!driver.texts("Draw the diagram").is_empty(), "the table window with a preview and its button was drawn");
         driver.app.table_window = None;
-        driver.app.export_open = true;
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         look(&mut driver, "export");
-        assert!(!driver.texts("Export\u{2026}").is_empty(), "the Export window was drawn");
+        assert!(driver.app.file_page_open() && !driver.texts("Export\u{2026}").is_empty(), "the Export pane was drawn on the File page");
         driver.app.export_open = false;
+        driver.frames(3);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
         driver.app.run_action(&ctx, None, Some(crate::Action::Options));
         look(&mut driver, "options");
         assert!(driver.app.file_page_open() && !driver.texts("Quick access toolbar").is_empty(), "the Options pane was drawn on the File page");
@@ -5450,15 +5453,50 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let (mut driver, _ids) = Driver::new();
         driver.ctx.enable_accesskit();
         driver.frames(3);
+        let before = driver.named("Save").first().map(|(rect, _)| *rect).expect("the quick access Save button");
         let file = *driver.texts("File").first().expect("the File tab");
         driver.click(file.center(), Modifiers::NONE);
         driver.frames(3);
         assert!(driver.app.file_page_open());
+        // the File page draws the same top row as the ribbon: the quick access toolbar buttons and the window buttons at the same place
+        let after = driver.named("Save").first().map(|(rect, _)| *rect).expect("the quick access Save button on the File page");
+        assert!((before.top() - after.top()).abs() < 0.5 && (before.height() - after.height()).abs() < 0.5, "the top row matches the ribbon's: before {before:?}, after {after:?}");
         if crate::titlebar::own_title_bar() {
             for name in ["Minimize", "Maximize", "Close"] {
                 assert!(!driver.named(name).is_empty(), "the File page has the {name} window button");
             }
         }
+    }
+
+    #[test]
+    fn the_export_pane_opens_on_the_file_page_and_new_or_cancel_returns_to_the_new_view() {
+        let (mut driver, _ids) = Driver::new();
+        driver.frames(3);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(4);
+        assert!(driver.app.file_page_open() && driver.app.export_open, "{}", driver.app.status);
+        assert!(!driver.texts("Export\u{2026}").is_empty() && driver.texts("Blank drawing").is_empty(), "the Export pane took the New view's place");
+        // New returns to the New view without exporting
+        let new = *driver.texts("New").iter().find(|rect| rect.center().x < 200.0).expect("the New entry");
+        driver.click(new.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.export_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "New returns to the New view");
+        // Cancel returns to the New view too
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(4);
+        assert!(driver.app.export_open);
+        let cancel = *driver.texts("Cancel").first().expect("Cancel in the Export pane");
+        driver.click(cancel.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.export_open && driver.app.file_page_open() && !driver.texts("Blank drawing").is_empty(), "Cancel returns to the New view");
+        // Esc leaves the File page and closes the pane
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(4);
+        assert!(driver.app.export_open);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open() && !driver.app.export_open, "Esc leaves the File page");
     }
 
     #[test]
@@ -5473,7 +5511,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         // the title bar row is filled with the theme's panel colour (it was transparent, so the window behind showed dark)
         let light = driver.ctx.style_of(egui::Theme::Light).visuals.panel_fill;
         let dark = driver.ctx.style_of(egui::Theme::Dark).visuals.panel_fill;
-        let filled = driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if (rect.fill == light || rect.fill == dark) && rect.rect.top() <= 0.5 && rect.rect.height() >= 30.0 && rect.rect.width() > 100.0));
+        let filled = driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if (rect.fill == light || rect.fill == dark) && rect.rect.top() <= 0.5 && rect.rect.height() >= 22.0 && rect.rect.width() > 100.0));
         assert!(filled, "the File page title bar is filled with the theme's panel colour");
         driver.key(Key::Escape, Modifiers::NONE);
         driver.frames(3);
@@ -7166,9 +7204,11 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn the_export_window_offers_png() {
         let (mut driver, _ids) = Driver::new();
-        driver.app.export_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         driver.frames(3);
-        assert!(!driver.texts("PNG (the current page as a picture, twice the screen size)").is_empty(), "the Export window lists PNG");
+        assert!(driver.app.file_page_open() && driver.app.export_open, "Export is a pane of the File page");
+        assert!(!driver.texts("PNG (the current page as a picture, twice the screen size)").is_empty(), "the Export pane lists PNG");
         let png = driver.app.engine.png(0, 2.0).unwrap().unwrap();
         assert!(png.starts_with(b"\x89PNG"), "the engine makes a PNG");
     }
@@ -7177,9 +7217,11 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn the_export_window_offers_a_presentation() {
         let (mut driver, _ids) = Driver::new();
-        driver.app.export_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         driver.frames(3);
-        assert!(!driver.texts("Presentation (.pptx: every page as a slide picture, not editable shapes)").is_empty(), "the Export window lists the presentation");
+        assert!(driver.app.file_page_open() && driver.app.export_open);
+        assert!(!driver.texts("Presentation (.pptx: every page as a slide picture, not editable shapes)").is_empty(), "the Export pane lists the presentation");
         let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pptx", false).expect("the page exports as a presentation");
         assert!(bytes.starts_with(b"PK"), "the export path writes a presentation package, not the fallback SVG");
         assert!(what.contains("slide(s)"), "the status line says what was made: {what}");
@@ -7221,9 +7263,11 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     #[test]
     fn the_export_window_offers_mermaid() {
         let (mut driver, _ids) = Driver::new();
-        driver.app.export_open = true;
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         driver.frames(3);
-        assert!(!driver.texts("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)").is_empty(), "the Export window lists Mermaid");
+        assert!(driver.app.file_page_open() && driver.app.export_open);
+        assert!(!driver.texts("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)").is_empty(), "the Export pane lists Mermaid");
         let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "mmd", false).expect("the page exports as Mermaid text");
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.starts_with("flowchart "), "the export path writes Mermaid flowchart text: {text}");
@@ -11056,6 +11100,8 @@ struct LayoutCraftApp {
     arrow_shape: Option<String>,
     line_ends_read: Option<connectors::LineEndsRead>,
     export_open: bool,
+    /// The last message of the Export pane of the File page ("Exported ... to ..." or why not).
+    export_message: String,
     /// File > Print: the dialog, and what it was set to (print.rs).
     print_open: bool,
     /// The Print Preview window is open, and what it shows.
@@ -11360,6 +11406,7 @@ impl LayoutCraftApp {
             stencil_textures: Default::default(),
             armed_master: None,
             export_open: false,
+            export_message: String::new(),
             print_open: false,
             print_preview_open: false,
             print_preview: None,
@@ -11529,6 +11576,61 @@ impl LayoutCraftApp {
 
     /// The Document properties pane of the File page (shown in place of the New view): the drawing's title, subject, creator,
     /// keywords, description, category, manager and company. Apply writes them as one undo step; New returns to the New view.
+    /// The Export pane of the File page (shown in place of the New view): choose a format, Export… writes it and Cancel or New
+    /// returns to the New view; cancelling the save dialog stays in the pane.
+    fn export_pane(&mut self, ui: &mut egui::Ui) {
+        if !self.export_open {
+            return;
+        }
+        const FORMATS: [(&str, &str, &str); 11] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files")];
+        let (mut go, mut cancel) = (false, false);
+        ui.heading("Export");
+        ui.label("Export the current page as:");
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(760.0);
+            for (i, (text, _, _)) in FORMATS.iter().enumerate() {
+                ui.radio_value(&mut self.export_format, i, *text);
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Export\u{2026}").clicked() {
+                    go = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+            if !self.export_message.is_empty() {
+                ui.label(egui::RichText::new(&self.export_message).strong());
+            }
+        });
+        if cancel {
+            self.export_open = false;
+            self.export_message.clear();
+            return;
+        }
+        if go {
+            let (_, ext, label) = FORMATS[self.export_format];
+            let page = self.page_index;
+            let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
+            let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7);
+            let message = match made {
+                Ok((text, what)) => {
+                    if let Some(path) = file_dialog::save_ext(&format!("{stem}.{ext}"), label, ext) {
+                        match host::write_file(&path, &text) {
+                            Ok(()) => format!("Exported {what} to {}", path.display()),
+                            Err(error) => format!("Could not save {}: {error}", path.display()),
+                        }
+                    } else {
+                        "Export cancelled.".to_string()
+                    }
+                }
+                Err(error) => format!("Cannot export: {error}"),
+            };
+            self.status = message.clone();
+            self.export_message = message;
+        }
+    }
+
     fn doc_props_pane(&mut self, ui: &mut egui::Ui) {
         if !self.doc_props_open {
             return;
@@ -14806,6 +14908,36 @@ impl LayoutCraftApp {
 
     /// The ribbon: tab strip and the groups of the chosen tab, from the web ribbon's data (`ribbon.rs`). Commands the native app has are
     /// live, the others are greyed out with a tooltip.
+    /// The window's top row: the quick access toolbar buttons and, with the app's own title bar, the app icon before them, the
+    /// drawing's name in the middle and the window buttons at the end. The ribbon and the File page draw this same row.
+    fn window_top_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, action: &mut Option<Action>) {
+        let own = titlebar::own_title_bar();
+        ui.horizontal(|ui| {
+            if own {
+                titlebar::app_icon(ui, ui.spacing().interact_size.y + 4.0);
+            }
+            let compact = std::mem::replace(&mut self.ribbon_compact, true);
+            for id in self.qat_commands.clone() {
+                self.ribbon_button(ui, ctx, &id, action);
+            }
+            self.ribbon_compact = compact;
+            if own {
+                // up to the window's top and right border (over the panel's margin), so that the corner is the close button
+                let window = ctx.content_rect();
+                let row = ui.min_rect();
+                let top = window.top();
+                let buttons = egui::Rect::from_min_max(egui::pos2(window.right() - 3.0 * 46.0, top), egui::pos2(window.right(), row.bottom()));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::right_to_left(egui::Align::Min)), |ui| {
+                    titlebar::window_buttons(ui, buttons.height());
+                });
+                let free = egui::Rect::from_min_max(egui::pos2(row.right() + 8.0, top), egui::pos2(buttons.left(), row.bottom()));
+                if free.width() > 0.0 {
+                    titlebar::drag_area(ui, free, &self.shown_title);
+                }
+            }
+        });
+    }
+
     fn draw_ribbon(&mut self, ui: &mut egui::Ui, action: &mut Option<Action>) {
         let ctx = ui.ctx().clone();
         // in a narrow window the buttons that have an icon and a text show only the icon, on the two tabs that would not
@@ -14824,33 +14956,7 @@ impl LayoutCraftApp {
         let mut command_letters = self.ribbon.tabs.get(shown_tab).map(ribbon::command_key_tip_letters).unwrap_or_default();
         command_letters.extend(ribbon::qat_key_tip_letters(&self.qat_commands, &command_letters));
         self.key_tip_command_letters = command_letters;
-        // the top row: save, undo and redo (the quick access toolbar of the web ribbon). With the app's own title bar the row is the
-        // title bar too: the app icon before the buttons, the drawing's name in the middle and the window buttons at the end
-        let own = titlebar::own_title_bar();
-        ui.horizontal(|ui| {
-            if own {
-                titlebar::app_icon(ui, ui.spacing().interact_size.y + 4.0);
-            }
-            let compact = std::mem::replace(&mut self.ribbon_compact, true);
-            for id in self.qat_commands.clone() {
-                self.ribbon_button(ui, &ctx, &id, action);
-            }
-            self.ribbon_compact = compact;
-            if own {
-                // up to the window's top and right border (over the panel's margin), so that the corner is the close button
-                let window = ctx.content_rect();
-                let row = ui.min_rect();
-                let top = window.top();
-                let buttons = egui::Rect::from_min_max(egui::pos2(window.right() - 3.0 * 46.0, top), egui::pos2(window.right(), row.bottom()));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::right_to_left(egui::Align::Min)), |ui| {
-                    titlebar::window_buttons(ui, buttons.height());
-                });
-                let free = egui::Rect::from_min_max(egui::pos2(row.right() + 8.0, top), egui::pos2(buttons.left(), row.bottom()));
-                if free.width() > 0.0 {
-                    titlebar::drag_area(ui, free, &self.shown_title);
-                }
-            }
-        });
+        self.window_top_row(ui, &ctx, action);
         let mut search_field: Option<(egui::Rect, egui::Id, bool, bool)> = None;
         let tip_letters = {
             let names: Vec<&str> = self.ribbon.tabs.iter().map(|tab| tab.name.as_str()).collect();
@@ -20739,38 +20845,6 @@ impl eframe::App for LayoutCraftApp {
             self.text_editor = None;
         }
 
-        if self.export_open {
-            let mut open = true;
-            let mut go = false;
-            const FORMATS: [(&str, &str, &str); 11] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files")];
-            egui::Window::new("Export").open(&mut open).collapsible(false).show(&ctx, |ui| {
-                ui.label("Export the current page as:");
-                for (i, (text, _, _)) in FORMATS.iter().enumerate() {
-                    ui.radio_value(&mut self.export_format, i, *text);
-                }
-                if ui.button("Export…").clicked() {
-                    go = true;
-                }
-            });
-            if go {
-                let (_, ext, label) = FORMATS[self.export_format];
-                let page = self.page_index;
-                let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
-                let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7);
-                match made {
-                    Ok((text, what)) => {
-                        if let Some(path) = file_dialog::save_ext(&format!("{stem}.{ext}"), label, ext) {
-                            self.status = match host::write_file(&path, &text) {
-                                Ok(()) => format!("Exported {what} to {}", path.display()),
-                                Err(error) => format!("Could not save {}: {error}", path.display()),
-                            };
-                        }
-                    }
-                    Err(error) => self.status = format!("Cannot export: {error}"),
-                }
-            }
-            self.export_open = open;
-        }
         self.print_preview_window(&ctx);
         self.draw_svg_question(&ctx);
         if self.borders_open {
@@ -22163,6 +22237,8 @@ impl LayoutCraftApp {
                 self.doc_props_open = true;
                 self.doc_props_draft = None;
                 self.doc_props_message.clear();
+                self.export_open = false;
+                self.export_message.clear();
             }
             Some(Action::OpenRepaired) => self.open_repaired_dialog(&ctx),
             Some(Action::CheckFile) => {
@@ -22234,7 +22310,22 @@ impl LayoutCraftApp {
                     self.open_builtin_stencil();
                 }
             }
-            Some(Action::Export) => self.export_open = true,
+            Some(Action::Export) => {
+                // Export is a pane of the File page (in place of its New view), like Options, Print and Document properties
+                if !self.file_page_open() {
+                    self.tab_before_file = self.ribbon_tab;
+                    if let Some(index) = self.ribbon.tabs.iter().position(|tab| tab.name == "File") {
+                        self.ribbon_tab = index;
+                    }
+                }
+                self.options_open = false;
+                self.print_open = false;
+                self.doc_props_open = false;
+                self.doc_props_draft = None;
+                self.doc_props_message.clear();
+                self.export_open = true;
+                self.export_message.clear();
+            }
             Some(Action::Print) => {
                 // Print is a pane of the File page (in place of its New view), like Options
                 if self.engine.export().is_some() {
@@ -22245,6 +22336,10 @@ impl LayoutCraftApp {
                         }
                     }
                     self.options_open = false;
+                    self.doc_props_open = false;
+                    self.doc_props_draft = None;
+                    self.export_open = false;
+                    self.export_message.clear();
                     self.open_print();
                 } else {
                     self.status = "Open a drawing to print it.".to_string();
@@ -22260,6 +22355,11 @@ impl LayoutCraftApp {
                     }
                 }
                 self.options_open = true;
+                self.print_open = false;
+                self.doc_props_open = false;
+                self.doc_props_draft = None;
+                self.export_open = false;
+                self.export_message.clear();
                 self.options_my_shapes = None;
                 self.options_template_folder = None;
             }

@@ -34,11 +34,22 @@ pub(crate) struct Edge {
     pub(crate) label: String,
 }
 
+/// A Mermaid `subgraph ... end`, drawn as a frame behind its nodes (and child frames).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Subgraph {
+    pub(crate) title: String,
+    pub(crate) parent: Option<usize>,
+    /// The nodes first named directly in this subgraph (not those of child subgraphs).
+    pub(crate) members: Vec<usize>,
+    pub(crate) children: Vec<usize>,
+}
+
 /// The diagram read from the text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Flowchart {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    pub(crate) subgraphs: Vec<Subgraph>,
     /// "TD", "LR", "BT" or "RL".
     direction: String,
     pub losses: Vec<String>,
@@ -47,7 +58,7 @@ pub struct Flowchart {
 impl Flowchart {
     /// A diagram made by another reader (the DOT reader): `direction` is TD, LR, BT or RL.
     pub(crate) fn from_parts(direction: &str, nodes: Vec<Node>, edges: Vec<Edge>, losses: Vec<String>) -> Flowchart {
-        Flowchart { nodes, edges, direction: direction.to_string(), losses }
+        Flowchart { nodes, edges, subgraphs: Vec::new(), direction: direction.to_string(), losses }
     }
     pub fn node_count(&self) -> usize {
         self.nodes.len()
@@ -74,6 +85,21 @@ fn clean_label(text: &str) -> String {
     let text = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(text);
     let text = text.replace("<br/>", "\n").replace("<br>", "\n").replace("<br />", "\n");
     text.trim().to_string()
+}
+
+/// The title of a `subgraph` line after `subgraph`: `id[Title]`, `id [Title]`, `"Title"` or a plain title.
+fn subgraph_title(text: &str) -> String {
+    let text = text.trim();
+    if let Some(open) = text.find('[') {
+        if let Some(close) = text[open + 1..].find(']') {
+            let title = clean_label(&text[open + 1..open + 1 + close]);
+            if !title.is_empty() {
+                return title;
+            }
+        }
+    }
+    let title = clean_label(text);
+    if title.is_empty() { "Subgraph".to_string() } else { title }
 }
 
 /// A node at the start of `text`: `ID`, `ID[label]`, `ID(label)`, `ID([label])`, `ID((label))`, `ID{label}`, ... Returns the node, what is left of
@@ -188,14 +214,14 @@ pub fn parse(text: &str) -> Result<Flowchart, String> {
     }
     let mut direction = String::from("TD");
     let mut seen_header = false;
-    let mut chart = Flowchart { nodes: Vec::new(), edges: Vec::new(), direction: direction.clone(), losses: Vec::new() };
+    let mut chart = Flowchart { nodes: Vec::new(), edges: Vec::new(), subgraphs: Vec::new(), direction: direction.clone(), losses: Vec::new() };
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut note = |chart: &mut Flowchart, message: String| {
         if !chart.losses.contains(&message) {
             chart.losses.push(message);
         }
     };
-    let mut subgraph_depth = 0usize;
+    let mut open_subgraphs: Vec<usize> = Vec::new();
     let text = text.strip_prefix("```mermaid").unwrap_or(text);
     for (number, raw) in text.lines().enumerate() {
         let line = raw.split("%%").next().unwrap_or("").trim().trim_end_matches("```").trim();
@@ -226,12 +252,18 @@ pub fn parse(text: &str) -> Result<Flowchart, String> {
             let first = statement.split_whitespace().next().unwrap_or("");
             match first {
                 "subgraph" => {
-                    subgraph_depth += 1;
-                    note(&mut chart, "subgraphs are not drawn as frames: their nodes are drawn without the frame".to_string());
+                    let title = subgraph_title(statement.strip_prefix("subgraph").unwrap_or(""));
+                    let parent = open_subgraphs.last().copied();
+                    let at = chart.subgraphs.len();
+                    chart.subgraphs.push(Subgraph { title, parent, members: Vec::new(), children: Vec::new() });
+                    if let Some(parent) = parent {
+                        chart.subgraphs[parent].children.push(at);
+                    }
+                    open_subgraphs.push(at);
                     continue;
                 }
                 "end" => {
-                    subgraph_depth = subgraph_depth.saturating_sub(1);
+                    open_subgraphs.pop();
                     continue;
                 }
                 "direction" => {
@@ -275,6 +307,11 @@ pub fn parse(text: &str) -> Result<Flowchart, String> {
                             chart.nodes.len() - 1
                         }
                     };
+                    if let Some(&subgraph) = open_subgraphs.last() {
+                        if !chart.subgraphs[subgraph].members.contains(&at) {
+                            chart.subgraphs[subgraph].members.push(at);
+                        }
+                    }
                     group.push(at);
                     rest = after.trim_start();
                     match rest.strip_prefix('&') {
@@ -313,7 +350,7 @@ pub fn parse(text: &str) -> Result<Flowchart, String> {
     if chart.nodes.is_empty() {
         return Err("the diagram has no nodes".to_string());
     }
-    if subgraph_depth > 0 {
+    if !open_subgraphs.is_empty() {
         note(&mut chart, "a subgraph is not closed with `end`".to_string());
     }
     chart.direction = direction;
@@ -428,8 +465,8 @@ impl Engine {
                 return Err("the page was not added".to_string());
             }
             self.page_op(6, page, 0, &format!("{page_w},{page_h}"))?;
-            let mut shapes = Vec::with_capacity(n);
-            for (at, node) in chart.nodes.iter().enumerate() {
+            let mut boxes: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(n);
+            for at in 0..n {
                 // centre the layer across the widest one
                 let offset = (widest - count[layer[at]]) as f64 * across_step / 2.0;
                 let across = MARGIN + offset + slot[at] as f64 * across_step;
@@ -441,14 +478,64 @@ impl Engine {
                 if chart.direction == "RL" {
                     x = page_w - x - BOX.0;
                 }
+                let top = page_h - y;
+                boxes.push((x, top - BOX.1, x + BOX.0, top));
+            }
+            // Frames of subgraphs first, behind the nodes: inner frames are measured before their parents, drawn after them.
+            let depth_of = |mut at: usize| -> usize {
+                let mut depth = 0usize;
+                while let Some(parent) = chart.subgraphs[at].parent {
+                    depth += 1;
+                    at = parent;
+                    if depth > chart.subgraphs.len() {
+                        break;
+                    }
+                }
+                depth
+            };
+            let mut frame_order: Vec<usize> = (0..chart.subgraphs.len()).collect();
+            frame_order.sort_by_key(|&at| depth_of(at));
+            let mut frame_boxes: Vec<Option<(f64, f64, f64, f64)>> = vec![None; chart.subgraphs.len()];
+            for &at in frame_order.iter().rev() {
+                let mut bounds: Option<(f64, f64, f64, f64)> = None;
+                let mut include = |b: (f64, f64, f64, f64)| {
+                    bounds = Some(match bounds {
+                        Some((x0, y0, x1, y1)) => (x0.min(b.0), y0.min(b.1), x1.max(b.2), y1.max(b.3)),
+                        None => b,
+                    });
+                };
+                for &member in &chart.subgraphs[at].members {
+                    if let Some(&b) = boxes.get(member) {
+                        include(b);
+                    }
+                }
+                for &child in &chart.subgraphs[at].children {
+                    if let Some(b) = frame_boxes[child] {
+                        include(b);
+                    }
+                }
+                if let Some((x0, y0, x1, y1)) = bounds {
+                    // the top band holds the title; the side and bottom bands keep the nodes off the frame
+                    frame_boxes[at] = Some((x0 - 0.25, y0 - 0.25, x1 + 0.25, y1 + 0.45));
+                }
+            }
+            for &at in &frame_order {
+                let Some((x0, y0, x1, y1)) = frame_boxes[at] else { continue };
+                let subgraph = &chart.subgraphs[at];
+                let id = self.draw(page, 0, x0, y0, x1, y1)?;
+                let style = json!({"fill": "#f4f4f4", "line": "#9aa4b2", "weight": 1.0, "vAlign": "top", "bold": true, "textColor": "#333333"});
+                self.edit(page, 10, &format!("{id}\n{style}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+                self.edit(page, 8, &format!("{id}\n{}", subgraph.title), 0.0, 0.0, 0.0, 0.0, 0)?;
+            }
+            let mut shapes = Vec::with_capacity(n);
+            for (node, &(x0, y0, x1, y1)) in chart.nodes.iter().zip(&boxes) {
                 let kind = match node.shape {
                     Shape::Rect => 0,
                     Shape::Round => 1,
                     Shape::Circle => 2,
                     Shape::Diamond => 3,
                 };
-                let top = page_h - y;
-                let id = self.draw(page, kind, x, top - BOX.1, x + BOX.0, top)?;
+                let id = self.draw(page, kind, x0, y0, x1, y1)?;
                 self.edit(page, 8, &format!("{id}\n{}", node.label), 0.0, 0.0, 0.0, 0.0, 0)?;
                 shapes.push(id);
             }
@@ -515,9 +602,20 @@ mod tests {
     fn what_is_not_drawn_is_reported() {
         let chart = parse("flowchart TD\nsubgraph One\nA --> B\nend\nclassDef x fill:#f00\nstyle A fill:#fff\nA{{hex}} --> C[(db)]\nA <--> C").unwrap();
         let said = chart.losses.join(" | ");
-        for wanted in ["subgraphs", "classDef", "hexagon", "database", "two-way"] {
+        for wanted in ["classDef", "hexagon", "database", "two-way"] {
             assert!(said.contains(wanted), "{wanted}: {said}");
         }
+        assert!(!said.contains("subgraph"), "the subgraph is drawn as a frame: {said}");
+    }
+
+    #[test]
+    fn subgraphs_become_titled_frames_with_nesting() {
+        let chart = parse("flowchart TD\nsubgraph one[First group]\nA --> B\nsubgraph inner\nC\nend\nend\nsubgraph second [Second]\nD\nend\nE").unwrap();
+        assert_eq!(chart.subgraphs.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["First group", "inner", "Second"]);
+        assert_eq!((chart.subgraphs[0].members.clone(), chart.subgraphs[0].children.clone()), (vec![0, 1], vec![1]));
+        assert_eq!((chart.subgraphs[1].members.clone(), chart.subgraphs[1].parent), (vec![2], Some(0)));
+        assert_eq!((chart.subgraphs[2].members.clone(), chart.subgraphs[2].parent), (vec![3], None));
+        assert!(!chart.losses.iter().any(|l| l.contains("subgraph")), "{:?}", chart.losses);
     }
 
     #[test]

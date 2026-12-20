@@ -28,6 +28,7 @@ the GitHub releases page.
 - draw.io containers: a filled container is drawn behind the shapes it holds even when the file stores the children before the container.
 - Obstacle-avoidance switch: "Route connectors around other shapes" in File > Options > This drawing and Snap and Attach, and the MCP tool `set_avoid_shapes`, turn on routing round other shapes for the session (off by default; not saved with the drawing and not an undo step).
 - Page Overview: the frame can now be dragged at its border to resize it and zoom around its centre, in addition to click/drag panning, the wheel and the slider.
+- Mermaid subgraph frames: `subgraph ... end` in a Mermaid flowchart is drawn as a titled light frame behind its nodes, with nested subgraphs framed inside their parents, instead of being reported as left out.
 
 ## 0.3.0 (18 December 2026)
 

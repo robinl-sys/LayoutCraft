@@ -40,7 +40,7 @@ so a minor version fits). Before publishing, a person checks every line against 
 - Windows printing sends each page as a picture (up to 300 dpi); no paper-size or tray choice, no cancel, and the window waits while a long drawing prints.
 - The print preview does not show the header and footer.
 - AutoRecover covers the one open drawing; the browser build has no AutoRecover.
-- Mermaid: no subgraph frames, no styles, no export; flowcharts only. CSV: columns are chosen by number; a tree or a grid only.
+- Mermaid: subgraph frames are drawn; no styles, no export; flowcharts only. CSV: columns are chosen by number; a tree or a grid only.
 - Pages: dragging shapes onto a page tab, Ctrl+drag of a page edge and page links are not built.
 - The browser shell is being replaced; its preferences are not extended (`docs/07`).
 - Accessibility: keyboard-only creating and connecting of shapes, and a screen reader's view of the page, are open (issues 327, 328); the review covered the main screens only.

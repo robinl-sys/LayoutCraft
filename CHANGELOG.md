@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Keyboard shortcuts window: one aligned table for every group, and a 600 px default height with scroll so it fits a 1080p screen.
+- File page: with the app's own title bar, the File page now shows it too (app icon, drawing name, minimise, maximise and close buttons), so the window can be moved and closed from there.
 - Keyboard shortcuts: the Help > Keyboard shortcuts window scrolls its list to fit a 1080p screen, and File > Options has a Keyboard shortcuts editor where the Tools, Arrange, Text and View shortcuts can be changed (press the new keys), reset one or all, with a conflict refused and named; changes are kept in `shortcuts.txt`.
 - Print now shows its settings as a pane of the File page in place of the New view (like Options): New or Cancel returns to the New view, and Back or Esc leaves the page.
 - File page: cancelling a file dialog (Open, Open in new tab, Open model JSON, Check a file, Open and Repair, Save, Save as, Save model JSON) returns to the File page's New view instead of the drawing.

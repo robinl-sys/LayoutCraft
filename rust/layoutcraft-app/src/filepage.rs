@@ -2,7 +2,7 @@
 //! to open and the drawings opened lately. Choosing something, Back or Esc return to the tab that was shown before.
 use eframe::egui;
 
-use super::{iso_from_unix, name_control, read_recent, recent_file, ribbon, Action, LayoutCraftApp};
+use super::{iso_from_unix, name_control, read_recent, recent_file, ribbon, titlebar, Action, LayoutCraftApp};
 
 /// The empty drawings offered: name, paper, page width and height in inches, and whether it measures in millimetres.
 /// The first is what "New" makes.
@@ -132,6 +132,28 @@ impl LayoutCraftApp {
     /// Draw the File page; what was chosen is returned, and then (as for Back) the earlier tab is shown again.
     pub(crate) fn file_page(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let ctx = ui.ctx().clone();
+        // With the app's own title bar the File page covers the ribbon row: draw the window's row here too (app icon, the
+        // drawing's name, and the minimise, maximise and close buttons), so the window can still be moved and closed.
+        if titlebar::own_title_bar() {
+            let height = 34.0;
+            egui::Panel::top("file-titlebar").exact_size(height).frame(egui::Frame::NONE).show(ui, |ui| {
+                let window = ctx.content_rect();
+                let top = window.top();
+                ui.horizontal(|ui| {
+                    ui.set_min_height(height);
+                    titlebar::app_icon(ui, height);
+                    let row = ui.min_rect();
+                    let buttons = egui::Rect::from_min_max(egui::pos2(window.right() - 3.0 * 46.0, top), egui::pos2(window.right(), row.bottom()));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::right_to_left(egui::Align::Min)), |ui| {
+                        titlebar::window_buttons(ui, buttons.height());
+                    });
+                    let free = egui::Rect::from_min_max(egui::pos2(row.right() + 8.0, top), egui::pos2(buttons.left(), row.bottom()));
+                    if free.width() > 0.0 {
+                        titlebar::drag_area(ui, free, &self.shown_title);
+                    }
+                });
+            });
+        }
         let mut action = None;
         let (open, saved) = (self.engine.export().is_some(), self.loaded_path.is_some());
         let entries = file_page_commands(open, saved);

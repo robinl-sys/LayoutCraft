@@ -5432,6 +5432,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.help_shortcuts_open = true;
         driver.frames(4);
         let title = *driver.texts("Keyboard shortcuts").first().expect("the window title");
+        // one table for every group: the action column starts at the same x in every group
+        let left = |text: &str| driver.texts(text).first().map(|rect| rect.left()).unwrap_or_else(|| panic!("no row {text}"));
+        let (editing, shapes) = (left("Undo"), left("Move it"));
+        assert!((editing - shapes).abs() < 1.0, "actions align across groups: editing {editing}, shapes {shapes}");
         let inside = pos2(title.center().x + 120.0, title.center().y + 120.0);
         driver.run(vec![Event::PointerMoved(inside)]);
         for _ in 0..8 {
@@ -5440,6 +5444,22 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         }
         let last = *driver.texts("Drag the empty page").first().expect("the last row is in the scrolled list");
         assert!(last.center().y > 0.0 && last.center().y < 900.0, "the last row scrolled into the window: {last:?}");
+    }
+
+    #[test]
+    fn the_file_page_shows_the_own_title_bar_and_its_window_buttons() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.frames(3);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.file_page_open());
+        if crate::titlebar::own_title_bar() {
+            for name in ["Minimize", "Maximize", "Close"] {
+                assert!(!driver.named(name).is_empty(), "the File page has the {name} window button");
+            }
+        }
     }
 
     #[test]
@@ -21218,21 +21238,26 @@ impl eframe::App for LayoutCraftApp {
         self.draw_data_pane(&ctx);
         if self.help_shortcuts_open {
             let mut open = true;
-            egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).resizable(true).default_width(560.0).show(&ctx, |ui| {
-                // the list is longer than a 1080p screen: scroll inside the window
+            egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).resizable(true).default_width(900.0).default_height(600.0).show(&ctx, |ui| {
+                // the list is longer than a 1080p screen: scroll inside the window; one table for every group keeps the
+                // keys and the actions in one pair of columns (each group's own grid would size its columns apart)
                 let max_height = (ctx.content_rect().height() - 140.0).clamp(180.0, 620.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(max_height).show(ui, |ui| {
-                    for (group, rows) in help::SHORTCUTS {
-                        ui.strong(*group);
-                        egui::Grid::new(format!("shortcuts-{group}")).num_columns(2).show(ui, |ui| {
+                    egui::Grid::new("shortcuts-table").num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
+                        for (group, rows) in help::SHORTCUTS {
+                            ui.strong(*group);
+                            ui.label("");
+                            ui.end_row();
                             for (keys, what) in *rows {
                                 ui.monospace(*keys);
                                 ui.label(*what);
                                 ui.end_row();
                             }
-                        });
-                        ui.add_space(6.0);
-                    }
+                            ui.label("");
+                            ui.label("");
+                            ui.end_row();
+                        }
+                    });
                 });
             });
             self.help_shortcuts_open = open;

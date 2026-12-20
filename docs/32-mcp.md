@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 106 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 107 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -45,6 +45,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `open` / `save` | `.vsdx`, `.drawio`, `.excalidraw`, `.dxf` (open; a `.dxf` becomes a new drawing and the answer says what was not imported) and `.vsdx` (save), below the root |
 | `export` | `svg`, `png`, `dxf`, `excalidraw` or `mermaid` (one page), `drawio` (all pages), `pptx` (all pages as slides, needs a path), `share` (read-only HTML); with `path` it writes the file, without it returns the text (`png` and `pptx` need a path; `scale` 0.1 to 8) |
 | `list_pages`, `list_shapes` | pages with sizes and shape counts; shapes with id, type, x, y, w, h, rotation, text, fill, line |
+| `page_breaks` | where the printer cuts a page into sheets: `x` and `y` cut positions in inches from the lower left, `sheets` [across, down]; empty when one sheet holds it ([52](52-desktop-todo.md)) |
 | `draw_shape` | `kind` rectangle / rounded / ellipse / diamond / triangle / textbox / line, corners `x0 y0 x1 y1`, optional `text` and `style` |
 | `draw_path` | `kind` polyline / polygon / curve / arc through `points` (`bow` for an arc), optional `text` and `style` |
 | `edit_points` | `action` list / move / insert / delete / bend on the points of a freeform shape |

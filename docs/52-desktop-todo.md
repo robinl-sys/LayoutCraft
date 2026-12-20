@@ -147,7 +147,7 @@ behind each feature. Rows where all three hosts have the feature are left out.
 | Change Shape | `replace_shape` | yes | yes | `change_shape` (2026-12-13) |
 | Comments | `comments_json`, page ops | yes | yes | `list_comments`, `add_comment`, `edit_comment`, `delete_comment` (2026-12-13) |
 | Ruler guides | `guides_json`, `page_op` 16 to 18 | yes | yes | `list_guides`, `add_guide`, `move_guide`, `delete_guide` (2026-12-13) |
-| Page breaks | `page_breaks_json` | yes | own copy of the rule in `web/shell.js` (`pageBreaks`) | no |
+| Page breaks | `page_breaks_json` | yes | own copy of the rule in `web/shell.js` (`pageBreaks`) | `page_breaks` (2026-12-20) |
 | Print and print preview | `print_page_rgba`, PDF export | yes | through the browser's print | PDF export only |
 | Tidy Spacing | `tidy` | yes | no | `tidy_spacing` (2026-12-13; our own rule, see above) |
 | Assign a background page | `page_op` | yes | partly | no (`add_border` makes one; `get_page` reports it) |

@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- AI assistant (MCP): the new `page_breaks` tool reports where a page is cut into printed sheets (`x`, `y` positions in inches and `sheets` across/down), the same rule the View > Page Breaks switch draws.
 - Inspector panel: the right-hand Inspector shows the selected shape's Shape Data fields (visible ones, in their sort order) and a Shape Fields button to edit them, with its size, position, style and text.
 - AI assistant (MCP): the new `new_from_template` tool starts a drawing from any built-in template (flowchart, org chart, timeline, network, floor plan, cross-functional flowchart, basic electrical), on Letter or A4 paper.
 - Command search (Alt+Q): opening the box empty lists the last five commands you ran; click one to run it, and Esc closes the list.

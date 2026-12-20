@@ -404,6 +404,10 @@ impl Server {
                 }
                 Ok(pretty(&Value::Array(rows)))
             }
+            "page_breaks" => {
+                let p = self.page(a)?;
+                Ok(pretty(&serde_json::from_str::<Value>(&self.engine.page_breaks_json(p)?).map_err(|e| e.to_string())?))
+            }
             "list_shapes" => {
                 let p = self.page(a)?;
                 let size: Value = serde_json::from_str(&self.engine.page_size_json(p)?).map_err(|e| e.to_string())?;
@@ -1578,7 +1582,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 106);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 107);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1757,6 +1761,23 @@ mod tests {
         assert!(size.contains("11.693"), "metric paper is A4: {size}");
         assert!(call(&mut s, "new_from_template", json!({"template":"no-such-template"})).0, "an unknown template is refused");
         assert!(call(&mut s, "new_from_template", json!({})).0, "a template id is required");
+    }
+
+    #[test]
+    fn page_breaks_reports_cuts_for_a_page_larger_than_its_paper() {
+        let mut s = Server::new(std::env::temp_dir());
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        assert!(!call(&mut s, "set_page_size", json!({"width": 22, "height": 8.5})).0);
+        let (err, out) = call(&mut s, "page_breaks", json!({}));
+        assert!(!err, "{out}");
+        let breaks: Value = serde_json::from_str(&out).unwrap();
+        assert!(!breaks["x"].as_array().unwrap().is_empty(), "a wide page is cut across: {out}");
+        assert!(breaks["sheets"][0].as_u64().unwrap() >= 2, "{out}");
+        // a page that fits one sheet has no cuts
+        assert!(!call(&mut s, "new_drawing", json!({"width": 8.5, "height": 11})).0);
+        let fits: Value = serde_json::from_str(&call(&mut s, "page_breaks", json!({})).1).unwrap();
+        assert!(fits["x"].as_array().unwrap().is_empty() && fits["y"].as_array().unwrap().is_empty(), "{fits}");
+        assert!(call(&mut s, "page_breaks", json!({"page": 5})).0, "an unknown page is refused");
     }
 
     #[test]

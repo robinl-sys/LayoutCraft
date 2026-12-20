@@ -317,7 +317,8 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - 2026-12-20: **Cross-functional flowchart** (Customer, Operations and Delivery lanes, with Request -> Check details -> Approve? -> Record order -> Ship
   connected across them) added; its lane bodies and headers are plain rectangles drawn by the template.
 - 2026-12-20: **Basic electrical** (Battery 12 V -> Switch -> Lamp -> Resistor -> Ammeter in one circuit loop) added; the todo's last built-in template.
-- **Not built:** more built-in stencils for the Shapes panel (and their connection points), a preview picture in the list, and a template menu in the MCP server.
+- **MCP (2026-12-20):** `new_from_template` starts a drawing from any built-in template id with optional `metric` (A4) paper; test `new_from_template_builds_a_built_in_template_drawing` (tool list 106).
+- **Not built:** more built-in stencils for the Shapes panel (and their connection points) and a preview picture in the list.
 
 ## Automatic layout (todo T3-02 step 1: engine and MCP)
 

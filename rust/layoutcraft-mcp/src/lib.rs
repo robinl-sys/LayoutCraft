@@ -336,6 +336,12 @@ impl Server {
                 self.engine.new_blank(num("width", 11.0), num("height", 8.5), a.get("metric").and_then(Value::as_bool).unwrap_or(false), label)?;
                 Ok("new drawing".into())
             }
+            "new_from_template" => {
+                let id = a.get("template").and_then(Value::as_str).ok_or("template is required")?;
+                let metric = a.get("metric").and_then(Value::as_bool).unwrap_or(false);
+                self.engine.new_from_builtin(id, metric)?;
+                Ok(format!("new drawing from the built-in {id} template"))
+            }
             "open" => {
                 let full = self.inside(a.get("path"))?;
                 let bytes = std::fs::read(&full).map_err(|e| e.to_string())?;
@@ -1572,7 +1578,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 105);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 106);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1733,6 +1739,24 @@ mod tests {
         assert!(call(&mut s, "import_bpmn", json!({"path":"../in.bpmn"})).0, "outside the root");
         assert!(call(&mut s, "import_bpmn", json!({"path":"out/back.txt"})).0, "wrong extension");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn new_from_template_builds_a_built_in_template_drawing() {
+        let mut s = Server::new(std::env::temp_dir());
+        let (err, out) = call(&mut s, "new_from_template", json!({"template":"basic-electrical"}));
+        assert!(!err, "{out}");
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let shapes = shapes.as_array().unwrap();
+        let labels: Vec<&str> = shapes.iter().filter_map(|r| r["text"].as_str()).filter(|t| !t.is_empty()).collect();
+        assert!(shapes.len() >= 5 && labels.contains(&"Ammeter") && labels.contains(&"Switch"), "the template's shapes and texts: {shapes:?}");
+        let connectors: Value = serde_json::from_str(&call(&mut s, "list_connectors", json!({})).1).unwrap();
+        assert!(connectors.as_array().unwrap().len() >= 5, "the template's connectors: {connectors}");
+        assert!(!call(&mut s, "new_from_template", json!({"template":"flowchart","metric":true})).0);
+        let size = s.engine.page_size_json(0).unwrap();
+        assert!(size.contains("11.693"), "metric paper is A4: {size}");
+        assert!(call(&mut s, "new_from_template", json!({"template":"no-such-template"})).0, "an unknown template is refused");
+        assert!(call(&mut s, "new_from_template", json!({})).0, "a template id is required");
     }
 
     #[test]

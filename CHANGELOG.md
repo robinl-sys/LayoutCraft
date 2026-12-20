@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- AI assistant (MCP): the new `new_from_template` tool starts a drawing from any built-in template (flowchart, org chart, timeline, network, floor plan, cross-functional flowchart, basic electrical), on Letter or A4 paper.
 - Command search (Alt+Q): opening the box empty lists the last five commands you ran; click one to run it, and Esc closes the list.
 - Accessibility: while key tips are shown, a screen reader is told every letter with its tab, command or File page entry through a live status announcement, and the status line says how to close them.
 - Key tips on the File page: tapping Alt shows letters on the File page's command entries and Back; a letter runs the entry, and Esc closes the letters without leaving the page.

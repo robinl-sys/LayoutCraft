@@ -469,6 +469,7 @@ enum ViewKey {
     FullScreen,
     SnapDialog,
     Help,
+    SpellCheck,
     ZoomIn,
     ZoomOut,
 }
@@ -500,6 +501,7 @@ const VIEW_KEYS: &[(egui::Modifiers, egui::Key, ViewKey)] = &[
     (egui::Modifiers::NONE, egui::Key::F5, ViewKey::FullScreen),
     (egui::Modifiers::NONE, egui::Key::F8, ViewKey::AlignButtons),
     (egui::Modifiers::ALT, egui::Key::F9, ViewKey::SnapDialog),
+    (egui::Modifiers::NONE, egui::Key::F7, ViewKey::SpellCheck),
     // Ctrl+F1 (collapse the ribbon) is taken before these keys are read
     (egui::Modifiers::NONE, egui::Key::F1, ViewKey::Help),
     // the Shift binding first: egui ignores an extra Shift
@@ -563,6 +565,7 @@ mod view_key_tests {
         assert!(press(Key::F6, false, false).is_none());
         // F1 is help; Ctrl+F1 belongs to the ribbon
         assert!(press(Key::F1, false, false) == Some(ViewKey::Help) && press(Key::F1, true, false).is_none());
+        assert!(press(Key::F7, false, false) == Some(ViewKey::SpellCheck), "F7 checks the spelling");
     }
 }
 
@@ -6118,6 +6121,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.app.hidden_commands.is_empty() && shown(&driver));
     }
 
+    /// F7: spelling of the page's texts, a suggestion changes the word, a word can be added to the dictionary.
+    #[test]
+    fn f7_finds_misspellings_and_changes_or_ignores_them() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.edit(0, 8, &format!("{}\nBackgroud recieve", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.frames(2);
+        driver.key(Key::F7, Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.spellcheck_open, "{}", driver.app.status);
+        assert_eq!(driver.app.spellcheck_issues.len(), 2, "{}", driver.app.status);
+        let background = *driver.texts("Background").first().expect("the suggestion button");
+        driver.click(background.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.doc_shape(&ids[0]).is_some_and(|shape| shape.label == "Background recieve"), "{}", driver.app.status);
+        assert_eq!(driver.app.spellcheck_issues.len(), 1, "the corrected word is gone: {}", driver.app.status);
+        let receive = *driver.texts("receive").first().expect("the second suggestion");
+        driver.click(receive.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.doc_shape(&ids[0]).is_some_and(|shape| shape.label == "Background receive"), "{}", driver.app.status);
+        assert!(driver.app.spellcheck_issues.is_empty());
+        assert!(driver.app.status.contains("changed"), "{}", driver.app.status);
+    }
+
     /// T3-06 Options consolidation: the scattered settings sit in one window in sections and edit the same state.
     #[test]
     fn options_gathers_the_scattered_settings_and_changes_them() {
@@ -7343,10 +7369,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let folder = std::env::temp_dir().join(format!("layoutcraft-diagrams-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let ctx = driver.ctx.clone();
-        let mermaid = "flowchart TD\nsubgraph One\nA[Start] --> B[End]\nend\n";
+        let mermaid = "flowchart TD\nsubgraph One\nA[Start] --> B[End]\nend\nclassDef x fill:#f00\n";
         let dot = "digraph G { a [label=\"A\"]; b [label=\"B\"]; a -> b [color=red] }";
         let graphml = r#"<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><key id="l" for="node" attr.name="label"/><key id="c" for="node" attr.name="colour"/><graph id="G" edgedefault="directed"><node id="a"><data key="l">A</data><data key="c">red</data></node><node id="b"><data key="l">B</data></node><edge source="a" target="b"/></graph></graphml>"#;
-        for (name, text, kind, left_out) in [("flow.mmd", mermaid, "Mermaid", "subgraphs"), ("graph.dot", dot, "DOT", "colours"), ("graph.graphml", graphml, "GraphML", "colour")] {
+        for (name, text, kind, left_out) in [("flow.mmd", mermaid, "Mermaid", "classDef"), ("graph.dot", dot, "DOT", "colours"), ("graph.graphml", graphml, "GraphML", "colour")] {
             let file = folder.join(name);
             std::fs::write(&file, text).unwrap();
             driver.app.load(&ctx, &file);
@@ -9801,9 +9827,9 @@ struct LayerCache {
 /// The bytes of one export from the Export window and a short description for the status line.
 /// What the status line says after a Mermaid, DOT or GraphML diagram was drawn: its counts and what was left out.
 fn diagram_import_notice(kind: &str, made: &layoutcraft_engine::mermaid::Import) -> String {
-    let mut said = format!("Drew {} nodes and {} connections from the {kind} file.", made.nodes, made.connectors);
+    let mut said = format!("Drew {} nodes and {} connections from the {kind} file", made.nodes, made.connectors);
     if !made.losses.is_empty() {
-        said.push(' ');
+        said.push_str(". ");
         said.push_str(&made.losses.join(" "));
     }
     said
@@ -9915,6 +9941,16 @@ impl ParkedDocument {
             disk_changed: None,
         }
     }
+}
+
+/// One misspelled word in the Spell Check window: the owner shape and the word's byte range in its text.
+#[derive(Clone, Debug)]
+struct SpellIssue {
+    owner: String,
+    word: String,
+    start: usize,
+    end: usize,
+    suggestions: Vec<String>,
 }
 
 struct LayoutCraftApp {
@@ -10052,6 +10088,12 @@ struct LayoutCraftApp {
     overview_thumb: egui::Rect,
     /// The Page Overview frame is being dragged at its border to zoom.
     overview_resizing: bool,
+    /// The Spell Check window (F7), the words added by the person and the words ignored this session.
+    spellcheck_open: bool,
+    spellcheck_loaded: bool,
+    spellcheck_custom: Vec<String>,
+    spellcheck_ignored: std::collections::HashSet<String>,
+    spellcheck_issues: Vec<SpellIssue>,
     /// A plain mouse wheel zooms instead of scrolling.
     wheel_zooms: bool,
     /// The zoom window, while it is open.
@@ -10396,6 +10438,11 @@ impl LayoutCraftApp {
             overview_open: false,
             overview_thumb: egui::Rect::NOTHING,
             overview_resizing: false,
+            spellcheck_open: false,
+            spellcheck_loaded: false,
+            spellcheck_custom: Vec::new(),
+            spellcheck_ignored: std::collections::HashSet::new(),
+            spellcheck_issues: Vec::new(),
             wheel_zooms: false,
             zoom_draft: None,
             colour_draft: None,
@@ -11100,6 +11147,8 @@ impl LayoutCraftApp {
         self.link_draft = None;
         self.page_history.clear();
         self.page_link_picker = None;
+        self.spellcheck_open = false;
+        self.spellcheck_issues.clear();
         self.undo_labels.clear();
         self.size_pos.key = None;
         self.text_editor = None;
@@ -17242,6 +17291,163 @@ impl LayoutCraftApp {
         self.overview_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
     }
 
+    /// The words the person added to the dictionary (in the settings folder, read once); tests keep to their own list.
+    fn spellcheck_words(&mut self) -> Vec<String> {
+        if !self.spellcheck_loaded {
+            self.spellcheck_loaded = true;
+            if !cfg!(test) {
+                if let Some(text) = settings::read_text("dictionary.txt") {
+                    self.spellcheck_custom = text.lines().map(str::trim).filter(|word| !word.is_empty()).map(str::to_string).collect();
+                }
+            }
+        }
+        self.spellcheck_custom.clone()
+    }
+
+    fn save_spellcheck_words(&self) {
+        if !cfg!(test) {
+            let mut text = self.spellcheck_custom.join("\n");
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            let _ = settings::write_text("dictionary.txt", &text);
+        }
+    }
+
+    /// F7: check the texts of the shown page with the engine's English dictionary and open the Spell Check window.
+    fn run_spellcheck(&mut self, ctx: &egui::Context) {
+        if self.engine.package.is_none() {
+            self.status = "Open a drawing first.".to_string();
+            return;
+        }
+        let words = self.spellcheck_words();
+        let issues = match self.engine.spellcheck_page_json(self.page_index, &words) {
+            Ok(text) => text,
+            Err(error) => {
+                self.status = format!("Could not check the spelling: {error}");
+                return;
+            }
+        };
+        let mut parsed: Vec<SpellIssue> = Vec::new();
+        if let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(&issues) {
+            for value in list {
+                let (Some(owner), Some(word), Some(start), Some(end)) = (
+                    value["owner"].as_str(),
+                    value["word"].as_str(),
+                    value["start"].as_u64(),
+                    value["end"].as_u64(),
+                ) else {
+                    continue;
+                };
+                let suggestions = value["suggestions"].as_array().map(|list| list.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                parsed.push(SpellIssue { owner: owner.to_string(), word: word.to_string(), start: start as usize, end: end as usize, suggestions });
+            }
+        }
+        parsed.retain(|issue| !self.spellcheck_ignored.contains(&issue.word.to_lowercase()));
+        let count = parsed.len();
+        self.spellcheck_issues = parsed;
+        self.spellcheck_open = true;
+        self.status = if count == 0 { "No spelling mistakes found on this page.".to_string() } else { format!("Spell check: {count} word(s) not in the dictionary.") };
+        let _ = ctx;
+    }
+
+    fn change_spelling(&mut self, ctx: &egui::Context, issue: &SpellIssue, suggestion: &str) {
+        let page = self.page_index;
+        let result = (|| -> Result<(), String> {
+            let info: serde_json::Value = serde_json::from_str(&self.engine.text_info_json(page, &issue.owner)?).map_err(|e| e.to_string())?;
+            let text = info["text"].as_str().ok_or("the shape has no text")?;
+            if issue.start > issue.end || issue.end > text.len() || !text.is_char_boundary(issue.start) || !text.is_char_boundary(issue.end) {
+                return Err("the text changed; check again".to_string());
+            }
+            let new = format!("{}{}{}", &text[..issue.start], suggestion, &text[issue.end..]);
+            self.engine.edit(page, 8, &format!("{}\n{new}", issue.owner), 0.0, 0.0, 0.0, 0.0, 0)
+        })();
+        let ok = result.is_ok();
+        let verb = format!("Spelling: changed \"{}\" to \"{}\"", issue.word, suggestion);
+        self.finish_edit(ctx, result, &verb, Some(issue.owner.clone()));
+        if ok {
+            self.run_spellcheck(ctx);
+            self.status = format!("{verb}.");
+        }
+    }
+
+    /// The Spell Check window (F7): each word not in the dictionary with a button for each suggestion to change it,
+    /// and Ignore, Ignore all and Add to dictionary.
+    fn draw_spellcheck_window(&mut self, ctx: &egui::Context) {
+        if !self.spellcheck_open {
+            return;
+        }
+        let mut open = true;
+        let mut replace: Option<(usize, String)> = None;
+        let mut ignore: Option<usize> = None;
+        let mut ignore_all: Option<String> = None;
+        let mut add_word: Option<String> = None;
+        let mut recheck = false;
+        egui::Window::new("Spell Check").open(&mut open).collapsible(false).resizable(true).default_width(520.0).show(ctx, |ui| {
+            if self.spellcheck_issues.is_empty() {
+                ui.label("No spelling mistakes found on this page.");
+            } else {
+                ui.label(format!("{} word(s) not in the dictionary. Choose a suggestion to change the text, or ignore it.", self.spellcheck_issues.len()));
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    for (idx, issue) in self.spellcheck_issues.iter().enumerate() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(&issue.word).strong());
+                            if issue.suggestions.is_empty() {
+                                ui.label(egui::RichText::new("no suggestion").weak());
+                            }
+                            for suggestion in &issue.suggestions {
+                                if ui.button(suggestion.as_str()).on_hover_text(format!("Change \"{}\" to \"{}\"", issue.word, suggestion)).clicked() {
+                                    replace = Some((idx, suggestion.clone()));
+                                }
+                            }
+                            if ui.button("Ignore").on_hover_text("Leave this word as it is").clicked() {
+                                ignore = Some(idx);
+                            }
+                            if ui.button("Ignore all").on_hover_text("Leave every occurrence of this word as it is for this session").clicked() {
+                                ignore_all = Some(issue.word.to_lowercase());
+                            }
+                            if ui.button("Add to dictionary").on_hover_text("Use this word in spell checks from now on, kept in your settings").clicked() {
+                                add_word = Some(issue.word.to_lowercase());
+                            }
+                        });
+                    }
+                });
+                ui.separator();
+                if ui.button("Check again").clicked() {
+                    recheck = true;
+                }
+            }
+        });
+        if let Some((idx, suggestion)) = replace {
+            if let Some(issue) = self.spellcheck_issues.get(idx).cloned() {
+                self.change_spelling(ctx, &issue, &suggestion);
+            }
+        }
+        if let Some(idx) = ignore {
+            if idx < self.spellcheck_issues.len() {
+                let word = self.spellcheck_issues.remove(idx).word;
+                self.status = format!("Spell check: \"{word}\" left as it is.");
+            }
+        }
+        if let Some(word) = ignore_all {
+            self.spellcheck_ignored.insert(word.clone());
+            self.spellcheck_issues.retain(|issue| issue.word.to_lowercase() != word);
+            self.status = format!("Spell check: \"{word}\" ignored for this session.");
+        }
+        if let Some(word) = add_word {
+            if !self.spellcheck_custom.iter().any(|known| known.eq_ignore_ascii_case(&word)) {
+                self.spellcheck_custom.push(word.clone());
+                self.save_spellcheck_words();
+            }
+            self.spellcheck_issues.retain(|issue| issue.word.to_lowercase() != word);
+            self.status = format!("Spell check: \"{word}\" added to the dictionary.");
+        }
+        if recheck {
+            self.run_spellcheck(ctx);
+        }
+        self.spellcheck_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
+    }
+
     /// The Snap and Attach window: what dragged shapes snap to, the grid, and what connector ends attach to (kept in the
     /// drawing, one undo step each). Changes apply at once; Esc closes.
     fn draw_snap_window(&mut self, ctx: &egui::Context) {
@@ -17749,6 +17955,7 @@ impl eframe::App for LayoutCraftApp {
                 Some(ViewKey::FullScreen) => action = Some(Action::FullScreen),
                 Some(ViewKey::SnapDialog) => self.snap_open = !self.snap_open,
                 Some(ViewKey::Help) => action = Some(Action::HelpShortcuts),
+                Some(ViewKey::SpellCheck) => action = Some(Action::SpellCheck),
                 Some(ViewKey::ZoomIn) => action = Some(Action::ZoomIn),
                 Some(ViewKey::ZoomOut) => action = Some(Action::ZoomOut),
                 None => {}
@@ -19987,6 +20194,7 @@ impl eframe::App for LayoutCraftApp {
         self.draw_snap_window(&ctx);
         self.draw_ruler_grid_window(&ctx);
         self.draw_overview_window(&ctx);
+        self.draw_spellcheck_window(&ctx);
         self.draw_container_window(&ctx);
         self.draw_background_window(&ctx);
         self.draw_paper_window(&ctx);
@@ -20842,6 +21050,7 @@ impl LayoutCraftApp {
             Some(Action::Theme(op, ref value)) => self.apply_theme(&ctx, op, value),
             Some(Action::PageShape(w, h)) => self.set_page_shape(&ctx, w, h),
             Some(Action::Find) => self.open_find(),
+            Some(Action::SpellCheck) => self.run_spellcheck(&ctx),
             Some(Action::HelpAbout) => self.help_about_open = true,
             Some(Action::HelpMcp) => self.mcp_open = true,
             Some(Action::PageSetup) => {
@@ -21084,6 +21293,8 @@ enum Action {
     /// Set the shown page's width and height (inches).
     PageShape(f64, f64),
     Find,
+    /// F7: check the spelling of the texts of the shown page.
+    SpellCheck,
     /// Format the whole text of the selected shapes: `cells` and / or `para` of `Engine::edit` op 13.
     FormatText(serde_json::Value),
     Load,

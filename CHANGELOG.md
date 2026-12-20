@@ -29,6 +29,7 @@ the GitHub releases page.
 - Obstacle-avoidance switch: "Route connectors around other shapes" in File > Options > This drawing and Snap and Attach, and the MCP tool `set_avoid_shapes`, turn on routing round other shapes for the session (off by default; not saved with the drawing and not an undo step).
 - Page Overview: the frame can now be dragged at its border to resize it and zoom around its centre, in addition to click/drag panning, the wheel and the slider.
 - Mermaid subgraph frames: `subgraph ... end` in a Mermaid flowchart is drawn as a titled light frame behind its nodes, with nested subgraphs framed inside their parents, instead of being reported as left out.
+- Spelling check (F7): the engine carries a public-domain English word list and finds misspelled words in the shown page's texts; the Spell Check window offers suggestions to change them (one undo step), Ignore, Ignore all and Add to dictionary (kept in the settings folder).
 
 ## 0.3.0 (18 December 2026)
 

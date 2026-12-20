@@ -37,6 +37,7 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 
 - Draw and move shapes, resize, rotate, flip, group/ungroup, change z-order, align and distribute, duplicate,
   cut/copy/paste, undo/redo, snapping to grid, shapes and guides, pan and zoom.
+- Check the spelling of the page's texts with F7: each word not in the built-in English dictionary is listed with suggestions to change it (one undo step each), Ignore, Ignore all or Add to dictionary (kept in the settings folder).
 - Connectors that stay glued to shapes, and text editing on shapes. Draw them with the connector tool (Ctrl+3) between
   shapes or the empty page, or from the arrows shown around the shape under the pointer (View > Add and Connect Arrows):
   drag an arrow to connect, click it to place a connected shape. Arrowheads are under Home > Shape Styles > Line ends;

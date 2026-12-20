@@ -19,6 +19,7 @@ The desktop app's keyboard commands. The table is the app's own list (Help > Key
 | Ctrl+D | Duplicate |
 | Delete or Backspace | Delete the selection |
 | F2 or Ctrl+E | Edit the text of the selected shape |
+| F7 | Spell check the text of the page |
 | Type | Add to the text of the one selected shape |
 | F2 or Ctrl+Enter while editing | Keep the text and return to the shape |
 | Ctrl+S | Save (over the opened file) |

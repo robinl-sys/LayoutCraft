@@ -1,13 +1,43 @@
 # Changelog
 
 What changed for people who use LayoutCraft, newest first. Each line names the pull request it came from. The newest
-section is **0.3.0** (18 December 2026, prepared for tagging); anything under "Not released yet" came after it. How a release is
+section is **0.3.2** (20 December 2026, prepared for tagging); anything under "Not released yet" came after it. How a release is
 put together: [docs/68-release-checklist.md](docs/68-release-checklist.md).
 
 Entries up to 322 were written from the titles and descriptions of the merged pull requests; the notes of the earlier releases are on
 the GitHub releases page.
 
 ## Not released yet
+
+Nothing yet.
+
+## 0.3.2 (20 December 2026)
+
+The changes since 0.3.0. This release is mostly about making the desktop app's controls reachable and comfortable on real
+screens, with a few new ways to draw, check and export along the way.
+
+### Highlights
+
+- **Everything on the File page is reachable on a real screen.** Options, Print, Document Properties and Export are now
+  scrollable panes inside the File page instead of separate windows that overflowed short screens; the left command list
+  scrolls to reach Options and the rest; cancelling a file dialog returns to the File page instead of the canvas; the File page
+  draws the same themed top bar as the rest of the window (with the window buttons) and document tabs sit below it instead of
+  overlapping it (#348).
+- **More room for the drawing and easier answers.** The ribbon is shorter by default (tighter button borders and text, smaller
+  icons, labels and tabs), with a Ribbon size choice (Small / Normal / Large) and an opt-in Simplified ribbon; the
+  Keyboard shortcuts window scrolls and aligns its table, and Options has a shortcut editor for the Tools, Arrange, Text and
+  View keys, with conflict checks and Reset (#347, #348).
+- **Find and learn features.** Key tips work at the second level over the picked tab's commands and the quick access toolbar,
+  on the File page, and are announced to screen readers; command search lists recent commands when opened empty; empty pages
+  show a first-step hint and Help > What's New shows this build's notes (#347).
+- **More ways to draw and check.** Live spell-check underlines while editing text, screen tips on connectors, the Basic
+  electrical template, draw.io annotation stencils and label placement, desktop import of Mermaid, DOT and GraphML files, a
+  presentation (`.pptx`) export, and two AI-assistant tools for built-in templates and page breaks (#347).
+- **Known limits:** the File page panes and key tips are in the desktop app; the shortcut editor covers the Tools, Arrange,
+  Text and View keys (the inline editing keys such as Ctrl+C, Ctrl+V and F2 stay fixed); multi-language spell-check
+  dictionaries and localisation of the rest of the app are not in this release; Windows builds are not code-signed yet.
+
+### Also in this release
 
 - Export now opens as a pane of the File page in place of the New view (like Options, Print and Document Properties), with Cancel returning to the New view; the File page top bar is now the same shared top row as the ribbon's (quick access buttons, own title bar icon, name and window buttons).
 - Document Properties now opens as a pane of the File page in place of the New view (like Options and Print) instead of a separate window; Apply writes the properties as one undo step and New returns to the New view.

@@ -47,7 +47,7 @@ saves Visio-compatible `.vsdx`, and works with draw.io, Excalidraw and SVG.
 | Older Visio files (`.vsd`, `.vdx`) | `████████████░░░░░░░░` | 60 % |
 | Export (PDF, SVG, DXF, draw.io, Excalidraw, web page) | `█████████████████░░░` | 85 % |
 
-<sub>Progress estimates from 18 December 2026; this is version 0.3.0. The two command rows are counted from the
+<sub>Progress estimates from 20 December 2026; this is version 0.3.2. The two command rows are counted from the
 [comparison table](docs/43-ui-parity.md) (a command that is only partly there counts half); the other rows are the maintainers'
 estimates. What is still missing is listed under [known gaps](docs/07-known-gaps.md).</sub>
 
@@ -57,14 +57,20 @@ estimates. What is still missing is listed under [known gaps](docs/07-known-gaps
   formats allow.
 - **Edit them:** draw shapes, connect them with lines that stay attached (while pulling a connector, the connection point it
   will land on is marked), add text, arrange pages and layers. Shapes and connectors can also be placed and connected with the keyboard.
+- **Find your way and make it comfortable:** the File page keeps Options, Print, Document Properties and Export in one scrollable
+  place; the ribbon is shorter by default with Small, Normal and Large sizes and a Simplified mode; command search lists recent
+  commands; key tips reach ribbon commands and the File page from the keyboard and are read by screen readers; a shortcut editor
+  in Options rebinds the tool, view, arrange and text keys; spell check underlines mistakes while you edit; empty pages and
+  Help > What's New guide the first steps.
 - **Bring your stencils:** place shapes from the built-in set, from `.vssx` stencils, from older `.vss` and `.vsx` stencil
   files, and from My Shapes — the wider your stencil library, the more of it you can use.
-- **Work beyond Visio:** open and save draw.io and Excalidraw files, and bring SVG in as a picture or as editable shapes.
+- **Work beyond Visio:** open and save draw.io and Excalidraw files (draw.io labels, containers and annotation stencils come in as
+  themselves), and bring SVG in as a picture or as editable shapes.
 - **BPMN and Bizagi:** open and export `.bpmn` process diagrams, open Bizagi `.bpm` files read-only, and check process diagrams
   for common mistakes with Process > Check Process.
 - **Check your work:** find loose connectors and overlapping shapes, compare two files, list the data on your shapes.
 - **Share the result:** save as `.vsdx`, or export to PDF, PNG, SVG, DXF, draw.io, Excalidraw, a presentation (`.pptx`, one slide per page), a web page, or one read-only HTML file with page tabs and comments.
-- **Bring data in:** a diagram from a CSV table, Mermaid flowcharts and Graphviz DOT and GraphML graphs (File > Open or an AI assistant), AutoCAD drawings, and your table's columns as shape data.
+- **Bring data in:** a diagram from a CSV table, Mermaid flowcharts and Graphviz DOT and GraphML graphs (File > Open or an AI assistant), AutoCAD drawings, and your table's columns as shape data. Start from a built-in template of our own (flowchart, org chart, timeline, network, floor plan, cross-functional flowchart or basic electrical).
 - **Work on several drawings at once:** open tabs, each with its own undo history, in the desktop app.
 - **Work safely:** AutoRecover after a crash, version history of each save, an undo history list, and a review of what an assistant changed.
 - **Large drawings:** edits stay quick on pages with thousands of shapes, and an assistant can build a drawing in a batch.
@@ -112,6 +118,7 @@ The downloads are not code-signed yet, so your system will warn you:
 | draw.io (`.drawio`), Excalidraw (`.excalidraw`) | Yes | Yes |
 | SVG (`.svg`) | As a picture or as editable shapes | Yes |
 | BPMN 2.0 process diagrams (`.bpmn`, `.bpm`) | Yes (`.bpm` read-only) | `.bpmn` |
+| Mermaid (`.mmd`, `.mermaid`), Graphviz DOT (`.dot`, `.gv`) and GraphML (`.graphml`) | Yes (as a new drawing) | |
 | PDF, DXF, web page (`.html`), presentation (`.pptx`, one slide per page, pictures) | | Yes |
 
 Converting an older file leaves some things behind, and the app tells you what to check. Visio 4 and earlier files cannot be
@@ -151,7 +158,7 @@ compatible with. Microsoft and Visio are trademarks of Microsoft Corporation.
 
 ## Use it with an AI assistant (MCP)
 
-LayoutCraft includes a local server (the same program, started with `--mcp`, 101 tools) that lets an AI assistant (for example Claude) work with your drawings. In the app,
+LayoutCraft includes a local server (the same program, started with `--mcp`, 107 tools) that lets an AI assistant (for example Claude) work with your drawings. In the app,
 open **Help > AI assistant (MCP)** to get the settings to paste into your assistant. The assistant can only read and write files
 in the folder you choose, so choose it with care. What the assistant reads
 from your drawings is handled by that assistant's provider. [Setup guide](docs/32-mcp.md).

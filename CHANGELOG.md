@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- File page and title bar: the File page's title bar row takes the app theme's panel colour (instead of showing dark behind), and with the app's own title bar the document tabs now sit below the title bar row instead of overlapping it.
 - Keyboard shortcuts window: one aligned table for every group, and a 600 px default height with scroll so it fits a 1080p screen.
 - File page: with the app's own title bar, the File page now shows it too (app icon, drawing name, minimise, maximise and close buttons), so the window can be moved and closed from there.
 - Keyboard shortcuts: the Help > Keyboard shortcuts window scrolls its list to fit a 1080p screen, and File > Options has a Keyboard shortcuts editor where the Tools, Arrange, Text and View shortcuts can be changed (press the new keys), reset one or all, with a conflict refused and named; changes are kept in `shortcuts.txt`.

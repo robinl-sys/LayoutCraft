@@ -5463,6 +5463,36 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn the_file_pages_title_bar_follows_the_theme_and_tabs_sit_below_the_title_bar() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.frames(3);
+        let file = *driver.texts("File").first().expect("the File tab");
+        driver.click(file.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.file_page_open());
+        // the title bar row is filled with the theme's panel colour (it was transparent, so the window behind showed dark)
+        let light = driver.ctx.style_of(egui::Theme::Light).visuals.panel_fill;
+        let dark = driver.ctx.style_of(egui::Theme::Dark).visuals.panel_fill;
+        let filled = driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if (rect.fill == light || rect.fill == dark) && rect.rect.top() <= 0.5 && rect.rect.height() >= 30.0 && rect.rect.width() > 100.0));
+        assert!(filled, "the File page title bar is filled with the theme's panel colour");
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.file_page_open());
+        // with two documents, the document tabs are below the own title bar row, not over it
+        let ctx = driver.ctx.clone();
+        driver.app.new_tab(&ctx);
+        driver.frames(4);
+        assert!(driver.app.tabs.len() > 1);
+        if crate::titlebar::own_title_bar() {
+            let close = driver.named("Close").first().map(|(rect, _)| *rect).expect("the title bar Close button");
+            assert!(close.top() >= -0.5 && close.top() < 5.0, "the window buttons are at the window's top: {close:?}");
+            let tab = driver.texts("Untitled 1").first().copied().or_else(|| driver.texts("Untitled 2").first().copied()).expect("a document tab is drawn");
+            assert!(close.bottom() <= tab.top() + 1.0, "the tab strip sits below the title bar row: close {close:?}, tab {tab:?}");
+        }
+    }
+
+    #[test]
     fn a_file_changed_on_disk_is_never_written_over_without_asking() {
         let (mut driver, _) = Driver::new();
         let ctx = driver.ctx.clone();
@@ -18944,9 +18974,11 @@ impl eframe::App for LayoutCraftApp {
             }
         }
 
-        // the full-screen view shows the drawing and the status bar only
+        // the full-screen view shows the drawing and the status bar only. With the app's own title bar the ribbon row is the
+        // title bar and has to be the topmost row, so the document tabs sit under it; with the system title bar the tabs stay above.
         self.theme_hover = None;
-        if !self.full_screen && self.tabs.len() > 1 {
+        let own_title_bar = titlebar::own_title_bar();
+        if !self.full_screen && self.tabs.len() > 1 && !own_title_bar {
             egui::Panel::top("document-tabs").show(ui, |ui| {
                 self.document_tabs(ui, &mut action);
             });
@@ -18954,6 +18986,11 @@ impl eframe::App for LayoutCraftApp {
         if !self.full_screen {
             egui::Panel::top("ribbon").show(ui, |ui| {
                 self.draw_ribbon(ui, &mut action);
+            });
+        }
+        if !self.full_screen && self.tabs.len() > 1 && own_title_bar {
+            egui::Panel::top("document-tabs").show(ui, |ui| {
+                self.document_tabs(ui, &mut action);
             });
         }
         self.settle_theme_preview(&ctx);

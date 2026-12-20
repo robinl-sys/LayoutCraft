@@ -136,7 +136,7 @@ impl LayoutCraftApp {
         // drawing's name, and the minimise, maximise and close buttons), so the window can still be moved and closed.
         if titlebar::own_title_bar() {
             let height = 34.0;
-            egui::Panel::top("file-titlebar").exact_size(height).frame(egui::Frame::NONE).show(ui, |ui| {
+            egui::Panel::top("file-titlebar").exact_size(height).frame(egui::Frame::NONE.fill(ui.visuals().panel_fill)).show(ui, |ui| {
                 let window = ctx.content_rect();
                 let top = window.top();
                 ui.horizontal(|ui| {

@@ -165,5 +165,11 @@
   "pagesetup.line_jump_height": "Line jump height",
   "pagesetup.line_jump_height_hover": "How high a jump rises, as a factor of the standard height (0.1 to 10); applies at once",
   "pagesetup.make_ordinary": "Make {name} an ordinary page",
-  "pagesetup.ordinary_hover": "It gets a page tab again; pages that showed it no longer do"
+  "pagesetup.ordinary_hover": "It gets a page tab again; pages that showed it no longer do",
+  "undo.title": "Undo history",
+  "undo.empty": "Nothing to undo or redo yet.",
+  "undo.undo_hint": "Undo, newest first. Pick a step to undo it and everything after it.",
+  "undo.redo_hint": "Redo, next first. Pick a step to redo it and the steps before it.",
+  "undo.change": "Change",
+  "undo.step": "{at}. {name}"
 }

@@ -23665,29 +23665,32 @@ impl eframe::App for LayoutCraftApp {
             let mut forward = 0usize;
             let depth = self.engine.undo_depth();
             let redo_depth = self.engine.redo_depth();
+            let change = i18n::tr("undo.change");
             while self.redo_labels.len() < redo_depth {
-                self.redo_labels.push("Change".to_string());
+                self.redo_labels.push(change.clone());
             }
             self.redo_labels.truncate(redo_depth);
-            egui::Window::new("Undo history").open(&mut open).collapsible(false).default_width(360.0).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("undo.title")).open(&mut open).collapsible(false).default_width(360.0).show(&ctx, |ui| {
                 if depth == 0 && redo_depth == 0 {
-                    ui.label("Nothing to undo or redo yet.");
+                    ui.label(i18n::tr("undo.empty"));
                 } else if depth > 0 {
-                    ui.label("Undo, newest first. Pick a step to undo it and everything after it.");
+                    ui.label(i18n::tr("undo.undo_hint"));
                 }
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                     for at in (1..=depth).rev() {
-                        let name = self.undo_labels.get(&at).map_or("Change", String::as_str);
-                        if ui.button(format!("{at}. {name}")).clicked() {
+                        let name = self.undo_labels.get(&at).map_or(change.as_str(), String::as_str);
+                        let at_text = at.to_string();
+                        if ui.button(i18n::trf("undo.step", &[("at", &at_text), ("name", name)])).clicked() {
                             back = depth - at + 1;
                         }
                     }
                     if redo_depth > 0 {
                         ui.separator();
-                        ui.label("Redo, next first. Pick a step to redo it and the steps before it.");
+                        ui.label(i18n::tr("undo.redo_hint"));
                         for (k, name) in self.redo_labels.iter().rev().enumerate() {
                             let at = depth + k + 1;
-                            if ui.button(format!("{at}. {name}")).clicked() {
+                            let at_text = at.to_string();
+                            if ui.button(i18n::trf("undo.step", &[("at", &at_text), ("name", name)])).clicked() {
                                 forward = k + 1;
                             }
                         }

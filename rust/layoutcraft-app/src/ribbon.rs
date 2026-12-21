@@ -77,7 +77,18 @@ impl Ribbon {
         }
         if let Some(insert) = ribbon.tabs.iter_mut().find(|tab| tab.name == "Insert") {
             let at = insert.groups.iter().position(|group| group.name == "Links").unwrap_or(insert.groups.len());
-            insert.groups.insert(at, Group { name: "Diagram Parts".to_string(), items: vec![Item::Command { id: "insertContainer".to_string() }] });
+            insert.groups.insert(
+                at,
+                Group {
+                    name: "Diagram Parts".to_string(),
+                    items: vec![
+                        Item::Command { id: "insertContainer".to_string() },
+                        Item::Command { id: "insertTable".to_string() },
+                        Item::Command { id: "addCallout".to_string() },
+                        Item::Command { id: "makeList".to_string() },
+                    ],
+                },
+            );
         }
         let tools = ribbon.tabs.iter_mut().find(|tab| tab.name == "Home").and_then(|tab| tab.groups.iter_mut().find(|group| group.name == "Tools"));
         if let Some(tools) = tools {
@@ -591,6 +602,12 @@ pub enum Native {
     PaperColour,
     /// The Text Block tool: drag the text inside a shape.
     TextBlock,
+    /// The Insert table window (rows, columns, cell size, header row).
+    InsertTable,
+    /// Add a callout attached to the selected shape.
+    AddCallout,
+    /// Put the selected shapes into a list, left to right.
+    MakeList,
     /// Edit a freeform shape's points.
     EditPoints,
     /// Fit a smooth curve through the selected polyline's points.
@@ -709,6 +726,9 @@ pub fn native(id: &str) -> Option<Native> {
         "newComment" => Native::Comments,
         "paneInspector" => Native::Inspector,
         "insertContainer" => Native::InsertContainer,
+        "insertTable" => Native::InsertTable,
+        "addCallout" => Native::AddCallout,
+        "makeList" => Native::MakeList,
         "insertPicture" => Native::InsertPicture,
         "painter" => Native::Painter,
         "tidySpacing" => Native::Tidy,
@@ -739,6 +759,9 @@ pub fn label(id: &str) -> String {
         "paneShapes" => "Shapes",
         "paneInspector" => "Inspector",
         "insertContainer" => "Container",
+        "insertTable" => "Table",
+        "addCallout" => "Callout",
+        "makeList" => "List",
         "insertPicture" => "Picture",
         "tidySpacing" => "Tidy Spacing",
         "stylesBtn" => "Styles",
@@ -998,7 +1021,7 @@ mod tests {
         web_ids.extend(["save", "undo", "redo"].map(String::from));
         let expected = [
             "undo", "redo", "save", "copy", "cut", "paste", "dup", "del", "grp", "ungrp", "zFront", "zBack", "zFwd", "zBwd", "rotR", "rotL", "flipH", "flipV", "sameW", "sameH", "sameWH", "opUnion", "opCombine", "opFragment", "opIntersect", "opSubtract", "opJoin", "opTrim", "arrL", "arrCx", "arrRt", "arrT",
-            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "firstSteps", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "paneOutline", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove",
+            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "firstSteps", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "paneOutline", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove", "insertTable", "addCallout", "makeList",
         ];
         for id in expected {
             assert!(web_ids.contains(id), "{id} is a command id of the web ribbon");
@@ -1037,6 +1060,9 @@ mod tests {
         // the desktop's own additions
         expected.insert("View paneInspector".to_string());
         expected.insert("Insert insertContainer".to_string());
+        expected.insert("Insert insertTable".to_string());
+        expected.insert("Insert addCallout".to_string());
+        expected.insert("Insert makeList".to_string());
         expected.insert("Design backgroundPage".to_string());
         expected.insert("Home selectMenu".to_string());
         expected.insert("Home tidySpacing".to_string());

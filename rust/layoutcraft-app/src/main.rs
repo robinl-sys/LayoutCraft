@@ -7606,6 +7606,41 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "one undo takes the table back");
     }
 
+    /// The Insert tab's Diagram Parts group has Table, Callout and List: Callout adds one to the selected shape, Table opens the
+    /// Insert table window and List puts the selected shapes into a list (one undo step).
+    #[test]
+    fn the_insert_tab_ribbon_buttons_add_a_callout_make_a_list_and_open_the_table_window() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.frames(3);
+        let insert = *driver.texts("Insert").first().expect("the Insert tab");
+        driver.click(insert.center(), Modifiers::NONE);
+        driver.frames(3);
+        for label in ["Table", "Callout", "List"] {
+            assert!(!driver.texts(label).is_empty(), "the Insert tab has {label}: {}", driver.app.status);
+        }
+        let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        let callout = *driver.texts("Callout").first().expect("the Callout button");
+        driver.click(callout.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert!(driver.app.engine.document().unwrap().pages[0].shapes.len() > before, "a callout was added: {}", driver.app.status);
+        assert!(driver.app.selected.is_some(), "the new callout is selected");
+        let table = *driver.texts("Table").first().expect("the Table button");
+        driver.click(table.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.table_make.is_some(), "the Table button opened the Insert table window: {}", driver.app.status);
+        driver.app.table_make = None;
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.extra_selected = vec![ids[1].clone()];
+        driver.frames(3);
+        let depth = driver.app.engine.undo_depth();
+        let list = *driver.texts("List").first().expect("the List button");
+        driver.click(list.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "List made a list as one undo step: {}", driver.app.status);
+        assert!(!driver.texts("List").is_empty(), "the button stays after the command: {}", driver.app.status);
+    }
+
     /// The right-click menu of the empty page keeps every route or gives every route back to the router.
     #[test]
     fn the_page_menu_keeps_all_routes_and_gives_them_back() {
@@ -16348,6 +16383,8 @@ impl LayoutCraftApp {
                 ribbon::Native::Lock => self.selected.is_some(),
                 ribbon::Native::EditPoints => self.selected.is_some() || self.edit_points,
                 ribbon::Native::FitCurve => self.selected.is_some(),
+                ribbon::Native::AddCallout => self.selected.as_deref().is_some_and(|id| !self.is_connector(id)),
+                ribbon::Native::MakeList => !self.all_selected().is_empty(),
                 ribbon::Native::Redo => self.engine.can_redo(),
                 _ => true,
             }
@@ -17030,6 +17067,9 @@ impl LayoutCraftApp {
             N::Styles => Action::Styles,
             N::SizePosition => Action::SizePosition,
             N::InsertContainer => Action::InsertContainer,
+            N::InsertTable => Action::InsertTable,
+            N::AddCallout => Action::AddCallout,
+            N::MakeList => Action::MakeList(0),
             N::Tidy => Action::Arrange(ArrangeCmd::Tidy),
             N::InsertPicture => Action::InsertPicture,
             N::Painter => Action::Painter,

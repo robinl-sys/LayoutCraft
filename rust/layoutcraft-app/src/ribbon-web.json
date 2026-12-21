@@ -634,6 +634,9 @@
   "mcpInfo": "mcp",
   "spellCheck": "spelling",
   "whatsNew": "whats-new",
-  "firstSteps": "whats-new"
+  "firstSteps": "whats-new",
+  "insertTable": "table",
+  "addCallout": "new-comment",
+  "makeList": "bullets"
  }
 }

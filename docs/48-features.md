@@ -76,6 +76,8 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
   the page as an ordinary shape, one undo step), and the right-click menu of selected shapes has **Make list** (top to
   bottom, left to right, bottom to top or right to left: the items line up 1.5 mm apart and a new list shape holds them,
   selected, one undo step; engine `list_create`), the same list the MCP tool `create_list` makes
+  The Insert tab's Diagram Parts group has **Table**, **Callout** and **List** buttons (List makes a left-to-right list of the
+  selected shapes; the shape menu has all four directions).
   Tables: the page's right-click menu has **Insert table...** (rows, columns, cell width and height, header row): it inserts a group of
   rectangles in the middle of the page in one undo step (engine `table_create`, also MCP `create_table`). There is no native table
   object or cell grid editor; a cell is edited as a rectangle (double-click or F2).

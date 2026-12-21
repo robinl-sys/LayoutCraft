@@ -51,7 +51,8 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   2026-12-21 a shape's right-click menu has **Add callout** (rounded callout with text "Callout", placed like a dropped
   callout and attached, one undo step; engine `callout_add`), a callout's menu has **Detach callout**, and the selection's
   menu has **Make list** in four directions (engine `list_create`, one undo step). Since 2026-12-21 the page's right-click menu has **Insert table...** (rows, columns, cell size, header row: a group of rectangles,
-  one undo step, engine `table_create`); there is still no native table object, cell grid editor or ribbon command. Swimlanes and
+  one undo step, engine `table_create`), and the Insert tab's Diagram Parts group has Table, Callout and List buttons (List is left to
+  right; the shape menu has all four directions). There is still no native table object or cell grid editor. Swimlanes and
   the application's own drag of callouts and list items are still
   unmeasured.
 
@@ -136,7 +137,7 @@ lists above when it is picked.
   connector lines (P3).
 - Callouts and lists (P2): the relationship, tail, attach/detach and `create_list` exist in the engine and MCP; the desktop
   shape right-click menu has Add callout (with Detach callout on a callout) and Make list (2026-12-21); none is on a ribbon
-  none is on a ribbon; the page right-click menu has **Insert table...** since 2026-12-21 (a group of rectangles, no native table object or row/column editing).
+  the Insert tab's Diagram Parts group has Table, Callout and List buttons (2026-12-21; List is left to right), and the page right-click menu has **Insert table...** (a group of rectangles, no native table object or row/column editing).
 - Process: sub-processes, import and export of a workflow (P3).
 - Review: tracked markup, language (P3). Spelling is built (Review > Proofing > Spelling or F7; see below).
 - Insert: icons (would need our own set), fields and symbols in text, picture crop (P3).

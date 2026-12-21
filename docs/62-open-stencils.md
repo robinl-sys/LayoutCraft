@@ -11,7 +11,8 @@ shape is edited by changing its SVG (in any vector editor) and building the sten
 Visio on 2026-12-15 (drawing with the 16 masters dropped, opened in Visio: every shape and both lines draw as in the SVG): a master's top shape
 is named `Path.n` and its corners scale with it (the old rounded rectangles kept their corner radius), and the document wave is a curve.
 
-`stencils/src/<stencil>/<master name>.svg` are our own drawings: Flowchart (14), General (23), Network (14), UML (14).
+`stencils/src/<stencil>/<master name>.svg` are our own drawings: Flowchart (14), General (23), Network (14), UML (14), and the BPMN
+stencil (`stencils/src/bpmn`, 139 masters, [72](72-bpmn.md)).
 `cargo run --release --example build_stencils` turns each folder into a `.vssx` with the existing SVG-to-master path
 (`Engine::stencil_add_svg`, `59-svg-shapes.md`; `57-stencil-writing.md`). Checked in Visio (own instance): the four files open without
 a repair prompt and every master drops and draws like the SVG.
@@ -50,9 +51,11 @@ look-alikes made by looking at X, or AI-generated pictures that imitate a named 
 ## Next steps
 
 - Done: the other built stencils are in the Shapes panel (More shapes > Built-in stencils; embedded like `Basic.vssx`, read only), and
-  connection points come from the source (above). Not yet: the browser build lists them (the wasm binding does not call `stencil_bundled`).
-- A check in CI that every source is an SVG the builder accepts without notes, and that each folder has its provenance line.
-- More sets from the list above (BPMN first: most asked for and fully textbook).
+  connection points come from the source (above). The browser build is the same app compiled to wasm, so it lists and opens them too
+  ([71](71-browser-host.md)); `Engine::bundled_stencil_names` / `Engine::stencil_bundled` are the one path for both hosts.
+- A check in CI that every source is an SVG the builder accepts without notes, and that each folder has its provenance line
+  (`tests/stencil_sources.rs` checks the built files against their sources).
+- More sets from the list above (BPMN is built; next candidates: org chart boxes, electrical and pneumatic symbols).
 
 ## Provenance guard
 

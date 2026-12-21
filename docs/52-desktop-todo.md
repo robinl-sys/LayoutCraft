@@ -334,7 +334,9 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   connected across them) added; its lane bodies and headers are plain rectangles drawn by the template.
 - 2026-12-20: **Basic electrical** (Battery 12 V -> Switch -> Lamp -> Resistor -> Ammeter in one circuit loop) added; the todo's last built-in template.
 - **MCP (2026-12-20):** `new_from_template` starts a drawing from any built-in template id with optional `metric` (A4) paper; test `new_from_template_builds_a_built_in_template_drawing` (tool list 106).
-- **Not built:** more built-in stencils for the Shapes panel (and their connection points) and a preview picture in the list.
+- **Built-in stencils:** More shapes > Built-in stencils lists Basic shapes (16 masters), Flowchart (14), General (23), Network (14),
+  UML (14) and BPMN (139), read-only and embedded like `Basic.vssx`; connection points come from the SVG sources ([62](62-open-stencils.md)).
+  **Not built:** a preview picture in the template list, and new sets from the candidate list in docs/62.
 
 ## Automatic layout (todo T3-02 step 1: engine and MCP)
 

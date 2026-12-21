@@ -93,6 +93,29 @@ struct Memory {
     rgb: [u8; 3],
     /// What a press began on: the ring (true) or the triangle (false).
     on_ring: bool,
+    /// A colour chosen while the pointer is down (or in this frame), kept until the gesture ends and then put in the recent list.
+    pending: Option<[u8; 3]>,
+}
+
+/// The most recently chosen colours kept for the picker's Recent row.
+const RECENT_MAX: usize = 12;
+
+fn recent_id() -> egui::Id {
+    egui::Id::unique("layoutcraft-recent-colours")
+}
+
+/// The recently chosen colours, newest first.
+pub(crate) fn recent_colours(ctx: &egui::Context) -> Vec<[u8; 3]> {
+    ctx.data(|data| data.get_temp::<Vec<[u8; 3]>>(recent_id())).unwrap_or_default()
+}
+
+/// Put `colour` first in the recent list, at most once, keeping `RECENT_MAX` of them.
+fn remember_recent(ctx: &egui::Context, colour: [u8; 3]) {
+    let mut list = recent_colours(ctx);
+    list.retain(|known| *known != colour);
+    list.insert(0, colour);
+    list.truncate(RECENT_MAX);
+    ctx.data_mut(|data| data.insert_temp(recent_id(), list));
 }
 
 fn paint_wheel(painter: &egui::Painter, centre: Pos2, hue: f32) {
@@ -140,7 +163,7 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
         if s < 1e-3 || v < 1e-3 {
             h = old.map_or(h, |m| m.hsv.0);
         }
-        Memory { hsv: (h, s, v), rgb: *rgb, on_ring: false }
+        Memory { hsv: (h, s, v), rgb: *rgb, on_ring: false, pending: None }
     });
 
     ui.vertical(|ui| {
@@ -186,6 +209,24 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
                 response.on_hover_text(format!("{name}: {}", hex_of(colour)));
             }
         });
+        // the recently chosen colours: a click takes the colour
+        let recents = recent_colours(ui.ctx());
+        if !recents.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Recent");
+                for colour in recents {
+                    let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+                    ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(colour[0], colour[1], colour[2]));
+                    ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, ui.visuals().widgets.noninteractive.fg_stroke.color), egui::StrokeKind::Inside);
+                    let code = hex_of(colour);
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Recent colour {code}")));
+                    if response.on_hover_text(code).clicked() {
+                        *rgb = colour;
+                        memory.hsv = to_hsv(colour);
+                    }
+                }
+            });
+        }
         // sliders: the values a person can type or step with the keys
         let mut channel_changed = false;
         for (index, name) in ["Red", "Green", "Blue"].into_iter().enumerate() {
@@ -214,6 +255,15 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
         }
     });
     memory.rgb = *rgb;
+    if *rgb != before {
+        memory.pending = Some(*rgb);
+    }
+    // a drag records the colour it ends on, not every colour it passed
+    if !ui.ctx().input(|input| input.pointer.any_down()) {
+        if let Some(colour) = memory.pending.take() {
+            remember_recent(ui.ctx(), colour);
+        }
+    }
     ui.ctx().data_mut(|data| data.insert_temp(id, memory));
     *rgb != before
 }
@@ -223,6 +273,15 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
 pub(crate) fn button(ui: &mut Ui, rgb: &mut [u8; 3], name: &str) -> egui::Response {
     let popup_id = ui.auto_id_with("colour-popup");
     let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let started_id = popup_id.with("started");
+    let started: Option<[u8; 3]> = ui.ctx().data(|data| data.get_temp(started_id));
+    if !open {
+        if started.is_some() {
+            remember_recent(ui.ctx(), *rgb);
+            ui.ctx().data_mut(|data| data.remove::<[u8; 3]>(started_id));
+        }
+    }
+    let start_colour = *rgb;
     let (rect, mut response) = ui.allocate_exact_size(ui.spacing().interact_size, Sense::click());
     let code = hex_of(*rgb);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, ui.is_enabled(), format!("{name}: {code}")));
@@ -249,6 +308,9 @@ pub(crate) fn button(ui: &mut Ui, rgb: &mut [u8; 3], name: &str) -> egui::Respon
             }
         });
     });
+    if egui::Popup::is_id_open(ui.ctx(), popup_id) && started.is_none() {
+        ui.ctx().data_mut(|data| data.insert_temp(started_id, start_colour));
+    }
     response
 }
 
@@ -291,6 +353,48 @@ mod tests {
         assert_eq!(weights(t, t[2]).map(|w| (w * 100.0).round()), [0.0, 0.0, 100.0]);
         let far = weights(t, pos2(900.0, -400.0));
         assert!(far.iter().all(|w| (-1e-4..=1.0001).contains(w)) && (far.iter().sum::<f32>() - 1.0).abs() < 1e-4, "{far:?}");
+    }
+
+    #[test]
+    fn recent_colours_keep_the_newest_once_and_are_capped() {
+        let ctx = egui::Context::default();
+        for n in 0..14u8 {
+            remember_recent(&ctx, [n, 0, 0]);
+        }
+        let list = recent_colours(&ctx);
+        assert_eq!(list.len(), RECENT_MAX, "only the newest are kept");
+        assert_eq!(list[0], [13, 0, 0], "newest first");
+        remember_recent(&ctx, [5, 0, 0]);
+        assert_eq!(recent_colours(&ctx)[0], [5, 0, 0], "a colour used again goes first");
+        assert_eq!(recent_colours(&ctx).iter().filter(|colour| **colour == [5, 0, 0]).count(), 1, "once only");
+    }
+
+    #[test]
+    fn a_recent_swatch_can_be_clicked_in_the_picker() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        remember_recent(&ctx, [1, 2, 3]);
+        let mut rgb = [255, 255, 255];
+        let frame = |ctx: &egui::Context, rgb: &mut [u8; 3], events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 700.0))), events, ..Default::default() };
+            let output = ctx.run_ui(raw, |ui| {
+                ui.vertical(|ui| {
+                    picker(ui, rgb);
+                });
+            });
+            let swatch = output.platform_output.accesskit_update.as_ref().and_then(|update| {
+                update.nodes.iter().find_map(|(_, node)| {
+                    let label = node.label()?;
+                    (label == "Recent colour #010203").then_some(node.bounds()?)
+                })
+            });
+            std::mem::forget(output);
+            swatch
+        };
+        let bounds = frame(&ctx, &mut rgb, Vec::new()).expect("the recent swatch is named for assistive technology");
+        let at = pos2(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32);
+        frame(&ctx, &mut rgb, vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }, egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+        assert_eq!(rgb, [1, 2, 3], "clicking the recent swatch picks its colour");
     }
 
     #[test]

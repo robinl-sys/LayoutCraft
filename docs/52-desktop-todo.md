@@ -490,7 +490,9 @@ swatch button's pop-up). The window colours (fill, line, text, paper, layer) and
 has a swatch next to each colour code. Hue, saturation and brightness are kept between frames so a grey keeps its hue and a drag does not jump.
 The ring and the triangle are pointer-only; the sliders and the code field are the keyboard and assistive-technology route to the same values (AGENTS.md
 13). Tests: the colour maths and the triangle geometry (unit tests) and a frame test that the colour window shows the sliders and named swatches.
-Not built: a gradient behind each slider, a list of recently used colours in the picker, an eyedropper.
+Since 2026-12-21 the picker keeps up to 12 recently chosen colours in a **Recent** row of swatches (newest first, once each, named for
+assistive technology; a drag records the colour it ends on; kept for the session; the swatch pop-up records the colour it closes with).
+Not built: a gradient behind each slider, an eyedropper.
 
 
 ## Several documents open (todo T4-06)

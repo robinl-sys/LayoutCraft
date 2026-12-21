@@ -220,5 +220,10 @@
   "checkprocess.count": "{findings} finding(s): {errors} error(s), {warnings} warning(s), {notes} note(s).",
   "checkprocess.severity": "{severity} ({rule})",
   "checkprocess.select": "Select shape {id}",
-  "checkprocess.select_hover": "Select this shape on the page"
+  "checkprocess.select_hover": "Select this shape on the page",
+  "compare.title": "Compare Documents",
+  "compare.none": "{name}: no differences found.",
+  "compare.summary": "{name}: {added} added, {removed} removed, {changed} changed (the open drawing against the file; added = only in the open drawing). Click one to go to it.",
+  "compare.save": "Save list…",
+  "compare.row": "{kind} {what}  {page}: {label} ({detail})"
 }

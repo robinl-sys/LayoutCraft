@@ -22557,18 +22557,21 @@ impl eframe::App for LayoutCraftApp {
             let mut save_csv = false;
             let count = |kind: &str| self.compare_diffs.iter().filter(|d| d.kind == kind).count();
             let summary = if self.compare_diffs.is_empty() {
-                format!("{}: no differences found.", self.compare_name)
+                i18n::trf("compare.none", &[("name", &self.compare_name)])
             } else {
-                format!("{}: {} added, {} removed, {} changed (the open drawing against the file; added = only in the open drawing). Click one to go to it.", self.compare_name, count("added"), count("removed"), count("changed"))
+                let added = count("added").to_string();
+                let removed = count("removed").to_string();
+                let changed = count("changed").to_string();
+                i18n::trf("compare.summary", &[("name", &self.compare_name), ("added", &added), ("removed", &removed), ("changed", &changed)])
             };
-            egui::Window::new("Compare Documents").open(&mut open).collapsible(false).default_width(600.0).default_height(360.0).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("compare.title")).open(&mut open).collapsible(false).default_width(600.0).default_height(360.0).show(&ctx, |ui| {
                 ui.add(egui::Label::new(summary).wrap());
-                if ui.add_enabled(!self.compare_diffs.is_empty(), egui::Button::new("Save list…")).clicked() {
+                if ui.add_enabled(!self.compare_diffs.is_empty(), egui::Button::new(i18n::tr("compare.save"))).clicked() {
                     save_csv = true;
                 }
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                     for d in &self.compare_diffs {
-                        let text = format!("{} {}  {}: {} ({})", d.kind, d.what, d.page_name, d.label, d.detail);
+                        let text = i18n::trf("compare.row", &[("kind", &d.kind), ("what", &d.what), ("page", &d.page_name), ("label", &d.label), ("detail", &d.detail)]);
                         if d.kind != "removed" && d.page >= 0 {
                             if ui.link(text).clicked() {
                                 goto = Some((d.page as usize, d.id.clone(), d.what == "shape" && !d.id.is_empty()));

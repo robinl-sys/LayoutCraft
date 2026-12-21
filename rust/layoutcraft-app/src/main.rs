@@ -22447,25 +22447,25 @@ impl eframe::App for LayoutCraftApp {
             let mut apply = false;
             let mut remove = false;
             let has_background = self.engine.page_has_background(self.page_index);
-            egui::Window::new("Borders & Titles").open(&mut open).collapsible(false).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("borders.title")).open(&mut open).collapsible(false).show(&ctx, |ui| {
                 egui::Grid::new("borders-grid").num_columns(2).show(ui, |ui| {
-                    ui.label("Style");
+                    ui.label(i18n::tr("borders.style"));
                     egui::ComboBox::from_id_salt("border-style").selected_text(layoutcraft_engine::borders::BORDER_STYLES[self.border_style].0).show_ui(ui, |ui| {
                         for (i, (name, tip)) in layoutcraft_engine::borders::BORDER_STYLES.iter().enumerate() {
                             ui.selectable_value(&mut self.border_style, i, *name).on_hover_text(*tip);
                         }
                     });
                     ui.end_row();
-                    ui.label("Title");
+                    ui.label(i18n::tr("borders.title_field"));
                     ui.add(egui::TextEdit::singleline(&mut self.border_title).desired_width(240.0));
                     ui.end_row();
                 });
                 ui.label(layoutcraft_engine::borders::BORDER_STYLES[self.border_style].1);
                 ui.horizontal(|ui| {
-                    if ui.button("Apply").clicked() {
+                    if ui.button(i18n::tr("common.apply")).clicked() {
                         apply = true;
                     }
-                    if ui.add_enabled(has_background, egui::Button::new("Remove")).clicked() {
+                    if ui.add_enabled(has_background, egui::Button::new(i18n::tr("borders.remove"))).clicked() {
                         remove = true;
                     }
                 });

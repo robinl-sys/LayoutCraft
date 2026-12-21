@@ -106,5 +106,9 @@
   "hyperlink.sub_address": "Sub-address (page or bookmark)",
   "hyperlink.description": "Description",
   "hyperlink.remove": "Remove this link",
-  "hyperlink.add": "Add a link"
+  "hyperlink.add": "Add a link",
+  "borders.title": "Borders & Titles",
+  "borders.style": "Style",
+  "borders.title_field": "Title",
+  "borders.remove": "Remove"
 }

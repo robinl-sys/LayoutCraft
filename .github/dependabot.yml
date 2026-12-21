@@ -8,6 +8,8 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps)"
     ignore:
       # zip is pinned to 9.1.x (ce8e1c1, #19): from 9.8 it depends on getrandom with "wasm_js" on every wasm target, so the wasm build
       # imports wasm-bindgen glue that the web shell does not provide (#113). Lift this together with the pin.
@@ -20,3 +22,5 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    commit-message:
+      prefix: "ci(deps)"

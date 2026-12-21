@@ -136,6 +136,7 @@ connector (`ConFixedCode` 2 keeps its route, as above).
   until the conformance gate is run.
 - Not built: a connector added with `add_connector` is drawn with the plain route and goes round shapes only at the next reroute; the cases
   listed under "Not measured".
+- Regression note: [76 Regressions](76-regressions.md#connector-routing-around-other-shapes-stays-off-by-default-2026-12-21).
 
 ## Line jump settings (todo T4-10)
 

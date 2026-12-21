@@ -1,0 +1,38 @@
+# 76. Regression write-ups
+
+One dated note per non-obvious regression or near miss, written a short time after it is found or while it is still open when the
+cause matters. It records what must not come back and which check would catch it; it is not a bug tracker. Link the entry from
+the feature note it concerns (`docs/66-connector-reroute.md` and the like) and from the relevant gap row in `docs/07-known-gaps.md`.
+Security problems still go to the private channel in `SECURITY.md`, never in a public note.
+
+Each entry has:
+
+- **Symptom**: what a person sees or what the check reports.
+- **Cause**: the mechanism, not only the file name, and what was believed before.
+- **Fix or current state**: what changed, or why the gap is deliberately still open.
+- **The check that would catch it**: the test, conformance sweep or guard, and what still needs a maintainer or a machine.
+- **Cross-repository sync points**: for example a `craft-libs` revision move (`cargo xtask craft-libs --online`) or a change in
+  the ArtCraft practices we follow (`cargo xtask artcraft --online`).
+
+## Connector routing around other shapes stays off by default (2026-12-21)
+
+`avoid_shapes`, todo T3-01 (`docs/66-connector-reroute.md`).
+
+- **Symptom.** A connector that is rerouted after a shape moves can run through an unrelated shape in its way. People coming
+  from other diagram editors expect the line to go round obstacles, and the setting that does this exists but is off.
+- **Cause.** The router can avoid obstacles (`GroupEditor::set_avoid_shapes`, `Engine::avoid_shapes` / `set_avoid_shapes`), and
+  the option, the Snap and Attach window and MCP `set_avoid_shapes` expose it. It was kept off because the conformance sweeps
+  against recorded Visio routes (`route_sweep`, private corpus) have not been run with it on. It is also a session setting: not
+  saved in the drawing, not an undo step, and a connector added with `add_connector` takes the plain route until the next
+  reroute. A straight route is never changed, on purpose.
+- **Current state.** Off by default, as documented in `docs/66-connector-reroute.md` and the gap row in `docs/07-known-gaps.md`.
+  This is not a finished feature disguised as one: the option says it routes around shapes, and it does so only for reroutes
+  while it is on.
+- **Check that would catch it.** `layoutcraft-engine/tests/avoid_shapes.rs` (a bent route goes through a shape with the setting off
+  and round it with it on; a straight route is untouched). The default must not change without the private `route_sweep`
+  conformance gate with `avoid_shapes` on, run by a maintainer on a machine with the Visio recordings. The checklist findings
+  note keeps the routing row "Partly" until then.
+- **Cross-repository sync points.** None for this entry; before a release `docs/68-release-checklist.md` still asks for
+  `cargo xtask craft-libs --online` and `cargo xtask artcraft --online` so that libraries and repository practices have not moved
+  unnoticed.
+- **Links.** [66 Connector rerouting](66-connector-reroute.md), [07 Known gaps](07-known-gaps.md) (section 5).

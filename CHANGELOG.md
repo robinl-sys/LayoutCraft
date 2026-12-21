@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- GraphML export writes containers and lists as their node with a nested `<graph>` holding the shapes inside (nested ones
+  flattened into the outer graph and noted); the GraphML reader already draws them flat (#354).
 - Graphviz DOT export writes containers and lists as `subgraph cluster_...` blocks with their shapes inside (the container or
   list text is the cluster label; nested ones go inside the outer cluster) (#354).
 - Quick access toolbar: the Undo and Redo buttons have small arrows (Undo steps / Redo steps) that list the steps; picking one

@@ -71,6 +71,72 @@ fn collect_nodes<'a>(shapes: &'a [Value], notes: &mut Vec<String>) -> Vec<Node<'
     nodes
 }
 
+/// A container or list written as a graph cluster: its shape (not a node of its own) and the nodes it holds, also through
+/// nested containers or lists.
+struct Cluster {
+    root: String,
+    root_at: Option<usize>,
+    label: String,
+    members: Vec<usize>,
+}
+
+/// The top-level containers and lists of a page with the nodes they hold, the node indices that are cluster roots (not nodes
+/// of their own), and whether a nested container or list was flattened into its outer cluster.
+fn clusters(page_value: &Value, nodes: &[Node]) -> (Vec<Cluster>, std::collections::HashSet<usize>, bool) {
+    let records: &[Value] = page_value["containers"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut held: std::collections::HashMap<String, Vec<String>> = Default::default();
+    let mut is_root: std::collections::HashSet<String> = Default::default();
+    for record in records {
+        let Some(root) = record["visioId"].as_str() else { continue };
+        is_root.insert(root.to_string());
+        let list = held.entry(root.to_string()).or_default();
+        for key in ["members", "items"] {
+            for id in record[key].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                if !list.iter().any(|known| known == id) {
+                    list.push(id.to_string());
+                }
+            }
+        }
+    }
+    let node_at: std::collections::HashMap<String, usize> = nodes.iter().enumerate().map(|(at, node)| (node.shape_id.clone(), at)).collect();
+    let mut skip_roots: std::collections::HashSet<usize> = Default::default();
+    let mut out: Vec<Cluster> = Vec::new();
+    let mut nested = false;
+    for record in records {
+        let Some(root) = record["visioId"].as_str() else { continue };
+        if is_root.iter().any(|other| other != root && held.get(other).is_some_and(|list| list.iter().any(|id| id == root))) {
+            continue;
+        }
+        let mut members: Vec<usize> = Vec::new();
+        let mut seen: Vec<String> = vec![root.to_string()];
+        let mut queue: Vec<String> = held.get(root).cloned().unwrap_or_default();
+        while let Some(id) = queue.pop() {
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id.clone());
+            if held.contains_key(&id) {
+                nested = true;
+                queue.extend(held.get(&id).cloned().unwrap_or_default());
+            } else if let Some(&at) = node_at.get(&id) {
+                members.push(at);
+            }
+        }
+        members.sort_unstable();
+        members.dedup();
+        if members.is_empty() {
+            continue;
+        }
+        let root_at = node_at.get(root).copied();
+        if let Some(at) = root_at {
+            skip_roots.insert(at);
+        }
+        let label = root_at.map_or_else(String::new, |at| nodes[at].label.trim().to_string());
+        out.push(Cluster { root: root.to_string(), root_at, label, members });
+    }
+    (out, skip_roots, nested)
+}
+
 fn direction(nodes: &[Node]) -> bool {
     let (min_x, max_x) = nodes.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), n| (a.min(n.cx), b.max(n.cx)));
     let (min_y, max_y) = nodes.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), n| (a.min(n.cy), b.max(n.cy)));
@@ -124,59 +190,10 @@ impl Engine {
         }
         // containers and lists become DOT clusters: their shape is the cluster's label, not a node, and the shapes they
         // hold (through nested ones too) are written inside the subgraph
-        let records: &[Value] = page_value["containers"].as_array().map_or(&[][..], Vec::as_slice);
-        let mut held: std::collections::HashMap<String, Vec<String>> = Default::default();
-        let mut is_root: std::collections::HashSet<String> = Default::default();
-        for record in records {
-            let Some(root) = record["visioId"].as_str() else { continue };
-            is_root.insert(root.to_string());
-            let list = held.entry(root.to_string()).or_default();
-            for key in ["members", "items"] {
-                for id in record[key].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                    if !list.iter().any(|known| known == id) {
-                        list.push(id.to_string());
-                    }
-                }
-            }
-        }
-        let node_at: std::collections::HashMap<String, usize> = nodes.iter().enumerate().map(|(at, node)| (node.shape_id.clone(), at)).collect();
-        let mut skip_roots: std::collections::HashSet<usize> = Default::default();
-        let mut clusters: Vec<(String, String, Vec<usize>)> = Vec::new();
-        let mut nested = false;
-        for record in records {
-            let Some(root) = record["visioId"].as_str() else { continue };
-            if is_root.iter().any(|other| other != root && held.get(other).is_some_and(|list| list.iter().any(|id| id == root))) {
-                continue;
-            }
-            let mut members: Vec<usize> = Vec::new();
-            let mut seen: Vec<String> = vec![root.to_string()];
-            let mut queue: Vec<String> = held.get(root).cloned().unwrap_or_default();
-            while let Some(id) = queue.pop() {
-                if seen.contains(&id) {
-                    continue;
-                }
-                seen.push(id.clone());
-                if held.contains_key(&id) {
-                    nested = true;
-                    queue.extend(held.get(&id).cloned().unwrap_or_default());
-                } else if let Some(&at) = node_at.get(&id) {
-                    members.push(at);
-                }
-            }
-            members.sort_unstable();
-            members.dedup();
-            if members.is_empty() {
-                continue;
-            }
-            if let Some(&root_at) = node_at.get(root) {
-                skip_roots.insert(root_at);
-            }
-            let label = node_at.get(root).map_or_else(String::new, |at| nodes[*at].label.trim().to_string());
-            clusters.push((root.to_string(), label, members));
-        }
+        let (clusters, skip_roots, nested) = clusters(page_value, &nodes);
         let mut clustered: std::collections::HashSet<usize> = Default::default();
-        for (_, _, members) in &clusters {
-            clustered.extend(members.iter().copied());
+        for cluster in &clusters {
+            clustered.extend(cluster.members.iter().copied());
         }
         let mut by_shape: std::collections::HashMap<String, usize> = Default::default();
         for (at, node) in nodes.iter().enumerate() {
@@ -231,12 +248,12 @@ impl Engine {
             format!("n{} [{}];\n", at + 1, attrs.join(", "))
         };
         let cluster_id = |root: &str| root.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>();
-        for (root, label, members) in &clusters {
-            text.push_str(&format!("  subgraph cluster_{} {{\n", cluster_id(root)));
-            if !label.is_empty() {
-                text.push_str(&format!("    label=\"{}\";\n", dot_text(label)));
+        for cluster in &clusters {
+            text.push_str(&format!("  subgraph cluster_{} {{\n", cluster_id(&cluster.root)));
+            if !cluster.label.is_empty() {
+                text.push_str(&format!("    label=\"{}\";\n", dot_text(&cluster.label)));
             }
-            for &at in members {
+            for &at in &cluster.members {
                 text.push_str("    ");
                 text.push_str(&node_line(at, &mut unwritten));
             }
@@ -319,17 +336,48 @@ impl Engine {
         for (at, node) in nodes.iter().enumerate() {
             by_shape.insert(node.shape_id.clone(), at);
         }
+        // containers and lists keep their shape as the node that holds a nested <graph> with the shapes they contain
+        let (clusters, skip_roots, nested) = clusters(page_value, &nodes);
+        let mut clustered: std::collections::HashSet<usize> = Default::default();
+        for cluster in &clusters {
+            clustered.extend(cluster.members.iter().copied());
+        }
+        let shape_name = |node: &Node| match node.kind {
+            Kind::Ellipse => "ellipse",
+            Kind::Diamond => "diamond",
+            _ if node.rounded => "rounded",
+            _ => "box",
+        };
+        let node_xml = |at: usize, indent: &str| -> String {
+            format!(
+                "{indent}<node id=\"n{}\">\n{indent}  <data key=\"d0\">{}</data>\n{indent}  <data key=\"d1\">{}</data>\n{indent}</node>\n",
+                at + 1,
+                xml_text(&nodes[at].label),
+                shape_name(&nodes[at])
+            )
+        };
         let mut text = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<graphml xmlns=\"http://graphml.graphdrawing.org/xmlns\">\n  <key id=\"d0\" for=\"node\" attr.name=\"label\" attr.type=\"string\"/>\n  <key id=\"d1\" for=\"node\" attr.name=\"shape\" attr.type=\"string\"/>\n  <key id=\"d2\" for=\"edge\" attr.name=\"label\" attr.type=\"string\"/>\n  <graph id=\"G\" edgedefault=\"directed\">\n",
         );
-        for (at, node) in nodes.iter().enumerate() {
-            let shape_name = match node.kind {
-                Kind::Ellipse => "ellipse",
-                Kind::Diamond => "diamond",
-                _ if node.rounded => "rounded",
-                _ => "box",
-            };
-            text.push_str(&format!("    <node id=\"n{}\">\n      <data key=\"d0\">{}</data>\n      <data key=\"d1\">{}</data>\n    </node>\n", at + 1, xml_text(&node.label), shape_name));
+        for cluster in &clusters {
+            let Some(root_at) = cluster.root_at else { continue };
+            text.push_str(&format!(
+                "    <node id=\"n{}\">\n      <data key=\"d0\">{}</data>\n      <data key=\"d1\">{}</data>\n      <graph id=\"g{}\" edgedefault=\"directed\">\n",
+                root_at + 1,
+                xml_text(&nodes[root_at].label),
+                shape_name(&nodes[root_at]),
+                root_at + 1
+            ));
+            for &at in &cluster.members {
+                text.push_str(&node_xml(at, "        "));
+            }
+            text.push_str("      </graph>\n    </node>\n");
+        }
+        for at in 0..nodes.len() {
+            if clustered.contains(&at) || skip_roots.contains(&at) {
+                continue;
+            }
+            text.push_str(&node_xml(at, "    "));
         }
         let mut edges = 0usize;
         let mut loose = 0usize;
@@ -349,6 +397,9 @@ impl Engine {
         text.push_str("  </graph>\n</graphml>\n");
         if loose > 0 {
             note(&mut notes, format!("{loose} connector(s) without two glued shape ends are not written"));
+        }
+        if nested {
+            note(&mut notes, "nested containers or lists are written inside their outer node's graph".to_string());
         }
         note(&mut notes, "positions, colours and styles are not written: GraphML stores them in tool-specific data".to_string());
         Ok(GraphExport { text, nodes: nodes.len(), edges, notes })
@@ -381,6 +432,33 @@ mod tests {
         assert!(made.text.contains("n1 -> n2 [label=\"yes\""), "{}", made.text);
         let said = made.notes.join(" | ");
         assert!(said.contains("not a plain box") && said.contains("without two glued shape ends") && said.contains("positions"), "{said}");
+    }
+
+    #[test]
+    fn graphml_writes_containers_and_lists_as_nested_graphs() {
+        let mut engine = Engine::default();
+        engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+        let a = engine.draw(0, 0, 1.0, 5.0, 2.5, 5.8).unwrap();
+        engine.edit(0, 8, &format!("{a}\nA"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let b = engine.draw(0, 0, 1.0, 3.0, 2.5, 3.8).unwrap();
+        engine.edit(0, 8, &format!("{b}\nB"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let list = engine.list_create(0, &[a.clone(), b.clone()], 2).unwrap();
+        engine.edit(0, 8, &format!("{list}\nGroup"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let c = engine.draw(0, 0, 7.0, 4.0, 8.5, 4.8).unwrap();
+        engine.edit(0, 8, &format!("{c}\nC"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        engine.add_connector(0, &a, None, &c, None).unwrap();
+        let made = engine.export_graphml(0).unwrap();
+        let nested = made.text.find("<graph id=\"g").expect("a nested graph");
+        let close = made.text[nested..].find("</graph>").expect("the nested graph closes") + nested;
+        let inner = &made.text[nested..close];
+        assert!(inner.contains(">A<") && inner.contains(">B<"), "{inner}");
+        assert!(!inner.contains(">C<"), "outside shapes are not in the nested graph");
+        assert!(made.text.contains(">Group<") && made.text.contains("<data key=\"d1\">box</data>"), "the list shape is the node that holds the nested graph: {}", made.text);
+        // reading it back gives the same shapes and connector (the nested graph is drawn flat)
+        let mut again = Engine::default();
+        again.new_blank(8.0, 6.0, false, "P").unwrap();
+        let imported = again.import_graphml(&made.text, "Back").unwrap();
+        assert_eq!((imported.nodes, imported.connectors), (4, 1), "{:?}", imported.losses);
     }
 
     #[test]

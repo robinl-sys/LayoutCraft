@@ -223,7 +223,10 @@ refusing a DTD.
   `ellipse`, `diamond`) and an edge key `label`, one `<node>` per plain shape and one `<edge>` per connector with two glued ends; `notes`
   name skipped shapes, loose connectors and that positions, colours and styles are not written. The text reads back through the GraphML
   reader.
-- **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), layout coordinates or colours/fonts/styles, GraphML ports, nested-graph frames,
+- **Nested graphs (2026-12-21):** a container or list is written as its node holding a nested `<graph id="g...">` with the shapes it
+  contains (nested containers or lists are flattened into the outer node's graph and noted); the reader draws them flat again. Test
+  `graphml_writes_containers_and_lists_as_nested_graphs`.
+- **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), layout coordinates or colours/fonts/styles, GraphML ports,
   hyperedges.
 
 ## Export to a presentation (todo T4-01, engine, MCP and desktop)

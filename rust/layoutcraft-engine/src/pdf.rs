@@ -14,10 +14,11 @@ use crate::Engine;
 /// One page of the file.
 pub enum PdfPageOut {
     Vector(PdfPage),
-    /// A picture of the page: its pixel size, the Flate (zlib) compressed 8 bit RGB rows and the page size in points.
-    Raster { pixel_width: u32, pixel_height: u32, rgb_flate: Vec<u8>, width_pt: f64, height_pt: f64 },
-    /// A picture of the page that the host drew, as a JPEG.
-    Jpeg { pixel_width: u32, pixel_height: u32, jpeg: Vec<u8>, width_pt: f64, height_pt: f64 },
+    /// A picture of the page: its pixel size, the Flate (zlib) compressed 8 bit RGB rows, the page size in points and the
+    /// header/footer commands drawn over it (empty when there are no marks).
+    Raster { pixel_width: u32, pixel_height: u32, rgb_flate: Vec<u8>, width_pt: f64, height_pt: f64, marks: String },
+    /// A picture of the page that the host drew, as a JPEG, with the header/footer commands drawn over it.
+    Jpeg { pixel_width: u32, pixel_height: u32, jpeg: Vec<u8>, width_pt: f64, height_pt: f64, marks: String },
 }
 
 /// A picture of one page drawn by the host (`export_pdf_pictures`): baseline RGB JPEG data and its size in pixels.
@@ -120,10 +121,15 @@ pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts
                 let pattern_nos = v.patterns.iter().map(|_| { next += 1; next - 1 }).collect();
                 Numbered { page, content, font_nos, pattern_nos, image: 0 }
             }
-            PdfPageOut::Raster { .. } | PdfPageOut::Jpeg { .. } => {
+            PdfPageOut::Raster { marks, .. } | PdfPageOut::Jpeg { marks, .. } => {
                 let image = next;
                 next += 1;
-                Numbered { page, content, font_nos: vec![], pattern_nos: vec![], image }
+                let mut font_nos = Vec::new();
+                if !marks.is_empty() {
+                    font_nos.push((next, false));
+                    next += 1;
+                }
+                Numbered { page, content, font_nos, pattern_nos: vec![], image }
             }
         });
     }
@@ -171,14 +177,25 @@ pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts
                     out.extend_from_slice(format!("{dict}\nendobj\n").as_bytes());
                 }
             }
-            PdfPageOut::Raster { pixel_width, pixel_height, rgb_flate: data, width_pt, height_pt } | PdfPageOut::Jpeg { pixel_width, pixel_height, jpeg: data, width_pt, height_pt } => {
+            PdfPageOut::Raster { pixel_width, pixel_height, rgb_flate: data, width_pt, height_pt, marks }
+            | PdfPageOut::Jpeg { pixel_width, pixel_height, jpeg: data, width_pt, height_pt, marks } => {
                 let filter = if matches!(p, PdfPageOut::Jpeg { .. }) { "DCTDecode" } else { "FlateDecode" };
                 let (w, h) = (num(*width_pt), num(*height_pt));
+                let resources = if marks.is_empty() {
+                    format!("/XObject << /Im0 {} 0 R >> /ProcSet [/PDF /ImageC]", n.image)
+                } else {
+                    let font = n.font_nos.first().map_or(0, |(no, _)| *no);
+                    format!("/XObject << /Im0 {} 0 R >> /ProcSet [/PDF /ImageC /Text] /Font << /{MARK_FONT} {font} 0 R >>", n.image)
+                };
                 begin(&mut out, &mut offsets, n.page);
-                out.extend_from_slice(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Resources << /XObject << /Im0 {} 0 R >> /ProcSet [/PDF /ImageC] >> /Contents {} 0 R >>\nendobj\n", n.image, n.content).as_bytes());
-                let stream = format!("q {w} 0 0 {h} 0 0 cm /Im0 Do Q\n");
+                out.extend_from_slice(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Resources << {resources} >> /Contents {} 0 R >>\nendobj\n", n.content).as_bytes());
+                let stream = if marks.is_empty() { format!("q {w} 0 0 {h} 0 0 cm /Im0 Do Q\n") } else { format!("q {w} 0 0 {h} 0 0 cm /Im0 Do Q\n{marks}") };
                 begin(&mut out, &mut offsets, n.content);
                 out.extend_from_slice(format!("<< /Length {} >>\nstream\n{stream}endstream\nendobj\n", stream.len()).as_bytes());
+                if let Some((no, _)) = n.font_nos.first() {
+                    begin(&mut out, &mut offsets, *no);
+                    out.extend_from_slice(format!("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n").as_bytes());
+                }
                 begin(&mut out, &mut offsets, n.image);
                 out.extend_from_slice(format!("<< /Type /XObject /Subtype /Image /Width {pixel_width} /Height {pixel_height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /{filter} /Length {} >>\nstream\n", data.len()).as_bytes());
                 out.extend_from_slice(data);
@@ -268,13 +285,15 @@ impl PageMarks {
         template.replace("{title}", title).replace("{date}", &self.date).replace("{page}", &page.to_string()).replace("{pages}", &pages.to_string())
     }
 
-    /// Add the header and the footer to the content of `page` (Helvetica, 9 pt, grey, 24 pt from the edges). Text outside Latin-1 prints as `?`.
-    fn apply(&self, page: &mut PdfPage, title: &str, number: usize, pages: usize) {
+    /// The content-stream commands for the header and footer on a page `width_pt` by `height_pt` (Helvetica, 9 pt, grey,
+    /// 24 pt from the edges); empty when no visible text is written. The caller must give the page the `FHdr` font (Helvetica).
+    fn commands(&self, width_pt: f64, height_pt: f64, title: &str, number: usize, pages: usize) -> String {
         if self.is_empty() {
-            return;
+            return String::new();
         }
         let mut content = String::from("q\n0.3 g\n");
-        for (parts, baseline) in [(&self.header, page.height_pt - MARK_EDGE), (&self.footer, MARK_EDGE - MARK_SIZE)] {
+        let mut wrote = false;
+        for (parts, baseline) in [(&self.header, height_pt - MARK_EDGE), (&self.footer, MARK_EDGE - MARK_SIZE)] {
             for (place, part) in parts.iter().enumerate() {
                 let text = self.expand(part, title, number, pages);
                 if text.trim().is_empty() {
@@ -284,13 +303,26 @@ impl PageMarks {
                 let width = crate::svgpdf::text_width(&codes, MARK_SIZE, "Helvetica");
                 let x = match place {
                     0 => MARK_EDGE,
-                    1 => (page.width_pt - width) / 2.0,
-                    _ => page.width_pt - MARK_EDGE - width,
+                    1 => (width_pt - width) / 2.0,
+                    _ => width_pt - MARK_EDGE - width,
                 };
                 content.push_str(&format!("BT /{MARK_FONT} {} Tf {} {} Td {} Tj ET\n", num(MARK_SIZE), num(x), num(baseline), literal(&text)));
+                wrote = true;
             }
         }
+        if !wrote {
+            return String::new();
+        }
         content.push_str("Q\n");
+        content
+    }
+
+    /// Add the header and the footer to the content of `page` (Helvetica, 9 pt, grey, 24 pt from the edges). Text outside Latin-1 prints as `?`.
+    fn apply(&self, page: &mut PdfPage, title: &str, number: usize, pages: usize) {
+        let content = self.commands(page.width_pt, page.height_pt, title, number, pages);
+        if content.is_empty() {
+            return;
+        }
         page.content.push_str(&content);
         if !page.fonts.iter().any(|(_, resource)| resource == MARK_FONT) {
             page.fonts.push(("Helvetica".to_string(), MARK_FONT.to_string()));
@@ -309,7 +341,7 @@ pub struct PdfExport {
     pub embedded_fonts: usize,
     /// the pages (counted from 0) that the core drew as pictures itself, because the host gave none
     pub drawn_pictures: Vec<usize>,
-    /// the pages (counted from 0) that are pictures and so got no header or footer
+    /// Kept for callers: pages that are pictures get the marks too now, so this is always empty
     pub marks_skipped: Vec<usize>,
 }
 
@@ -330,7 +362,7 @@ impl Engine {
         self.export_pdf_marked(scale, paper, fonts, pictures, &PageMarks::default())
     }
 
-    /// The same with a header and a footer on every vector page (`marks`). A page that became a picture gets none (`PdfExport::marks_skipped`).
+    /// The same with a header and a footer on every page (`marks`), vector or picture.
     pub fn export_pdf_marked(&self, scale: f64, paper: &str, mut fonts: Option<PdfFonts>, pictures: &HashMap<usize, HostPicture>, marks: &PageMarks) -> Result<PdfExport, String> {
         if let Some(f) = fonts.as_mut() {
             f.reset_used();
@@ -339,7 +371,8 @@ impl Engine {
         let names: serde_json::Value = serde_json::from_str(&self.page_names_json()?).map_err(|e| e.to_string())?;
         let scale = scale.clamp(1.0, 4.0);
         let mut pages = Vec::new();
-        let (mut vector_pages, mut fallbacks, mut drawn_pictures, mut marks_skipped) = (0, Vec::new(), Vec::new(), Vec::new());
+        let (mut vector_pages, mut fallbacks, mut drawn_pictures) = (0, Vec::new(), Vec::new());
+        let marks_skipped = Vec::new();
         let title = names.get(0).and_then(serde_json::Value::as_str).filter(|n| !n.is_empty()).unwrap_or("Drawing").to_string();
         for p in 0..count {
             match self.pdf_page_with(p, paper, fonts.as_mut())? {
@@ -349,16 +382,15 @@ impl Engine {
                     pages.push(PdfPageOut::Vector(v));
                 }
                 Err(why) => {
-                    if !marks.is_empty() {
-                        marks_skipped.push(p);
-                    }
                     fallbacks.push(format!("page {}: {}", p + 1, why.0));
                     if let Some(picture) = pictures.get(&p) {
                         if !picture.jpeg.starts_with(&[0xff, 0xd8]) || picture.pixel_width == 0 || picture.pixel_height == 0 {
                             return Err(format!("the picture of page {} is not a JPEG", p + 1));
                         }
                         let points = |pixels: u32| (f64::from(pixels) / scale) * 0.75;
-                        pages.push(PdfPageOut::Jpeg { pixel_width: picture.pixel_width, pixel_height: picture.pixel_height, jpeg: picture.jpeg.clone(), width_pt: points(picture.pixel_width), height_pt: points(picture.pixel_height) });
+                        let (width_pt, height_pt) = (points(picture.pixel_width), points(picture.pixel_height));
+                        let marks_commands = marks.commands(width_pt, height_pt, &title, p + 1, count);
+                        pages.push(PdfPageOut::Jpeg { pixel_width: picture.pixel_width, pixel_height: picture.pixel_height, jpeg: picture.jpeg.clone(), width_pt, height_pt, marks: marks_commands });
                         continue;
                     }
                     drawn_pictures.push(p);
@@ -366,7 +398,9 @@ impl Engine {
                     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
                     z.write_all(&rgb).map_err(|e| e.to_string())?;
                     let rgb_flate = z.finish().map_err(|e| e.to_string())?;
-                    pages.push(PdfPageOut::Raster { pixel_width: w, pixel_height: h, rgb_flate, width_pt: (w as f64 / scale) * 0.75, height_pt: (h as f64 / scale) * 0.75 });
+                    let (width_pt, height_pt) = ((w as f64 / scale) * 0.75, (h as f64 / scale) * 0.75);
+                    let marks_commands = marks.commands(width_pt, height_pt, &title, p + 1, count);
+                    pages.push(PdfPageOut::Raster { pixel_width: w, pixel_height: h, rgb_flate, width_pt, height_pt, marks: marks_commands });
                 }
             }
         }
@@ -405,7 +439,7 @@ mod tests {
 
     #[test]
     fn a_picture_page_names_its_image_and_titles_are_latin_1() {
-        let raster = PdfPageOut::Raster { pixel_width: 2, pixel_height: 1, rgb_flate: vec![1, 2, 3], width_pt: 10.5, height_pt: 5.0 };
+        let raster = PdfPageOut::Raster { pixel_width: 2, pixel_height: 1, rgb_flate: vec![1, 2, 3], width_pt: 10.5, height_pt: 5.0, marks: String::new() };
         let pdf = build_pdf(&[raster], "\u{e9}\u{4e2d}").unwrap();
         let text = String::from_utf8_lossy(&pdf).to_string();
         assert!(text.contains("/Title (\\351?)"));

@@ -7094,6 +7094,25 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.texts("Page 2 of 2").is_empty(), "{}", driver.app.status);
     }
 
+    /// The Print Preview draws the header and footer marks over the page picture and stops drawing them when they are cleared.
+    #[test]
+    fn print_preview_draws_the_header_and_footer_marks() {
+        let (mut driver, _) = Driver::new();
+        driver.app.print_marks.header[0] = "Plan {page}".into();
+        driver.app.print_marks.footer[1] = "Foot {page} of {pages}".into();
+        driver.app.open_print_preview();
+        driver.frames(3);
+        assert!(!driver.texts("Plan 1").is_empty(), "the header mark is drawn in the preview: {}", driver.app.status);
+        assert!(!driver.texts("Foot 1 of 1").is_empty(), "the footer mark is drawn in the preview");
+        let header = driver.texts("Plan 1")[0];
+        let footer = driver.texts("Foot 1 of 1")[0];
+        assert!(header.top() < footer.top(), "the header is above the footer: {header:?} vs {footer:?}");
+        assert!(driver.app.print_preview.as_ref().and_then(|preview| preview.texture.as_ref()).is_some(), "the page picture is still drawn");
+        driver.app.print_marks = Default::default();
+        driver.frames(3);
+        assert!(driver.texts("Plan 1").is_empty() && driver.texts("Foot 1 of 1").is_empty(), "no marks, nothing drawn over the page");
+    }
+
     #[test]
     fn page_breaks_show_where_a_wide_page_is_cut() {
         let (mut driver, _ids) = Driver::new();

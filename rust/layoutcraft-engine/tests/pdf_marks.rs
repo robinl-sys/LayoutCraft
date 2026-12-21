@@ -50,6 +50,29 @@ fn without_marks_the_file_is_unchanged_and_empty_parts_print_nothing() {
 }
 
 #[test]
+fn picture_pages_get_the_header_and_footer_too() {
+    let mut engine = Engine::new();
+    engine.open(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/public/sources/public-picture.vsdx")).expect("public sample")).expect("opens");
+    let marks = PageMarks {
+        header: ["{title}".into(), String::new(), String::new()],
+        footer: [String::new(), "Page {page} of {pages}".into(), String::new()],
+        date: String::new(),
+    };
+    let marked = engine.export_pdf_marked(2.0, "#ffffff", None, &HashMap::new(), &marks).unwrap();
+    assert!(marked.fallbacks.len() == 1 && marked.vector_pages == 0, "the sample page becomes a picture: {:?}", marked.fallbacks);
+    assert!(marked.marks_skipped.is_empty(), "picture pages get the marks now");
+    let pdf = text_of(&marked.bytes);
+    assert!(pdf.contains("/Font << /FHdr "), "the picture page names the font the marks use: {pdf}");
+    assert!(pdf.contains("(Page 1 of 1)"), "the footer is written on the picture page");
+    assert!(pdf.contains("BT /FHdr 9 Tf "), "the marks are drawn as text over the picture");
+    // without marks the same picture page has no font resource and the file is the plain export
+    let plain = engine.export_pdf_with(2.0, "#ffffff", None).unwrap();
+    assert!(!text_of(&plain.bytes).contains("/FHdr"), "no marks, no mark font");
+    let none = engine.export_pdf_marked(2.0, "#ffffff", None, &HashMap::new(), &PageMarks::default()).unwrap();
+    assert_eq!(plain.bytes, none.bytes, "no marks gives the plain file");
+}
+
+#[test]
 fn the_marks_sit_inside_the_sheet() {
     let engine = two_page_drawing();
     let marks = PageMarks { header: ["L".into(), "C".into(), "R".into()], footer: ["l".into(), "c".into(), "r".into()], date: String::new() };

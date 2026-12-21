@@ -21,6 +21,37 @@ impl Default for Preview {
     }
 }
 
+/// Draw the header and footer marks over the preview picture `rect`, where the printed PDF puts them: Helvetica 9 pt, grey,
+/// 24 pt from the page's left, top and right edges (header baseline 24 pt below the top, footer baseline 15 pt above the bottom).
+/// `page` is counted from 1; `page_w` is the page's width in inches.
+fn draw_preview_marks(ui: &egui::Ui, rect: egui::Rect, page_w: f64, page: usize, pages: usize, title: &str, marks: &layoutcraft_engine::pdf::PageMarks) {
+    if marks.is_empty() {
+        return;
+    }
+    let k = (rect.width() as f64 / (page_w * 72.0)) as f32;
+    let edge = 24.0 * k;
+    let font = egui::FontId::proportional(9.0 * k);
+    let colour = egui::Color32::from_gray(77);
+    let painter = ui.painter_at(rect);
+    for (parts, baseline) in [
+        (&marks.header, rect.top() + 24.0 * k),
+        (&marks.footer, rect.bottom() - 15.0 * k),
+    ] {
+        for (place, part) in parts.iter().enumerate() {
+            let text = marks.expand(part, title, page, pages);
+            if text.trim().is_empty() {
+                continue;
+            }
+            let (x, anchor) = match place {
+                0 => (rect.left() + edge, egui::Align2::LEFT_BOTTOM),
+                1 => (rect.center().x, egui::Align2::CENTER_BOTTOM),
+                _ => (rect.right() - edge, egui::Align2::RIGHT_BOTTOM),
+            };
+            painter.text(egui::pos2(x, baseline), anchor, text, font.clone(), colour);
+        }
+    }
+}
+
 /// A PDF beside the other temporary files, under a name no other run uses.
 fn temp_pdf() -> PathBuf {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -407,8 +438,7 @@ fn picture_pages(export: &layoutcraft_engine::pdf::PdfExport) -> String {
     if export.fallbacks.is_empty() {
         String::new()
     } else {
-        let no_marks = if export.marks_skipped.is_empty() { String::new() } else { format!("; those pages have no header or footer: {}", export.marks_skipped.iter().map(|page| (page + 1).to_string()).collect::<Vec<_>>().join(", ")) };
-        format!(" ({} page(s) as pictures: {}{no_marks})", export.fallbacks.len(), export.fallbacks.join("; "))
+        format!(" ({} page(s) as pictures: {})", export.fallbacks.len(), export.fallbacks.join("; "))
     }
 }
 
@@ -442,20 +472,24 @@ impl super::LayoutCraftApp {
         let mut open = true;
         let chosen = self.print_preview.as_ref().map_or(self.page_index, |preview| preview.page);
         let mut next = None;
+        let title = self.engine.document().and_then(|document| document.pages.first()).map_or_else(|| "Drawing".to_string(), |page| page.name.clone());
+        let mut marks = self.print_marks.clone();
+        marks.date = today();
         egui::Window::new("Print Preview").open(&mut open).collapsible(false).resizable(true).default_width(680.0).show(ctx, |ui| {
-            let width = self
+            let size: serde_json::Value = self
                 .engine
                 .page_size_json(chosen)
                 .ok()
-                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                .and_then(|size| size["w"].as_f64())
-                .unwrap_or(8.5);
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+            let width = size["w"].as_f64().unwrap_or(8.5);
             let scale = (640.0 / (width * 96.0)).clamp(0.05, 4.0);
             self.update_print_preview(ctx, chosen, scale);
             egui::ScrollArea::both().max_height(560.0).show(ui, |ui| {
                 if let Some(texture) = self.print_preview.as_ref().and_then(|preview| preview.texture.as_ref()) {
-                    let size = texture.resolution_vec2();
-                    ui.add(egui::Image::new(egui::load::SizedTexture::new(texture.id(), size)).fit_to_exact_size(size));
+                    let texture_size = texture.resolution_vec2();
+                    let response = ui.add(egui::Image::new(egui::load::SizedTexture::new(texture.id(), texture_size)).fit_to_exact_size(texture_size));
+                    draw_preview_marks(ui, response.rect, width, chosen + 1, count, &title, &marks);
                 } else {
                     ui.label("Drawing the page...");
                 }
@@ -541,7 +575,7 @@ impl super::LayoutCraftApp {
                 }
             }
             ui.separator();
-            ui.label("Header and footer (in the printed PDF, not in the preview). {title}, {date}, {page} and {pages} are filled in.");
+            ui.label("Header and footer (drawn in the preview and on every printed page, including picture pages). {title}, {date}, {page} and {pages} are filled in.");
             egui::Grid::new("print-marks").num_columns(4).show(ui, |ui| {
                 ui.label("");
                 for heading in ["Left", "Centre", "Right"] {

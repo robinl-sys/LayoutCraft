@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Printed header and footer marks now go on pages the PDF carries as pictures too (drawn as text over the picture; `PdfExport::marks_skipped`
+  stays empty for callers) and Print Preview draws them over the page picture where the PDF puts them (#354).
 - Review partial keep: `Engine::review_accept_partial` keeps only chosen differences of a review batch (the drawing goes back to
   Before with those applied; one undo brings the whole batch back; pages added/removed and pictures are refused and leave the review
   going), `layoutcraft_vsdx::merge_review_edits` merges shape/connector XML and glue rows, and MCP `review_accept` takes an optional

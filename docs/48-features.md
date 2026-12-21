@@ -76,6 +76,9 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
   the page as an ordinary shape, one undo step), and the right-click menu of selected shapes has **Make list** (top to
   bottom, left to right, bottom to top or right to left: the items line up 1.5 mm apart and a new list shape holds them,
   selected, one undo step; engine `list_create`), the same list the MCP tool `create_list` makes
+  Tables: the page's right-click menu has **Insert table...** (rows, columns, cell width and height, header row): it inserts a group of
+  rectangles in the middle of the page in one undo step (engine `table_create`, also MCP `create_table`). There is no native table
+  object or cell grid editor; a cell is edited as a rectangle (double-click or F2).
   ([45](45-containers.md)).
 - View > UI color mode (also in File > Options): the window is dark, light or follows the operating system (light when the system does not say; on Linux the desktop portal or the GTK theme settings are read at start, so a later change needs a restart). The name avoids confusion with the drawing's Design > Themes. The drawing
   keeps its own colours; those are Design > Themes and Variants.

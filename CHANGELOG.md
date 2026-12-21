@@ -9,6 +9,9 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Insert a table from the desktop app: the page right-click menu has **Insert table...** (rows, columns, cell width and height,
+  header row), which puts a group of rectangles in the middle of the page as one undo step (engine `table_create`; cells are
+  edited as rectangles, there is no native table object yet) (#354).
 - Accessibility round 2: the control-name test now opens the shape context menu, the Styles and Select ribbon drop-downs and the page
   tab context menu (all named); the text alignment and vertical alignment buttons draw a 2 px focus outline and a 2 px selected border
   (#354).

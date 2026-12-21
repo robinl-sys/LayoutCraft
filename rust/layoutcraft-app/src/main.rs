@@ -4394,6 +4394,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         look(&mut driver, "layout tree");
         assert!(!driver.texts("Root").is_empty(), "the layout window with the tree and root choices was drawn");
         driver.app.layout_window = None;
+        driver.app.table_make = Some(crate::TableMakeWindow { rows: 3, columns: 3, cell_width: 1.5, cell_height: 0.4, header: true });
+        look(&mut driver, "insert table");
+        assert!(!driver.texts("Header row (pale fill and bold text)").is_empty(), "the Insert table window was drawn");
+        driver.app.table_make = None;
         driver.app.outline_open = true;
         look(&mut driver, "outline");
         assert!(!driver.texts("Outline").is_empty(), "the outline window was drawn");
@@ -7566,6 +7570,40 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             assert!(!driver.texts(wanted).is_empty(), "{wanted} is shown in the colour window");
         }
         assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Before: ")) && driver.named.iter().any(|(name, ..)| name.starts_with("Now: ")), "the swatches are named");
+    }
+
+    /// The page right-click menu's Insert table... opens the window; Insert table puts a 3 x 3 table on the page as one undo step.
+    #[test]
+    fn the_page_menu_inserts_a_table_as_one_undo_step() {
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let at = driver.app.scene_to_screen(egui::pos2(40.0, 40.0), image);
+        driver.run(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        driver.frames(3);
+        let entry = *driver.texts("Insert table...").first().expect("the page menu offers Insert table...");
+        driver.click(entry.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.table_make.is_some(), "the Insert table window opened: {}", driver.app.status);
+        assert!(!driver.texts("Header row (pale fill and bold text)").is_empty(), "the window shows its fields");
+        let depth = driver.app.engine.undo_depth();
+        let button = driver.named("Create table");
+        assert_eq!(button.len(), 1, "the window offers the Create table button: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.table_make.is_none(), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step: {}", driver.app.status);
+        let after = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        assert!(after > before, "the table added shapes to the page: {after} vs {before}: {}", driver.app.status);
+        assert!(driver.app.engine.undo().unwrap());
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "one undo takes the table back");
     }
 
     /// The right-click menu of the empty page keeps every route or gives every route back to the router.
@@ -11139,6 +11177,16 @@ struct LayoutWindow {
     root: Option<String>,
 }
 
+/// The Insert table window: a table of `rows` by `columns` cells, each `cell_width` by `cell_height` inches, with an optional
+/// header row, placed in the middle of the page as a group of rectangles (one undo step, `Engine::table_create`).
+struct TableMakeWindow {
+    rows: usize,
+    columns: usize,
+    cell_width: f64,
+    cell_height: f64,
+    header: bool,
+}
+
 struct TemplateWindow {
     folder: String,
     query: String,
@@ -11616,6 +11664,7 @@ struct LayoutCraftApp {
     /// File > New from template: the folder shown, the search text and the templates found.
     template_window: Option<TemplateWindow>,
     layout_window: Option<LayoutWindow>,
+    table_make: Option<TableMakeWindow>,
     table_window: Option<TableWindow>,
     link_window: Option<LinkWindow>,
     /// The Undo history window (todo T4-02) is open.
@@ -12024,6 +12073,7 @@ impl LayoutCraftApp {
             package_report: None,
             template_window: None,
             layout_window: None,
+            table_make: None,
             table_window: None,
             link_window: None,
             undo_history_open: false,
@@ -21306,6 +21356,7 @@ impl eframe::App for LayoutCraftApp {
                             };
                             pick(ui, "Paste", can_paste, Action::Paste);
                             ui.separator();
+                            pick(ui, "Insert table...", true, Action::InsertTable);
                             pick(ui, "Lay out the page...", true, Action::AutoLayout);
                             pick(ui, "Keep all routes", true, Action::PinRoutes { all: true, pinned: true });
                             pick(ui, "Route all connectors automatically", true, Action::PinRoutes { all: true, pinned: false });
@@ -22951,6 +23002,52 @@ impl eframe::App for LayoutCraftApp {
                 self.layout_window = None;
             }
         }
+        if self.table_make.is_some() {
+            let mut open = true;
+            let mut insert = false;
+            let mut cancel = false;
+            if let Some(window) = self.table_make.as_mut() {
+                egui::Window::new("Insert table").open(&mut open).collapsible(false).resizable(false).default_width(320.0).show(&ctx, |ui| {
+                    egui::Grid::new("table-make-grid").num_columns(2).show(ui, |ui| {
+                        let label = ui.label("Rows");
+                        ui.add(egui::DragValue::new(&mut window.rows).range(1..=20)).labelled_by(label.id);
+                        ui.end_row();
+                        let label = ui.label("Columns");
+                        ui.add(egui::DragValue::new(&mut window.columns).range(1..=20)).labelled_by(label.id);
+                        ui.end_row();
+                        let label = ui.label("Cell width (inches)");
+                        ui.add(egui::DragValue::new(&mut window.cell_width).range(0.2..=5.0).speed(0.05).fixed_decimals(2)).labelled_by(label.id);
+                        ui.end_row();
+                        let label = ui.label("Cell height (inches)");
+                        ui.add(egui::DragValue::new(&mut window.cell_height).range(0.15..=5.0).speed(0.05).fixed_decimals(2)).labelled_by(label.id);
+                        ui.end_row();
+                    });
+                    ui.checkbox(&mut window.header, "Header row (pale fill and bold text)");
+                    if window.rows * window.columns > 400 {
+                        ui.label("A table has 1 to 400 cells.");
+                    }
+                    ui.horizontal(|ui| {
+                        insert = ui.add_enabled(window.rows * window.columns <= 400, egui::Button::new("Create table")).on_hover_text("A group of rectangles; one undo step").clicked();
+                        cancel = ui.button("Cancel").clicked();
+                    });
+                });
+            }
+            if insert {
+                if let Some(window) = self.table_make.take() {
+                    let page = self.page_index;
+                    let size: serde_json::Value = self.engine.page_size_json(page).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+                    let (page_w, page_h) = (size["w"].as_f64().unwrap_or(11.0), size["h"].as_f64().unwrap_or(8.5));
+                    let (w, h) = (window.columns as f64 * window.cell_width, window.rows as f64 * window.cell_height);
+                    let left = ((page_w - w) / 2.0).max(0.25);
+                    let top = ((page_h + h) / 2.0).min(page_h - 0.25);
+                    let made = self.engine.table_create(page, left, top, window.rows, window.columns, window.cell_width, window.cell_height, window.header, &[]);
+                    let result = made.as_ref().map(|_| ()).map_err(|error| error.clone());
+                    self.finish_edit(&ctx, result, "Inserted a table", made.ok());
+                }
+            } else if cancel || !open {
+                self.table_make = None;
+            }
+        }
         if self.review_open {
             let mut open = true;
             let (mut keep, mut reject) = (false, false);
@@ -23533,6 +23630,9 @@ impl LayoutCraftApp {
                 let picked = self.all_selected();
                 self.layout_window = Some(LayoutWindow { down: true, spacing: 1, ids: if picked.len() >= 2 { picked } else { Vec::new() }, tree: false, root: None });
             }
+            Some(Action::InsertTable) => {
+                self.table_make = Some(TableMakeWindow { rows: 3, columns: 3, cell_width: 1.5, cell_height: 0.4, header: true });
+            }
             Some(Action::PinRoutes { all, pinned }) => {
                 let selected = self.selected.clone();
                 let ids = if all { Vec::new() } else { self.all_selected() };
@@ -24008,6 +24108,8 @@ enum Action {
     UseTemplate(String),
     /// Open the automatic layout window.
     AutoLayout,
+    /// Open the Insert table window.
+    InsertTable,
     /// A new empty drawing of this page width and height (inches), in millimetres or not.
     NewSized(f64, f64, bool),
     /// File > Check a file...: the package check of one file chosen in a dialog.

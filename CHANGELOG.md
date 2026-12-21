@@ -15,6 +15,8 @@ the GitHub releases page.
   renderer can leave the paper rectangle out of SVG and PNG rasters (#349).
 - Select > By type: pick the pictures (shapes or groups holding a picture), the groups (not containers) or the shapes with
   text on the shown page, with their counts in the menu; engine `shapes_by_type` and `page_shape_types_json` (#349).
+- Connection points on hover: resting the pointer on a shape (without dragging or using a connector tool) draws the X
+  marks of its connection points, so where a connector will attach is visible before one is started (#349).
 
 ## 0.3.2 (20 December 2026)
 

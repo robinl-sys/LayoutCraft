@@ -5003,6 +5003,43 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(glued["end"]["glue"], serde_json::json!({ "sheet": ids[1], "n": top_site }), "the released end glues to the X the preview marked: {}", driver.app.status);
     }
 
+    /// Resting the pointer on a shape draws the X marks of its connection points (no selection or connector tool needed);
+    /// moving the pointer off the shape takes them away.
+    #[test]
+    fn resting_the_pointer_on_a_shape_shows_its_connection_points() {
+        let (mut driver, ids) = Driver::new();
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let sites = driver.app.sites_of(&ids[0]);
+        assert!(!sites.is_empty(), "a drawn rectangle has connection points");
+        let marked = |driver: &Driver, at: egui::Pos2| -> bool {
+            driver
+                .drawn
+                .iter()
+                .filter(|clipped| match &clipped.shape {
+                    egui::Shape::LineSegment { points, stroke } => stroke.color == super::appearance::mark::SITE && (points[0] - at).length() < 6.0 && (points[1] - at).length() < 6.0,
+                    _ => false,
+                })
+                .count()
+                >= 2
+        };
+        driver.run(vec![Event::PointerMoved(driver.middle_of(&ids[0]))]);
+        driver.frames(3);
+        for (n, site) in &sites {
+            let at = driver.app.scene_to_screen(*site, image);
+            assert!(marked(&driver, at), "connection point {n} of the hovered shape is marked at {at:?}");
+        }
+        // the other shape is not hovered, so its points are not drawn yet
+        let other = driver.app.sites_of(&ids[1])[0].1;
+        let other_at = driver.app.scene_to_screen(other, image);
+        assert!(!marked(&driver, other_at), "only the shape under the pointer shows its points");
+        // moving the pointer off the shapes takes the marks away
+        let away = image.min + egui::vec2(24.0, 24.0);
+        driver.run(vec![Event::PointerMoved(away)]);
+        driver.frames(3);
+        let at = driver.app.scene_to_screen(sites[0].1, image);
+        assert!(!marked(&driver, at), "no connection point is marked once the pointer leaves the shape");
+    }
+
     #[test]
     fn the_connection_point_tool_places_points_on_a_turned_flipped_shape() {
         let (mut driver, ids) = Driver::new();
@@ -20633,6 +20670,17 @@ impl eframe::App for LayoutCraftApp {
                         for id in self.group_chain(&target) {
                             if !site_ids.contains(&id) {
                                 site_ids.push(id);
+                            }
+                        }
+                    }
+                    // resting the pointer on a shape (no drag, no line being drawn) shows its connection points, so it is
+                    // clear where a connector would attach before a connector is started
+                    if self.drag.is_none() && self.pencil.is_empty() {
+                        if let Some(over) = pointer_scene.and_then(|at| self.pick_shape_near(at)) {
+                            for id in self.group_chain(&over) {
+                                if !site_ids.contains(&id) {
+                                    site_ids.push(id);
+                                }
                             }
                         }
                     }

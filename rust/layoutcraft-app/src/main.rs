@@ -7627,6 +7627,22 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let links: serde_json::Value = serde_json::from_str(&driver.app.engine.callouts_json(0).unwrap()).unwrap();
         assert_eq!(links.as_array().unwrap().len(), 1, "{links}");
         assert_eq!((links[0]["callout"].as_str(), links[0]["target"].as_str()), (Some(callout.as_str()), Some(ids[0].as_str())));
+        // the callout's menu offers Detach callout; one undo puts the attachment back
+        let frame = driver.app.scene_rect_to_screen(LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(&callout).unwrap()), image);
+        let at = frame.center();
+        driver.run(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        driver.frames(3);
+        let detach_item = *driver.texts("Detach callout").first().expect("the menu of a callout offers Detach callout");
+        driver.click(detach_item.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert_eq!(driver.app.engine.callouts_json(0).unwrap().trim(), "[]", "the callout is let go: {}", driver.app.status);
+        driver.app.undo(&driver.ctx.clone());
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(2);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&driver.app.engine.callouts_json(0).unwrap()).unwrap().as_array().unwrap().len(), 1, "one undo restores the attachment");
         let doc = driver.app.engine.document().unwrap();
         let shape = doc.pages[0].shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(callout.as_str())).expect("the callout is on the page");
         assert_eq!(shape.label, "Callout");
@@ -7637,6 +7653,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(2);
         assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before - 1, "one undo removes the callout");
         assert_eq!(driver.app.engine.callouts_json(0).unwrap().trim(), "[]", "and its attachment");
+    }
+
+    /// The shape menu makes a list of the selected shapes (they line up and the list is selected); one undo takes it away.
+    #[test]
+    fn the_shape_menu_makes_a_list_of_the_selected_shapes() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.extra_selected = vec![ids[1].clone()];
+        driver.frames(3);
+        let ctx = driver.ctx.clone();
+        let before = driver.app.engine.undo_depth();
+        driver.app.run_action(&ctx, None, Some(crate::Action::MakeList(0)));
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), before + 1, "{}", driver.app.status);
+        let list = driver.app.selected.clone().expect("the new list is selected");
+        assert!(list != ids[0] && list != ids[1], "the list itself is selected");
+        let doc = driver.app.engine.document().unwrap();
+        let mut held: Vec<String> = doc.pages[0].shapes.iter().filter(|shape| shape.list_of.iter().any(|one| one == &list)).filter_map(|shape| shape.visio_id.clone()).collect();
+        held.sort();
+        let mut want = ids.clone();
+        want.sort();
+        assert_eq!(held, want, "the two shapes are items of the new list");
+        assert!(doc.pages[0].shapes.iter().any(|shape| shape.visio_id.as_deref() == Some(list.as_str())), "the list itself is on the page");
+        driver.app.undo(&ctx);
+        driver.app.build_page(&ctx, false);
+        driver.frames(2);
+        let doc = driver.app.engine.document().unwrap();
+        assert!(doc.pages[0].shapes.iter().all(|shape| shape.list_of.is_empty()), "one undo removes the list");
     }
 
     /// The right-click command puts a shape placed from a master back to the master's size and angle, keeping its pin.
@@ -16625,6 +16669,29 @@ impl LayoutCraftApp {
         self.finish_edit(ctx, result, "Added a callout", made.ok());
     }
 
+    /// Let the selected callout go from its target, staying on the page (one undo step).
+    fn detach_callout(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.selected.clone().filter(|_| self.extra_selected.is_empty()) else {
+            self.status = "Select one callout to detach.".to_string();
+            return;
+        };
+        let result = self.engine.callout_detach(self.page_index, &id);
+        self.finish_edit(ctx, result, "Detached the callout", Some(id));
+    }
+
+    /// Put the selected shapes into a new list in `direction` (0 left to right, 1 right to left, 2 top to bottom, 3 bottom to top); one
+    /// undo step, and the new list is selected.
+    fn make_list(&mut self, ctx: &egui::Context, direction: u32) {
+        let ids = self.all_selected();
+        if ids.is_empty() {
+            self.status = "Select the shapes to make a list of.".to_string();
+            return;
+        }
+        let made = self.engine.list_create(self.page_index, &ids, direction);
+        let result = made.as_ref().map(|_| ()).map_err(|error| error.clone());
+        self.finish_edit(ctx, result, "Made a list", made.ok());
+    }
+
     /// Fit a smooth curve through the selected open polyline's points (one undo step).
     fn fit_curve(&mut self, ctx: &egui::Context) {
         let Some(id) = self.selected.clone() else {
@@ -20922,6 +20989,13 @@ impl eframe::App for LayoutCraftApp {
                 let single_shape = if has_selection && !several { self.selected.clone() } else { None };
                 let page_link = single_shape.as_deref().and_then(|id| self.page_link_target(self.page_index, id));
                 let connector_selected = single_shape.as_ref().is_some_and(|id| self.is_connector(id));
+                let callout_selected = single_shape.as_deref().is_some_and(|id| {
+                    self.engine
+                        .callouts_json(self.page_index)
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                        .is_some_and(|links| links.as_array().is_some_and(|list| list.iter().any(|link| link["callout"].as_str() == Some(id))))
+                });
                 let mut switched = None;
                 if !magnifier {
                     response.context_menu(|ui| {
@@ -20984,6 +21058,9 @@ impl eframe::App for LayoutCraftApp {
                             if single_shape.is_some() && !connector_selected {
                                 pick(ui, "Add callout", true, Action::AddCallout);
                             }
+                            if callout_selected {
+                                pick(ui, "Detach callout", true, Action::DetachCallout);
+                            }
                             if single_shape.is_some() {
                                 pick(ui, "Link to page...", true, Action::LinkToPage);
                             }
@@ -21001,6 +21078,16 @@ impl eframe::App for LayoutCraftApp {
                                     for (kind, name) in [(0, "Rectangle"), (1, "Rounded rectangle"), (2, "Ellipse"), (3, "Diamond"), (4, "Triangle"), (5, "Text box")] {
                                         if ui.button(name).clicked() {
                                             action = Some(Action::InsertOnConnector(kind));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                            if !connector_selected {
+                                ui.menu_button("Make list", |ui| {
+                                    for (direction, name) in [(2, "Top to bottom"), (0, "Left to right"), (3, "Bottom to top"), (1, "Right to left")] {
+                                        if ui.button(name).clicked() {
+                                            action = Some(Action::MakeList(direction));
                                             ui.close();
                                         }
                                     }
@@ -23194,6 +23281,8 @@ impl LayoutCraftApp {
                 self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
             }
             Some(Action::AddCallout) => self.add_callout(&ctx),
+            Some(Action::DetachCallout) => self.detach_callout(&ctx),
+            Some(Action::MakeList(direction)) => self.make_list(&ctx, direction),
             Some(Action::InsertOnConnector(kind)) => {
                 let selected = self.selected.clone();
                 let result = match &selected {
@@ -23598,6 +23687,10 @@ enum Action {
     InsertOnConnector(i32),
     /// Add a callout attached to the selected shape (right-click menu).
     AddCallout,
+    /// Let the selected callout go from its target, staying on the page.
+    DetachCallout,
+    /// Put the selected shapes into a new list in this direction (0 left to right, 1 right to left, 2 top to bottom, 3 bottom to top).
+    MakeList(u32),
     /// Keep (or give back to the router) the routes of the selected connectors, or of every connector of the page.
     PinRoutes { all: bool, pinned: bool },
     /// Take the lasso: the next drag selects what it encloses.

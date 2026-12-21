@@ -88,6 +88,10 @@ the GitHub releases page.
 - Add callout: a shape's right-click menu adds a rounded callout with the text "Callout" up and to the right of the
   shape, attached to it with a tail that follows; one undo step, and the new callout is selected for typing. Engine
   `callout_add` now does the shape, text and attachment as one undo step, and the MCP `add_callout` tool calls it (#349).
+- Detach callout and Make list: a callout's right-click menu lets it go from its target (it stays on the page, one undo
+  step), and the right-click menu of selected shapes puts them into a new list top to bottom, left to right, bottom to top
+  or right to left (the items line up 1.5 mm apart and the new list is selected; one undo step; engine `list_create`)
+  (#349).
 
 ## 0.3.2 (20 December 2026)
 

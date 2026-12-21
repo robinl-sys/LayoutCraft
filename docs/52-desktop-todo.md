@@ -47,8 +47,10 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
 - Callouts and lists were measured through automation on 2026-12-16 (`docs/45-containers.md`, "Callouts and lists"); the
   callout relationship, its tail and attach/detach, and `create_list`, are built in the engine and MCP (2026-12-16). Since
   2026-12-21 a shape's right-click menu has **Add callout** (rounded callout with text "Callout", placed like a dropped
-  callout and attached, one undo step; engine `callout_add`). No desktop command yet for detaching a callout or making a
-  list. Swimlanes and the application's own drag of callouts and list items are still unmeasured.
+  callout and attached, one undo step; engine `callout_add`), a callout's menu has **Detach callout**, and the selection's
+  menu has **Make list** in four directions (engine `list_create`, one undo step). Still no desktop way to create a table
+  (engine/MCP `table_create` only). Swimlanes and the application's own drag of callouts and list items are still
+  unmeasured.
 
 ## Missing in the desktop app
 
@@ -127,7 +129,8 @@ lists above when it is picked.
   (2026-12-21). Not built: long edges skipping layers, more than one parent per shape, dummy points; Auto Align of
   connector lines (P3).
 - Callouts and lists (P2): the relationship, tail, attach/detach and `create_list` exist in the engine and MCP; the desktop
-  shape right-click menu has Add callout (2026-12-21), no ribbon command and no desktop UI yet to detach one or make a list.
+  shape right-click menu has Add callout (with Detach callout on a callout) and Make list (2026-12-21); none is on a ribbon
+  and there is no desktop table command (engine/MCP `table_create` only).
 - Process: sub-processes, import and export of a workflow (P3).
 - Review: tracked markup, language (P3). Spelling is built (Review > Proofing > Spelling or F7; see below).
 - Insert: icons (would need our own set), fields and symbols in text, picture crop (P3).

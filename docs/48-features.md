@@ -72,8 +72,11 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
   grows, locks its membership and disbands it. There is one plain container look; CFF lanes are not editable.
   A shape's right-click menu has **Add callout**: a rounded callout with the text "Callout" is placed up and to the right
   of the shape and attached to it (one undo step; engine `callout_add`, also the MCP `add_callout`), selected so F2 types
-  its text; moving either shape makes the tail follow. Callout attach/detach and lists (`create_list`) exist in the engine
-  and the MCP server, with no other desktop command for them yet ([45](45-containers.md)).
+  its text; moving either shape makes the tail follow. A callout's right-click menu has **Detach callout** (it stays on
+  the page as an ordinary shape, one undo step), and the right-click menu of selected shapes has **Make list** (top to
+  bottom, left to right, bottom to top or right to left: the items line up 1.5 mm apart and a new list shape holds them,
+  selected, one undo step; engine `list_create`), the same list the MCP tool `create_list` makes
+  ([45](45-containers.md)).
 - View > UI color mode (also in File > Options): the window is dark, light or follows the operating system (light when the system does not say; on Linux the desktop portal or the GTK theme settings are read at start, so a later change needs a restart). The name avoids confusion with the drawing's Design > Themes. The drawing
   keeps its own colours; those are Design > Themes and Variants.
 ## Options (todo T3-06)

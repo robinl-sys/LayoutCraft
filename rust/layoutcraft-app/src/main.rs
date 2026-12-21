@@ -20044,32 +20044,32 @@ impl LayoutCraftApp {
         let before_route = self.engine.connector_route_style();
         let mut route_style = before_route;
         let has_drawing = self.engine.package.is_some();
-        egui::Window::new("Snap and Attach").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.label("Dragged and drawn shapes snap to:");
-            ui.checkbox(&mut self.snap_grid, "The grid");
-            ui.checkbox(&mut self.snap_shapes, "Edges and centres of other shapes");
-            ui.checkbox(&mut self.snap_guides, "Ruler guides");
-            ui.add(egui::Slider::new(&mut self.snap_reach_px, SNAP_REACHES).integer().suffix(" px").text("Snap strength"))
-                .on_hover_text("How near on screen an edge must come before it snaps");
+        egui::Window::new(i18n::tr("snap.title")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(i18n::tr("snap.intro"));
+            ui.checkbox(&mut self.snap_grid, i18n::tr("snap.grid"));
+            ui.checkbox(&mut self.snap_shapes, i18n::tr("snap.shapes"));
+            ui.checkbox(&mut self.snap_guides, i18n::tr("snap.guides"));
+            ui.add(egui::Slider::new(&mut self.snap_reach_px, SNAP_REACHES).integer().suffix(" px").text(i18n::tr("snap.strength")))
+                .on_hover_text(i18n::tr("snap.strength_hover"));
             ui.separator();
-            ui.checkbox(&mut self.show_grid, "Show the grid");
-            if ui.button("Ruler and grid of the page…").on_hover_text("The page's grid spacing and where the rulers count from, kept in the drawing").clicked() {
+            ui.checkbox(&mut self.show_grid, i18n::tr("snap.show_grid"));
+            if ui.button(i18n::tr("snap.ruler_grid")).on_hover_text(i18n::tr("snap.ruler_grid_hover")).clicked() {
                 self.open_ruler_grid_window();
             }
             ui.horizontal(|ui| {
-                ui.label("Guides:");
-                if ui.button("Add vertical").on_hover_text("A vertical guide through the middle of the view, chosen: the arrow keys move it").clicked() {
+                ui.label(i18n::tr("snap.guides_label"));
+                if ui.button(i18n::tr("snap.add_vertical")).on_hover_text(i18n::tr("snap.add_vertical_hover")).clicked() {
                     guide_command = Some(0);
                 }
-                if ui.button("Add horizontal").on_hover_text("A horizontal guide through the middle of the view, chosen: the arrow keys move it").clicked() {
+                if ui.button(i18n::tr("snap.add_horizontal")).on_hover_text(i18n::tr("snap.add_horizontal_hover")).clicked() {
                     guide_command = Some(1);
                 }
-                if ui.button("Choose next").on_hover_text("Choose the next guide of the page: the arrow keys move it, Delete removes it").clicked() {
+                if ui.button(i18n::tr("snap.choose_next")).on_hover_text(i18n::tr("snap.choose_next_hover")).clicked() {
                     guide_command = Some(2);
                 }
             });
             ui.horizontal(|ui| {
-                let label = ui.label("Grid spacing");
+                let label = ui.label(i18n::tr("snap.grid_spacing"));
                 egui::ComboBox::from_id_salt("snap-grid-step")
                     .selected_text(format!("{} in", self.grid_step))
                     .show_ui(ui, |ui| {
@@ -20084,36 +20084,37 @@ impl LayoutCraftApp {
             ui.add_enabled_ui(has_drawing, |ui| {
                 use layoutcraft_engine::gluesettings as bits;
                 let mut on = glue & bits::GLUE_OFF == 0;
-                ui.checkbox(&mut on, "Connector ends attach where they are dropped").on_hover_text("Off: a dropped end stays loose");
+                ui.checkbox(&mut on, i18n::tr("snap.glue_drop")).on_hover_text(i18n::tr("snap.glue_drop_hover"));
                 glue = if on { glue & !bits::GLUE_OFF } else { glue | bits::GLUE_OFF };
                 ui.add_enabled_ui(on, |ui| {
-                    ui.label("Attach to:");
+                    ui.label(i18n::tr("snap.attach_to"));
                     let mut points = glue & bits::GLUE_TO_CONNECTION_POINTS != 0;
-                    ui.checkbox(&mut points, "Connection points").on_hover_text("Off: an end attaches to the shape as a whole, never to a point");
+                    ui.checkbox(&mut points, i18n::tr("snap.connection_points")).on_hover_text(i18n::tr("snap.connection_points_hover"));
                     glue = if points { glue | bits::GLUE_TO_CONNECTION_POINTS } else { glue & !bits::GLUE_TO_CONNECTION_POINTS };
                     // kept in the file for other programs; LayoutCraft does not attach to these yet (said on the boxes)
-                    for (bit, name) in [(bits::GLUE_TO_GUIDES, "Ruler guides"), (bits::GLUE_TO_HANDLES, "Shape handles"), (bits::GLUE_TO_VERTICES, "Shape vertices"), (bits::GLUE_TO_GEOMETRY, "Shape outlines")] {
+                    for (bit, name_key) in [(bits::GLUE_TO_GUIDES, "snap.guides"), (bits::GLUE_TO_HANDLES, "snap.handles"), (bits::GLUE_TO_VERTICES, "snap.vertices"), (bits::GLUE_TO_GEOMETRY, "snap.outlines")] {
                         let mut set = glue & bit != 0;
-                        ui.checkbox(&mut set, format!("{name} (kept in the file; not used here yet)")).on_hover_text("Saved with the drawing for other programs; LayoutCraft attaches only to connection points and whole shapes");
+                        let name = i18n::tr(name_key);
+                        ui.checkbox(&mut set, i18n::trf("snap.kept_suffix", &[("name", &name)])).on_hover_text(i18n::tr("snap.kept_hover"));
                         glue = if set { glue | bit } else { glue & !bit };
                     }
                 });
-                ui.checkbox(&mut avoid, "Route connectors around other shapes").on_hover_text("Off by default: a connector routed again after a glued shape moves may pass through other shapes. On: it keeps clear of them (worked out when a shape moves; until the drawing is closed)");
+                ui.checkbox(&mut avoid, i18n::tr("snap.avoid")).on_hover_text(i18n::tr("snap.avoid_hover"));
                 ui.horizontal(|ui| {
-                    let label = ui.label("New connectors:");
+                    let label = ui.label(i18n::tr("snap.new_connectors"));
                     let current = match route_style {
-                        layoutcraft_engine::ConnectorRouteStyle::RightAngle => "Right-angle elbows",
-                        layoutcraft_engine::ConnectorRouteStyle::Straight => "Straight lines",
+                        layoutcraft_engine::ConnectorRouteStyle::RightAngle => i18n::tr("snap.route_elbows"),
+                        layoutcraft_engine::ConnectorRouteStyle::Straight => i18n::tr("snap.route_straight"),
                     };
                     egui::ComboBox::from_id_salt("connector-route-style")
                         .selected_text(current)
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::RightAngle, "Right-angle elbows");
-                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::Straight, "Straight lines");
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::RightAngle, i18n::tr("snap.route_elbows"));
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::Straight, i18n::tr("snap.route_straight"));
                         })
                         .response
                         .labelled_by(label.id)
-                        .on_hover_text("The route style connectors made from now on get, until the drawing is closed; not saved with the drawing");
+                        .on_hover_text(i18n::tr("snap.route_hover"));
                 });
             });
         });

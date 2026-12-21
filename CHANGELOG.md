@@ -69,6 +69,10 @@ the GitHub releases page.
 - MCP parity tools (114 tools): `fit_curve` fits a smooth curve through an open polyline's points (the desktop's Home >
   Tools > Fit Curve), and `background_pages`, `set_background_page`, `make_background_page` and `make_foreground_page`
   read, assign, clear and change background pages like Design > Background page (#349).
+- Review marks on the drawing: while the Review window is open, shapes and connectors added or changed since the review
+  began are framed on the page and tagged Added (green) or Changed (amber), also by their wording and not by colour
+  alone; the marks go when the changes are kept, rejected or the window is closed (removed shapes stay in the list and
+  the Before picture) (#349).
 
 ## 0.3.2 (20 December 2026)
 

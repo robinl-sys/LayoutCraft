@@ -5231,6 +5231,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.texts("Before").is_empty() && !driver.texts("After").is_empty());
     }
 
+    /// While the Review window is open, shapes added and changed since the review began are outlined and tagged on the
+    /// drawing; the marks go when the changes are rejected or kept.
+    #[test]
+    fn the_review_window_marks_added_and_changed_shapes_on_the_drawing() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        driver.frames(3);
+        assert!(driver.texts("Added").is_empty() && driver.texts("Changed").is_empty(), "nothing is marked before an edit");
+        driver.app.engine.draw(0, 0, 3.0, 6.0, 4.5, 7.0).unwrap();
+        driver.app.engine.edit(0, 2, &ids[0], 0.5, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        assert!(!driver.texts("Added").is_empty(), "the new shape is tagged Added: {}", driver.app.status);
+        assert!(!driver.texts("Changed").is_empty(), "the moved shape is tagged Changed: {}", driver.app.status);
+        let framed = |driver: &Driver, colour: egui::Color32| driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == colour && rect.stroke.width >= 2.0));
+        assert!(framed(&driver, crate::appearance::mark::REVIEW_ADDED), "an Added frame is drawn");
+        assert!(framed(&driver, crate::appearance::mark::REVIEW_CHANGED), "a Changed frame is drawn");
+        // rejecting clears the marks
+        let reject = driver.texts("Reject the changes")[0];
+        driver.click(reject.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.review_marks.is_empty());
+        assert!(driver.texts("Added").is_empty() && driver.texts("Changed").is_empty(), "the marks go with the review");
+    }
+
     #[test]
     fn a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab() {
         let (mut driver, _) = Driver::new();
@@ -11145,6 +11171,14 @@ struct SpellIssue {
     suggestions: Vec<String>,
 }
 
+/// One shape or connector added or changed since a review began, marked on the drawing while the Review window is open.
+struct ReviewMark {
+    page: i64,
+    kind: String,
+    what: String,
+    id: String,
+}
+
 /// The Before and After page pictures of the Review window, with the key they were drawn for (page, scale, undo depth, pages).
 struct ReviewPictures {
     key: (usize, u64, usize, usize),
@@ -11559,6 +11593,8 @@ struct LayoutCraftApp {
     review_open: bool,
     /// The Before and After pictures shown side by side in the Review window.
     review_pictures: Option<ReviewPictures>,
+    /// The shapes and connectors of the review's differences, drawn framed on the canvas while the Review window is open.
+    review_marks: Vec<ReviewMark>,
     /// The comment being answered and the reply typed so far.
     comment_reply: Option<(String, String)>,
     comment_text: String,
@@ -11860,6 +11896,7 @@ impl LayoutCraftApp {
             disk_changed: None,
             review_open: false,
             review_pictures: None,
+            review_marks: Vec::new(),
             comment_reply: None,
             comment_text: String::new(),
             comment_author: settings::read_text("comment-author.txt").map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).unwrap_or_else(|| "Me".to_string()),
@@ -21409,6 +21446,50 @@ impl eframe::App for LayoutCraftApp {
                         }
                     }
                 }
+                // while the Review window is open, frames mark the shapes and connectors added or changed since the review began
+                if !self.review_marks.is_empty() {
+                    let page = self.page_index as i64;
+                    let tag = |painter: &egui::Painter, at: egui::Pos2, colour: egui::Color32, text: &str| {
+                        let width = 7.0 * text.chars().count() as f32 + 10.0;
+                        let box_rect = egui::Rect::from_min_size(at, egui::vec2(width, 16.0));
+                        painter.rect_filled(box_rect, 2.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 235));
+                        painter.text(box_rect.min + egui::vec2(5.0, 8.0), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(11.0), colour);
+                    };
+                    for mark in &self.review_marks {
+                        if mark.page != page {
+                            continue;
+                        }
+                        let (colour, text) = if mark.kind == "added" { (appearance::mark::REVIEW_ADDED, "Added") } else { (appearance::mark::REVIEW_CHANGED, "Changed") };
+                        let stroke = egui::Stroke::new(2.2, colour);
+                        if mark.what == "shape" {
+                            if let Some(scene) = self.scene_shape(&mark.id) {
+                                let screen = self.scene_rect_to_screen(Self::shape_scene_rect(scene), image_rect);
+                                painter.rect_stroke(screen, 3.0, stroke, egui::StrokeKind::Outside);
+                                let at = egui::pos2(screen.min.x, (screen.min.y - 18.0).max(image_rect.min.y));
+                                tag(&painter, at, colour, text);
+                            }
+                        } else if let Some(connector) = self.scene.as_ref().and_then(|scene| {
+                            scene.items.iter().find_map(|item| match item {
+                                SceneItem::Connector(conn) if conn.visio_id.as_deref() == Some(mark.id.as_str()) => Some(conn),
+                                _ => None,
+                            })
+                        }) {
+                            let (mut min_x, mut max_x) = (connector.from.x.min(connector.to.x), connector.from.x.max(connector.to.x));
+                            let (mut min_y, mut max_y) = (connector.from.y.min(connector.to.y), connector.from.y.max(connector.to.y));
+                            for point in &connector.waypoints {
+                                min_x = min_x.min(point.x);
+                                max_x = max_x.max(point.x);
+                                min_y = min_y.min(point.y);
+                                max_y = max_y.max(point.y);
+                            }
+                            let rect = egui::Rect::from_min_max(egui::pos2(min_x as f32, min_y as f32), egui::pos2(max_x.max(min_x + 1.0) as f32, max_y.max(min_y + 1.0) as f32));
+                            let screen = self.scene_rect_to_screen(rect, image_rect);
+                            painter.rect_stroke(screen.expand(3.0), 3.0, stroke, egui::StrokeKind::Outside);
+                            let at = egui::pos2(screen.min.x, (screen.min.y - 20.0).max(image_rect.min.y));
+                            tag(&painter, at, colour, text);
+                        }
+                    }
+                }
                 self.show_connect_arrows(&response, &painter, image_rect);
                 self.show_connection_points(&response, &painter, image_rect);
                 self.show_stencil_handles(&response, &painter, image_rect);
@@ -22504,6 +22585,15 @@ impl eframe::App for LayoutCraftApp {
             if changes.is_ok() {
                 self.update_review_pictures(&ctx, review_page, picture_scale);
             }
+            self.review_marks = match &changes {
+                Ok(changes) => changes
+                    .diffs
+                    .iter()
+                    .filter(|diff| diff.kind != "removed" && (diff.what == "shape" || diff.what == "connector"))
+                    .map(|diff| ReviewMark { page: diff.page, kind: diff.kind.clone(), what: diff.what.clone(), id: diff.id.clone() })
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
             egui::Window::new("Review changes").open(&mut open).collapsible(false).default_width(760.0).show(&ctx, |ui| match &changes {
                 Ok(changes) => {
                     if let Some(pictures) = self.review_pictures.as_ref() {
@@ -22525,6 +22615,9 @@ impl eframe::App for LayoutCraftApp {
                         ui.separator();
                     }
                     ui.label(format!("Since the review began: {} added, {} removed, {} changed.", changes.added, changes.removed, changes.changed));
+                    if !self.review_marks.is_empty() {
+                        ui.add(egui::Label::new("Outlined on the drawing: green Added, amber Changed. Removed ones are in the list and the Before picture.").wrap());
+                    }
                     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                         if changes.diffs.is_empty() {
                             ui.label("Nothing has changed yet.");
@@ -22551,19 +22644,23 @@ impl eframe::App for LayoutCraftApp {
                 let result = self.engine.review_accept().map(|_| ());
                 self.review_open = false;
                 self.review_pictures = None;
+                self.review_marks.clear();
                 self.finish_edit(&ctx, result, "Changes kept", selected);
             } else if reject {
                 let result = self.engine.review_reject().map(|_| ());
                 self.review_open = false;
                 self.review_pictures = None;
+                self.review_marks.clear();
                 self.finish_edit(&ctx, result, "Changes rejected", None);
             } else if changes.is_err() {
                 self.review_open = false;
                 self.review_pictures = None;
+                self.review_marks.clear();
             }
             if !open {
                 // the window is only hidden: the review goes on until the changes are kept or rejected
                 self.review_open = false;
+                self.review_marks.clear();
             }
         }
         if !self.recovery_offer.is_empty() {

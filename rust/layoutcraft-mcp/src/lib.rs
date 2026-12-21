@@ -1550,10 +1550,24 @@ impl Server {
                 }
                 Ok(pretty(&self.engine.review_changes()?.to_json()))
             }
-            "review_accept" => {
-                let made = self.engine.review_accept()?;
-                Ok(format!("kept {made} edit(s) as one undo step"))
-            }
+            "review_accept" => match a.get("keep").filter(|v| !v.is_null()) {
+                None => {
+                    let made = self.engine.review_accept()?;
+                    Ok(format!("kept {made} edit(s) as one undo step"))
+                }
+                Some(value) => {
+                    let list = value.as_array().ok_or("keep must be an array of difference numbers from review_changes")?;
+                    let mut keep = Vec::with_capacity(list.len());
+                    for item in list {
+                        let index = item.as_u64().ok_or("keep must be an array of difference numbers from review_changes")?;
+                        let index = usize::try_from(index).map_err(|_| "keep holds a difference number that is too large")?;
+                        keep.push(index);
+                    }
+                    let total = self.engine.review_changes()?.diffs.len();
+                    let kept = self.engine.review_accept_partial(&keep)?;
+                    Ok(format!("kept {kept} of {total} difference(s); one undo brings the whole batch back"))
+                }
+            },
             "review_reject" => {
                 let made = self.engine.review_reject()?;
                 Ok(format!("rejected {made} edit(s); one undo brings them back"))
@@ -2742,6 +2756,45 @@ mod tests {
         assert_eq!(shapes(&mut s), 0, "rejected: the page is empty again");
         assert!(call(&mut s, "review_accept", json!({})).0, "the review is over");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn review_accept_with_keep_keeps_only_the_chosen_differences() {
+        let mut s = Server::new(std::env::temp_dir());
+        call(&mut s, "new_drawing", json!({}));
+        assert!(!call(&mut s, "review_begin", json!({})).0);
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let (err, a) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2,"text":"A"}));
+        assert!(!err, "{a}");
+        let a = id(&a);
+        let (err, b) = call(&mut s, "draw_shape", json!({"kind":"ellipse","x0":3,"y0":1,"x1":4,"y1":2,"text":"B"}));
+        assert!(!err, "{b}");
+        let (err, text) = call(&mut s, "review_changes", json!({}));
+        assert!(!err, "{text}");
+        let changes: Value = serde_json::from_str(&text).unwrap();
+        let diffs = changes["differences"].as_array().unwrap();
+        assert_eq!(diffs.len(), 2, "{text}");
+        let keep_index = diffs.iter().position(|d| d["id"].as_str() == Some(a.as_str())).expect("the difference of shape A");
+        let (err, text) = call(&mut s, "review_accept", json!({"keep":[keep_index]}));
+        assert!(!err && text.contains("kept 1 of 2"), "{text}");
+        let shapes = |s: &mut Server| serde_json::from_str::<Value>(&call(s, "list_shapes", json!({})).1).unwrap_or(Value::Null);
+        let after = shapes(&mut s);
+        assert_eq!(after.as_array().unwrap().len(), 1, "only the chosen difference stays: {after}");
+        assert_eq!(after[0]["id"].as_str(), Some(a.as_str()));
+        assert!(call(&mut s, "review_accept", json!({})).0, "the review is over");
+        assert!(!call(&mut s, "undo", json!({})).0);
+        assert_eq!(shapes(&mut s).as_array().unwrap().len(), 2, "one undo brings the whole batch back");
+        assert!(!call(&mut s, "undo", json!({})).0);
+        assert_eq!(shapes(&mut s).as_array().unwrap().len(), 0, "a second undo goes back to Before");
+        assert!(!call(&mut s, "review_begin", json!({})).0);
+        assert!(!call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2})).0);
+        let (err, text) = call(&mut s, "review_accept", json!({"keep":[5]}));
+        assert!(err && text.contains("out of range"), "{text}");
+        assert!(!call(&mut s, "review_changes", json!({})).0, "a refused keep leaves the review going");
+        assert!(call(&mut s, "review_accept", json!({"keep":"all"})).0, "keep must be a list of numbers");
+        assert!(call(&mut s, "review_accept", json!({"keep":[-1]})).0, "a negative position is not a difference number");
+        assert!(!call(&mut s, "review_accept", json!({"keep":[]})).0, "an empty keep is reject");
+        assert!(call(&mut s, "review_changes", json!({})).0, "the review is over after keeping none");
     }
 
     #[test]

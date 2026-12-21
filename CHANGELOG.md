@@ -48,6 +48,9 @@ the GitHub releases page.
   (#349).
 - Comments pane: the Comments view is now docked at the right side of the window (resizable panel with a Close button;
   Review > Comments opens and closes it; Esc closes it when no field has the keyboard) instead of a floating window (#349).
+- Review changes: the Review window now shows the Before and After pictures of the shown page side by side, both framed to the
+  whole page at the same scale so changes line up, and redraws them as the drawing changes (engine `review_before_rgba` /
+  `review_after_rgba`) (#349).
 
 ## 0.3.2 (20 December 2026)
 

@@ -84,6 +84,44 @@ impl Engine {
         before.svg(page, false).ok_or("no document")?
     }
 
+    /// Page `page` as it was when the review began, drawn as straight RGBA at `scale` pixels for each of the 96 per inch,
+    /// framed to the whole page (origin the page's top left, size the page's width and height) so it lines up with the After picture.
+    pub fn review_before_rgba(&mut self, page: usize, scale: f64) -> Result<(u32, u32, Vec<u8>), String> {
+        let before = self.review_before()?;
+        before.full_page_rgba(page, scale)
+    }
+
+    /// Page `page` as it is now, drawn like [`Engine::review_before_rgba`] (the whole page, same scale), for the After picture.
+    pub fn review_after_rgba(&self, page: usize, scale: f64) -> Result<(u32, u32, Vec<u8>), String> {
+        self.full_page_rgba(page, scale)
+    }
+
+    /// The whole page (0, 0) to (width, height) in page inches rendered at `scale` times 96 dpi on white paper, as straight RGBA.
+    fn full_page_rgba(&self, page: usize, scale: f64) -> Result<(u32, u32, Vec<u8>), String> {
+        let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
+        let (w, h) = (size["w"].as_f64().unwrap_or(8.5), size["h"].as_f64().unwrap_or(11.0));
+        let document = self.document.as_ref().ok_or("no document")?;
+        let mut media = std::collections::BTreeMap::new();
+        if let Some(package) = self.package.as_ref() {
+            for (id, record) in &document.media {
+                if let Some(bytes) = layoutcraft_vsdx::media_bytes(package, record) {
+                    media.insert(id.clone(), bytes);
+                }
+            }
+        }
+        let mut scene = layoutcraft_render::scene_from_document_with_options(document, page, &media, layoutcraft_render::SceneOptions { print: true, fit_text: true }).map_err(|e| e.to_string())?;
+        scene.min_x = 0.0;
+        scene.min_y = 0.0;
+        scene.width = w * 96.0;
+        scene.height = h * 96.0;
+        let (width, height, rgb) = layoutcraft_render::render_rgb(&scene, scale, [255, 255, 255])?;
+        let mut rgba = Vec::with_capacity(rgb.len() / 3 * 4);
+        for pixel in rgb.chunks_exact(3) {
+            rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+        }
+        Ok((width, height, rgba))
+    }
+
     /// Keep the changes: everything done since the review began becomes ONE undo step. Returns how many edits were merged.
     pub fn review_accept(&mut self) -> Result<usize, String> {
         let state = self.review_state()?;

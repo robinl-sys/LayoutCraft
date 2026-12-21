@@ -5193,6 +5193,28 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before + 2);
     }
 
+    /// The Review window shows the Before and After page pictures side by side, framed to the whole page, and draws them again
+    /// when the drawing changes.
+    #[test]
+    fn the_review_window_shows_before_and_after_pictures_side_by_side() {
+        let (mut driver, _ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        driver.frames(4);
+        assert!(!driver.texts("Before").is_empty() && !driver.texts("After").is_empty(), "both pictures are labelled");
+        let pictures = driver.app.review_pictures.as_ref().expect("the pictures are drawn");
+        let (before, after) = (pictures.before.as_ref().expect("the Before picture"), pictures.after.as_ref().expect("the After picture"));
+        assert_eq!(before.size(), after.size(), "Before and After have the same size: {:?} vs {:?}", before.size(), after.size());
+        let before_rect = *driver.texts("Before").first().unwrap();
+        let after_rect = *driver.texts("After").first().unwrap();
+        assert!(before_rect.right() < after_rect.left(), "Before stands side by side left of After: {before_rect:?} vs {after_rect:?}");
+        let key = pictures.key;
+        driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.frames(3);
+        assert_ne!(driver.app.review_pictures.as_ref().unwrap().key, key, "an edit redraws the pictures");
+        assert!(!driver.texts("Before").is_empty() && !driver.texts("After").is_empty());
+    }
+
     #[test]
     fn a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab() {
         let (mut driver, _) = Driver::new();
@@ -10964,6 +10986,15 @@ struct SpellIssue {
     suggestions: Vec<String>,
 }
 
+/// The Before and After page pictures of the Review window, with the key they were drawn for (page, scale, undo depth, pages).
+struct ReviewPictures {
+    key: (usize, u64, usize, usize),
+    before: Option<egui::TextureHandle>,
+    after: Option<egui::TextureHandle>,
+    before_error: Option<String>,
+    after_error: Option<String>,
+}
+
 struct LayoutCraftApp {
     /// New masters and unsaved stencils (`stencilsave.rs`).
     stencil_ui: stencilsave::State,
@@ -11363,6 +11394,8 @@ struct LayoutCraftApp {
     disk_changed: Option<filewatch::Finding>,
     /// The Review window (a review of a batch of changes, `layoutcraft-engine/src/review.rs`) is shown.
     review_open: bool,
+    /// The Before and After pictures shown side by side in the Review window.
+    review_pictures: Option<ReviewPictures>,
     /// The comment being answered and the reply typed so far.
     comment_reply: Option<(String, String)>,
     comment_text: String,
@@ -11659,6 +11692,7 @@ impl LayoutCraftApp {
             alt_was_down: false,
             disk_changed: None,
             review_open: false,
+            review_pictures: None,
             comment_reply: None,
             comment_text: String::new(),
             comment_author: settings::read_text("comment-author.txt").map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).unwrap_or_else(|| "Me".to_string()),
@@ -17192,6 +17226,28 @@ impl LayoutCraftApp {
         }
     }
 
+    /// Draw the Before and After page pictures of the Review window when the page, the scale or the drawing changed.
+    fn update_review_pictures(&mut self, ctx: &egui::Context, page: usize, scale: f64) {
+        let key = (page, scale.to_bits(), self.engine.undo_depth(), self.engine.page_count().unwrap_or(0));
+        if self.review_pictures.as_ref().is_some_and(|pictures| pictures.key == key) {
+            return;
+        }
+        let draw = |result: Result<(u32, u32, Vec<u8>), String>, name: &str| -> (Option<egui::TextureHandle>, Option<String>) {
+            match result {
+                Ok((width, height, rgba)) => {
+                    let image = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba);
+                    (Some(ctx.load_texture(format!("review-{name}-{page}-{}", key.2), image, egui::TextureOptions::LINEAR)), None)
+                }
+                Err(error) => (None, Some(error)),
+            }
+        };
+        let before_result = self.engine.review_before_rgba(page, scale);
+        let after_result = self.engine.review_after_rgba(page, scale);
+        let (before, before_error) = draw(before_result, "before");
+        let (after, after_error) = draw(after_result, "after");
+        self.review_pictures = Some(ReviewPictures { key, before, after, before_error, after_error });
+    }
+
     fn draw_find(&mut self, ctx: &egui::Context) {
         let Some(find) = self.find.as_mut() else {
             return;
@@ -22080,8 +22136,32 @@ impl eframe::App for LayoutCraftApp {
             let mut open = true;
             let (mut keep, mut reject) = (false, false);
             let changes = self.engine.review_changes();
-            egui::Window::new("Review changes").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| match &changes {
+            let review_page = self.page_index;
+            let page_width = self.engine.page_size_json(review_page).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|size| size["w"].as_f64()).unwrap_or(8.5);
+            let picture_scale = (320.0 / (page_width * 96.0)).clamp(0.05, 2.0);
+            if changes.is_ok() {
+                self.update_review_pictures(&ctx, review_page, picture_scale);
+            }
+            egui::Window::new("Review changes").open(&mut open).collapsible(false).default_width(760.0).show(&ctx, |ui| match &changes {
                 Ok(changes) => {
+                    if let Some(pictures) = self.review_pictures.as_ref() {
+                        ui.horizontal(|ui| {
+                            for (label, texture, error) in [("Before", pictures.before.as_ref(), pictures.before_error.as_ref()), ("After", pictures.after.as_ref(), pictures.after_error.as_ref())] {
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(label).strong());
+                                    if let Some(texture) = texture {
+                                        let size = texture.resolution_vec2();
+                                        ui.add(egui::Image::new(egui::load::SizedTexture::new(texture.id(), size)));
+                                    } else if let Some(error) = error {
+                                        ui.label(format!("No picture: {error}"));
+                                    } else {
+                                        ui.label("Drawing...");
+                                    }
+                                });
+                            }
+                        });
+                        ui.separator();
+                    }
                     ui.label(format!("Since the review began: {} added, {} removed, {} changed.", changes.added, changes.removed, changes.changed));
                     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                         if changes.diffs.is_empty() {
@@ -22108,13 +22188,16 @@ impl eframe::App for LayoutCraftApp {
             if keep {
                 let result = self.engine.review_accept().map(|_| ());
                 self.review_open = false;
+                self.review_pictures = None;
                 self.finish_edit(&ctx, result, "Changes kept", selected);
             } else if reject {
                 let result = self.engine.review_reject().map(|_| ());
                 self.review_open = false;
+                self.review_pictures = None;
                 self.finish_edit(&ctx, result, "Changes rejected", None);
             } else if changes.is_err() {
                 self.review_open = false;
+                self.review_pictures = None;
             }
             if !open {
                 // the window is only hidden: the review goes on until the changes are kept or rejected
@@ -22586,7 +22669,10 @@ impl LayoutCraftApp {
                 } else if !self.master_view_blocks() {
                     if !self.engine.review_active() {
                         match self.engine.review_begin() {
-                            Ok(()) => self.status = "Review started: the drawing as it is now is Before. Make the changes, then keep or reject them in the Review window.".to_string(),
+                            Ok(()) => {
+                                self.review_pictures = None;
+                                self.status = "Review started: the drawing as it is now is Before. Make the changes, then keep or reject them in the Review window.".to_string();
+                            }
                             Err(error) => self.status = format!("Could not start a review: {error}"),
                         }
                     }

@@ -177,8 +177,10 @@ fn damaged_stencils_never_panic() {
     sweep.finish();
 }
 
-fn text_sweep(name: &'static str, salt: u64, seeds_: Vec<String>, run: fn(&[u8]), mutate: fn(&mut Rng, &str) -> String) {
-    let mut rng = Rng::new(seed() ^ salt);
+/// Run the text mutations of a file format: `stream` picks a separate deterministic test sequence for each format
+/// (`Rng` is a plain test generator, not a cryptographic one; `stream` is only mixed into its starting state).
+fn text_sweep(name: &'static str, stream: u64, seeds_: Vec<String>, run: fn(&[u8]), mutate: fn(&mut Rng, &str) -> String) {
+    let mut rng = Rng::new(seed() ^ stream);
     let mut sweep = Sweep::new(name);
     for (k, original) in seeds_.iter().enumerate() {
         sweep.run(&format!("seed {k}"), original.clone().into_bytes(), run);

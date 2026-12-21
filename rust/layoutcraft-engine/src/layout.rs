@@ -23,6 +23,7 @@ pub struct LayoutMove {
     pub dy: f64,
 }
 
+#[derive(Clone)]
 struct Node {
     id: String,
     /// Centre and size in inches, y up.
@@ -121,33 +122,64 @@ fn plan(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64) -> Vec<L
         }
     }
     let depth = layer.iter().copied().max().unwrap_or(0) + 1;
-    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); depth];
-    for &i in &order {
-        rows[layer[i]].push(i);
+    // 3. ordering with few crossings: two sweeps of the average place of the neighbours in the layer before (down) and after
+    // (up). A connector that spans more than one layer gets a zero-size dummy in every layer it crosses, so it takes its place
+    // in the ordering (and a gap in the placement) and is not left out of the crossing reduction.
+    let mut aug: Vec<Node> = nodes.to_vec();
+    let mut aug_layer: Vec<usize> = layer.clone();
+    let mut steps: Vec<(usize, usize)> = Vec::new();
+    for (a, list) in kept.iter().enumerate() {
+        for &b in list {
+            let (la, lb) = (layer[a], layer[b]);
+            if lb <= la {
+                continue;
+            }
+            let mut previous = a;
+            for step in (la + 1)..lb {
+                let dummy = aug.len();
+                let t = (step - la) as f64 / (lb - la) as f64;
+                let (cx, cy) = (nodes[a].cx + (nodes[b].cx - nodes[a].cx) * t, nodes[a].cy + (nodes[b].cy - nodes[a].cy) * t);
+                aug.push(Node { id: format!("\u{0}{dummy}"), cx, cy, w: 0.0, h: 0.0 });
+                aug_layer.push(step);
+                steps.push((previous, dummy));
+                previous = dummy;
+            }
+            steps.push((previous, b));
+        }
     }
-    // 3. two sweeps of the average place of the neighbours in the layer before (down) and after (up)
-    let mut place = vec![0.0f64; n];
+    let total_nodes = aug.len();
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); depth];
+    for i in 0..total_nodes {
+        rows[aug_layer[i]].push(i);
+    }
+    for row in &mut rows {
+        row.sort_by(|a, b| {
+            let across = |i: usize| if down { aug[i].cx } else { -aug[i].cy };
+            (across(*a), &aug[*a].id).partial_cmp(&(across(*b), &aug[*b].id)).unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+    let mut place = vec![0.0f64; total_nodes];
     for row in &rows {
         for (k, &i) in row.iter().enumerate() {
             place[i] = k as f64;
         }
     }
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (a, list) in kept.iter().enumerate() {
-        for &b in list {
-            preds[b].push(a);
-        }
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); total_nodes];
+    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); total_nodes];
+    for &(a, b) in &steps {
+        preds[b].push(a);
+        succs[a].push(b);
     }
     for sweep in 0..2 {
         let layers: Vec<usize> = if sweep == 0 { (1..depth).collect() } else { (0..depth.saturating_sub(1)).rev().collect() };
         for l in layers {
-            let near = |i: usize| if sweep == 0 { &preds[i] } else { &kept[i] };
             let mut keyed: Vec<(f64, f64, String, usize)> = rows[l]
                 .iter()
                 .map(|&i| {
-                    let list = near(i);
+                    let list = if sweep == 0 { &preds[i] } else { &succs[i] };
                     let average = if list.is_empty() { place[i] } else { list.iter().map(|&j| place[j]).sum::<f64>() / list.len() as f64 };
-                    (average, across(i), nodes[i].id.clone(), i)
+                    let across = if down { aug[i].cx } else { -aug[i].cy };
+                    (average, across, aug[i].id.clone(), i)
                 })
                 .collect();
             keyed.sort_by(|a, b| (a.0, a.1, &a.2).partial_cmp(&(b.0, b.1, &b.2)).unwrap_or(std::cmp::Ordering::Equal));
@@ -157,17 +189,20 @@ fn plan(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64) -> Vec<L
             }
         }
     }
-    // 4. coordinates: layers one after the other from the old box's start, each layer centred on the old box's middle across
-    let (extent_along, extent_across): (Box<dyn Fn(usize) -> f64>, Box<dyn Fn(usize) -> f64>) =
-        if down { (Box::new(|i| nodes[i].h), Box::new(|i| nodes[i].w)) } else { (Box::new(|i| nodes[i].w), Box::new(|i| nodes[i].h)) };
-    let start = order.iter().map(|&i| along(i) - extent_along(i) / 2.0).fold(f64::MAX, f64::min);
+    // 4. coordinates: layers one after the other from the old box's start, each layer centred on the old box's middle across;
+    // a dummy takes no width but keeps its gap, leaving room for the connector that crosses the layer.
+    let aug_along = |i: usize| if down { -aug[i].cy } else { aug[i].cx };
+    let aug_across = |i: usize| if down { aug[i].cx } else { -aug[i].cy };
+    let extent_along = |i: usize| if down { aug[i].h } else { aug[i].w };
+    let extent_across = |i: usize| if down { aug[i].w } else { aug[i].h };
+    let start = (0..n).map(|i| aug_along(i) - extent_along(i) / 2.0).fold(f64::MAX, f64::min);
     let (lo, hi) = (
-        (0..n).map(|i| across(i) - extent_across(i) / 2.0).fold(f64::MAX, f64::min),
-        (0..n).map(|i| across(i) + extent_across(i) / 2.0).fold(f64::MIN, f64::max),
+        (0..n).map(|i| aug_across(i) - extent_across(i) / 2.0).fold(f64::MAX, f64::min),
+        (0..n).map(|i| aug_across(i) + extent_across(i) / 2.0).fold(f64::MIN, f64::max),
     );
     let middle = (lo + hi) / 2.0;
-    let mut new_along = vec![0.0; n];
-    let mut new_across = vec![0.0; n];
+    let mut new_along = vec![0.0; total_nodes];
+    let mut new_across = vec![0.0; total_nodes];
     let mut cursor = start;
     for row in &rows {
         if row.is_empty() {
@@ -504,3 +539,4 @@ impl Engine {
         Ok(moves.len())
     }
 }
+

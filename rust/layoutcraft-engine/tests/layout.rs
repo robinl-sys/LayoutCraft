@@ -170,3 +170,23 @@ fn a_container_and_a_list_move_as_units_with_their_contents() {
         assert!((delta(item).0 - delta(0).0).abs() < 1e-6 && (delta(item).1 - delta(0).1).abs() < 1e-6, "item {item} moved with its list: unit {:?} item {:?}", delta(0), delta(item));
     }
 }
+
+#[test]
+fn a_connector_that_skips_layers_leaves_room_for_itself_in_the_layers_it_crosses() {
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let a = engine.draw(0, 0, 4.5, 7.0, 5.5, 7.5).unwrap();
+    let b = engine.draw(0, 0, 1.0, 4.0, 2.0, 4.5).unwrap();
+    let c = engine.draw(0, 0, 8.0, 4.0, 9.0, 4.5).unwrap();
+    let d = engine.draw(0, 0, 4.5, 1.0, 5.5, 1.5).unwrap();
+    for (from, to) in [(&a, &b), (&a, &c), (&b, &d), (&c, &d), (&a, &d)] {
+        engine.add_connector(0, from, None, to, None).unwrap();
+    }
+    engine.layout_apply(0, &[], true, 1).unwrap();
+    let at: Vec<(f64, f64)> = [&a, &b, &c, &d].iter().map(|id| centre(&engine, id)).collect();
+    let (a, b, c, d) = (at[0], at[1], at[2], at[3]);
+    assert!(b.1 > a.1 && c.1 > a.1 && d.1 > b.1 && d.1 > c.1, "three layers down: {at:?}");
+    assert!((b.1 - c.1).abs() < 1e-6, "b and c are in the same layer: {at:?}");
+    // normal spacing: a gap of 0.5 in between neighbours; the long edge a -> d has a dummy between b and c, taking a gap of its own
+    assert!(c.0 - b.0 > 1.75, "room is left between b and c for the connector that skips their layer: {at:?}");
+}

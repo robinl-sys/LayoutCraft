@@ -136,7 +136,7 @@ lists above when it is picked.
   router under "Waiting on a decision" above. Automatic layout (layers along
   connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); since 2026-12-21
   also tree (org-chart) layout with a root choice, ghost outline preview on the page, and containers/lists as units
-  (2026-12-21). Not built: long edges skipping layers, more than one parent per shape, dummy points; Auto Align of
+  (2026-12-21). Not built: more than one parent per shape, aligning layers on their connectors; Auto Align of
   connector lines (P3).
 - Callouts and lists (P2): the relationship, tail, attach/detach and `create_list` exist in the engine and MCP; the desktop
   shape right-click menu has Add callout (with Detach callout on a callout) and Make list (2026-12-21), and the Insert tab's
@@ -394,8 +394,11 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   show where the moves would put the shapes; a container or list is shown with its contents (engine `with_contents`), in both the
   layered and the tree layout, and the outlines follow every choice in the window and go when it closes or the layout is applied.
   Test: the layout app tests.
-- **Not built:** radial or compact layouts, long arrows that skip layers (no dummy points), aligning the layers' shapes on their
-  connectors, a tree layout that keeps several parents of one shape (a tree gives each shape one parent; the first connector into it).
+- **Dummy points for long connectors (2026-12-21):** a connector that spans more than one layer gets a zero-size dummy in every
+  layer it crosses during the ordering sweeps and the placement, so it takes its place there and keeps a gap for itself in the
+  layers it skips; test `a_connector_that_skips_layers_leaves_room_for_itself_in_the_layers_it_crosses`.
+- **Not built:** radial or compact layouts, aligning the layers' shapes on their connectors, a tree layout that keeps several
+  parents of one shape (a tree gives each shape one parent; the first connector into it).
 
 ### Automatic layout: the desktop command (T3-02 step 2)
 

@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Automatic layout gives a connector that spans several layers dummy points in the layers it crosses: it takes its place in the
+  ordering and leaves a gap for itself in the layers it skips (#354).
 - Colour picker recent colours: up to 12 recently chosen colours appear in a Recent row of swatches; a click picks one, a drag
   records the colour it ends on, and an open swatch pop-up records the colour it closes with (#354).
 - Copy Format now copies the shadow's colour, offset, blur, transparency, kind, scale and angle and the bevel's size too

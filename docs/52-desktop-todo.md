@@ -342,7 +342,8 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   the same `{placeholders}` (in any order), and every `i18n::tr("key")` or `trf("key", ..)` in `main.rs` names a key English has. The checker itself is
   tested with broken tables.
 - Pilots: the "The file changed on disk" window (`disk.*` keys), and since 2026-12-21 the New from template window (`template.*` keys: window title,
-  Folder and Search labels and hints, Built in, the A4 choice, the empty list message, Choose a template file... and Blank drawing).
+  Folder and Search labels and hints, Built in, the A4 choice, the empty list message, Choose a template file... and Blank drawing), and the
+  Zoom and Ruler and Grid windows (`zoom.*`, `ruler.*` and the shared `common.apply` / `common.cancel`).
 - **Not done:** the other texts of the app (several thousand strings in `main.rs`, the ribbon names in `ribbon-web.json`, the help, the MCP
   descriptions), plural forms and number or date formats (`craft-i18n` would bring ICU4X, `docs/51`), right-to-left layout, a
   language choice in Options, and any second language. The first languages named in the todo are German, French, Spanish, Simplified Chinese and

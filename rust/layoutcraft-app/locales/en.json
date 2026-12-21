@@ -18,5 +18,21 @@
   "template.a4": "A4 paper (otherwise US Letter)",
   "template.none": "No templates found. Choose a folder with .vstx files; the usual Office template folders are looked at too.",
   "template.choose_file": "Choose a template file...",
-  "template.blank": "Blank drawing"
+  "template.blank": "Blank drawing",
+  "common.apply": "Apply",
+  "common.cancel": "Cancel",
+  "zoom.title": "Zoom",
+  "zoom.percent": "Percent of actual size",
+  "ruler.title": "Ruler and Grid",
+  "ruler.lengths": "Lengths in {unit}, from the page's lower left corner.",
+  "ruler.across": "Across",
+  "ruler.up": "Up",
+  "ruler.grid_spacing": "Grid spacing",
+  "ruler.grid_spacing_hint": "0 = follows the zoom",
+  "ruler.grid_origin": "Grid origin",
+  "ruler.grid_origin_hint": "kept in the file; not used here yet",
+  "ruler.ruler_zero": "Ruler zero at",
+  "ruler.ruler_zero_hint": "where the rulers count from",
+  "ruler.note": "The grid origin and a different spacing up than across are kept in the file; the grid shown here uses the spacing across.",
+  "ruler.not_number": "{text} is not a number"
 }

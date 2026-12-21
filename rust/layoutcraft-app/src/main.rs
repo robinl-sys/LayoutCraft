@@ -19637,8 +19637,8 @@ impl LayoutCraftApp {
             return;
         };
         let (mut open, mut apply, mut cancel) = (true, false, false);
-        egui::Window::new("Zoom").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            let label = ui.label("Percent of actual size");
+        egui::Window::new(i18n::tr("zoom.title")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            let label = ui.label(i18n::tr("zoom.percent"));
             let field = ui.add(egui::TextEdit::singleline(&mut draft.text).hint_text(format!("{now:.0}")).desired_width(100.0)).labelled_by(label.id);
             if std::mem::take(&mut draft.focus) {
                 field.request_focus();
@@ -19648,8 +19648,8 @@ impl LayoutCraftApp {
                 ui.colored_label(appearance::chrome(ui.visuals().dark_mode).warning, refused);
             }
             ui.horizontal(|ui| {
-                apply |= ui.button("Apply").clicked();
-                cancel = ui.button("Cancel").clicked();
+                apply |= ui.button(i18n::tr("common.apply")).clicked();
+                cancel = ui.button(i18n::tr("common.cancel")).clicked();
             });
         });
         if apply {
@@ -19687,29 +19687,29 @@ impl LayoutCraftApp {
         };
         let (per_inch, unit, _) = self.ruler_unit;
         let (mut open, mut apply, mut cancel) = (true, false, false);
-        egui::Window::new("Ruler and Grid").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.label(format!("Lengths in {unit}, from the page's lower left corner."));
+        egui::Window::new(i18n::tr("ruler.title")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(i18n::trf("ruler.lengths", &[("unit", unit)]));
             egui::Grid::new("ruler-grid-fields").num_columns(3).show(ui, |ui| {
                 ui.label("");
-                ui.label("Across");
-                ui.label("Up");
+                ui.label(i18n::tr("ruler.across"));
+                ui.label(i18n::tr("ruler.up"));
                 ui.end_row();
-                for (row, (name, hint)) in [("Grid spacing", "0 = follows the zoom"), ("Grid origin", "kept in the file; not used here yet"), ("Ruler zero at", "where the rulers count from")].iter().enumerate() {
-                    let label = ui.label(*name).on_hover_text(*hint);
+                for (row, (name, hint)) in [("ruler.grid_spacing", "ruler.grid_spacing_hint"), ("ruler.grid_origin", "ruler.grid_origin_hint"), ("ruler.ruler_zero", "ruler.ruler_zero_hint")].iter().enumerate() {
+                    let label = ui.label(i18n::tr(name)).on_hover_text(i18n::tr(hint));
                     for column in 0..2 {
                         ui.add(egui::TextEdit::singleline(&mut draft[row * 2 + column]).desired_width(70.0)).labelled_by(label.id);
                     }
                     ui.end_row();
                 }
             });
-            ui.label(egui::RichText::new("The grid origin and a different spacing up than across are kept in the file; the grid shown here uses the spacing across.").small());
+            ui.label(egui::RichText::new(i18n::tr("ruler.note")).small());
             ui.horizontal(|ui| {
-                apply = ui.button("Apply").clicked();
-                cancel = ui.button("Cancel").clicked();
+                apply = ui.button(i18n::tr("common.apply")).clicked();
+                cancel = ui.button(i18n::tr("common.cancel")).clicked();
             });
         });
         if apply {
-            let parsed: Result<Vec<f64>, String> = draft.iter().map(|text| text.trim().replace(',', ".").parse::<f64>().map(|v| v / per_inch).map_err(|_| format!("{text} is not a number"))).collect();
+            let parsed: Result<Vec<f64>, String> = draft.iter().map(|text| { let trimmed = text.trim(); trimmed.replace(',', ".").parse::<f64>().map(|v| v / per_inch).map_err(|_| i18n::trf("ruler.not_number", &[("text", trimmed)])) }).collect();
             match parsed {
                 Ok(values) => {
                     let text = values.iter().map(f64::to_string).collect::<Vec<_>>().join("|");

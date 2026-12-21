@@ -23733,14 +23733,14 @@ impl eframe::App for LayoutCraftApp {
             let mut close_window = false;
             let link_engine = &self.engine;
             if let Some(window) = self.link_window.as_mut() {
-                egui::Window::new("Link data to shapes").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
+                egui::Window::new(i18n::tr("link.title")).open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
                     ui.set_max_width(520.0);
-                    ui.label("Paste CSV text, or load a CSV, TSV or TXT file or an Excel workbook (.xlsx, .xlsm, .xlsb: first worksheet). The first row names the columns. A shape whose text (or Shape Data field) is the key gets the other columns as Shape Data. A value the table wrote before is refreshed; a value changed by hand is kept, unless you overwrite.");
+                    ui.label(i18n::tr("link.intro"));
                     ui.horizontal(|ui| {
-                        let label = ui.label("File");
-                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv, .txt or .xlsx file")).labelled_by(label.id);
-                        let mut load = ui.button("Load").clicked();
-                        if ui.button("Choose file...").on_hover_text("Pick a CSV, text or Excel workbook file in a file dialog").clicked() {
+                        let label = ui.label(i18n::tr("link.file"));
+                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text(i18n::tr("link.file_hint"))).labelled_by(label.id);
+                        let mut load = ui.button(i18n::tr("link.load")).clicked();
+                        if ui.button(i18n::tr("link.choose_file")).on_hover_text(i18n::tr("link.choose_hover")).clicked() {
                             if let Some(path) = file_dialog::open_csv() {
                                 window.path = path.display().to_string();
                                 load = true;
@@ -23756,26 +23756,26 @@ impl eframe::App for LayoutCraftApp {
                             };
                         }
                     });
-                    let label = ui.label("Table text");
+                    let label = ui.label(i18n::tr("link.text"));
                     egui::ScrollArea::vertical().max_height(120.0).id_salt("link-text").show(ui, |ui| {
                         ui.add(egui::TextEdit::multiline(&mut window.text).desired_width(f32::INFINITY).desired_rows(5).font(egui::TextStyle::Monospace)).labelled_by(label.id);
                     });
                     ui.horizontal(|ui| {
-                        let label = ui.label("Key column");
+                        let label = ui.label(i18n::tr("link.key_column"));
                         ui.add(egui::DragValue::new(&mut window.key_column).range(1..=64)).labelled_by(label.id);
-                        let label = ui.label("Shape Data field with the key (empty: the shape's text)");
+                        let label = ui.label(i18n::tr("link.key_field"));
                         ui.add(egui::TextEdit::singleline(&mut window.field).desired_width(120.0)).labelled_by(label.id);
                     });
-                    ui.checkbox(&mut window.overwrite, "Overwrite values that differ");
+                    ui.checkbox(&mut window.overwrite, i18n::tr("link.overwrite"));
                     if let Some(report) = &window.report {
                         ui.separator();
-                        let refreshed = if report.refreshed > 0 { format!(" ({} from an older table value)", report.refreshed) } else { String::new() };
-                        ui.strong(format!(
-                            "Linked {} shape(s), wrote {} field(s){refreshed}, kept {} typed by hand.",
-                            report.linked, report.written, report.kept
-                        ));
+                        let refreshed_count = report.refreshed.to_string();
+                        let refreshed = if report.refreshed > 0 { i18n::trf("link.refreshed_suffix", &[("count", &refreshed_count)]) } else { String::new() };
+                        let (linked, written, kept) = (report.linked.to_string(), report.written.to_string(), report.kept.to_string());
+                        ui.strong(i18n::trf("link.linked", &[("linked", &linked), ("written", &written), ("refreshed", &refreshed), ("kept", &kept)]));
                         if !report.unmatched_shapes.is_empty() {
-                            ui.label(format!("Shapes with no row ({}):", report.unmatched_shapes.len()));
+                            let count = report.unmatched_shapes.len().to_string();
+                            ui.label(i18n::trf("link.unmatched_shapes", &[("count", &count)]));
                             egui::ScrollArea::vertical().max_height(80.0).id_salt("link-unmatched-shapes").show(ui, |ui| {
                                 for key in &report.unmatched_shapes {
                                     ui.label(key);
@@ -23783,7 +23783,8 @@ impl eframe::App for LayoutCraftApp {
                             });
                         }
                         if !report.unmatched_rows.is_empty() {
-                            ui.label(format!("Table rows with no shape ({}):", report.unmatched_rows.len()));
+                            let count = report.unmatched_rows.len().to_string();
+                            ui.label(i18n::trf("link.unmatched_rows", &[("count", &count)]));
                             egui::ScrollArea::vertical().max_height(80.0).id_salt("link-unmatched-rows").show(ui, |ui| {
                                 for key in &report.unmatched_rows {
                                     ui.label(key);
@@ -23791,23 +23792,26 @@ impl eframe::App for LayoutCraftApp {
                             });
                         }
                         if report.unmatched_shapes.is_empty() && report.unmatched_rows.is_empty() {
-                            ui.label("Every shape and every table row found its partner.");
+                            ui.label(i18n::tr("link.all_matched"));
                         }
-                        if ui.button("Close").clicked() {
+                        if ui.button(i18n::tr("link.close")).clicked() {
                             close_window = true;
                         }
                     }
                     ui.separator();
                     match layoutcraft_engine::table_import::parse_csv(&window.text, None) {
                         Ok(rows) if rows.len() >= 2 => {
-                            ui.label(format!("{} row(s). Columns: {}", rows.len() - 1, rows[0].join(" | ")));
-                            link = ui.button("Link the data").clicked();
+                            let count = (rows.len() - 1).to_string();
+                            let columns = rows[0].join(" | ");
+                            ui.label(i18n::trf("link.rows_preview", &[("rows", &count), ("columns", &columns)]));
+                            link = ui.button(i18n::tr("link.link_button")).clicked();
                         }
                         Ok(_) => {
-                            ui.label(if window.note.is_empty() { "Nothing to link yet: a header row and at least one row are needed." } else { window.note.as_str() });
+                            ui.label(if window.note.is_empty() { i18n::tr("link.nothing") } else { window.note.clone() });
                         }
                         Err(error) => {
-                            ui.label(format!("Cannot read this table: {error}"));
+                            let error = error.to_string();
+                            ui.label(i18n::trf("link.cannot_read", &[("error", &error)]));
                         }
                     }
                 });

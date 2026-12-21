@@ -4435,6 +4435,27 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "one undo takes the diagram back");
     }
 
+    /// The table windows read a CSV or text file as UTF-8 and an Excel workbook through the engine's workbook reader.
+    #[test]
+    fn table_files_read_text_and_excel_workbooks() {
+        let dir = std::env::temp_dir().join(format!("layoutcraft-table-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = layoutcraft_engine::Engine::new();
+        let csv = dir.join("org.csv");
+        std::fs::write(&csv, "id,name\n1,Ada\n").unwrap();
+        assert_eq!(crate::table_file_text(&engine, csv.to_str().unwrap()).unwrap(), "id,name\n1,Ada\n");
+        let rows = r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2"><v>1</v></c><c r="B2" t="inlineStr"><is><t>Ada</t></is></c></row>"#;
+        let bytes = craft_xlsx::testing::workbook(&[("Org", rows)], &["id", "name"]).unwrap();
+        let xlsx = dir.join("org.xlsx");
+        std::fs::write(&xlsx, bytes).unwrap();
+        assert_eq!(crate::table_file_text(&engine, xlsx.to_str().unwrap()).unwrap(), "id,name\n1,Ada\n");
+        let broken = dir.join("broken.xlsx");
+        std::fs::write(&broken, b"not a zip").unwrap();
+        let error = crate::table_file_text(&engine, broken.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("Could not read the workbook"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The table window lists the columns by header name; picking them by name draws the same tree.
     #[test]
     fn table_columns_can_be_picked_by_header_name() {
@@ -10469,7 +10490,7 @@ mod file_dialog {
         if cfg!(test) {
             return None;
         }
-        run_ext(false, "Open a table file", None, "CSV and text files", "csv;*.tsv;*.txt")
+        run_ext(false, "Open a table file", None, "CSV, text and Excel workbook files", "csv;*.tsv;*.txt;*.xlsx;*.xlsm;*.xltx;*.xltm;*.xlsb")
     }
 
     pub fn open() -> Option<PathBuf> {
@@ -10567,7 +10588,7 @@ mod file_dialog {
         if cfg!(test) {
             return None;
         }
-        FileDialog::new().set_title("Open a table file").add_filter("CSV and text files", &["csv", "tsv", "txt"]).pick_file()
+        FileDialog::new().set_title("Open a table file").add_filter("CSV, text and Excel workbook files", &["csv", "tsv", "txt", "xlsx", "xlsm", "xltx", "xltm", "xlsb"]).pick_file()
     }
     pub fn save_ext(default_name: &str, label: &str, ext: &str) -> Option<PathBuf> {
         FileDialog::new().set_title("Export as").set_file_name(default_name).add_filter(label, &[ext]).save_file()
@@ -10879,6 +10900,19 @@ struct LinkWindow {
     field: String,
     overwrite: bool,
     note: String,
+}
+
+/// Text of a table file for the table windows: a CSV, TSV or TXT file as UTF-8 text, or the first worksheet of an Excel workbook
+/// (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`) as CSV text from the engine (`Engine::table_text_from_workbook`).
+fn table_file_text(engine: &Engine, path: &str) -> Result<String, String> {
+    let path = path.trim();
+    let bytes = std::fs::read(path).map_err(|error| format!("Could not read the file: {error}"))?;
+    let extension = Path::new(path).extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    if ["xlsx", "xlsm", "xltx", "xltm", "xlsb"].contains(&extension.as_str()) {
+        engine.table_text_from_workbook(&bytes, None)
+    } else {
+        String::from_utf8(bytes).map_err(|_| "The file is not UTF-8 text. Use a comma, tab or semicolon separated text file, or an Excel workbook (.xlsx, .xlsm, .xlsb).".to_string())
+    }
 }
 
 struct TableWindow {
@@ -22884,24 +22918,24 @@ impl eframe::App for LayoutCraftApp {
             if let Some(window) = self.table_window.as_mut() {
                 egui::Window::new("Diagram from a table").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
                     ui.set_max_width(520.0);
-                    ui.label("Paste CSV text, or load a file. One box per row; a parent column joins each row to its parent (several parents separated by ; or |). Extra columns become Shape Data; a parent that is not a row can name a shape already on the page. Up to 200 rows.");
+                    ui.label("Paste CSV text, or load a CSV, TSV or TXT file or an Excel workbook (.xlsx, .xlsm, .xlsb: first worksheet). One box per row; a parent column joins each row to its parent (several parents separated by ; or |). Extra columns become Shape Data; a parent that is not a row can name a shape already on the page. Up to 200 rows.");
                     ui.horizontal(|ui| {
                         let label = ui.label("File");
-                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv file")).labelled_by(label.id);
+                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv, .txt or .xlsx file")).labelled_by(label.id);
                         let mut load = ui.button("Load").clicked();
-                        if ui.button("Choose file...").on_hover_text("Pick a CSV or text file in a file dialog").clicked() {
+                        if ui.button("Choose file...").on_hover_text("Pick a CSV, text or Excel workbook file in a file dialog").clicked() {
                             if let Some(path) = file_dialog::open_csv() {
                                 window.path = path.display().to_string();
                                 load = true;
                             }
                         }
                         if load {
-                            window.note = match std::fs::read_to_string(window.path.trim()) {
+                            window.note = match table_file_text(table_engine, &window.path) {
                                 Ok(text) => {
                                     window.text = text;
                                     String::new()
                                 }
-                                Err(error) => format!("Could not read the file: {error}"),
+                                Err(error) => error,
                             };
                         }
                     });
@@ -23042,27 +23076,28 @@ impl eframe::App for LayoutCraftApp {
         if self.link_window.is_some() {
             let mut open = true;
             let mut link = false;
+            let link_engine = &self.engine;
             if let Some(window) = self.link_window.as_mut() {
                 egui::Window::new("Link data to shapes").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
                     ui.set_max_width(520.0);
-                    ui.label("Paste CSV text, or load a file. The first row names the columns. A shape whose text (or Shape Data field) is the key gets the other columns as Shape Data. A value already there that differs is kept, unless you overwrite.");
+                    ui.label("Paste CSV text, or load a CSV, TSV or TXT file or an Excel workbook (.xlsx, .xlsm, .xlsb: first worksheet). The first row names the columns. A shape whose text (or Shape Data field) is the key gets the other columns as Shape Data. A value already there that differs is kept, unless you overwrite.");
                     ui.horizontal(|ui| {
                         let label = ui.label("File");
-                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv file")).labelled_by(label.id);
+                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv, .txt or .xlsx file")).labelled_by(label.id);
                         let mut load = ui.button("Load").clicked();
-                        if ui.button("Choose file...").on_hover_text("Pick a CSV or text file in a file dialog").clicked() {
+                        if ui.button("Choose file...").on_hover_text("Pick a CSV, text or Excel workbook file in a file dialog").clicked() {
                             if let Some(path) = file_dialog::open_csv() {
                                 window.path = path.display().to_string();
                                 load = true;
                             }
                         }
                         if load {
-                            window.note = match std::fs::read_to_string(window.path.trim()) {
+                            window.note = match table_file_text(link_engine, &window.path) {
                                 Ok(text) => {
                                     window.text = text;
                                     String::new()
                                 }
-                                Err(error) => format!("Could not read the file: {error}"),
+                                Err(error) => error,
                             };
                         }
                     });

@@ -21,4 +21,5 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 serde = "1"
 
 [dev-dependencies]
+craft-xlsx = { path = "../vendor/craft-xlsx", features = ["test-support"] } # writes small workbooks for the table import and link data tests
 layoutcraft-vsdx = { path = "../layoutcraft-vsdx" } # a damaged package for the Open and Repair test

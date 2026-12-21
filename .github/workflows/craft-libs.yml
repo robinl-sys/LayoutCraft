@@ -1,0 +1,24 @@
+# Weekly reminder that storytold/craft-libs has moved since the review recorded in rust/craft-libs.json (docs/51-craft-libs.md).
+# A failing run means: run `cargo xtask craft-libs --online` locally, read what changed upstream and update the vendored crates and the
+# review. It does not run on pull requests, so an upstream change never fails a PR of its own accord.
+# Every action is pinned to a commit SHA (the tag is in the comment); keep them current with Dependabot (github-actions).
+name: craft-libs
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upstream:
+    name: craft-libs upstream check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, installs the current stable Rust
+      - name: Check craft-libs upstream
+        working-directory: rust
+        run: cargo xtask craft-libs --online --check

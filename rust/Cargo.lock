@@ -608,6 +608,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chrono"
+version = "0.4.45"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "clipboard-win"
 version = "5.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -737,6 +746,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-drawingml"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "craft-xml",
+ "kurbo",
+ "log",
+ "serde",
+]
+
+[[package]]
 name = "craft-dxf"
 version = "0.1.0"
 dependencies = [
@@ -744,6 +764,40 @@ dependencies = [
  "encoding_rs",
  "kurbo",
  "log",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-opc"
+version = "0.1.0"
+dependencies = [
+ "craft-xml",
+ "craft-zip",
+ "log",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-sheet"
+version = "0.1.0"
+
+[[package]]
+name = "craft-xlsx"
+version = "0.1.0"
+dependencies = [
+ "craft-drawingml",
+ "craft-opc",
+ "craft-sheet",
+ "craft-xml",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-xml"
+version = "0.1.0"
+dependencies = [
+ "quick-xml",
+ "serde",
  "thiserror 2.0.21",
 ]
 
@@ -1948,6 +2002,7 @@ name = "layoutcraft-app"
 version = "0.3.2"
 dependencies = [
  "craft-atomic",
+ "craft-xlsx",
  "eframe",
  "image",
  "js-sys",
@@ -1994,6 +2049,7 @@ name = "layoutcraft-engine"
 version = "0.1.0"
 dependencies = [
  "craft-dxf",
+ "craft-xlsx",
  "flate2",
  "kurbo",
  "layoutcraft-bpmn",
@@ -2030,6 +2086,7 @@ name = "layoutcraft-mcp"
 version = "0.3.2"
 dependencies = [
  "craft-atomic",
+ "craft-xlsx",
  "layoutcraft-engine",
  "layoutcraft-vsdx",
  "serde",

@@ -123,6 +123,12 @@
    "ok": true
   },
   {
+   "name": "chrono",
+   "version": "0.4.45",
+   "license": "MIT OR Apache-2.0",
+   "ok": true
+  },
+  {
    "name": "clipboard-win",
    "version": "5.4.3",
    "license": "BSL-1.0",
@@ -177,7 +183,37 @@
    "ok": true
   },
   {
+   "name": "craft-drawingml",
+   "version": "0.1.0",
+   "license": "MIT OR Apache-2.0",
+   "ok": true
+  },
+  {
    "name": "craft-dxf",
+   "version": "0.1.0",
+   "license": "MIT OR Apache-2.0",
+   "ok": true
+  },
+  {
+   "name": "craft-opc",
+   "version": "0.1.0",
+   "license": "MIT OR Apache-2.0",
+   "ok": true
+  },
+  {
+   "name": "craft-sheet",
+   "version": "0.1.0",
+   "license": "MIT OR Apache-2.0",
+   "ok": true
+  },
+  {
+   "name": "craft-xlsx",
+   "version": "0.1.0",
+   "license": "MIT OR Apache-2.0",
+   "ok": true
+  },
+  {
+   "name": "craft-xml",
    "version": "0.1.0",
    "license": "MIT OR Apache-2.0",
    "ok": true
@@ -840,6 +876,12 @@
    "name": "quick-error",
    "version": "2.0.1",
    "license": "MIT/Apache-2.0",
+   "ok": true
+  },
+  {
+   "name": "quick-xml",
+   "version": "0.41.0",
+   "license": "MIT",
    "ok": true
   },
   {

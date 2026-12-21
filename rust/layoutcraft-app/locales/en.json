@@ -225,5 +225,14 @@
   "compare.none": "{name}: no differences found.",
   "compare.summary": "{name}: {added} added, {removed} removed, {changed} changed (the open drawing against the file; added = only in the open drawing). Click one to go to it.",
   "compare.save": "Save list…",
-  "compare.row": "{kind} {what}  {page}: {label} ({detail})"
+  "compare.row": "{kind} {what}  {page}: {label} ({detail})",
+  "report.title": "Inventory report",
+  "report.shape_id": "Shape ID",
+  "report.text": "Text",
+  "report.page": "Page",
+  "report.all_pages": "All pages",
+  "report.one_shape": "1 shape",
+  "report.shapes": "{count} shapes",
+  "report.save": "Save CSV…",
+  "report.more": "... {count} more rows in the CSV"
 }

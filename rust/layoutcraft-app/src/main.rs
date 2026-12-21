@@ -22489,13 +22489,13 @@ impl eframe::App for LayoutCraftApp {
             let mut open = true;
             let mut refresh = false;
             let mut save_csv = false;
-            let mut keys: Vec<(String, String)> = vec![("id".into(), "Shape ID".into()), ("text".into(), "Text".into())];
+            let mut keys: Vec<(String, String)> = vec![("id".into(), i18n::tr("report.shape_id")), ("text".into(), i18n::tr("report.text"))];
             if self.report_all {
-                keys.push(("page".into(), "Page".into()));
+                keys.push(("page".into(), i18n::tr("report.page")));
             }
             keys.extend(self.report_cols.iter().map(|c| (c.key.clone(), c.label.clone())));
-            egui::Window::new("Inventory report").open(&mut open).collapsible(false).default_width(640.0).default_height(420.0).show(&ctx, |ui| {
-                if ui.checkbox(&mut self.report_all, "All pages").changed() {
+            egui::Window::new(i18n::tr("report.title")).open(&mut open).collapsible(false).default_width(640.0).default_height(420.0).show(&ctx, |ui| {
+                if ui.checkbox(&mut self.report_all, i18n::tr("report.all_pages")).changed() {
                     refresh = true;
                 }
                 ui.horizontal_wrapped(|ui| {
@@ -22508,8 +22508,9 @@ impl eframe::App for LayoutCraftApp {
                 });
                 let columns = self.report_columns();
                 ui.horizontal(|ui| {
-                    ui.label(format!("{} shape{}", self.report_rows.len(), if self.report_rows.len() == 1 { "" } else { "s" }));
-                    if ui.add_enabled(!columns.is_empty(), egui::Button::new("Save CSV…")).clicked() {
+                    let count = self.report_rows.len().to_string();
+                    ui.label(if self.report_rows.len() == 1 { i18n::tr("report.one_shape") } else { i18n::trf("report.shapes", &[("count", &count)]) });
+                    if ui.add_enabled(!columns.is_empty(), egui::Button::new(i18n::tr("report.save"))).clicked() {
                         save_csv = true;
                     }
                 });
@@ -22528,7 +22529,8 @@ impl eframe::App for LayoutCraftApp {
                         }
                     });
                     if self.report_rows.len() > 300 {
-                        ui.label(format!("... {} more rows in the CSV", self.report_rows.len() - 300));
+                        let more = (self.report_rows.len() - 300).to_string();
+                        ui.label(i18n::trf("report.more", &[("count", &more)]));
                     }
                 });
             });

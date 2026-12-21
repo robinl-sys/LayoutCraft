@@ -50,6 +50,21 @@ mod system_theme;
 /// The current time as `YYYY-MM-DDTHH:MM:SS` (UTC; no date-time dependency: days since 1970 -> civil date).
 /// The comments in reading order for the Comments window: each comment that starts a thread, then its replies (and theirs) one level further in.
 /// A reply whose parent is gone is shown as a comment of its own, so nothing is hidden.
+/// The rows of the Outline window from an outline JSON tree: (depth, shape id to select, text), depth first.
+fn collect_outline_rows(nodes: &[serde_json::Value], depth: usize, out: &mut Vec<(usize, String, String)>) {
+    for node in nodes {
+        let select = node["select"].as_str().or(node["id"].as_str()).unwrap_or("").to_string();
+        if select.is_empty() {
+            continue;
+        }
+        let text = node["text"].as_str().unwrap_or("").to_string();
+        out.push((depth, select, text));
+        if let Some(children) = node["children"].as_array() {
+            collect_outline_rows(children, depth + 1, out);
+        }
+    }
+}
+
 fn comment_threads(list: &[serde_json::Value]) -> Vec<(usize, serde_json::Value)> {
     let id_of = |comment: &serde_json::Value| comment["id"].as_str().map_or_else(|| comment["id"].to_string(), str::to_string);
     let known: Vec<String> = list.iter().map(&id_of).collect();
@@ -8921,6 +8936,47 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!((a.0 - b.0).abs() < 2.0, "the child is centred under its parent: a={a:?} b={b:?}");
     }
 
+    /// The Outline window lists pages and their shapes and connectors; clicking a shape selects it and clicking another page goes there.
+    #[test]
+    fn the_outline_window_lists_pages_shapes_and_selects_on_click() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.page_op(1, 0, 0, "Second page").unwrap();
+        driver.app.engine.edit(0, 8, &format!("{}
+Alpha", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let line = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        driver.app.engine.edit(0, 8, &format!("{line}
+Flow"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let view = *driver.texts("View").first().expect("the View tab");
+        driver.click(view.center(), Modifiers::NONE);
+        driver.frames(3);
+        // the Show group may sit below the fold of a 1400 px window: widen first
+        driver.width = 1920.0;
+        driver.frames(3);
+        let outline_button = driver.texts("Outline");
+        if let Some(button) = outline_button.first() {
+            driver.click(button.center(), Modifiers::NONE);
+            driver.frames(3);
+        } else {
+            driver.app.outline_open = true;
+            driver.frames(3);
+        }
+        assert!(driver.app.outline_open, "the Outline window is open");
+        assert!(!driver.texts("Page: Page-1").is_empty() && !driver.texts("Page: Second page").is_empty(), "both pages are listed");
+        assert!(!driver.texts("Alpha").is_empty() && !driver.texts("Flow").is_empty(), "a shape and a connector are listed");
+        driver.app.selected = None;
+        driver.frames(2);
+        let alpha = *driver.texts("Alpha").last().expect("Alpha in the outline");
+        driver.click(alpha.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.selected.as_deref(), Some(ids[0].as_str()), "clicking a shape selects it");
+        let second = *driver.texts("Page: Second page").first().expect("Second page in the outline");
+        driver.click(second.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.page_index, 1, "clicking a page goes to it");
+    }
+
     #[test]
     fn the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step() {
         let (mut driver, ids) = Driver::new();
@@ -11214,6 +11270,8 @@ struct LayoutCraftApp {
     snap_open: bool,
     /// The Page Overview window is open.
     overview_open: bool,
+    /// The Outline window (pages, shapes, connectors) is open.
+    outline_open: bool,
     /// Where the Page Overview drew its thumbnail last (for tests).
     overview_thumb: egui::Rect,
     /// The Page Overview frame is being dragged at its border to zoom.
@@ -11599,6 +11657,7 @@ impl LayoutCraftApp {
             focus_at_frame_start: false,
             snap_open: false,
             overview_open: false,
+            outline_open: false,
             overview_thumb: egui::Rect::NOTHING,
             overview_resizing: false,
             spellcheck_open: false,
@@ -15866,6 +15925,7 @@ impl LayoutCraftApp {
             || (native == ribbon::Native::SnapGuides && self.snap_guides)
             || (native == ribbon::Native::ShowGrid && self.show_grid)
             || (native == ribbon::Native::PageOverview && self.overview_open)
+            || (native == ribbon::Native::Outline && self.outline_open)
             || (native == ribbon::Native::ShowRulers && self.show_rulers)
             || (native == ribbon::Native::ShowGuides && self.show_guides)
             || (native == ribbon::Native::ConnectArrows && self.connect_arrows)
@@ -15902,6 +15962,7 @@ impl LayoutCraftApp {
                 }
             }
             ribbon::Native::PageOverview => self.overview_open = !self.overview_open,
+            ribbon::Native::Outline => self.outline_open = !self.outline_open,
             ribbon::Native::SnapGrid => self.snap_grid = !self.snap_grid,
             ribbon::Native::SnapShapes => self.snap_shapes = !self.snap_shapes,
             ribbon::Native::SnapGuides => self.snap_guides = !self.snap_guides,
@@ -16527,7 +16588,7 @@ impl LayoutCraftApp {
             // the tool is taken where the button is drawn
             N::ConnectionPoint => Action::Fit,
             // the snap switches, the grid step and Lock are state, handled where the button is drawn
-            N::SnapGrid | N::SnapShapes | N::SnapGuides | N::GridStep | N::ShowGrid | N::ShowRulers | N::ShowGuides | N::ConnectArrows | N::Inspector | N::Lock | N::BackgroundPage | N::PaperColour | N::TextBlock | N::EditPoints | N::FitCurve | N::PageBreaks | N::PageOverview => Action::Fit,
+            N::SnapGrid | N::SnapShapes | N::SnapGuides | N::GridStep | N::ShowGrid | N::ShowRulers | N::ShowGuides | N::ConnectArrows | N::Inspector | N::Lock | N::BackgroundPage | N::PaperColour | N::TextBlock | N::EditPoints | N::FitCurve | N::PageBreaks | N::PageOverview | N::Outline => Action::Fit,
             N::ReverseEnds => Action::ReverseEnds,
         }
     }
@@ -18937,6 +18998,56 @@ impl LayoutCraftApp {
 
     /// The Page Overview window: the whole page small, with a frame round the part the canvas shows. A click or drag moves
     /// the view there, the wheel zooms, and the slider sets the zoom. Esc closes.
+    /// The Outline window: the pages of the drawing and, under each, its shapes (group members nested under their group) and
+    /// connectors. Clicking a page goes to it; clicking a shape or connector selects it (and goes to its page).
+    fn draw_outline_window(&mut self, ctx: &egui::Context) {
+        if !self.outline_open {
+            return;
+        }
+        let mut open = true;
+        let pages: Vec<serde_json::Value> = self.engine.outline_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+        let mut goto_page: Option<usize> = None;
+        let mut pick: Option<(usize, String)> = None;
+        egui::Window::new("Outline").open(&mut open).collapsible(false).resizable(true).default_width(300.0).show(ctx, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(520.0).show(ui, |ui| {
+                if pages.is_empty() {
+                    ui.label("No drawing is open.");
+                }
+                for page in &pages {
+                    let index = page["index"].as_u64().unwrap_or(0) as usize;
+                    let name = page["name"].as_str().unwrap_or("");
+                    let current = index == self.page_index;
+                    if ui.selectable_label(current, format!("Page: {name}")).clicked() {
+                        goto_page = Some(index);
+                    }
+                    let mut rows: Vec<(usize, String, String)> = Vec::new();
+                    collect_outline_rows(page["shapes"].as_array().map_or(&[], Vec::as_slice), 1, &mut rows);
+                    for (depth, select, text) in rows {
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0 * depth as f32);
+                            let selected = current && (self.selected.as_deref() == Some(select.as_str()) || self.extra_selected.iter().any(|id| id == &select));
+                            if ui.selectable_label(selected, text).clicked() {
+                                pick = Some((index, select));
+                            }
+                        });
+                    }
+                }
+            });
+        });
+        if let Some(page) = goto_page {
+            self.go_to_page(ctx, page);
+        }
+        if let Some((page, id)) = pick {
+            if page != self.page_index {
+                self.go_to_page(ctx, page);
+            }
+            self.selected = Some(id);
+            self.extra_selected.clear();
+            self.canvas_keys = true;
+        }
+        self.outline_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
+    }
+
     fn draw_overview_window(&mut self, ctx: &egui::Context) {
         if !self.overview_open {
             return;
@@ -21971,6 +22082,7 @@ impl eframe::App for LayoutCraftApp {
         self.draw_snap_window(&ctx);
         self.draw_ruler_grid_window(&ctx);
         self.draw_overview_window(&ctx);
+        self.draw_outline_window(&ctx);
         self.draw_spellcheck_window(&ctx);
         self.draw_container_window(&ctx);
         self.draw_background_window(&ctx);

@@ -390,6 +390,16 @@ takes `layout: "tree"` and `root` (refused with layers, and for a shape that is 
 - **Not built (tree):** a per-shape parent choice where one shape has several parents, a drawn preview, radial or compact
   trees.
 
+## Outline window (page and diagram navigation, 2026-12-21)
+
+View > Show > Outline (ribbon command `paneOutline`) opens an Outline window: every page as `Page: <name>`, and under each its
+shapes in drawing order (group members nested under their group; a group with no shape of its own shows as a group row with
+the name from the page's group record, or "Group <id>", selecting its first member) and its connectors (their text, or
+"Connector <id>"). Clicking a page goes to it; clicking a shape or connector selects it and goes to its page if needed; the
+row of the selected shape is marked. Engine `Engine::outline_json` (`layoutcraft-engine/src/outline.rs`) builds the tree;
+tests: engine outline unit test, app `the_outline_window_lists_pages_shapes_and_selects_on_click`. Not built: renaming or
+reordering from the outline, expanding/collapsing subtrees.
+
 ## Linking data (todo T3-03 step 2, engine and MCP)
 
 2026-12-17. The todo's order starts with reading Visio's own data graphics; that needs Visio-made files (private, AGENTS.md 17) and a measurement

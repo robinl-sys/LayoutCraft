@@ -61,6 +61,8 @@ the GitHub releases page.
   grouped or unselected shape stays put (#349).
 - Lay out the page shows where the shapes will go: while the window is open, ghost outlines on the page mark the new places (a
   container or list with its contents), and they follow the chosen layout, direction, spacing and root (#349).
+- Outline window: View > Show > Outline opens a window listing every page and, under each, its shapes (group members nested)
+  and connectors; click a page to go to it or a shape/connector to select it (engine `outline_json`) (#349).
 
 ## 0.3.2 (20 December 2026)
 

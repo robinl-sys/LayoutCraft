@@ -30,6 +30,7 @@ pub mod bpmn;
 pub mod mermaid;
 pub mod mermaid_export;
 pub mod graph_export;
+pub mod outline;
 pub mod spellcheck;
 pub mod dot;
 pub mod graphml;

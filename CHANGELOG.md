@@ -53,6 +53,9 @@ the GitHub releases page.
   `review_after_rgba`) (#349).
 - Help > Keyboard shortcuts: a search box filters the rows by keys or action (without case); a group's name shows all its rows
   and a search with no match says so (#349).
+- Automatic layout as a tree (org chart): the Lay out the page window has a Layout choice (Layers along connectors / Tree
+  (org chart)) and a Root choice; each parent is centred above its children and a chosen root turns the tree through its
+  connectors. Engine `layout_tree_plan` / `layout_tree_apply`; MCP `layout_page` takes `layout: "tree"` and `root` (#349).
 
 ## 0.3.2 (20 December 2026)
 

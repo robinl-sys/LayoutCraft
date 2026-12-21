@@ -8878,6 +8878,41 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(places(&driver.app), before);
     }
 
+    /// The layout window offers a tree (org chart) layout whose chosen root turns the tree; one undo step.
+    #[test]
+    fn the_layout_window_lays_out_a_tree_from_a_chosen_root() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        driver.app.run_action(&ctx, None, Some(crate::Action::AutoLayout));
+        driver.frames(3);
+        {
+            let window = driver.app.layout_window.as_mut().expect("the layout window");
+            window.tree = true;
+            window.root = Some(ids[1].clone());
+            window.down = true;
+        }
+        driver.frames(3);
+        assert!(!driver.texts("Tree (org chart)").is_empty(), "the window offers the tree layout");
+        assert!(!driver.texts("Root").is_empty(), "the window offers a root choice");
+        let depth = driver.app.engine.undo_depth();
+        let button = driver.named("Lay out");
+        assert_eq!(button.len(), 1, "the window offers Lay out");
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step: {}", driver.app.status);
+        let centre = |id: &str| {
+            let shape = driver.app.engine.document().unwrap().pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id)).unwrap();
+            (shape.x + shape.w / 2.0, shape.y + shape.h / 2.0)
+        };
+        let (a, b) = (centre(&ids[0]), centre(&ids[1]));
+        assert!(b.1 < a.1, "the chosen root is above the other shape (model y runs down): a={a:?} b={b:?}");
+        assert!((a.0 - b.0).abs() < 2.0, "the child is centred under its parent: a={a:?} b={b:?}");
+    }
+
     #[test]
     fn the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step() {
         let (mut driver, ids) = Driver::new();
@@ -10667,6 +10702,10 @@ struct LayoutWindow {
     down: bool,
     spacing: usize,
     ids: Vec<String>,
+    /// False: layers along connectors; true: tree (org chart).
+    tree: bool,
+    /// The chosen root of a tree layout (None: automatic).
+    root: Option<String>,
 }
 
 struct TemplateWindow {
@@ -22142,9 +22181,44 @@ impl eframe::App for LayoutCraftApp {
             let mut apply = false;
             let page = self.page_index;
             if let Some(window) = self.layout_window.as_mut() {
-                let would_move = self.engine.layout_plan(page, &window.ids, window.down, window.spacing);
+                let root_choices: Vec<(String, String)> = self
+                    .engine
+                    .document
+                    .as_ref()
+                    .and_then(|document| document.pages.get(page))
+                    .map(|page_data| {
+                        page_data
+                            .shapes
+                            .iter()
+                            .filter(|shape| shape.group.is_none())
+                            .filter_map(|shape| {
+                                let id = shape.visio_id.clone()?;
+                                if !window.ids.is_empty() && !window.ids.contains(&id) {
+                                    return None;
+                                }
+                                let label = shape.label.trim();
+                                Some((id.clone(), if label.is_empty() { id } else { format!("{label} ({id})") }))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let would_move = if window.tree {
+                    self.engine.layout_tree_plan(page, &window.ids, window.down, window.spacing, window.root.as_deref())
+                } else {
+                    self.engine.layout_plan(page, &window.ids, window.down, window.spacing)
+                };
                 egui::Window::new("Lay out the page").open(&mut open).collapsible(false).resizable(false).show(&ctx, |ui| {
-                    ui.label(if window.ids.is_empty() { "Puts the shapes of the page in layers along their connectors.".to_string() } else { format!("Puts the {} selected shapes in layers along their connectors.", window.ids.len()) });
+                    ui.label(match (window.tree, window.ids.is_empty()) {
+                        (false, true) => "Puts the shapes of the page in layers along their connectors.".to_string(),
+                        (false, false) => format!("Puts the {} selected shapes in layers along their connectors.", window.ids.len()),
+                        (true, true) => "Puts the shapes of the page in a tree (org chart): each parent above its children.".to_string(),
+                        (true, false) => format!("Puts the {} selected shapes in a tree (org chart).", window.ids.len()),
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Layout");
+                        ui.radio_value(&mut window.tree, false, "Layers along connectors");
+                        ui.radio_value(&mut window.tree, true, "Tree (org chart)");
+                    });
                     ui.horizontal(|ui| {
                         ui.label("Direction");
                         ui.radio_value(&mut window.down, true, "Top to bottom");
@@ -22156,6 +22230,27 @@ impl eframe::App for LayoutCraftApp {
                             ui.radio_value(&mut window.spacing, n, *name);
                         }
                     });
+                    if window.tree {
+                        ui.horizontal(|ui| {
+                            let label = ui.label("Root");
+                            let selected = window
+                                .root
+                                .as_ref()
+                                .and_then(|id| root_choices.iter().find(|(choice, _)| choice == id))
+                                .map(|(_, name)| name.clone())
+                                .unwrap_or_else(|| "Automatic (the shapes nothing points to)".to_string());
+                            egui::ComboBox::from_id_salt("layout-root")
+                                .selected_text(selected)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut window.root, None, "Automatic (the shapes nothing points to)");
+                                    for (id, name) in &root_choices {
+                                        ui.selectable_value(&mut window.root, Some(id.clone()), name);
+                                    }
+                                })
+                                .response
+                                .labelled_by(label.id);
+                        });
+                    }
                     match &would_move {
                         Ok(moves) if moves.is_empty() => {
                             ui.label("Everything is in its place already.");
@@ -22173,9 +22268,14 @@ impl eframe::App for LayoutCraftApp {
                 });
             }
             if apply {
-                let (ids, down, spacing) = self.layout_window.as_ref().map(|w| (w.ids.clone(), w.down, w.spacing)).unwrap_or_default();
+                let (ids, down, spacing, tree, root) = self.layout_window.as_ref().map(|w| (w.ids.clone(), w.down, w.spacing, w.tree, w.root.clone())).unwrap_or_default();
                 let selected = self.selected.clone();
-                let result = self.engine.layout_apply(page, &ids, down, spacing).map(|_| ());
+                let result = if tree {
+                    self.engine.layout_tree_apply(page, &ids, down, spacing, root.as_deref())
+                } else {
+                    self.engine.layout_apply(page, &ids, down, spacing)
+                }
+                .map(|_| ());
                 self.layout_window = None;
                 self.finish_edit(&ctx, result, "Laid out", selected);
             } else if !open {
@@ -22690,7 +22790,7 @@ impl LayoutCraftApp {
             }
             Some(Action::AutoLayout) => {
                 let picked = self.all_selected();
-                self.layout_window = Some(LayoutWindow { down: true, spacing: 1, ids: if picked.len() >= 2 { picked } else { Vec::new() } });
+                self.layout_window = Some(LayoutWindow { down: true, spacing: 1, ids: if picked.len() >= 2 { picked } else { Vec::new() }, tree: false, root: None });
             }
             Some(Action::PinRoutes { all, pinned }) => {
                 let selected = self.selected.clone();

@@ -356,8 +356,9 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   undo step and nothing happens (no undo step) when everything is in its place.
 - **Not Visio's Re-layout Page:** it was not compared with Visio yet (the layout of Visio's own command depends on the page's layout settings; a
   measurement through the automation interface is the next step). The rules above are ours.
-- **Not built:** the desktop command and its preview, tree layouts with a root choice (an org chart is laid out as layers today), radial or compact
-  layouts, long arrows that skip layers (no dummy points), aligning the layers' shapes on their connectors, containers and lists as units.
+- **Not built:** a drawn preview of the new places on the page, radial or compact layouts, long arrows that skip layers (no dummy
+  points), aligning the layers' shapes on their connectors, containers and lists as units, a tree layout that keeps several parents of
+  one shape (a tree gives each shape one parent; the first connector into it).
 
 ### Automatic layout: the desktop command (T3-02 step 2)
 
@@ -366,6 +367,21 @@ Normal, Loose) and a live count of the shapes that would move ("Everything is in
 selected the layout is limited to them. "Lay out" is ONE undo step. The window only calls `layout_plan` and `layout_apply` of the engine (AGENTS.md 8).
 Test: `the_page_menu_lays_the_page_out_and_one_undo_puts_it_back`. Not built: a drawn preview of the new places on the page, a ribbon button (the
 Arrange group is for the Visio parity layout of the ribbon), keyboard shortcut.
+
+### Tree (org chart) layout with a root choice (T3-02, 2026-12-21)
+
+`Engine::layout_tree_plan` / `layout_tree_apply` lay `page` out as a tree: each parent above its children (or to their left),
+each parent centred over its children, children side by side. A shape has one parent (the first connector into it; a
+connector that closes a loop is dropped); locked shapes, shapes in groups, `ids`, `spacing` and the one-undo-step apply
+are as for the layered layout. `root` (a shape id) makes that shape the root and turns the tree: the shapes connected to
+it are walked from it in both directions, breadth first in present place order, so every connected shape hangs from it;
+shapes not connected to the root become other trees. The window of right-click page > "Lay out the page..." has a Layout
+choice (Layers along connectors / Tree (org chart)) and, for a tree, a Root choice (Automatic or a shape). MCP `layout_page`
+takes `layout: "tree"` and `root` (refused with layers, and for a shape that is not laid out). Tests: engine
+`layout` (tree centred, root turns the tree, left-to-right), MCP `layout_page` test, app
+`the_layout_window_lays_out_a_tree_from_a_chosen_root`.
+- **Not built (tree):** a per-shape parent choice where one shape has several parents, a drawn preview, radial or compact
+  trees.
 
 ## Linking data (todo T3-03 step 2, engine and MCP)
 

@@ -1335,12 +1335,21 @@ impl Server {
                     "loose" => 2,
                     _ => return Err("spacing must be tight, normal or loose".into()),
                 };
+                let tree = match a.get("layout").and_then(Value::as_str).unwrap_or("layers") {
+                    "layers" => false,
+                    "tree" => true,
+                    _ => return Err("layout must be layers or tree".into()),
+                };
+                let root = a.get("root").and_then(Value::as_str).map(str::trim).filter(|root| !root.is_empty());
+                if root.is_some() && !tree {
+                    return Err("root is only used with layout tree".into());
+                }
                 if a.get("preview").and_then(Value::as_bool).unwrap_or(false) {
-                    let moves = self.engine.layout_plan(p, &ids, down, spacing)?;
+                    let moves = if tree { self.engine.layout_tree_plan(p, &ids, down, spacing, root)? } else { self.engine.layout_plan(p, &ids, down, spacing)? };
                     let list: Vec<Value> = moves.iter().map(|m| json!({ "id": m.id, "dx": inch(m.dx), "dy": inch(m.dy) })).collect();
                     return Ok(pretty(&json!({ "moves": list, "applied": false })));
                 }
-                let moved = self.engine.layout_apply(p, &ids, down, spacing)?;
+                let moved = if tree { self.engine.layout_tree_apply(p, &ids, down, spacing, root)? } else { self.engine.layout_apply(p, &ids, down, spacing)? };
                 Ok(pretty(&json!({ "moved": moved, "applied": true })))
             }
             "fit_container" => {
@@ -1761,6 +1770,22 @@ mod tests {
         assert!(y(&after, &a) > y(&after, &b), "the source is above its target");
         assert!(call(&mut s, "layout_page", json!({"direction":"sideways"})).0);
         assert!(call(&mut s, "layout_page", json!({"spacing":"huge"})).0);
+        // tree (org chart) layout with a chosen root, preview then apply
+        let (err, preview) = call(&mut s, "layout_page", json!({"layout":"tree","root":a.clone(),"direction":"down","preview":true}));
+        assert!(!err, "{preview}");
+        let preview: Value = serde_json::from_str(&preview).unwrap();
+        assert_eq!(preview["applied"], false);
+        assert!(!preview["moves"].as_array().unwrap().is_empty());
+        let (err, done) = call(&mut s, "layout_page", json!({"layout":"tree","root":a.clone(),"direction":"down"}));
+        assert!(!err && serde_json::from_str::<Value>(&done).unwrap()["applied"] == true, "{done}");
+        // with b as root the tree is turned: b is above a again
+        let (err, done) = call(&mut s, "layout_page", json!({"layout":"tree","root":b.clone(),"direction":"down"}));
+        assert!(!err, "{done}");
+        let after = shapes(&mut s);
+        assert!(y(&after, &b) > y(&after, &a), "with b chosen as root, b is above a");
+        assert!(call(&mut s, "layout_page", json!({"layout":"tree","root":"999"})).0, "an unknown root is refused");
+        assert!(call(&mut s, "layout_page", json!({"layout":"layers","root":a.clone()})).0, "root needs layout tree");
+        assert!(call(&mut s, "layout_page", json!({"layout":"sunburst"})).0, "layout must be layers or tree");
     }
 
     #[test]

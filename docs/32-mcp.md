@@ -114,7 +114,7 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 
 `create_table` (left, top, rows, columns, optional cellWidth, cellHeight, header, cells): draw a table as a group of rectangles; one undo step.
 
-`layout_page` (ids optional, direction down or right, spacing tight, normal or loose, preview): automatic layout in layers along the connectors; preview returns the moves, otherwise one undo step.
+`layout_page` (ids optional, direction down or right, spacing tight, normal or loose, `layout` layers or tree, `root` shape id for a tree, preview): automatic layout in layers along the connectors, or as a tree (org chart: each parent centred over its children, a chosen root turns the tree); preview returns the moves, otherwise one undo step.
 
 `link_data` (csv or path, keyColumn, matchField, overwrite, ids): put the columns of a table into the Shape Data of the shapes whose text is the key; hand-typed values are kept unless overwrite; one undo step.
 

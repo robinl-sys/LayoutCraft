@@ -23222,42 +23222,44 @@ impl eframe::App for LayoutCraftApp {
                 } else {
                     self.engine.layout_plan(page, &window.ids, window.down, window.spacing)
                 };
-                egui::Window::new("Lay out the page").open(&mut open).collapsible(false).resizable(false).show(&ctx, |ui| {
+                egui::Window::new(i18n::tr("layout.title")).open(&mut open).collapsible(false).resizable(false).show(&ctx, |ui| {
+                    let selected_count = window.ids.len().to_string();
                     ui.label(match (window.tree, window.ids.is_empty()) {
-                        (false, true) => "Puts the shapes of the page in layers along their connectors.".to_string(),
-                        (false, false) => format!("Puts the {} selected shapes in layers along their connectors.", window.ids.len()),
-                        (true, true) => "Puts the shapes of the page in a tree (org chart): each parent above its children.".to_string(),
-                        (true, false) => format!("Puts the {} selected shapes in a tree (org chart).", window.ids.len()),
+                        (false, true) => i18n::tr("layout.intro_layers_page"),
+                        (false, false) => i18n::trf("layout.intro_layers_selected", &[("count", &selected_count)]),
+                        (true, true) => i18n::tr("layout.intro_tree_page"),
+                        (true, false) => i18n::trf("layout.intro_tree_selected", &[("count", &selected_count)]),
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Layout");
-                        ui.radio_value(&mut window.tree, false, "Layers along connectors");
-                        ui.radio_value(&mut window.tree, true, "Tree (org chart)");
+                        ui.label(i18n::tr("layout.layout"));
+                        ui.radio_value(&mut window.tree, false, i18n::tr("layout.layers"));
+                        ui.radio_value(&mut window.tree, true, i18n::tr("layout.tree"));
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Direction");
-                        ui.radio_value(&mut window.down, true, "Top to bottom");
-                        ui.radio_value(&mut window.down, false, "Left to right");
+                        ui.label(i18n::tr("layout.direction"));
+                        ui.radio_value(&mut window.down, true, i18n::tr("layout.top_bottom"));
+                        ui.radio_value(&mut window.down, false, i18n::tr("layout.left_right"));
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Spacing");
+                        ui.label(i18n::tr("layout.spacing"));
                         for (n, (name, _)) in layoutcraft_engine::layout::SPACING_PRESETS.iter().enumerate() {
                             ui.radio_value(&mut window.spacing, n, *name);
                         }
                     });
                     if window.tree {
                         ui.horizontal(|ui| {
-                            let label = ui.label("Root");
+                            let label = ui.label(i18n::tr("layout.root"));
+                            let automatic = i18n::tr("layout.automatic");
                             let selected = window
                                 .root
                                 .as_ref()
                                 .and_then(|id| root_choices.iter().find(|(choice, _)| choice == id))
                                 .map(|(_, name)| name.clone())
-                                .unwrap_or_else(|| "Automatic (the shapes nothing points to)".to_string());
+                                .unwrap_or_else(|| automatic.clone());
                             egui::ComboBox::from_id_salt("layout-root")
                                 .selected_text(selected)
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut window.root, None, "Automatic (the shapes nothing points to)");
+                                    ui.selectable_value(&mut window.root, None, automatic.clone());
                                     for (id, name) in &root_choices {
                                         ui.selectable_value(&mut window.root, Some(id.clone()), name);
                                     }
@@ -23268,18 +23270,20 @@ impl eframe::App for LayoutCraftApp {
                     }
                     match &would_move {
                         Ok(moves) if moves.is_empty() => {
-                            ui.label("Everything is in its place already.");
+                            ui.label(i18n::tr("layout.nothing"));
                         }
                         Ok(moves) => {
-                            ui.label(format!("{} shape(s) would move. Locked shapes and shapes in groups stay.", moves.len()));
-                            ui.label(egui::RichText::new("Outlined shapes on the page show where they will go.").small().weak());
+                            let count = moves.len().to_string();
+                            ui.label(i18n::trf("layout.would_move", &[("count", &count)]));
+                            ui.label(egui::RichText::new(i18n::tr("layout.preview_note")).small().weak());
                         }
                         Err(error) => {
-                            ui.label(format!("Cannot lay out: {error}"));
+                            let error = error.to_string();
+                            ui.label(i18n::trf("layout.cannot", &[("error", &error)]));
                         }
                     }
                     ui.horizontal(|ui| {
-                        apply = ui.add_enabled(would_move.as_ref().is_ok_and(|moves| !moves.is_empty()), egui::Button::new("Lay out")).on_hover_text("One undo step").clicked();
+                        apply = ui.add_enabled(would_move.as_ref().is_ok_and(|moves| !moves.is_empty()), egui::Button::new(i18n::tr("layout.apply"))).on_hover_text(i18n::tr("layout.apply_hover")).clicked();
                     });
                 });
             }

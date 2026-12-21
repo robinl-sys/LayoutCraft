@@ -20,7 +20,7 @@ the GitHub releases page.
   repository, what CI runs and does not run, the `unsafe` allow-list and nested `AGENTS.md` rules beside the app, engine, vsdx
   and MCP crates; `ROADMAP.md`, `docs/75-artcraft-practices.md` and `docs/76-regressions.md` (first entry: obstacle avoidance off
   by default); Dependabot pull requests carry `chore(deps)` / `ci(deps)` prefixes; and `cargo xtask artcraft` with the weekly
-  `.github/workflows/artcraft.yml` watches the tracked ArtCraft practice files for changes (`rust/artcraft.json`).
+  `.github/workflows/artcraft.yml` watches the tracked ArtCraft practice files for changes (`rust/artcraft.json`) (#351).
 
 - PNG export options: File > Export > PNG now takes a resolution (48 to 600 dpi; 96 dpi is screen size, 192 the default that
   was the old twice-screen size) and a "Transparent background (no paper colour)" checkbox. The engine

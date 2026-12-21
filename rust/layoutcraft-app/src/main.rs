@@ -19793,15 +19793,15 @@ impl LayoutCraftApp {
         }
         let mut open = true;
         let raster_scale = self.raster_scale;
-        egui::Window::new("Page Overview").open(&mut open).collapsible(false).resizable(false).default_width(240.0).show(ctx, |ui| {
+        egui::Window::new(i18n::tr("overview.title")).open(&mut open).collapsible(false).resizable(false).default_width(240.0).show(ctx, |ui| {
             let Some(texture) = self.texture.as_ref().map(|t| t.id()).filter(|_| self.texture_size.x > 0.0 && self.texture_size.y > 0.0) else {
-                ui.label("Open a drawing to see its page here.");
+                ui.label(i18n::tr("overview.empty"));
                 return;
             };
             let size = self.texture_size;
             let scale = (220.0 / size.x).min(180.0 / size.y);
             let (thumb, response) = ui.allocate_exact_size(size * scale, egui::Sense::click_and_drag());
-            let response = response.on_hover_text("Click or drag inside to move the view; drag the frame's border to zoom; turn the wheel to zoom");
+            let response = response.on_hover_text(i18n::tr("overview.hover"));
             self.overview_thumb = thumb;
             let painter = ui.painter_at(thumb);
             painter.image(texture, thumb, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
@@ -19844,7 +19844,7 @@ impl LayoutCraftApp {
                 painter.rect_stroke(frame, 0.0, egui::Stroke::new(2.0, chrome.accent), egui::StrokeKind::Inside);
             }
             let mut percent = zoom_percent(self.zoom, raster_scale);
-            if ui.add(egui::Slider::new(&mut percent, 5.0..=400.0).logarithmic(true).integer().suffix(" %").text("Zoom")).changed() {
+            if ui.add(egui::Slider::new(&mut percent, 5.0..=400.0).logarithmic(true).integer().suffix(" %").text(i18n::tr("overview.zoom"))).changed() {
                 let zoom = zoom_for_percent(percent, raster_scale);
                 self.pan *= zoom / self.zoom;
                 self.zoom = zoom;

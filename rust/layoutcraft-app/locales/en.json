@@ -91,5 +91,9 @@
   "snap.route_straight": "Straight lines",
   "snap.route_hover": "The route style connectors made from now on get, until the drawing is closed; not saved with the drawing",
   "pagelink.title": "Link to page",
-  "pagelink.prompt": "Link shape {shape} to a page:"
+  "pagelink.prompt": "Link shape {shape} to a page:",
+  "overview.title": "Page Overview",
+  "overview.empty": "Open a drawing to see its page here.",
+  "overview.hover": "Click or drag inside to move the view; drag the frame's border to zoom; turn the wheel to zoom",
+  "overview.zoom": "Zoom"
 }

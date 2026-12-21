@@ -53,9 +53,9 @@ Already in place and confirmed while comparing:
 - **`Cranky.toml` / `cargo-cranky`.** It is not in the offline registry cache (the maintainers build offline). The part that
   matters most for safety, an explicit allow-list of `unsafe` locations, is now in `AGENTS.md`. If a later review vendors
   `cargo-cranky`, the lint configuration can move there.
-- **Commit raw performance JSON beside each write-up.** `docs/07-known-gaps.md` already records the machine, the median of
-  three runs and what each measurement does not cover, but not raw JSON. Emitting raw JSON from `large_drawing_bench` and the
-  BPM corpus / wasm start-up experiments from the same note are a Todo for a later loop.
+- **Commit raw performance JSON beside each write-up.** Partly adopted: since 2026-12-21 `large_drawing_bench --json` emits the
+  platform, flags and every run's samples and medians as JSON (`docs/07-known-gaps.md`); the BPM corpus and wasm start-up
+  experiments from the same note still have no raw JSON.
 - **Progress-log fragment files.** LayoutCraft keeps one `CHANGELOG.md` and edits notes in `docs/` in place; fragment files would
   add a second place to read.
 

@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- `large_drawing_bench --json` prints the raw measurement document instead of the Markdown table: platform, flags, and for each size
+  every run's samples (ms) and medians, for keeping raw performance data beside a write-up (#354).
 - Languages: the New from template, Zoom and Ruler and Grid windows' texts moved to the message table (`template.*`, `zoom.*`, `ruler.*`
   and `common.apply` / `common.cancel` keys, plus `background.*`, `paper.*`, `container.*` and `snap.*` for the Background page, Paper
   colour, Container, Snap and Attach, Link to page, Page Overview, Outline and Hyperlinks windows in `locales/en.json`), after the

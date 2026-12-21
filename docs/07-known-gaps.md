@@ -184,7 +184,8 @@ each and a glued connector from every box to the next (made by the engine's own 
 draw the page as SVG and as PNG at half size, move ten shapes, undo. The drawing is built inside one page batch (`begin_batch`/`end_batch`,
 one undo step); `--commands` builds it one command at a time instead. Median of three runs; peak memory is the process's peak working set.
 Machine: Intel Core i5-8250U (4 cores, 1.6 GHz), 16 GB, Windows 11, release build. The editor (egui window) and the browser build were not
-timed: these are engine and renderer steps only.
+timed: these are engine and renderer steps only. Since 2026-12-21 `--json` prints one JSON document instead of the table: the platform,
+the flags, and for each size every run's samples (ms) and their medians, for keeping raw data beside a write-up.
 
 All three rows are the median of three runs measured on 2026-12-18 after #324 (an edit patches and imports only the shapes it changed,
 keeps the node cache up to 5000 top-level shapes, indexes glue and hops, reuses converted connectors and writes the page once) and #325

@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Version history: each kept version has a Compare version with the drawing button that opens Compare Documents against that version
+  (the open drawing is not changed) (#354).
 - Undo history lists the undone steps for Redo as well: pick one to redo it and the steps before it; the names follow the engine's redo
   stack and per-tab parking, and a new edit drops the redo list (#354).
 - Lay out the page from the ribbon: the Insert tab's Layout group has an **Auto Layout** button (with a hand-drawn layout icon) that

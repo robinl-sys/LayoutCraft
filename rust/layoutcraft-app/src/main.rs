@@ -9546,6 +9546,37 @@ Flow"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// A kept version can be compared with the open drawing: the Compare Documents window lists the differences and the
+    /// drawing is not changed.
+    #[test]
+    fn a_version_can_be_compared_with_the_open_drawing() {
+        let folder = std::env::temp_dir().join(format!("lc-version-compare-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (mut driver, _ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        let file = folder.join("keep.vsdx");
+        std::fs::write(&file, driver.app.engine.export().unwrap().to_vec()).unwrap();
+        driver.app.loaded_path = Some(file.clone());
+        driver.app.versions_dir = Some(folder.join("versions"));
+        let added = driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.finish_edit(&ctx, Ok(()), "Drew", Some(added));
+        driver.app.save();
+        let depth = driver.app.engine.undo_depth();
+        driver.app.run_action(&ctx, None, Some(crate::Action::VersionHistory));
+        driver.frames(3);
+        let compare: Vec<_> = driver.named.iter().filter(|(name, ..)| name.starts_with("Compare version 1 with the drawing")).map(|(_, rect, ..)| *rect).collect();
+        assert_eq!(compare.len(), 1, "{:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(compare[0].center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.compare_open && !driver.app.versions_open, "{}", driver.app.status);
+        assert!(driver.app.compare_diffs.iter().any(|diff| diff.kind == "added"), "the shape added after the version was saved is a difference: {}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth, "comparing changes nothing in the drawing");
+        assert!(!driver.app.dirty);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn a_part_of_a_group_is_picked_with_a_second_click_and_moved_on_its_own() {
         let (mut driver, ids) = Driver::new();
@@ -23410,6 +23441,7 @@ impl eframe::App for LayoutCraftApp {
         if self.versions_open {
             let mut open = true;
             let mut chosen: Option<PathBuf> = None;
+            let mut compare_version: Option<(PathBuf, String)> = None;
             let list = match (&self.versions_dir, &self.loaded_path) {
                 (Some(root), Some(path)) => Some(versions::list(root, path)),
                 _ => None,
@@ -23424,11 +23456,16 @@ impl eframe::App for LayoutCraftApp {
                 Some(list) => {
                     ui.label(format!("Earlier contents of this file, newest first (the last {} are kept). Opening one makes a new, unsaved drawing; the file is not changed.", versions::KEEP));
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                        for version in list {
+                        for (index, version) in list.iter().enumerate() {
                             let text = format!("{}, {} KB", versions::age(version.saved, host::now()), version.size.div_ceil(1024));
-                            if ui.button(format!("Open {text}")).clicked() {
-                                chosen = Some(version.path.clone());
-                            }
+                            ui.horizontal(|ui| {
+                                if ui.button(format!("Open {text}")).clicked() {
+                                    chosen = Some(version.path.clone());
+                                }
+                                if ui.button(format!("Compare version {} with the drawing ({text})", index + 1)).clicked() {
+                                    compare_version = Some((version.path.clone(), text.clone()));
+                                }
+                            });
                         }
                     });
                 }
@@ -23449,6 +23486,25 @@ impl eframe::App for LayoutCraftApp {
                     }
                     self.versions_open = false;
                     open = false;
+                }
+            }
+            if let Some((version, text)) = compare_version {
+                let result = (|| -> Result<Vec<layoutcraft_engine::compare::Diff>, String> {
+                    let bytes = std::fs::read(&version).map_err(|e| e.to_string())?;
+                    let mut other = Engine::new();
+                    other.open(bytes).map_err(|e| e.to_string())?;
+                    self.engine.compare_with(&other)
+                })();
+                match result {
+                    Ok(diffs) => {
+                        self.compare_name = format!("version {text}");
+                        self.compare_diffs = diffs;
+                        self.compare_open = true;
+                        self.versions_open = false;
+                        open = false;
+                        self.status = format!("Comparing the open drawing with an earlier version ({text})");
+                    }
+                    Err(error) => self.status = format!("Cannot compare with the version: {error}"),
                 }
             }
             if !open {

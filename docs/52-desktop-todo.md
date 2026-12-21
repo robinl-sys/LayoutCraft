@@ -475,9 +475,11 @@ Not built: a drop-down arrow on the Undo and Redo buttons of the quick access ba
 settings folder, one folder per file (named from a hash of its path), the newest 20 per file, none when the contents equal the newest kept, none for a
 file over 64 MB. Nothing is kept beside the drawing and nothing leaves the machine. File > "Version history..." lists them (age and size, newest first);
 choosing one opens it as a NEW, unsaved drawing, so a restore writes over nothing: Save as decides where it goes. It refuses while there are unsaved
-changes. Tests: `versions.rs` unit tests and the frame test `a_save_keeps_the_earlier_file_and_the_version_window_opens_it_as_an_unsaved_drawing`.
-Not built: a side-by-side compare with the current drawing (Review changes can compare two files already), naming or pinning a version, a limit in
-the settings, versions for Save a copy and for drawings saved by other programs.
+changes. Since 2026-12-21 each version also has **Compare version N with the drawing**: it opens the Compare Documents window with the differences
+between the open drawing and that version (the drawing is not changed; this works with unsaved changes). Tests: `versions.rs` unit tests and the frame
+tests `a_save_keeps_the_earlier_file_and_the_version_window_opens_it_as_an_unsaved_drawing` and `a_version_can_be_compared_with_the_open_drawing`.
+Not built: pictures of the two versions side by side (the compare is the list), naming or pinning a version, a limit in the settings, versions for Save
+a copy and for drawings saved by other programs.
 
 ## The colour picker (2026-12-17)
 

@@ -9,6 +9,9 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Accessibility round 2: the control-name test now opens the shape context menu, the Styles and Select ribbon drop-downs and the page
+  tab context menu (all named); the text alignment and vertical alignment buttons draw a 2 px focus outline and a 2 px selected border
+  (#354).
 - Printed header and footer marks now go on pages the PDF carries as pictures too (drawn as text over the picture; `PdfExport::marks_skipped`
   stays empty for callers) and Print Preview draws them over the page picture where the PDF puts them (#354).
 - Review partial keep: `Engine::review_accept_partial` keeps only chosen differences of a review batch (the drawing goes back to

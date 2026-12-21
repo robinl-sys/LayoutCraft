@@ -1269,7 +1269,8 @@ fn align_button(ui: &mut egui::Ui, mode: &str, name: &str, enabled: bool, select
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, name));
         let visuals = ui.style().interact_selectable(&response, selected);
-        ui.painter().rect(rect, visuals.corner_radius, visuals.weak_bg_fill, visuals.bg_stroke, egui::StrokeKind::Inside);
+        let border = if selected { egui::Stroke::new(2.0, visuals.bg_stroke.color) } else { visuals.bg_stroke };
+        ui.painter().rect(rect, visuals.corner_radius, visuals.weak_bg_fill, border, egui::StrokeKind::Inside);
         let (left, right) = (rect.center().x - 8.0, rect.center().x + 8.0);
         for (row, short) in [false, true, false, true].into_iter().enumerate() {
             let width = if short && mode != "justify" { 10.0 } else { 16.0 };
@@ -1280,6 +1281,9 @@ fn align_button(ui: &mut egui::Ui, mode: &str, name: &str, enabled: bool, select
             };
             let y = rect.center().y - 6.0 + 4.0 * row as f32;
             ui.painter().line_segment([egui::pos2(from, y), egui::pos2(from + width, y)], egui::Stroke::new(1.4, visuals.text_color()));
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(rect, visuals.corner_radius, egui::Stroke::new(2.0, ui.visuals().strong_text_color()), egui::StrokeKind::Inside);
         }
         response
     })
@@ -1294,7 +1298,8 @@ fn v_align_button(ui: &mut egui::Ui, place: &str, name: &str, enabled: bool, sel
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, name));
         let visuals = ui.style().interact_selectable(&response, selected);
-        ui.painter().rect(rect, visuals.corner_radius, visuals.weak_bg_fill, visuals.bg_stroke, egui::StrokeKind::Inside);
+        let border = if selected { egui::Stroke::new(2.0, visuals.bg_stroke.color) } else { visuals.bg_stroke };
+        ui.painter().rect(rect, visuals.corner_radius, visuals.weak_bg_fill, border, egui::StrokeKind::Inside);
         let frame = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, (rect.height() - 6.0).max(12.0)));
         let first = match place {
             "top" => frame.top() + 1.0,
@@ -1313,6 +1318,9 @@ fn v_align_button(ui: &mut egui::Ui, place: &str, name: &str, enabled: bool, sel
         };
         if let Some(y) = edge {
             ui.painter().line_segment([egui::pos2(frame.left(), y), egui::pos2(frame.right(), y)], egui::Stroke::new(1.8, visuals.text_color()));
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(rect, visuals.corner_radius, egui::Stroke::new(2.0, ui.visuals().strong_text_color()), egui::StrokeKind::Inside);
         }
         response
     })
@@ -4326,6 +4334,37 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             }
         };
         look(&mut driver, "start");
+        let menu_at = driver.middle_of(&ids[0]);
+        driver.run(vec![Event::PointerMoved(menu_at)]);
+        for pressed in [true, false] {
+            driver.run(vec![Event::PointerButton { pos: menu_at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        look(&mut driver, "shape context menu");
+        assert!(!driver.texts("Add callout").is_empty(), "the shape context menu was opened: {}", driver.app.status);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        let styles = *driver.texts("Styles \u{25be}").first().expect("the Styles drop-down");
+        driver.click(styles.center(), Modifiers::NONE);
+        look(&mut driver, "ribbon Styles menu");
+        assert!(!driver.texts("Quick styles").is_empty(), "the Styles drop-down opened: {}", driver.app.status);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        let select = *driver.texts("Select \u{25be}").first().expect("the Select drop-down");
+        driver.click(select.center(), Modifiers::NONE);
+        look(&mut driver, "ribbon Select menu");
+        assert!(!driver.texts("Select all").is_empty(), "the Select drop-down opened: {}", driver.app.status);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
+        let tab = *driver.texts("Page-1").first().expect("the page tab");
+        let tab_at = tab.center();
+        driver.run(vec![Event::PointerMoved(tab_at)]);
+        for pressed in [true, false] {
+            driver.run(vec![Event::PointerButton { pos: tab_at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        look(&mut driver, "page tab context menu");
+        assert!(!driver.texts("Rename the page").is_empty(), "the page tab menu was opened: {}", driver.app.status);
+        driver.key(Key::Escape, Modifiers::NONE);
+        driver.frames(3);
         driver.app.welcome_open = true;
         look(&mut driver, "welcome");
         driver.app.welcome_open = false;
@@ -4415,6 +4454,45 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.texts("Untitled 2").is_empty(), "the tab bar shows the second tab");
         driver.app.tabs.pop();
         assert!(findings.is_empty(), "controls without a name:\n{}", findings.join("\n"));
+    }
+
+    /// The small text alignment buttons take the keyboard focus and show it with a 2 px outline; the selected one has a 2 px border.
+    #[test]
+    fn the_text_alignment_buttons_show_focus_and_a_thicker_selected_border() {
+        let ctx = egui::Context::default();
+        let mut focused = false;
+        for frame in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0))), ..Default::default() };
+            let output = ctx.run_ui(input, |ui| {
+                ui.horizontal(|ui| {
+                    let response = crate::align_button(ui, "left", "Align Left", true, false);
+                    if frame == 0 {
+                        response.request_focus();
+                    } else {
+                        focused = response.has_focus();
+                    }
+                    let _ = crate::v_align_button(ui, "top", "Align Top", true, false);
+                });
+            });
+            let shapes = output.shapes.clone();
+            std::mem::forget(output);
+            if frame == 1 {
+                let ring = shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.width >= 2.0 && rect.rect.width() >= 20.0 && rect.rect.height() >= 20.0));
+                assert!(focused, "the text alignment button takes the keyboard focus");
+                assert!(ring, "the focused alignment button draws a 2 px focus outline");
+            }
+        }
+        // a selected button has a 2 px border (a second, non-colour signal besides its fill)
+        let ctx = egui::Context::default();
+        let output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0))), ..Default::default() }, |ui| {
+            ui.horizontal(|ui| {
+                let _ = crate::align_button(ui, "left", "Align Left", true, true);
+            });
+        });
+        let shapes = output.shapes.clone();
+        std::mem::forget(output);
+        let thick = shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.width >= 2.0 && rect.rect.width() >= 20.0));
+        assert!(thick, "the selected alignment button has a 2 px border");
     }
 
     #[test]

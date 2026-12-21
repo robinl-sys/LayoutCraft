@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 115 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 116 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -118,6 +118,8 @@ PDF export, a long-lived multi-document mode.
 `list_callouts`, `add_callout` (target, text, optional width and height in inches), `attach_callout` (callout, target) and `detach_callout` (callout) work on the callout relationship of `docs/45-containers.md`. Adding a callout (its rounded shape, text and attachment; engine `callout_add`), attaching and detaching are one undo step each.
 
 `create_list` (ids, direction right, left, down or up): put shapes into a new list; the first stays, the rest follow with a 1.5 mm gap, the list is the box round them; one undo step.
+
+`add_list_item` (list, item, optional index): add a page-level plain shape to an existing list at that place (0 = first; default the end): the items take their places again from the list's corner in its direction with the 1.5 mm gap, the others move on one place and the list grows; one undo step. Refuses a shape already in a list or container, inside a group, an index past the end, or a shape that is not a list.
 
 `create_table` (left, top, rows, columns, optional cellWidth, cellHeight, header, cells): draw a table as a group of rectangles; one undo step.
 

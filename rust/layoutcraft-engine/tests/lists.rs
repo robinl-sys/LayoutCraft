@@ -62,3 +62,54 @@ fn the_four_directions_put_the_next_item_on_their_side() {
     assert!(engine.list_create(0, &ids, 9).is_err(), "a direction that does not exist");
     assert!(engine.list_create(0, &[], 2).is_err(), "nothing to hold");
 }
+
+#[test]
+fn adding_an_item_at_an_index_keeps_the_order_and_grows_the_list_in_one_undo_step() {
+    let (mut engine, ids) = three();
+    let c_before = page_shape_box(&engine, &ids[2]);
+    let list = engine.list_create(0, &[ids[0].clone(), ids[1].clone()], 2).unwrap();
+    let before = page_shape_box(&engine, &list);
+    let depth = engine.undo_depth();
+    engine.list_add_item(0, &list, &ids[2], Some(1)).unwrap();
+    assert_eq!(engine.undo_depth(), depth + 1, "one undo step");
+    let model: serde_json::Value = serde_json::from_str(&engine.json().unwrap()).unwrap();
+    let record = model["pages"][0]["containers"].as_array().unwrap().iter().find(|r| r["visioId"].as_str() == Some(list.as_str())).expect("the list record");
+    let order: Vec<&str> = record["items"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+    assert_eq!(order, [ids[0].as_str(), ids[2].as_str(), ids[1].as_str()], "the new item is between the other two");
+    let (a, c, b) = (page_shape_box(&engine, &ids[0]), page_shape_box(&engine, &ids[2]), page_shape_box(&engine, &ids[1]));
+    let gap = |top: (f64, f64, f64, f64), below: (f64, f64, f64, f64)| below.1 - top.3;
+    assert!(gap(a, c) >= 0.0 && gap(a, c) < 0.1 * 96.0, "a small gap after the first item: {}", gap(a, c));
+    assert!(gap(c, b) >= 0.0 && gap(c, b) < 0.1 * 96.0, "a small gap after the new item: {}", gap(c, b));
+    assert!((c.0 - a.0).abs() < 1e-6 && (b.0 - a.0).abs() < 1e-6, "all lined up on the first item's left edge");
+    let grown = page_shape_box(&engine, &list);
+    for item in [a, c, b] {
+        assert!(grown.0 <= item.0 + 1e-6 && grown.1 <= item.1 + 1e-6 && grown.2 >= item.2 - 1e-6 && grown.3 >= item.3 - 1e-6, "{grown:?} holds {item:?}");
+    }
+    assert!(grown.3 > before.3 + 0.1 * 96.0, "the list grew downward to hold the new item: {grown:?} was {before:?}");
+    engine.undo().unwrap();
+    assert_eq!(page_shape_box(&engine, &ids[2]), c_before, "undo puts the new item back where it was");
+    let model: serde_json::Value = serde_json::from_str(&engine.json().unwrap()).unwrap();
+    let record = model["pages"][0]["containers"].as_array().unwrap().iter().find(|r| r["visioId"].as_str() == Some(list.as_str())).expect("the list record");
+    let order: Vec<&str> = record["items"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+    assert_eq!(order, [ids[0].as_str(), ids[1].as_str()], "the list has its two items back");
+}
+
+#[test]
+fn adding_to_a_horizontal_list_appends_on_the_right_and_bad_requests_are_refused() {
+    let (mut engine, ids) = three();
+    let list = engine.list_create(0, &[ids[0].clone(), ids[1].clone()], 0).unwrap();
+    engine.list_add_item(0, &list, &ids[2], None).unwrap();
+    let (b, c) = (page_shape_box(&engine, &ids[1]), page_shape_box(&engine, &ids[2]));
+    assert!(c.0 > b.2 && c.0 - b.2 < 0.1 * 96.0, "the new item follows on the right with a gap: {b:?} {c:?}");
+    assert!((c.1 - b.1).abs() < 1e-6, "lined up on the first item's top");
+    assert!(engine.list_add_item(0, &list, &ids[0], None).is_err(), "an item already in the list");
+    assert!(engine.list_add_item(0, &list, &list, None).is_err(), "the list itself");
+    assert!(engine.list_add_item(0, &list, "no-such-shape", None).is_err());
+    assert!(engine.list_add_item(0, &list, &ids[0], Some(9)).is_err(), "an index past the end");
+    let (_, other) = {
+        let (mut engine, other) = three();
+        engine.draw(0, 0, 7.0, 6.0, 8.0, 7.0).unwrap();
+        (engine, other)
+    };
+    assert!(engine.list_add_item(0, &ids[0], &other[2], None).is_err(), "a shape that is not a list");
+}

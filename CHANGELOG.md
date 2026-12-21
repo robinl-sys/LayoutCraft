@@ -9,6 +9,9 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Add an item to an existing list at an index: engine `Engine::list_add_item` and MCP `add_list_item` (index 0 = first, default
+  the end) move the items into their places in the list's direction, grow the list and name the new item in it, as one undo step;
+  Visio's measured list relationships are updated (craft-vsdx `list_info` / `set_list_items`). The tool list is 116 tools (#354).
 - Insert a table from the desktop app: the page right-click menu has **Insert table...** (rows, columns, cell width and height,
   header row), which puts a group of rectangles in the middle of the page as one undo step (engine `table_create`; cells are
   edited as rectangles, there is no native table object yet) (#354). The Insert tab's Diagram Parts group also has **Table**,

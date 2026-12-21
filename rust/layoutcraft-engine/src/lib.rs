@@ -2264,6 +2264,105 @@ impl Engine {
         Ok(list)
     }
 
+    /// Add the page shape `item` to the existing list `list` of `page` at position `index` (0 = first; `None` = the end),
+    /// ONE undo step. The items take their places again from the list's corner in its direction with the 1.5 mm gap (the
+    /// measured `DropIntoList`: an item inserted before others moves them one place on and the list grows to hold all);
+    /// the new item names the list and the list names it in its `Relationships` (docs/45-containers.md). Refused for a
+    /// shape that is not a page-level plain shape or already belongs to a list or a container, an index past the end, or
+    /// a shape that is not a list.
+    pub fn list_add_item(&mut self, page: usize, list: &str, item: &str, index: Option<usize>) -> Result<(), String> {
+        use layoutcraft_vsdx::containers::{list_info, set_list_items, LIST_GAP};
+        if list == item {
+            return Err("a list cannot hold itself".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let part = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.part.clone();
+        let page_xml = package.text(&part).map_err(|e| e.to_string())?;
+        let (mut items, direction) = list_info(page_xml, list).ok_or_else(|| format!("shape {list} is not a list"))?;
+        let at = index.unwrap_or(items.len());
+        if at > items.len() {
+            return Err(format!("index {at} is past the end of the list: the list has {} item(s) (0 to {})", items.len(), items.len()));
+        }
+        if items.iter().any(|existing| existing == item) {
+            return Err(format!("shape {item} is already in the list"));
+        }
+        let page_shapes = self.document.as_ref().ok_or("no document")?.pages.get(page).ok_or("no such page")?;
+        let shape = page_shapes.shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(item)).ok_or_else(|| format!("shape {item} is not on the page"))?;
+        if shape.group.is_some() {
+            return Err(format!("shape {item} is inside a group"));
+        }
+        if !shape.list_of.is_empty() || !shape.containers.is_empty() {
+            return Err(format!("shape {item} already belongs to a list or a container"));
+        }
+        let boxes = self.boxes(page);
+        let height = self.page_height_in(page)?;
+        // scene pixels (96 to the inch, y down) to page inches (y up): boxes as (left, bottom, right, top)
+        let to_page = |b: &Bounds| (b.0 / 96.0, height - b.3 / 96.0, b.2 / 96.0, height - b.1 / 96.0);
+        let list_box = boxes.get(list).map(to_page).ok_or_else(|| format!("shape {list} is not on the page"))?;
+        let item_box = boxes.get(item).map(to_page).ok_or_else(|| format!("shape {item} is not on the page"))?;
+        items.insert(at, item.to_string());
+        let size_of = |id: &str| -> Result<(f64, f64), String> {
+            let b = if id == item { item_box } else { boxes.get(id).map(to_page).ok_or_else(|| format!("a list item {id} is not on the page"))? };
+            Ok((b.2 - b.0, b.3 - b.1))
+        };
+        let (left, bottom, right, top) = list_box;
+        let mut placed: Vec<(String, (f64, f64, f64, f64))> = Vec::new();
+        match direction {
+            0 => {
+                let mut x = left;
+                for id in &items {
+                    let (w, h) = size_of(id)?;
+                    let rect = (x, top - h, x + w, top);
+                    x = rect.2 + LIST_GAP;
+                    placed.push((id.clone(), rect));
+                }
+            }
+            1 => {
+                let mut x = right;
+                for id in &items {
+                    let (w, h) = size_of(id)?;
+                    let rect = (x - w, top - h, x, top);
+                    x = rect.0 - LIST_GAP;
+                    placed.push((id.clone(), rect));
+                }
+            }
+            2 => {
+                let mut y = top;
+                for id in &items {
+                    let (w, h) = size_of(id)?;
+                    let rect = (left, y - h, left + w, y);
+                    y = rect.1 - LIST_GAP;
+                    placed.push((id.clone(), rect));
+                }
+            }
+            _ => {
+                let mut y = bottom;
+                for id in &items {
+                    let (w, h) = size_of(id)?;
+                    let rect = (left, y, left + w, y + h);
+                    y = rect.3 + LIST_GAP;
+                    placed.push((id.clone(), rect));
+                }
+            }
+        }
+        let all = placed.iter().map(|(_, r)| *r).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))).ok_or("no items")?;
+        let bytes = set_list_items(package, page, list, &items, item).map_err(|e| e.to_string())?;
+        let package = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let mut patches: Vec<layoutcraft_vsdx::writer::ShapeCellPatch> = placed
+            .iter()
+            .map(|(id, r)| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set_cached("PinX", format!("{}", (r.0 + r.2) / 2.0)).set_cached("PinY", format!("{}", (r.1 + r.3) / 2.0)))
+            .collect();
+        patches.push(
+            layoutcraft_vsdx::writer::ShapeCellPatch::new(list)
+                .set_cached("PinX", format!("{}", (all.0 + all.2) / 2.0))
+                .set_cached("PinY", format!("{}", (all.1 + all.3) / 2.0))
+                .set_cached("Width", format!("{}", all.2 - all.0))
+                .set_cached("Height", format!("{}", all.3 - all.1)),
+        );
+        let bytes = patch_page_cells(&package, page, &patches).map_err(|e| e.to_string())?;
+        self.commit(bytes)
+    }
+
     /// Whether the container `id` of `page` says so itself (it has the cells of a container, not only members), and if so
     /// whether its membership is locked.
     pub fn container_lock(&self, page: usize, id: &str) -> Option<bool> {

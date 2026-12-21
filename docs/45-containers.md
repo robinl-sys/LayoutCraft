@@ -179,8 +179,11 @@ automation (the application's drag was not measured; as for containers, automati
 - `Engine::list_create(page, ids, direction)` (0 right, 1 left, 2 down, 3 up) lays the items out as measured: the first stays, each next follows with
   the 1.5 mm gap, items are lined up on the first one's left edge (vertical) or top edge (horizontal), the list is the box round them with no margin.
   One undo step. MCP: `create_list` (tool 90).
-- Not built: adding an item at an index to an existing list, closing up after a delete, growing the list when an item changes, the guarded width of
-  an item, a menu entry in the desktop app, and the swimlane measurement.
+- Adding an item at an index to an existing list exists since 2026-12-21 (PR #354): `Engine::list_add_item(page, list, item, index)` and MCP
+  `add_list_item`; the items take their places again from the list's corner in its direction (measured `DropIntoList`: the new item is at the
+  index, the others move on one place, the list grows by the item and a gap), and the list and item name each other. One undo step. Not built:
+  closing up after a delete, growing the list when an item changes, the guarded width of an item, a desktop command or drag, and the swimlane
+  measurement.
 
 Not established: the application's own drag of an item into or within a list (reordering), what the application does on deleting an item, a
 horizontal list's treatment of items of unequal height, and swimlanes.

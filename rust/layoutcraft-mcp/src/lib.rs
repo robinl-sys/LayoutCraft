@@ -1366,6 +1366,20 @@ impl Server {
                 let id = self.engine.list_create(p, &ids_of(a)?, direction)?;
                 Ok(pretty(&json!({ "id": id })))
             }
+            "add_list_item" => {
+                let p = self.page(a)?;
+                let list = required_text(a, "list")?;
+                let item = required_text(a, "item")?;
+                let index = match a.get("index").filter(|v| !v.is_null()) {
+                    None => None,
+                    Some(value) => {
+                        let number = value.as_u64().ok_or("index must be a whole number of at least 0")?;
+                        Some(usize::try_from(number).map_err(|_| "index is too large")?)
+                    }
+                };
+                self.engine.list_add_item(p, &list, &item, index)?;
+                Ok(pretty(&json!({ "list": list, "item": item })))
+            }
             "create_table" => {
                 let p = self.page(a)?;
                 let count = |key: &str| a.get(key).and_then(Value::as_u64).filter(|n| *n >= 1).map(|n| n as usize).ok_or_else(|| format!("{key} must be a whole number of at least 1"));
@@ -1747,7 +1761,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 115);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 116);
         for tool in want["tools"].as_array().unwrap() {
             assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
         }
@@ -1886,6 +1900,21 @@ mod tests {
         assert!(second["x"].as_f64().unwrap() > first["x"].as_f64().unwrap() + first["w"].as_f64().unwrap(), "the second item follows on the right");
         assert_eq!(first["y"], second["y"], "the items line up on the first one's top");
         assert!(call(&mut s, "create_list", json!({"ids":[a],"direction":"sideways"})).0);
+        // add an item at an index to the existing list: one undo step, in the order asked
+        let list = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        let c = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2})).1);
+        let (err, text) = call(&mut s, "add_list_item", json!({"list":list.clone(), "item":c.clone(), "index":1}));
+        assert!(!err, "{text}");
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let at = |wanted: &str| shapes.as_array().unwrap().iter().find(|r| r["id"] == wanted).unwrap().clone();
+        let (first, middle, last) = (at(&a), at(&c), at(&b));
+        assert!(middle["x"].as_f64().unwrap() > first["x"].as_f64().unwrap() + first["w"].as_f64().unwrap(), "the new item is second");
+        assert!(last["x"].as_f64().unwrap() > middle["x"].as_f64().unwrap() + middle["w"].as_f64().unwrap(), "the old second item moved on one place");
+        assert_eq!(call(&mut s, "undo", json!({})).1, "undone");
+        assert!(call(&mut s, "add_list_item", json!({"list":a.clone(),"item":c.clone()})).0, "a shape that is not a list");
+        assert!(call(&mut s, "add_list_item", json!({"list":list.clone(),"item":c.clone(),"index":9})).0, "an index past the end");
+        assert!(call(&mut s, "add_list_item", json!({"list":list.clone(),"item":a.clone()})).0, "an item already in the list");
+        assert!(call(&mut s, "add_list_item", json!({"item":c})).0, "list is required");
     }
 
     #[test]

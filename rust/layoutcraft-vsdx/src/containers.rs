@@ -313,6 +313,48 @@ pub const LIST_GAP: f64 = 1.5 / 25.4;
 const LIST_ITEMS: u32 = 2;
 const IN_LIST: u32 = 5;
 
+/// The items (in list order) and direction (0 left to right, 1 right to left, 2 top to bottom, 3 bottom to top) of the
+/// list `id` of a page, from its `msvStructureType` cell and the term 2 of its `Relationships` formula; `None` when the
+/// shape is not a list. A list read from a file that states the term 2 but no `msvStructureType` still counts as a list.
+pub fn list_info(page_xml: &str, id: &str) -> Option<(Vec<String>, u32)> {
+    let tree = roxmltree::Document::parse(page_xml).ok()?;
+    let shape = tree.descendants().find(|node| node.tag_name().name() == "Shape" && node.attribute("ID") == Some(id))?;
+    let formula = shape
+        .children()
+        .find(|child| child.tag_name().name() == "Cell" && child.attribute("N") == Some("Relationships"))
+        .and_then(|child| child.attribute("F"))
+        .unwrap_or("");
+    let items: Vec<String> = parse_relationships(formula).into_iter().filter(|(kind, _)| *kind == ITEMS).flat_map(|(_, ids)| ids).collect();
+    let kind = user_value(shape, "msvStructureType").unwrap_or_default();
+    if kind.trim_matches('"') != "List" && items.is_empty() {
+        return None;
+    }
+    let direction = user_value(shape, "msvSDListDirection").and_then(|value| value.parse::<u32>().ok()).filter(|direction| *direction <= 3).unwrap_or(2);
+    Some((items, direction))
+}
+
+/// Set the items of the list `list_id` of page `page_index` to `items` in that order (the list's `Relationships` term 2),
+/// and make `added` name the list in its term 5 (its other terms stay). Returns the new package bytes; the caller places
+/// the items and resizes the list.
+pub fn set_list_items(package: &Package, page_index: usize, list_id: &str, items: &[String], added: &str) -> Result<Vec<u8>> {
+    let part = package.pages()?.get(page_index).ok_or_else(|| Error(format!("page {page_index} is out of range")))?.part.clone();
+    let (formulas, _) = page_membership(package.text(&part)?);
+    let current = formulas.get(list_id).cloned().unwrap_or_default();
+    let mut formula = current.clone();
+    for old in parse_relationships(&current).into_iter().filter(|(kind, _)| *kind == ITEMS).flat_map(|(_, ids)| ids) {
+        formula = with_membership(Some(&formula), ITEMS, &old, false);
+    }
+    for item in items.iter().rev() {
+        formula = with_membership(Some(&formula), ITEMS, item, true);
+    }
+    let item_formula = with_membership(formulas.get(added).map(String::as_str), LISTED_IN, list_id, true);
+    let patches = vec![
+        crate::writer::ShapeCellPatch::new(list_id).set_with_formula("Relationships", "0", formula),
+        crate::writer::ShapeCellPatch::new(added).set_with_formula("Relationships", "0", item_formula),
+    ];
+    crate::writer::patch_page_cells(package, page_index, &patches)
+}
+
 /// Put a new list round the shapes `items` (in list order) of page `page_index`: the box (`left`, `bottom`, `width`, `height`, page inches,
 /// y up) with the cells Visio's own lists have: `User.msvStructureType` "List", the direction (0 left to right, 1 right to left, 2 top to bottom,
 /// 3 bottom to top) and the gap. The list and its items name each other as Visio writes it. The items are not moved here (the engine places

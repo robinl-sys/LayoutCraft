@@ -50,7 +50,8 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   callout relationship, its tail and attach/detach, and `create_list`, are built in the engine and MCP (2026-12-16). Since
   2026-12-21 a shape's right-click menu has **Add callout** (rounded callout with text "Callout", placed like a dropped
   callout and attached, one undo step; engine `callout_add`), a callout's menu has **Detach callout**, and the selection's
-  menu has **Make list** in four directions (engine `list_create`, one undo step). Since 2026-12-21 the page's right-click menu has **Insert table...** (rows, columns, cell size, header row: a group of rectangles,
+  menu has **Make list** in four directions (engine `list_create`, one undo step); MCP `add_list_item` adds a shape to an existing list
+  at an index (2026-12-21, engine `list_add_item`), with no desktop command or drag for it yet. Since 2026-12-21 the page's right-click menu has **Insert table...** (rows, columns, cell size, header row: a group of rectangles,
   one undo step, engine `table_create`), and the Insert tab's Diagram Parts group has Table, Callout and List buttons (List is left to
   right; the shape menu has all four directions). There is still no native table object or cell grid editor. Swimlanes and
   the application's own drag of callouts and list items are still
@@ -179,7 +180,7 @@ Two notes for the people who change the hosts:
 
 - The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
   `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
-- The MCP server has 115 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
+- The MCP server has 116 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
   version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 
@@ -263,7 +264,7 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
 - **Keep:** everything done since the start becomes ONE undo step (`collapse_history`). **Reject:** the drawing goes back to Before; the batch is merged into one undo step and the return is one more, so a single Undo brings the rejected changes back. Rejecting when nothing changed adds no undo step.
 - **One review at a time.** Opening or creating another drawing ends it, and so does undoing past its start (the next call says so). A review is kept in memory only: closing the app ends it, the edits stay.
 - **Desktop:** File > "Review changes..." starts a review and opens the Review window (counts, the list of differences up to 200 with a tick box each, Keep the changes, Keep selected differences, Reject the changes). Closing the window only hides it; File > Review changes shows it again. The ticks start all on and reset when the number of differences changes; Keep selected differences is enabled when some but not all are ticked, runs `review_accept_partial` as one undo step, and a refusal from the engine (a page added/removed or a picture) is shown in the window while the review stays open (`review_error`).
-- **MCP:** `review_begin`, `review_changes` (the differences; with `page` and `path` the Before picture as SVG below the root), `review_accept` (with optional `keep` positions for a partial keep), `review_reject`: 115 tools. An assistant calls `review_begin` first, edits, and the person looks at the window and decides; the assistant should not accept for the person.
+- **MCP:** `review_begin`, `review_changes` (the differences; with `page` and `path` the Before picture as SVG below the root), `review_accept` (with optional `keep` positions for a partial keep), `review_reject`: 116 tools. An assistant calls `review_begin` first, edits, and the person looks at the window and decides; the assistant should not accept for the person.
 - **Tests:** `layoutcraft-engine/tests/review.rs` (changes by kind, keep as one step, reject and its undo, nothing changed, the Before picture, ending a review), the MCP tool test (below the root, one at a time), the app test (reject, then keep as one undo step).
 - **Before and After pictures side by side (2026-12-21):** the Review window shows the Before and After pictures of the shown page next to each other, framed to the whole page (engine `review_before_rgba` and `review_after_rgba`, same size and scale so changes line up), redrawn when the drawing changes (key: page, scale, undo depth, page count). Test: app `the_review_window_shows_before_and_after_pictures_side_by_side`, engine review test.
 - **Marked on the drawing (2026-12-21):** while the Review window is open, the shapes and connectors of the shown page that were added or changed since the review began are framed on the canvas and tagged "Added" (green) or "Changed" (amber); the window says so and the marks go when the changes are kept, rejected or the window is closed. Removed shapes are not on the page any more: they stay in the list and the Before picture. Test: app `the_review_window_marks_added_and_changed_shapes_on_the_drawing`.

@@ -2736,6 +2736,73 @@ impl Engine {
         self.one_step_or_nothing(depth, result)
     }
 
+    /// Insert a default-size closed shape of `kind` (0 rectangle, 1 rounded rectangle, 2 ellipse, 3 diamond, 4 triangle, 5 text box)
+    /// onto connector `connector`, centred at the point halfway along its route, and split the connector in two: from the old
+    /// begin end to the new shape, and from the new shape to the old end. Glued ends stay glued to the same shapes (and connection
+    /// points), loose ends stay at their page position, the two new connectors keep the old connector's route style and line ends
+    /// (arrowheads and sizes), and the old connector is removed. ONE undo step; returns the new shape's id.
+    pub fn insert_shape_on_connector(&mut self, page: usize, connector: &str, kind: i32) -> Result<String, String> {
+        if !(0..=5).contains(&kind) {
+            return Err(format!("shape kind {kind} cannot be inserted on a connector (use 0 to 5: rectangle, rounded rectangle, ellipse, diamond, triangle or text box)"));
+        }
+        let list: serde_json::Value = serde_json::from_str(&self.connectors_json(page)?).map_err(|e| e.to_string())?;
+        let found = list.as_array().and_then(|list| list.iter().find(|c| c["id"].as_str() == Some(connector))).ok_or_else(|| format!("shape {connector} is not a connector"))?.clone();
+        let end_point = |end: &str| -> Result<(f64, f64), String> {
+            let e = &found[end];
+            Ok((e["x"].as_f64().ok_or("the connector end has no position")?, e["y"].as_f64().ok_or("the connector end has no position")?))
+        };
+        let end_target = |end: &str| -> Result<EndTarget, String> {
+            let (x, y) = end_point(end)?;
+            Ok(match found[end]["glue"]["sheet"].as_str() {
+                Some(sheet) => EndTarget::Glue(sheet.to_string(), found[end]["glue"]["n"].as_u64().map(|n| n as usize)),
+                None => EndTarget::Free(x, y),
+            })
+        };
+        let (begin_target, end_target) = (end_target("begin")?, end_target("end")?);
+        let route: Vec<(f64, f64)> = found["route"].as_array().map(|list| list.iter().filter_map(|p| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?))).collect()).unwrap_or_default();
+        let midpoint = match route_midpoint(&route) {
+            Some(point) => point,
+            None => {
+                let ((bx, by), (ex, ey)) = (end_point("begin")?, end_point("end")?);
+                ((bx + ex) / 2.0, (by + ey) / 2.0)
+            }
+        };
+        // the old connector's own route style and line ends, so the two halves look like it
+        let stored = self.document.as_ref().and_then(|document| document.pages.get(page)).and_then(|page| page.connectors.iter().find(|c| c.visio_id.as_deref() == Some(connector)));
+        let old_style = stored.and_then(|c| c.route_style);
+        let arrows: Option<serde_json::Map<String, serde_json::Value>> = serde_json::from_str::<serde_json::Value>(&self.shape_sheet_json(page, connector)?)
+            .ok()
+            .and_then(|sheet| {
+                let cells = sheet["cells"].as_array()?.clone();
+                let mut out = serde_json::Map::new();
+                for (cell, key) in [("BeginArrow", "beginArrow"), ("EndArrow", "endArrow"), ("BeginArrowSize", "beginArrowSize"), ("EndArrowSize", "endArrowSize")] {
+                    if let Some(value) = cells.iter().find(|c| c["name"] == cell).and_then(|c| c["value"].as_str()).and_then(|v| v.trim().parse::<u64>().ok()) {
+                        out.insert(key.to_string(), serde_json::json!(value));
+                    }
+                }
+                (!out.is_empty()).then_some(out)
+            });
+        let previous_style = self.connector_route_style;
+        match old_style {
+            Some(2) => self.connector_route_style = ConnectorRouteStyle::Straight,
+            Some(1) => self.connector_route_style = ConnectorRouteStyle::RightAngle,
+            _ => {}
+        }
+        let depth = self.undo_depth();
+        let result = (|| -> Result<String, String> {
+            let shape = self.place_shape(page, kind, midpoint.0, midpoint.1)?;
+            let first = self.add_connector_between(page, &begin_target, &EndTarget::Glue(shape.clone(), None))?;
+            let second = self.add_connector_between(page, &EndTarget::Glue(shape.clone(), None), &end_target)?;
+            if let Some(style) = arrows {
+                self.edit(page, 10, &format!("{first}\n{second}\n{}", serde_json::Value::Object(style)), 0.0, 0.0, 0.0, 0.0, 0)?;
+            }
+            self.edit(page, 4, connector, 0.0, 0.0, 0.0, 0.0, 0)?;
+            Ok(shape)
+        })();
+        self.connector_route_style = previous_style;
+        self.one_step_or_nothing(depth, result)
+    }
+
     /// Make the edits since undo depth `depth` one step when they all worked, else take them back.
     fn one_step_or_nothing<T>(&mut self, depth: usize, result: Result<T, String>) -> Result<T, String> {
         match result {
@@ -4099,4 +4166,27 @@ mod page_break_tests {
         assert!(x.len() == 1 && y.is_empty(), "{x:?} {y:?}");
         assert!((x[0] - 8.0 / (10.5 / 8.5)).abs() < 1e-9 && across == 2 && down == 1, "{x:?} {across} {down}");
     }
+}
+
+/// The point halfway along a polyline route (by length), or `None` when it has no segment with length. Used by
+/// [`Engine::insert_shape_on_connector`].
+fn route_midpoint(route: &[(f64, f64)]) -> Option<(f64, f64)> {
+    if route.len() < 2 {
+        return None;
+    }
+    let length = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
+    let total: f64 = route.windows(2).map(|pair| length(pair[0], pair[1])).sum();
+    if !(total > 1e-9) {
+        return None;
+    }
+    let mut left = total / 2.0;
+    for pair in route.windows(2) {
+        let one = length(pair[0], pair[1]);
+        if one >= left && one > 0.0 {
+            let t = left / one;
+            return Some((pair[0].0 + (pair[1].0 - pair[0].0) * t, pair[0].1 + (pair[1].1 - pair[0].1) * t));
+        }
+        left -= one;
+    }
+    route.last().copied()
 }

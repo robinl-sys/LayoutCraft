@@ -7385,6 +7385,45 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         }
     }
 
+    /// Right-clicking a connector offers Insert shape on connector: the chosen shape lands on the route and the connector
+    /// is split into two in one undo step.
+    #[test]
+    fn the_context_menu_of_a_connector_inserts_a_shape_on_it() {
+        let (mut driver, ids) = Driver::new();
+        let connector = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let route = driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).expect("the connector is drawn").1;
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let at = driver.app.scene_to_screen(route[0] + (route[1] - route[0]) * 0.5, image);
+        driver.run(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        driver.frames(3);
+        let menu = *driver.texts("Insert shape on connector").first().expect("the menu offers the insert");
+        driver.click(menu.center(), Modifiers::NONE);
+        driver.frames(3);
+        let ellipse = *driver.texts("Ellipse").first().expect("the menu offers Ellipse");
+        driver.click(ellipse.center(), Modifiers::NONE);
+        driver.frames(4);
+        driver.wait_for_the_page();
+        let selected = driver.app.all_selected();
+        assert_eq!(selected.len(), 1, "{}", driver.app.status);
+        let new_shape = selected[0].clone();
+        assert_ne!(new_shape, connector, "the new shape is selected, not the old connector");
+        let doc = driver.app.engine.document().unwrap();
+        assert!(doc.pages[0].connectors.iter().all(|c| c.visio_id.as_deref() != Some(connector.as_str())), "the old connector is gone");
+        assert_eq!(doc.pages[0].connectors.len(), 2, "split into two connectors");
+        driver.app.engine.undo().unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(2);
+        let doc = driver.app.engine.document().unwrap();
+        assert_eq!(doc.pages[0].connectors.len(), 1, "one undo restores the original connector");
+        assert_eq!(doc.pages[0].connectors[0].visio_id.as_deref(), Some(connector.as_str()));
+    }
+
     /// The right-click command puts a shape placed from a master back to the master's size and angle, keeping its pin.
     #[test]
     fn the_context_menu_resets_a_master_instance_scale_and_rotation() {
@@ -20184,6 +20223,7 @@ impl eframe::App for LayoutCraftApp {
                 let switches = self.selected.clone().map(|id| (self.handles_of(&id).actions, id));
                 let single_shape = if has_selection && !several { self.selected.clone() } else { None };
                 let page_link = single_shape.as_deref().and_then(|id| self.page_link_target(self.page_index, id));
+                let connector_selected = single_shape.as_ref().is_some_and(|id| self.is_connector(id));
                 let mut switched = None;
                 if !magnifier {
                     response.context_menu(|ui| {
@@ -20255,6 +20295,16 @@ impl eframe::App for LayoutCraftApp {
                                 ui.close();
                             }
                             pick(ui, "Style settings", true, Action::StyleSettings);
+                            if connector_selected {
+                                ui.menu_button("Insert shape on connector", |ui| {
+                                    for (kind, name) in [(0, "Rectangle"), (1, "Rounded rectangle"), (2, "Ellipse"), (3, "Diamond"), (4, "Triangle"), (5, "Text box")] {
+                                        if ui.button(name).clicked() {
+                                            action = Some(Action::InsertOnConnector(kind));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
                             // opens the window; it stays as it is when it is open already
                             if ui.button("Shape Fields").clicked() {
                                 if self.data_pane.is_none() {
@@ -22326,6 +22376,16 @@ impl LayoutCraftApp {
                 };
                 self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
             }
+            Some(Action::InsertOnConnector(kind)) => {
+                let selected = self.selected.clone();
+                let result = match &selected {
+                    Some(id) if self.is_connector(id) => self.engine.insert_shape_on_connector(self.page_index, id, kind),
+                    Some(_) => Err("select a connector to insert a shape on it".to_string()),
+                    None => Err("no connector is selected".to_string()),
+                };
+                let new_shape = result.as_ref().ok().cloned();
+                self.finish_edit(&ctx, result.map(|_| ()), "Inserted a shape on the connector", new_shape.or(selected));
+            }
             Some(Action::AutoLayout) => {
                 let picked = self.all_selected();
                 self.layout_window = Some(LayoutWindow { down: true, spacing: 1, ids: if picked.len() >= 2 { picked } else { Vec::new() } });
@@ -22712,6 +22772,8 @@ enum Action {
     ResetToMaster,
     /// Keep the selected connector's route (true) or give it back to the router (false).
     PinRoute(bool),
+    /// Insert a shape of this draw kind (0..5) on the selected connector, splitting it in two.
+    InsertOnConnector(i32),
     /// Keep (or give back to the router) the routes of the selected connectors, or of every connector of the page.
     PinRoutes { all: bool, pinned: bool },
     /// Take the lasso: the next drag selects what it encloses.

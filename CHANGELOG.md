@@ -25,6 +25,10 @@ the GitHub releases page.
 - Performance benchmark: `large_drawing_bench` now also times PNG renders at 0.5x, 1x and 2x and has a `--pictures` mode for
   generated drawings of embedded SVG pictures; `tools/bench-large-drawings.sh` runs both and the timings are recorded in
   docs/07 (#349). Measurement only, no timing assertions.
+- Insert a shape on a connector: right-click a connector > Insert shape on connector (rectangle, rounded rectangle,
+  ellipse, diamond, triangle or text box) puts a new shape halfway along its route and splits the connector into two;
+  glued ends stay glued, loose ends stay put, and the halves keep the connector's route style and arrowheads, in one undo
+  step. Engine `insert_shape_on_connector` and MCP `insert_shape_on_connector` (109 tools) (#349).
 
 ## 0.3.2 (20 December 2026)
 

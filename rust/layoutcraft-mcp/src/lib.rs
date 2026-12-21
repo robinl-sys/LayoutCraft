@@ -515,6 +515,14 @@ impl Server {
                 let id = self.engine.add_connector_between(p, &from, &to)?;
                 Ok(pretty(&json!({ "id": id })))
             }
+            "insert_shape_on_connector" => {
+                let p = self.page(a)?;
+                let kinds = ["rectangle", "rounded", "ellipse", "diamond", "triangle", "textbox"];
+                let kind = a.get("kind").and_then(Value::as_str).and_then(|k| kinds.iter().position(|x| *x == k)).ok_or_else(|| format!("kind must be one of {}", kinds.join(", ")))?;
+                let connector = a.get("connector").map(id_text).filter(|id| !id.is_empty()).ok_or("connector is required")?;
+                let id = self.engine.insert_shape_on_connector(p, &connector, kind as i32)?;
+                Ok(pretty(&json!({ "id": id })))
+            }
             "set_text" => {
                 let p = self.page(a)?;
                 let id = a.get("id").map(id_text).unwrap_or_default();
@@ -1612,7 +1620,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 108);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 109);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -2033,6 +2041,26 @@ mod tests {
         assert!(call(&mut s, "export", json!({"format":"png","path":"out/x.png","scale":1,"dpi":96})).0, "scale and dpi together are refused");
         assert!(call(&mut s, "export", json!({"format":"png","path":"out/x.png","dpi":1000})).0, "a dpi out of range is refused");
         assert!(call(&mut s, "export", json!({"format":"png","path":"out/x.png","transparent":"yes"})).0, "transparent must be a flag");
+        // insert a shape on a connector: split in two, one undo step, refusals
+        let (_, ta) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2}));
+        let a = serde_json::from_str::<Value>(&ta).unwrap()["id"].as_str().unwrap().to_string();
+        let (_, tb) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":6,"y0":1,"x1":7,"y1":2}));
+        let b = serde_json::from_str::<Value>(&tb).unwrap()["id"].as_str().unwrap().to_string();
+        let (err, line_text) = call(&mut s, "add_connector", json!({"from":{"id":a.clone()},"to":{"id":b.clone()}}));
+        assert!(!err, "{line_text}");
+        let line_id = serde_json::from_str::<Value>(&line_text).unwrap()["id"].as_str().unwrap().to_string();
+        assert!(call(&mut s, "insert_shape_on_connector", json!({"connector":line_id,"kind":"line"})).0, "a line cannot be inserted");
+        assert!(call(&mut s, "insert_shape_on_connector", json!({"connector":a,"kind":"ellipse"})).0, "a shape is not a connector");
+        let (err, text) = call(&mut s, "insert_shape_on_connector", json!({"connector":line_id,"kind":"ellipse"}));
+        assert!(!err, "{text}");
+        let made = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        let doc = s.engine.document().unwrap();
+        assert!(doc.pages[0].shapes.iter().any(|sh| sh.visio_id.as_deref() == Some(made.as_str())), "the shape is on the page");
+        assert!(doc.pages[0].connectors.iter().all(|c| c.visio_id.as_deref() != Some(line_id.as_str())), "the old connector is gone");
+        assert_eq!(doc.pages[0].connectors.len(), 2, "two connectors replace it");
+        assert!(!call(&mut s, "undo", json!({})).0, "one undo puts it back");
+        let doc = s.engine.document().unwrap();
+        assert!(doc.pages[0].connectors.iter().any(|c| c.visio_id.as_deref() == Some(line_id.as_str())), "the original connector is back");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

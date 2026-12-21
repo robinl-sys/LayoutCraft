@@ -9396,20 +9396,31 @@ Flow"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.ctx.enable_accesskit();
         let ctx = driver.ctx.clone();
         driver.app.engine.edit(0, 8, &format!("{}\nWeb", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 8, &format!("{}\nOther", ids[1]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.build_page(&ctx, false);
         let depth = driver.app.engine.undo_depth();
         driver.app.run_action(&ctx, None, Some(crate::Action::LinkData));
-        driver.app.link_window.as_mut().expect("the window opens").text = "Name,Owner\nWeb,Ann".to_string();
+        driver.app.link_window.as_mut().expect("the window opens").text = "Name,Owner\nWeb,Ann\nDb,Bo".to_string();
         driver.frames(3);
         let button = driver.named("Link the data");
         assert_eq!(button.len(), 1, "{:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
         driver.click(button[0].0.center(), Modifiers::NONE);
         driver.frames(3);
-        assert!(driver.app.link_window.is_none(), "{}", driver.app.status);
+        let window = driver.app.link_window.as_ref().expect("the window stays open with its result");
+        let report = window.report.as_ref().expect("the link report");
+        assert_eq!((report.written, report.unmatched_shapes.len(), report.unmatched_rows.len()), (1, 1, 1), "{report:?}");
         assert!(driver.app.status.contains("Linked 1 shape"), "{}", driver.app.status);
+        assert!(!driver.texts("Shapes with no row (1):").is_empty(), "the unmatched shape is listed in the window");
+        assert!(!driver.texts("Other").is_empty(), "the unmatched shape's key is shown: {}", driver.app.status);
+        assert!(!driver.texts("Table rows with no shape (1):").is_empty(), "the unmatched row is listed in the window");
+        assert!(!driver.texts("Db").is_empty(), "the unmatched row's key is shown");
         assert_eq!(driver.app.engine.undo_depth(), depth + 1);
         let model = serde_json::to_value(driver.app.engine.document().unwrap()).unwrap();
         assert!(model.to_string().contains("\"Owner\""), "the field is in the model");
+        let close = *driver.texts("Close").first().expect("the Close button");
+        driver.click(close.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.link_window.is_none(), "Close closes the window");
     }
 
     #[test]
@@ -11129,6 +11140,8 @@ struct LinkWindow {
     field: String,
     overwrite: bool,
     note: String,
+    /// The result of the last link in this window: what was linked and what found no partner.
+    report: Option<layoutcraft_engine::data_link::LinkReport>,
 }
 
 /// Text of a table file for the table windows: a CSV, TSV or TXT file as UTF-8 text, or the first worksheet of an Excel workbook
@@ -23414,11 +23427,12 @@ impl eframe::App for LayoutCraftApp {
         if self.link_window.is_some() {
             let mut open = true;
             let mut link = false;
+            let mut close_window = false;
             let link_engine = &self.engine;
             if let Some(window) = self.link_window.as_mut() {
                 egui::Window::new("Link data to shapes").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
                     ui.set_max_width(520.0);
-                    ui.label("Paste CSV text, or load a CSV, TSV or TXT file or an Excel workbook (.xlsx, .xlsm, .xlsb: first worksheet). The first row names the columns. A shape whose text (or Shape Data field) is the key gets the other columns as Shape Data. A value already there that differs is kept, unless you overwrite.");
+                    ui.label("Paste CSV text, or load a CSV, TSV or TXT file or an Excel workbook (.xlsx, .xlsm, .xlsb: first worksheet). The first row names the columns. A shape whose text (or Shape Data field) is the key gets the other columns as Shape Data. A value the table wrote before is refreshed; a value changed by hand is kept, unless you overwrite.");
                     ui.horizontal(|ui| {
                         let label = ui.label("File");
                         ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv, .txt or .xlsx file")).labelled_by(label.id);
@@ -23450,6 +23464,36 @@ impl eframe::App for LayoutCraftApp {
                         ui.add(egui::TextEdit::singleline(&mut window.field).desired_width(120.0)).labelled_by(label.id);
                     });
                     ui.checkbox(&mut window.overwrite, "Overwrite values that differ");
+                    if let Some(report) = &window.report {
+                        ui.separator();
+                        let refreshed = if report.refreshed > 0 { format!(" ({} from an older table value)", report.refreshed) } else { String::new() };
+                        ui.strong(format!(
+                            "Linked {} shape(s), wrote {} field(s){refreshed}, kept {} typed by hand.",
+                            report.linked, report.written, report.kept
+                        ));
+                        if !report.unmatched_shapes.is_empty() {
+                            ui.label(format!("Shapes with no row ({}):", report.unmatched_shapes.len()));
+                            egui::ScrollArea::vertical().max_height(80.0).id_salt("link-unmatched-shapes").show(ui, |ui| {
+                                for key in &report.unmatched_shapes {
+                                    ui.label(key);
+                                }
+                            });
+                        }
+                        if !report.unmatched_rows.is_empty() {
+                            ui.label(format!("Table rows with no shape ({}):", report.unmatched_rows.len()));
+                            egui::ScrollArea::vertical().max_height(80.0).id_salt("link-unmatched-rows").show(ui, |ui| {
+                                for key in &report.unmatched_rows {
+                                    ui.label(key);
+                                }
+                            });
+                        }
+                        if report.unmatched_shapes.is_empty() && report.unmatched_rows.is_empty() {
+                            ui.label("Every shape and every table row found its partner.");
+                        }
+                        if ui.button("Close").clicked() {
+                            close_window = true;
+                        }
+                    }
                     ui.separator();
                     match layoutcraft_engine::table_import::parse_csv(&window.text, None) {
                         Ok(rows) if rows.len() >= 2 => {
@@ -23466,7 +23510,7 @@ impl eframe::App for LayoutCraftApp {
                 });
             }
             if link {
-                if let Some(window) = self.link_window.take() {
+                if let Some(mut window) = self.link_window.take() {
                     let rows = layoutcraft_engine::table_import::parse_csv(&window.text, None).unwrap_or_default();
                     let key = rows.first().and_then(|header| header.get(window.key_column.saturating_sub(1))).cloned().unwrap_or_default();
                     let field = Some(window.field.trim()).filter(|f| !f.is_empty());
@@ -23480,13 +23524,19 @@ impl eframe::App for LayoutCraftApp {
                             );
                             self.finish_edit(&ctx, Ok(()), &verb, selected);
                             self.status = verb;
+                            window.report = Some(report);
+                            self.link_window = Some(window);
                         }
                         Err(error) => {
                             self.status = format!("Could not link the table: {error}");
+                            window.note = format!("Could not link the table: {error}");
                             self.link_window = Some(window);
                         }
                     }
                 }
+            }
+            if close_window {
+                open = false;
             }
             if !open {
                 self.link_window = None;
@@ -23719,7 +23769,7 @@ impl LayoutCraftApp {
                 if self.engine.export().is_none() {
                     self.status = "Open or start a drawing first.".to_string();
                 } else if !self.master_view_blocks() {
-                    self.link_window = Some(LinkWindow { path: String::new(), text: String::new(), key_column: 1, field: String::new(), overwrite: false, note: String::new() });
+                    self.link_window = Some(LinkWindow { path: String::new(), text: String::new(), key_column: 1, field: String::new(), overwrite: false, note: String::new(), report: None });
                 }
             }
             Some(Action::DiagramFromTable) => {

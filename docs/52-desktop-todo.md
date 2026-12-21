@@ -128,8 +128,9 @@ lists above when it is picked.
   tagged and drawn but not rebound or regenerated ([07](07-known-gaps.md) section 2). Linking a table to shapes by key
   (File > Link data to shapes..., MCP `link_data`, 2026-12-17) is built, and since 2026-12-21 CSV text and Excel workbooks
   (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`, first visible or named worksheet; `layoutcraft-engine/src/workbook.rs`)
-  are read for both the table import and the link; there is no live source, no record of which values came from the table,
-  and no refresh command beyond running the link again. Old `.xls` and `.ods` workbooks are not read yet.
+  are read for both the table import and the link; since 2026-12-21 the shape records the values the table wrote (`User.LCDataLink`)
+  so linking again refreshes an older table value and keeps a value typed by hand (unless overwrite). There is no live source and no
+  separate refresh command beyond running the link again. Old `.xls` and `.ods` workbooks are not read yet.
 - Layout: connector route-style choice (P2): straight/right-angle built 2026-12-21 (session default); curved waits on a measured
   router under "Waiting on a decision" above. Automatic layout (layers along
   connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); since 2026-12-21
@@ -137,8 +138,9 @@ lists above when it is picked.
   (2026-12-21). Not built: long edges skipping layers, more than one parent per shape, dummy points; Auto Align of
   connector lines (P3).
 - Callouts and lists (P2): the relationship, tail, attach/detach and `create_list` exist in the engine and MCP; the desktop
-  shape right-click menu has Add callout (with Detach callout on a callout) and Make list (2026-12-21); none is on a ribbon
-  the Insert tab's Diagram Parts group has Table, Callout and List buttons (2026-12-21; List is left to right), and the page right-click menu has **Insert table...** (a group of rectangles, no native table object or row/column editing).
+  shape right-click menu has Add callout (with Detach callout on a callout) and Make list (2026-12-21), and the Insert tab's
+  Diagram Parts group has Table, Callout and List buttons (2026-12-21; List is left to right). The page right-click menu has
+  **Insert table...** (a group of rectangles, no native table object or row/column editing).
 - Process: sub-processes, import and export of a workflow (P3).
 - Review: tracked markup, language (P3). Spelling is built (Review > Proofing > Spelling or F7; see below).
 - Insert: icons (would need our own set), fields and symbols in text, picture crop (P3).
@@ -449,9 +451,11 @@ through Visio, so it is NOT started. This step is the second one: link a table t
 
 2026-12-17. File > "Link data to shapes..." opens a window like "Diagram from a table": paste CSV or load a file (a CSV/TSV/TXT file or an Excel workbook `.xlsx`/`.xlsm`/`.xltx`/`.xltm`/`.xlsb`, first worksheet, since 2026-12-21), choose the key column, optionally
 the Shape Data field that holds the key (empty: the shape's text), and "Overwrite values that differ". It shows the row count and columns, and
-"Link the data" runs `Engine::link_data` as ONE undo step; the status line reports linked, written, kept-by-hand and unmatched counts. Test:
-`the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step`. Not built: a Shape Data window to look at the result next to it
-(the existing Shape Data editing shows it), a list of the unmatched shapes and rows in the window, remembered links, data graphics.
+"Link the data" runs `Engine::link_data` as ONE undo step; the status line reports linked, written, kept-by-hand and unmatched counts.
+Since 2026-12-21 the window stays open after linking and shows the counts and the lists of the shapes with no row and the table rows with no
+shape (and says when every shape and row found its partner); Close closes it, and the table can be linked again to refresh. Test:
+`the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step` (with an unmatched shape and row shown in the window).
+Not built: a Shape Data window to look at the result next to it (the existing Shape Data editing shows it), remembered links, data graphics.
 
 ## Undo history (todo T4-02)
 

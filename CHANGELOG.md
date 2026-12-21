@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Link data to shapes: after linking, the window stays open and lists the shapes with no row and the table rows with no shape (and
+  says when all found their partner), with a Close button; a failed link says why in the window (#354).
 - Linking data remembers the values its table wrote (a `User` row `LCDataLink` on the shape): linking the same table again updates an older
   table value (new `refreshed` count in the engine report, MCP `link_data` and the app status) instead of treating it as typed by hand; a
   value changed by hand is still kept unless `overwrite` is on (#354).

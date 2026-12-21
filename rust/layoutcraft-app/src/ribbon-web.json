@@ -637,6 +637,7 @@
   "firstSteps": "whats-new",
   "insertTable": "table",
   "addCallout": "new-comment",
-  "makeList": "bullets"
+  "makeList": "bullets",
+  "autoLayout": "auto-layout"
  }
 }

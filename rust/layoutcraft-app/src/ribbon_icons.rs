@@ -11,6 +11,7 @@ pub const ICON_SVGS: &[(&str, &str)] = &[
     ("align-objects-right", include_str!("../assets/icons/align-objects-right.svg")),
     ("align-objects-top", include_str!("../assets/icons/align-objects-top.svg")),
     ("align-right", include_str!("../assets/icons/align-right.svg")),
+    ("auto-layout", include_str!("../assets/icons/auto-layout.svg")),
     ("bring-forward", include_str!("../assets/icons/bring-forward.svg")),
     ("bring-to-front", include_str!("../assets/icons/bring-to-front.svg")),
     ("bullets", include_str!("../assets/icons/bullets.svg")),

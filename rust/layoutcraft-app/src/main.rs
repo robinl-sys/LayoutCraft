@@ -5467,7 +5467,8 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.run(vec![Event::Text("n".to_string())]);
         driver.frames(2);
         assert_eq!(driver.app.ribbon_tab, insert);
-        assert!(driver.texts("N").is_empty(), "the tips are gone after a letter");
+        assert!(!driver.app.key_tips, "the tab tips are gone after a letter");
+        assert!(driver.app.command_key_tips, "the command letters of the Insert tab are shown now");
         assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Key tips: ") && name.contains("Insert")), "the second-level letters are announced too");
         // Esc puts them away without choosing
         tap(&mut driver);
@@ -7604,6 +7605,25 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(after > before, "the table added shapes to the page: {after} vs {before}: {}", driver.app.status);
         assert!(driver.app.engine.undo().unwrap());
         assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "one undo takes the table back");
+    }
+
+    /// The Insert tab's Layout group has an Auto Layout button that opens the Lay out the page window (layers or tree).
+    #[test]
+    fn the_insert_ribbon_layout_button_opens_the_layout_window() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        driver.app.selected = Some(ids[0].clone());
+        driver.frames(3);
+        let insert = *driver.texts("Insert").first().expect("the Insert tab");
+        driver.click(insert.center(), Modifiers::NONE);
+        driver.frames(3);
+        let button = driver.texts("Auto Layout");
+        assert!(!button.is_empty(), "the Insert tab has an Auto Layout button: {}", driver.app.status);
+        driver.click(button[0].center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.layout_window.is_some(), "the Auto Layout button opened the window: {}", driver.app.status);
+        assert!(!driver.texts("Lay out the page").is_empty(), "{}", driver.app.status);
+        driver.app.layout_window = None;
     }
 
     /// The Insert tab's Diagram Parts group has Table, Callout and List: Callout adds one to the selected shape, Table opens the
@@ -17080,6 +17100,7 @@ impl LayoutCraftApp {
             N::Styles => Action::Styles,
             N::SizePosition => Action::SizePosition,
             N::InsertContainer => Action::InsertContainer,
+            N::AutoLayout => Action::AutoLayout,
             N::InsertTable => Action::InsertTable,
             N::AddCallout => Action::AddCallout,
             N::MakeList => Action::MakeList(0),

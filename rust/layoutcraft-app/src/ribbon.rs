@@ -89,6 +89,7 @@ impl Ribbon {
                     ],
                 },
             );
+            insert.groups.insert(at + 1, Group { name: "Layout".to_string(), items: vec![Item::Command { id: "autoLayout".to_string() }] });
         }
         let tools = ribbon.tabs.iter_mut().find(|tab| tab.name == "Home").and_then(|tab| tab.groups.iter_mut().find(|group| group.name == "Tools"));
         if let Some(tools) = tools {
@@ -563,6 +564,8 @@ pub enum Native {
     /// Show or hide the Shape Formulas window.
     ShapeFormulas,
     SizePosition,
+    /// The Lay out the page window (layers or tree layout).
+    AutoLayout,
     /// Show or hide the Page Overview window (the whole page with the part the canvas shows).
     PageOverview,
     /// show or hide the Outline window (pages, shapes and connectors)
@@ -726,6 +729,7 @@ pub fn native(id: &str) -> Option<Native> {
         "newComment" => Native::Comments,
         "paneInspector" => Native::Inspector,
         "insertContainer" => Native::InsertContainer,
+        "autoLayout" => Native::AutoLayout,
         "insertTable" => Native::InsertTable,
         "addCallout" => Native::AddCallout,
         "makeList" => Native::MakeList,
@@ -759,6 +763,7 @@ pub fn label(id: &str) -> String {
         "paneShapes" => "Shapes",
         "paneInspector" => "Inspector",
         "insertContainer" => "Container",
+        "autoLayout" => "Auto Layout",
         "insertTable" => "Table",
         "addCallout" => "Callout",
         "makeList" => "List",
@@ -1021,7 +1026,7 @@ mod tests {
         web_ids.extend(["save", "undo", "redo"].map(String::from));
         let expected = [
             "undo", "redo", "save", "copy", "cut", "paste", "dup", "del", "grp", "ungrp", "zFront", "zBack", "zFwd", "zBwd", "rotR", "rotL", "flipH", "flipV", "sameW", "sameH", "sameWH", "opUnion", "opCombine", "opFragment", "opIntersect", "opSubtract", "opJoin", "opTrim", "arrL", "arrCx", "arrRt", "arrT",
-            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "firstSteps", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "paneOutline", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove", "insertTable", "addCallout", "makeList",
+            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "firstSteps", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "paneOutline", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove", "insertTable", "addCallout", "makeList", "autoLayout",
         ];
         for id in expected {
             assert!(web_ids.contains(id), "{id} is a command id of the web ribbon");
@@ -1060,6 +1065,7 @@ mod tests {
         // the desktop's own additions
         expected.insert("View paneInspector".to_string());
         expected.insert("Insert insertContainer".to_string());
+        expected.insert("Insert autoLayout".to_string());
         expected.insert("Insert insertTable".to_string());
         expected.insert("Insert addCallout".to_string());
         expected.insert("Insert makeList".to_string());

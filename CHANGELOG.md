@@ -46,6 +46,8 @@ the GitHub releases page.
   the window's Your name field (default "Me", kept in `comment-author.txt`) instead of always "Me". Engine
   `edit_comment` and MCP `edit_comment` (optional `text`, `author`, `initials`, `resolved`) do the same in one undo step
   (#349).
+- Comments pane: the Comments view is now docked at the right side of the window (resizable panel with a Close button;
+  Review > Comments opens and closes it; Esc closes it when no field has the keyboard) instead of a floating window (#349).
 
 ## 0.3.2 (20 December 2026)
 

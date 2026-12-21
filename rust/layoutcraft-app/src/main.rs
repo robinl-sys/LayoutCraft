@@ -5721,6 +5721,8 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.comment_text = "Check this".to_string();
         driver.app.comment_author = "Grace Hopper".to_string();
         driver.frames(4);
+        let title = *driver.texts("Comments").first().expect("the Comments panel heading");
+        assert!(title.left() > driver.width - 420.0, "the Comments pane is docked at the right side: {title:?} in {} wide", driver.width);
         let press = |driver: &mut Driver, label: &str| {
             let button = *driver.texts(label).first().unwrap_or_else(|| panic!("no {label:?} button"));
             driver.click(button.center(), Modifiers::NONE);
@@ -16969,6 +16971,227 @@ impl LayoutCraftApp {
     }
 
     /// The Find window: Enter or "Find next" selects the next match, Esc closes.
+    /// The Comments panel, docked at the right side: threads with their replies, resolve and author actions, and the form
+    /// for a new comment or a reply. Review > Comments opens and closes it (Esc closes it when no field has the keyboard).
+    fn draw_comments_pane(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if self.comments_open {
+            let mut add = false;
+            let list = self.engine.comments_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+            let id_of = |comment: &serde_json::Value| comment["id"].as_str().map_or_else(|| comment["id"].to_string(), str::to_string);
+            // an undo can take away the comment being changed
+            if self.comment_edit.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
+                self.comment_edit = None;
+            }
+            if self.comment_reply.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
+                self.comment_reply = None;
+            }
+            if self.comment_author_edit.as_ref().is_some_and(|(id, _, _)| list.iter().all(|comment| &id_of(comment) != id)) {
+                self.comment_author_edit = None;
+            }
+            let threads = comment_threads(&list);
+            let (mut reply_to, mut send_reply, mut cancel_reply): (Option<String>, bool, bool) = (None, false, false);
+            let mut change: Option<(String, String)> = None;
+            let mut delete: Option<String> = None;
+            let mut resolve: Option<(String, bool)> = None;
+            let mut edit_author: Option<(String, String, String)> = None;
+            let mut author_name_changed = false;
+            let (mut save, mut cancel) = (false, false);
+            let (mut save_author, mut cancel_author) = (false, false);
+            egui::Panel::right("comments")
+                .default_size(340.0)
+                .resizable(true)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading("Comments");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Close").on_hover_text("Close this panel (Review > Comments)").clicked() {
+                                self.comments_open = false;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                if list.is_empty() {
+                    ui.label("No comments yet.");
+                }
+                for (depth, comment) in &threads {
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(16.0 * (*depth).min(6) as f32);
+                        ui.vertical(|ui| {
+                            let page = comment["page"].as_i64().map_or("-".to_string(), |page| (page + 1).to_string());
+                            let shape = comment["shape"].as_str().map_or("the page".to_string(), |shape| format!("shape {shape}"));
+                            let author = comment["author"].as_str().unwrap_or("");
+                            let head = if *depth > 0 { format!("{author} replied, {}", comment["date"].as_str().unwrap_or("")) } else { format!("{author} on {shape} (page {page}), {}", comment["date"].as_str().unwrap_or("")) };
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(head).small().weak());
+                                if comment["resolved"] == true {
+                                    ui.label(egui::RichText::new("Resolved").small().strong());
+                                }
+                            });
+                            ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Reply").on_hover_text(format!("Answer this comment by {author}")).clicked() {
+                                    reply_to = Some(id_of(comment));
+                                }
+                                if ui.small_button("Edit comment").on_hover_text(format!("Change the text of this comment by {author}")).clicked() {
+                                    change = Some((id_of(comment), comment["text"].as_str().unwrap_or("").to_string()));
+                                }
+                                if ui.small_button("Delete comment").on_hover_text(format!("Delete this comment by {author} and its replies (Undo brings them back)")).clicked() {
+                                    delete = Some(id_of(comment));
+                                }
+                                if *depth == 0 {
+                                    let resolved = comment["resolved"] == true;
+                                    if ui.small_button(if resolved { "Reopen thread" } else { "Resolve thread" }).on_hover_text(if resolved { "Mark this thread open again" } else { "Mark this thread resolved (kept in the file)" }).clicked() {
+                                        resolve = Some((id_of(comment), !resolved));
+                                    }
+                                }
+                                if ui.small_button("Edit author").on_hover_text(format!("Change who wrote this comment by {author}")).clicked() {
+                                    edit_author = Some((id_of(comment), author.to_string(), comment["initials"].as_str().unwrap_or("").to_string()));
+                                }
+                            });
+                            if let Some((cid, name, initials)) = self.comment_author_edit.as_mut() {
+                                if *cid == id_of(comment) {
+                                    ui.horizontal(|ui| {
+                                        let name_label = ui.label("Author");
+                                        ui.add(egui::TextEdit::singleline(name).desired_width(160.0)).labelled_by(name_label.id);
+                                        let initials_label = ui.label("Initials");
+                                        ui.add(egui::TextEdit::singleline(initials).desired_width(60.0)).labelled_by(initials_label.id);
+                                    });
+                                    ui.horizontal(|ui| {
+                                        save_author = ui.add_enabled(!name.trim().is_empty() && !initials.trim().is_empty(), egui::Button::new("Save author")).clicked();
+                                        if ui.button("Cancel author").clicked() {
+                                            cancel_author = true;
+                                        }
+                                    });
+                                }
+                            }
+                            if let Some((parent, text)) = self.comment_reply.as_mut() {
+                                if *parent == id_of(comment) {
+                                    let label = ui.label("Your reply:");
+                                    ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(360.0)).labelled_by(label.id);
+                                    ui.horizontal(|ui| {
+                                        send_reply = ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Send reply")).clicked();
+                                        if ui.button("Cancel reply").clicked() {
+                                            cancel_reply = true;
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                    });
+                    ui.separator();
+                }
+                if let Some((_, changed)) = self.comment_edit.as_mut() {
+                    let label = ui.label("Change the comment:");
+                    ui.add(egui::TextEdit::multiline(changed).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
+                    ui.horizontal(|ui| {
+                        save = ui.add_enabled(!changed.trim().is_empty(), egui::Button::new("Save comment")).clicked();
+                        cancel = ui.button("Cancel").clicked();
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        let name_label = ui.label("Your name");
+                        let response = ui.add(egui::TextEdit::singleline(&mut self.comment_author).desired_width(180.0)).labelled_by(name_label.id);
+                        if response.changed() {
+                            author_name_changed = true;
+                        }
+                    });
+                    let label = ui.label(match &self.selected {
+                        Some(id) => format!("New comment on shape {id}:"),
+                        None => "New comment on the page:".to_string(),
+                    });
+                    ui.add(egui::TextEdit::multiline(&mut self.comment_text).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
+                    if ui.add_enabled(!self.comment_text.trim().is_empty() && !self.comment_author.trim().is_empty(), egui::Button::new("Add comment")).clicked() {
+                        add = true;
+                    }
+                }
+                    });
+                });
+            let page = self.page_index;
+            let selected = self.selected.clone();
+            let author_name = {
+                let trimmed = self.comment_author.trim();
+                if trimmed.is_empty() { "Me".to_string() } else { trimmed.to_string() }
+            };
+            let author_initials = comment_initials(&author_name);
+            if author_name_changed {
+                let trimmed = self.comment_author.trim();
+                if !trimmed.is_empty() {
+                    let _ = settings::write_text("comment-author.txt", trimmed);
+                }
+            }
+            if add {
+                let shape = self.selected.clone().unwrap_or_default();
+                // the text comes last, so it may contain the separator
+                let text = format!("{shape}|{author_name}|{author_initials}|{}|{}", iso_now(), self.comment_text.trim());
+                let result = self.engine.page_op(20, page, 0, &text).map(|_| ());
+                if result.is_ok() {
+                    self.comment_text.clear();
+                }
+                self.finish_edit(&ctx, result, "Comment added", selected);
+            } else if send_reply {
+                if let Some((parent, text)) = self.comment_reply.clone() {
+                    let result = self.engine.page_op(47, page, 0, &format!("{parent}|{author_name}|{author_initials}|{}|{}", iso_now(), text.trim())).map(|_| ());
+                    if result.is_ok() {
+                        self.comment_reply = None;
+                    }
+                    self.finish_edit(&ctx, result, "Reply added", selected);
+                }
+            } else if let Some(id) = delete {
+                let result = self.engine.page_op(22, page, 0, &id).map(|_| ());
+                self.finish_edit(&ctx, result, "Comment deleted", selected);
+            } else if save {
+                if let Some((id, changed)) = self.comment_edit.clone() {
+                    let before = list.iter().find(|comment| id_of(comment) == id).and_then(|comment| comment["text"].as_str());
+                    // saving the same text writes nothing
+                    if before == Some(changed.trim()) {
+                        self.comment_edit = None;
+                    } else {
+                        let result = self.engine.page_op(21, page, 0, &format!("{id}|{}|{}", iso_now(), changed.trim())).map(|_| ());
+                        if result.is_ok() {
+                            self.comment_edit = None;
+                        }
+                        self.finish_edit(&ctx, result, "Comment changed", selected);
+                    }
+                }
+            } else if let Some((cid, resolved)) = resolve {
+                let result = self.engine.edit_comment(&cid, None, None, Some(resolved), &iso_now());
+                self.finish_edit(&ctx, result, if resolved { "Comment thread resolved" } else { "Comment thread reopened" }, selected);
+            } else if save_author {
+                if let Some((cid, name, initials)) = self.comment_author_edit.clone() {
+                    let result = self.engine.edit_comment(&cid, None, Some((name.trim(), initials.trim())), None, &iso_now());
+                    if result.is_ok() {
+                        self.comment_author_edit = None;
+                    }
+                    self.finish_edit(&ctx, result, "Comment author changed", selected);
+                }
+            }
+            if cancel {
+                self.comment_edit = None;
+            }
+            if cancel_author {
+                self.comment_author_edit = None;
+            }
+            if let Some((cid, name, initials)) = edit_author {
+                self.comment_author_edit = Some((cid, name, initials));
+            }
+            if cancel_reply {
+                self.comment_reply = None;
+            }
+            if let Some(parent) = reply_to {
+                self.comment_reply = Some((parent, String::new()));
+            }
+            if change.is_some() {
+                self.comment_edit = change;
+            }
+            // Esc closes it, unless a text field has the keyboard (then Esc only leaves the field)
+            if !self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.comments_open = false;
+            }
+        }
+    }
+
     fn draw_find(&mut self, ctx: &egui::Context) {
         let Some(find) = self.find.as_mut() else {
             return;
@@ -20064,6 +20287,10 @@ impl eframe::App for LayoutCraftApp {
             }
         }
 
+        if !self.full_screen {
+            self.draw_comments_pane(ui);
+        }
+
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
@@ -21575,206 +21802,6 @@ impl eframe::App for LayoutCraftApp {
                 self.finish_edit(&ctx, result, "Page size changed", selected);
             }
             self.page_setup_open = open;
-        }
-        if self.comments_open {
-            let mut open = true;
-            let mut add = false;
-            let list = self.engine.comments_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|value| value.as_array().cloned()).unwrap_or_default();
-            let id_of = |comment: &serde_json::Value| comment["id"].as_str().map_or_else(|| comment["id"].to_string(), str::to_string);
-            // an undo can take away the comment being changed
-            if self.comment_edit.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
-                self.comment_edit = None;
-            }
-            if self.comment_reply.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
-                self.comment_reply = None;
-            }
-            if self.comment_author_edit.as_ref().is_some_and(|(id, _, _)| list.iter().all(|comment| &id_of(comment) != id)) {
-                self.comment_author_edit = None;
-            }
-            let threads = comment_threads(&list);
-            let (mut reply_to, mut send_reply, mut cancel_reply): (Option<String>, bool, bool) = (None, false, false);
-            let mut change: Option<(String, String)> = None;
-            let mut delete: Option<String> = None;
-            let mut resolve: Option<(String, bool)> = None;
-            let mut edit_author: Option<(String, String, String)> = None;
-            let mut author_name_changed = false;
-            let (mut save, mut cancel) = (false, false);
-            let (mut save_author, mut cancel_author) = (false, false);
-            egui::Window::new("Comments").open(&mut open).collapsible(false).default_width(420.0).show(&ctx, |ui| {
-                if list.is_empty() {
-                    ui.label("No comments yet.");
-                }
-                for (depth, comment) in &threads {
-                    ui.horizontal_top(|ui| {
-                        ui.add_space(16.0 * (*depth).min(6) as f32);
-                        ui.vertical(|ui| {
-                            let page = comment["page"].as_i64().map_or("-".to_string(), |page| (page + 1).to_string());
-                            let shape = comment["shape"].as_str().map_or("the page".to_string(), |shape| format!("shape {shape}"));
-                            let author = comment["author"].as_str().unwrap_or("");
-                            let head = if *depth > 0 { format!("{author} replied, {}", comment["date"].as_str().unwrap_or("")) } else { format!("{author} on {shape} (page {page}), {}", comment["date"].as_str().unwrap_or("")) };
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(head).small().weak());
-                                if comment["resolved"] == true {
-                                    ui.label(egui::RichText::new("Resolved").small().strong());
-                                }
-                            });
-                            ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Reply").on_hover_text(format!("Answer this comment by {author}")).clicked() {
-                                    reply_to = Some(id_of(comment));
-                                }
-                                if ui.small_button("Edit comment").on_hover_text(format!("Change the text of this comment by {author}")).clicked() {
-                                    change = Some((id_of(comment), comment["text"].as_str().unwrap_or("").to_string()));
-                                }
-                                if ui.small_button("Delete comment").on_hover_text(format!("Delete this comment by {author} and its replies (Undo brings them back)")).clicked() {
-                                    delete = Some(id_of(comment));
-                                }
-                                if *depth == 0 {
-                                    let resolved = comment["resolved"] == true;
-                                    if ui.small_button(if resolved { "Reopen thread" } else { "Resolve thread" }).on_hover_text(if resolved { "Mark this thread open again" } else { "Mark this thread resolved (kept in the file)" }).clicked() {
-                                        resolve = Some((id_of(comment), !resolved));
-                                    }
-                                }
-                                if ui.small_button("Edit author").on_hover_text(format!("Change who wrote this comment by {author}")).clicked() {
-                                    edit_author = Some((id_of(comment), author.to_string(), comment["initials"].as_str().unwrap_or("").to_string()));
-                                }
-                            });
-                            if let Some((cid, name, initials)) = self.comment_author_edit.as_mut() {
-                                if *cid == id_of(comment) {
-                                    ui.horizontal(|ui| {
-                                        let name_label = ui.label("Author");
-                                        ui.add(egui::TextEdit::singleline(name).desired_width(160.0)).labelled_by(name_label.id);
-                                        let initials_label = ui.label("Initials");
-                                        ui.add(egui::TextEdit::singleline(initials).desired_width(60.0)).labelled_by(initials_label.id);
-                                    });
-                                    ui.horizontal(|ui| {
-                                        save_author = ui.add_enabled(!name.trim().is_empty() && !initials.trim().is_empty(), egui::Button::new("Save author")).clicked();
-                                        if ui.button("Cancel author").clicked() {
-                                            cancel_author = true;
-                                        }
-                                    });
-                                }
-                            }
-                            if let Some((parent, text)) = self.comment_reply.as_mut() {
-                                if *parent == id_of(comment) {
-                                    let label = ui.label("Your reply:");
-                                    ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(360.0)).labelled_by(label.id);
-                                    ui.horizontal(|ui| {
-                                        send_reply = ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Send reply")).clicked();
-                                        if ui.button("Cancel reply").clicked() {
-                                            cancel_reply = true;
-                                        }
-                                    });
-                                }
-                            }
-                        });
-                    });
-                    ui.separator();
-                }
-                if let Some((_, changed)) = self.comment_edit.as_mut() {
-                    let label = ui.label("Change the comment:");
-                    ui.add(egui::TextEdit::multiline(changed).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
-                    ui.horizontal(|ui| {
-                        save = ui.add_enabled(!changed.trim().is_empty(), egui::Button::new("Save comment")).clicked();
-                        cancel = ui.button("Cancel").clicked();
-                    });
-                } else {
-                    ui.horizontal(|ui| {
-                        let name_label = ui.label("Your name");
-                        let response = ui.add(egui::TextEdit::singleline(&mut self.comment_author).desired_width(180.0)).labelled_by(name_label.id);
-                        if response.changed() {
-                            author_name_changed = true;
-                        }
-                    });
-                    let label = ui.label(match &self.selected {
-                        Some(id) => format!("New comment on shape {id}:"),
-                        None => "New comment on the page:".to_string(),
-                    });
-                    ui.add(egui::TextEdit::multiline(&mut self.comment_text).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
-                    if ui.add_enabled(!self.comment_text.trim().is_empty() && !self.comment_author.trim().is_empty(), egui::Button::new("Add comment")).clicked() {
-                        add = true;
-                    }
-                }
-            });
-            let page = self.page_index;
-            let selected = self.selected.clone();
-            let author_name = {
-                let trimmed = self.comment_author.trim();
-                if trimmed.is_empty() { "Me".to_string() } else { trimmed.to_string() }
-            };
-            let author_initials = comment_initials(&author_name);
-            if author_name_changed {
-                let trimmed = self.comment_author.trim();
-                if !trimmed.is_empty() {
-                    let _ = settings::write_text("comment-author.txt", trimmed);
-                }
-            }
-            if add {
-                let shape = self.selected.clone().unwrap_or_default();
-                // the text comes last, so it may contain the separator
-                let text = format!("{shape}|{author_name}|{author_initials}|{}|{}", iso_now(), self.comment_text.trim());
-                let result = self.engine.page_op(20, page, 0, &text).map(|_| ());
-                if result.is_ok() {
-                    self.comment_text.clear();
-                }
-                self.finish_edit(&ctx, result, "Comment added", selected);
-            } else if send_reply {
-                if let Some((parent, text)) = self.comment_reply.clone() {
-                    let result = self.engine.page_op(47, page, 0, &format!("{parent}|{author_name}|{author_initials}|{}|{}", iso_now(), text.trim())).map(|_| ());
-                    if result.is_ok() {
-                        self.comment_reply = None;
-                    }
-                    self.finish_edit(&ctx, result, "Reply added", selected);
-                }
-            } else if let Some(id) = delete {
-                let result = self.engine.page_op(22, page, 0, &id).map(|_| ());
-                self.finish_edit(&ctx, result, "Comment deleted", selected);
-            } else if save {
-                if let Some((id, changed)) = self.comment_edit.clone() {
-                    let before = list.iter().find(|comment| id_of(comment) == id).and_then(|comment| comment["text"].as_str());
-                    // saving the same text writes nothing
-                    if before == Some(changed.trim()) {
-                        self.comment_edit = None;
-                    } else {
-                        let result = self.engine.page_op(21, page, 0, &format!("{id}|{}|{}", iso_now(), changed.trim())).map(|_| ());
-                        if result.is_ok() {
-                            self.comment_edit = None;
-                        }
-                        self.finish_edit(&ctx, result, "Comment changed", selected);
-                    }
-                }
-            } else if let Some((cid, resolved)) = resolve {
-                let result = self.engine.edit_comment(&cid, None, None, Some(resolved), &iso_now());
-                self.finish_edit(&ctx, result, if resolved { "Comment thread resolved" } else { "Comment thread reopened" }, selected);
-            } else if save_author {
-                if let Some((cid, name, initials)) = self.comment_author_edit.clone() {
-                    let result = self.engine.edit_comment(&cid, None, Some((name.trim(), initials.trim())), None, &iso_now());
-                    if result.is_ok() {
-                        self.comment_author_edit = None;
-                    }
-                    self.finish_edit(&ctx, result, "Comment author changed", selected);
-                }
-            }
-            if cancel {
-                self.comment_edit = None;
-            }
-            if cancel_author {
-                self.comment_author_edit = None;
-            }
-            if let Some((cid, name, initials)) = edit_author {
-                self.comment_author_edit = Some((cid, name, initials));
-            }
-            if cancel_reply {
-                self.comment_reply = None;
-            }
-            if let Some(parent) = reply_to {
-                self.comment_reply = Some((parent, String::new()));
-            }
-            if change.is_some() {
-                self.comment_edit = change;
-            }
-            // Esc closes it, unless a text field has the keyboard (then Esc only leaves the field)
-            self.comments_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
         }
         self.draw_find(&ctx);
         self.draw_links(&ctx);

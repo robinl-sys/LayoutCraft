@@ -86,9 +86,10 @@ re-applied (Todo).
 Vendored at `f3256fd` in `rust/vendor/craft-xlsx` with `craft-opc` (the OPC ZIP package layer), `craft-xml` (bounded XML),
 `craft-sheet` (cell references, values and error values) and `craft-drawingml` (DrawingML pieces `craft-xlsx` builds its model on);
 each has its own `PROVENANCE.md` and the craft-libs MIT and Apache licence files. `craft-opc` uses the already-vendored `craft-zip`.
-The only new registry crates are `chrono` 0.4.45 and `quick-xml` 0.41, both already allowed and in the offline cache. `chrono` is
-unmaintained (RUSTSEC-2026-0543, no known vulnerability); it is used only by `craft-drawingml`'s number-format helper, and
-`rust/deny.toml` lists that advisory beside the existing ttf-parser ignore until craft-libs drops it or the chain is updated.
+`chrono` 0.4.45 is the only new registry crate (`quick-xml` 0.41 was already in the lockfile); both are allowed and in the offline
+cache. `chrono` is unmaintained (RUSTSEC-2026-0543, no known vulnerability); it is used only by `craft-drawingml`'s number-format
+helper, and `rust/deny.toml` lists that advisory beside the existing ttf-parser ignore until craft-libs drops it or the chain is
+updated.
 
 `layoutcraft-engine/src/workbook.rs` turns an Excel workbook (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`) into CSV text for the existing
 table import and link data: `Engine::table_text_from_workbook(bytes, sheet)` reads the first visible worksheet, or the worksheet named

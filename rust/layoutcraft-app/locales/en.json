@@ -89,5 +89,7 @@
   "snap.new_connectors": "New connectors:",
   "snap.route_elbows": "Right-angle elbows",
   "snap.route_straight": "Straight lines",
-  "snap.route_hover": "The route style connectors made from now on get, until the drawing is closed; not saved with the drawing"
+  "snap.route_hover": "The route style connectors made from now on get, until the drawing is closed; not saved with the drawing",
+  "pagelink.title": "Link to page",
+  "pagelink.prompt": "Link shape {shape} to a page:"
 }

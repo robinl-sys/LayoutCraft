@@ -18372,8 +18372,8 @@ impl LayoutCraftApp {
         let mut open = true;
         let mut cancel = false;
         let mut chosen: Option<usize> = None;
-        egui::Window::new("Link to page").open(&mut open).collapsible(false).default_width(300.0).show(ctx, |ui| {
-            ui.label(format!("Link shape {shape} to a page:"));
+        egui::Window::new(i18n::tr("pagelink.title")).open(&mut open).collapsible(false).default_width(300.0).show(ctx, |ui| {
+            ui.label(i18n::trf("pagelink.prompt", &[("shape", &shape)]));
             egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
                 for (at, name) in names.iter().enumerate() {
                     if at == page {
@@ -18384,7 +18384,7 @@ impl LayoutCraftApp {
                     }
                 }
             });
-            if ui.button("Cancel").clicked() {
+            if ui.button(i18n::tr("common.cancel")).clicked() {
                 cancel = true;
             }
         });

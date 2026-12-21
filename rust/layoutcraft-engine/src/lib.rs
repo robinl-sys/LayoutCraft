@@ -1341,6 +1341,35 @@ impl Engine {
         self.adopt(bytes)
     }
 
+    /// Add a new rounded callout with the text `text` attached to `target` on `page`, ONE undo step; returns the callout's id.
+    /// Placed as Visio places a callout dropped on a target: its left edge 0.554 in right of the target's left edge and its bottom 0.252 in above
+    /// the target's top (see `docs/45-containers.md`). `width` and `height` are kept between 0.2 and 20 in.
+    pub fn callout_add(&mut self, page: usize, target: &str, text: &str, width: f64, height: f64) -> Result<String, String> {
+        let target = target.trim();
+        let b = self.boxes(page).get(target).copied().ok_or_else(|| format!("no shape {target}"))?;
+        let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
+        let page_h = size["h"].as_f64().ok_or("the page has no height")?;
+        // boxes are scene pixels (96 to the inch, y down); the page is in inches with y up from the lower left corner
+        let (left, top) = (b.0 / 96.0, page_h - b.1 / 96.0);
+        let (w, h) = (width.clamp(0.2, 20.0), height.clamp(0.2, 20.0));
+        let (x0, y0) = (left + 0.554, top + 0.252);
+        let depth = self.undo_depth();
+        let id = self.draw(page, 1, x0, y0, x0 + w, y0 + h)?;
+        let made = (|| -> Result<(), String> {
+            self.edit(page, 8, &format!("{id}\n{text}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+            self.callout_attach(page, &id, target)?;
+            Ok(())
+        })();
+        if let Err(error) = made {
+            while self.undo_depth() > depth {
+                let _ = self.undo();
+            }
+            return Err(error);
+        }
+        self.collapse_history(depth);
+        Ok(id)
+    }
+
     /// Attach `callout` to `target`: the two `Relationships` terms and the tail from where they stand, ONE undo step. A callout has one target, so
     /// an earlier one is let go. Refused for the same shape twice, for a missing shape, and for a callout that is itself the target of other
     /// callouts' chain is not checked (Visio allows a callout on a callout).

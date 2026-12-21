@@ -45,9 +45,10 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
 - Align, distribute and rotate containers: how Visio moves a container's members under Align, Distribute and Rotate has
   not been measured. Measure it before building; do not guess.
 - Callouts and lists were measured through automation on 2026-12-16 (`docs/45-containers.md`, "Callouts and lists"); the
-  callout relationship, its tail and attach/detach, and `create_list`, are built in the engine and MCP (2026-12-16), with no
-  desktop command to make or attach one. Swimlanes and the application's own drag of callouts and list items are still
-  unmeasured.
+  callout relationship, its tail and attach/detach, and `create_list`, are built in the engine and MCP (2026-12-16). Since
+  2026-12-21 a shape's right-click menu has **Add callout** (rounded callout with text "Callout", placed like a dropped
+  callout and attached, one undo step; engine `callout_add`). No desktop command yet for detaching a callout or making a
+  list. Swimlanes and the application's own drag of callouts and list items are still unmeasured.
 
 ## Missing in the desktop app
 
@@ -125,8 +126,8 @@ lists above when it is picked.
   also tree (org-chart) layout with a root choice, ghost outline preview on the page, and containers/lists as units
   (2026-12-21). Not built: long edges skipping layers, more than one parent per shape, dummy points; Auto Align of
   connector lines (P3).
-- Callouts and lists (P2): the relationship, tail, attach/detach and `create_list` exist in the engine and MCP; no desktop
-  UI to make or attach one, and neither is on a ribbon.
+- Callouts and lists (P2): the relationship, tail, attach/detach and `create_list` exist in the engine and MCP; the desktop
+  shape right-click menu has Add callout (2026-12-21), no ribbon command and no desktop UI yet to detach one or make a list.
 - Process: sub-processes, import and export of a workflow (P3).
 - Review: tracked markup, language (P3). Spelling is built (Review > Proofing > Spelling or F7; see below).
 - Insert: icons (would need our own set), fields and symbols in text, picture crop (P3).

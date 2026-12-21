@@ -7602,6 +7602,43 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(doc.pages[0].connectors[0].visio_id.as_deref(), Some(connector.as_str()));
     }
 
+    /// The right-click menu of a shape adds a callout attached to it, one undo step; the callout is selected and can be typed in.
+    #[test]
+    fn the_context_menu_of_a_shape_adds_an_attached_callout() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.frames(3);
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let frame = driver.app.scene_rect_to_screen(LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(&ids[0]).unwrap()), image);
+        let at = frame.center();
+        driver.run(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        driver.frames(3);
+        let item = *driver.texts("Add callout").first().expect("the menu offers Add callout");
+        driver.click(item.center(), Modifiers::NONE);
+        driver.frames(4);
+        driver.wait_for_the_page();
+        let selected = driver.app.all_selected();
+        assert_eq!(selected.len(), 1, "{}", driver.app.status);
+        let callout = selected[0].clone();
+        assert_ne!(callout, ids[0], "the new callout is selected");
+        let links: serde_json::Value = serde_json::from_str(&driver.app.engine.callouts_json(0).unwrap()).unwrap();
+        assert_eq!(links.as_array().unwrap().len(), 1, "{links}");
+        assert_eq!((links[0]["callout"].as_str(), links[0]["target"].as_str()), (Some(callout.as_str()), Some(ids[0].as_str())));
+        let doc = driver.app.engine.document().unwrap();
+        let shape = doc.pages[0].shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(callout.as_str())).expect("the callout is on the page");
+        assert_eq!(shape.label, "Callout");
+        let before = doc.pages[0].shapes.len();
+        let ctx = driver.ctx.clone();
+        driver.app.undo(&ctx);
+        driver.app.build_page(&ctx, false);
+        driver.frames(2);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before - 1, "one undo removes the callout");
+        assert_eq!(driver.app.engine.callouts_json(0).unwrap().trim(), "[]", "and its attachment");
+    }
+
     /// The right-click command puts a shape placed from a master back to the master's size and angle, keeping its pin.
     #[test]
     fn the_context_menu_resets_a_master_instance_scale_and_rotation() {
@@ -16577,6 +16614,17 @@ impl LayoutCraftApp {
         self.finish_edit(ctx, result, "Deleted the point", Some(id));
     }
 
+    /// Add a rounded callout with the text "Callout" attached to the selected shape (engine `callout_add`: one undo step) and select it.
+    fn add_callout(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.selected.clone().filter(|_| self.extra_selected.is_empty()) else {
+            self.status = "Select one shape to add a callout to.".to_string();
+            return;
+        };
+        let made = self.engine.callout_add(self.page_index, &id, "Callout", 1.5, 0.5);
+        let result = made.as_ref().map(|_| ()).map_err(|error| error.clone());
+        self.finish_edit(ctx, result, "Added a callout", made.ok());
+    }
+
     /// Fit a smooth curve through the selected open polyline's points (one undo step).
     fn fit_curve(&mut self, ctx: &egui::Context) {
         let Some(id) = self.selected.clone() else {
@@ -20933,6 +20981,9 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Flip vertical", true, Action::Arrange(ArrangeCmd::Flip(true)));
                             ui.separator();
                             pick(ui, "Edit text", true, Action::EditText);
+                            if single_shape.is_some() && !connector_selected {
+                                pick(ui, "Add callout", true, Action::AddCallout);
+                            }
                             if single_shape.is_some() {
                                 pick(ui, "Link to page...", true, Action::LinkToPage);
                             }
@@ -23142,6 +23193,7 @@ impl LayoutCraftApp {
                 };
                 self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
             }
+            Some(Action::AddCallout) => self.add_callout(&ctx),
             Some(Action::InsertOnConnector(kind)) => {
                 let selected = self.selected.clone();
                 let result = match &selected {
@@ -23544,6 +23596,8 @@ enum Action {
     PinRoute(bool),
     /// Insert a shape of this draw kind (0..5) on the selected connector, splitting it in two.
     InsertOnConnector(i32),
+    /// Add a callout attached to the selected shape (right-click menu).
+    AddCallout,
     /// Keep (or give back to the router) the routes of the selected connectors, or of every connector of the page.
     PinRoutes { all: bool, pinned: bool },
     /// Take the lasso: the next drag selects what it encloses.

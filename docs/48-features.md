@@ -70,8 +70,10 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - Visio containers and swimlanes are imported and rendered. The desktop app puts a container round the selected shapes
   (Insert > Container); a container's right-click menu selects its contents, fits it to them, sets its margin and whether it
   grows, locks its membership and disbands it. There is one plain container look; CFF lanes are not editable.
-  Callouts (the callout relationship, its tail, attach and detach) and lists (`create_list`) exist in the engine and the MCP
-  server, with no desktop command to make or attach a callout or a list ([45](45-containers.md)).
+  A shape's right-click menu has **Add callout**: a rounded callout with the text "Callout" is placed up and to the right
+  of the shape and attached to it (one undo step; engine `callout_add`, also the MCP `add_callout`), selected so F2 types
+  its text; moving either shape makes the tail follow. Callout attach/detach and lists (`create_list`) exist in the engine
+  and the MCP server, with no other desktop command for them yet ([45](45-containers.md)).
 - View > UI color mode (also in File > Options): the window is dark, light or follows the operating system (light when the system does not say; on Linux the desktop portal or the GTK theme settings are read at start, so a later change needs a restart). The name avoids confusion with the drawing's Design > Themes. The drawing
   keeps its own colours; those are Design > Themes and Variants.
 ## Options (todo T3-06)

@@ -85,6 +85,9 @@ the GitHub releases page.
 - Accessibility: the control-name test for assistive technology now also opens the Welcome guide, the Lay out the page
   window (layers and tree with root), the Outline window, the Background page window and the Review window; every control
   in them has a name (#349).
+- Add callout: a shape's right-click menu adds a rounded callout with the text "Callout" up and to the right of the
+  shape, attached to it with a tail that follows; one undo step, and the new callout is selected for typing. Engine
+  `callout_add` now does the shape, text and attachment as one undo step, and the MCP `add_callout` tool calls it (#349).
 
 ## 0.3.2 (20 December 2026)
 

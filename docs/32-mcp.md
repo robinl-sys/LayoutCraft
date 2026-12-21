@@ -110,7 +110,7 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 
 ## Callouts (2026-12-16)
 
-`list_callouts`, `add_callout` (target, text, optional width and height in inches), `attach_callout` (callout, target) and `detach_callout` (callout) work on the callout relationship of `docs/45-containers.md`. Attaching and detaching are one undo step each.
+`list_callouts`, `add_callout` (target, text, optional width and height in inches), `attach_callout` (callout, target) and `detach_callout` (callout) work on the callout relationship of `docs/45-containers.md`. Adding a callout (its rounded shape, text and attachment; engine `callout_add`), attaching and detaching are one undo step each.
 
 `create_list` (ids, direction right, left, down or up): put shapes into a new list; the first stays, the rest follow with a 1.5 mm gap, the list is the box round them; one undo step.
 

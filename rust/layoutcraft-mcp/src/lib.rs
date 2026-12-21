@@ -1521,21 +1521,7 @@ impl Server {
             "add_callout" => {
                 let p = self.page(a)?;
                 let target = required_text(a, "target")?;
-                let size: Value = serde_json::from_str(&self.engine.page_size_json(p)?).map_err(|e| e.to_string())?;
-                let page_h = size["h"].as_f64().unwrap_or(0.0);
-                let names: Value = serde_json::from_str(&self.engine.shape_names_json(p)?).map_err(|e| e.to_string())?;
-                let model = self.model();
-                let row = model["pages"][p]["shapes"]
-                    .as_array()
-                    .and_then(|list| list.iter().map(|s| shape_row(s, page_h, &names)).find(|r| r["id"].as_str() == Some(target.trim())))
-                    .ok_or_else(|| format!("no shape {target}"))?;
-                let f = |k: &str| row[k].as_f64().unwrap_or(0.0);
-                // placed as Visio places a callout dropped on a target: its left edge 0.55 in right of the target's left edge and its bottom 0.25 in above the target's top
-                let (w, h) = (num(a, "width").unwrap_or(1.5), num(a, "height").unwrap_or(0.5));
-                let (x0, y0) = (f("x") + 0.554, f("y") + f("h") + 0.252);
-                let id = self.engine.draw(p, 1, x0, y0, x0 + w, y0 + h)?;
-                self.engine.edit(p, 8, &format!("{id}\n{}", required_text(a, "text")?), 0.0, 0.0, 0.0, 0.0, 0)?;
-                self.engine.callout_attach(p, &id, target.trim())?;
+                let id = self.engine.callout_add(p, &target, &required_text(a, "text")?, num(a, "width").unwrap_or(1.5), num(a, "height").unwrap_or(0.5))?;
                 Ok(pretty(&json!({ "id": id })))
             }
             "attach_callout" => {
@@ -1768,6 +1754,14 @@ mod tests {
         assert!(call(&mut s, "detach_callout", json!({"callout":callout.clone()})).0, "it has none now");
         assert!(!call(&mut s, "attach_callout", json!({"callout":callout,"target":target})).0);
         assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_callouts", json!({})).1).unwrap().as_array().unwrap().len(), 1);
+        // adding a callout (shape, text and attachment) is one undo step
+        let before: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let (err, text) = call(&mut s, "add_callout", json!({"target":target,"text":"one step"}));
+        assert!(!err, "{text}");
+        assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_callouts", json!({})).1).unwrap().as_array().unwrap().len(), 2);
+        assert_eq!(call(&mut s, "undo", json!({})).1, "undone");
+        assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_callouts", json!({})).1).unwrap().as_array().unwrap().len(), 1, "one undo removes the new callout and its attachment");
+        assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_shapes", json!({})).1).unwrap().as_array().unwrap().len(), before.as_array().unwrap().len(), "the new shape is gone too");
     }
 
     #[test]

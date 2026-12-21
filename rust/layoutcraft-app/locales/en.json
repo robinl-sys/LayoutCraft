@@ -204,5 +204,12 @@
   "table.note": "Note: {warning}",
   "table.more_notes": "... and {more} more notes",
   "table.draw": "Draw the diagram",
-  "table.error": "Cannot draw this table: {error}"
+  "table.error": "Cannot draw this table: {error}",
+  "checkdraw.title": "Check Drawing",
+  "checkdraw.alt": "Also list shapes without text and alt text",
+  "checkdraw.again": "Check again",
+  "checkdraw.save": "Save list…",
+  "checkdraw.ok": "No problems found.",
+  "checkdraw.problems": "{count} problem(s)",
+  "checkdraw.issue": "{kind}: {message} ({page})"
 }

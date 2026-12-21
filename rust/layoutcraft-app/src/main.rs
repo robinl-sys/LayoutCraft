@@ -9285,7 +9285,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         for (id, name, _) in layoutcraft_engine::BUILTIN_TEMPLATES {
             let picture = window.pictures.get(*id).unwrap_or_else(|| panic!("no picture entry for {id}"));
             let texture = picture.as_ref().unwrap_or_else(|| panic!("{name} is drawn"));
-            let size = texture.size_vec2();
+            let size = texture.resolution_vec2();
             assert!(size.x > 0.0 && size.y > 0.0, "{name} has a picture of a size: {size:?}");
         }
         let ids: std::collections::BTreeSet<_> = window.pictures.values().filter_map(|p| p.as_ref().map(|t| t.id())).collect();
@@ -22605,29 +22605,30 @@ impl eframe::App for LayoutCraftApp {
             let mut goto: Option<(usize, String)> = None;
             let mut save_csv = false;
             let names: Vec<String> = self.engine.document().map(|document| document.pages.iter().map(|page| page.name.clone()).collect()).unwrap_or_default();
-            egui::Window::new("Check Drawing").open(&mut open).collapsible(false).default_width(560.0).default_height(360.0).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("checkdraw.title")).open(&mut open).collapsible(false).default_width(560.0).default_height(360.0).show(&ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.checkbox(&mut self.check_alt, "Also list shapes without text and alt text").changed() {
+                    if ui.checkbox(&mut self.check_alt, i18n::tr("checkdraw.alt")).changed() {
                         recheck = true;
                     }
-                    if ui.button("Check again").clicked() {
+                    if ui.button(i18n::tr("checkdraw.again")).clicked() {
                         recheck = true;
                     }
-                    if ui.add_enabled(!self.check_issues.is_empty(), egui::Button::new("Save list…")).clicked() {
+                    if ui.add_enabled(!self.check_issues.is_empty(), egui::Button::new(i18n::tr("checkdraw.save"))).clicked() {
                         save_csv = true;
                     }
                 });
                 if self.check_issues.is_empty() {
-                    ui.label("No problems found.");
+                    ui.label(i18n::tr("checkdraw.ok"));
                 } else {
-                    ui.label(format!("{} problem(s)", self.check_issues.len()));
+                    let count = self.check_issues.len().to_string();
+                    ui.label(i18n::trf("checkdraw.problems", &[("count", &count)]));
                 }
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                     for issue in &self.check_issues {
                         ui.horizontal(|ui| {
                             let page = issue.page.unwrap_or(0);
                             let page_name = names.get(page).cloned().unwrap_or_default();
-                            if ui.link(format!("{}: {} ({page_name})", issue.kind, issue.message)).clicked() {
+                            if ui.link(i18n::trf("checkdraw.issue", &[("kind", &issue.kind), ("message", &issue.message), ("page", &page_name)])).clicked() {
                                 goto = Some((page, issue.id.clone()));
                             }
                             if let Some(label) = &issue.fix {
@@ -23103,7 +23104,7 @@ impl eframe::App for LayoutCraftApp {
                             ui.allocate_ui_with_layout(egui::vec2(152.0, templates::PREVIEW.y + 30.0), egui::Layout::top_down(egui::Align::Center), |ui| {
                                 match picture {
                                     Some(texture) => {
-                                        let size = texture.size_vec2() / 2.0;
+                                        let size = texture.resolution_vec2() / 2.0;
                                         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                                         ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                                     }

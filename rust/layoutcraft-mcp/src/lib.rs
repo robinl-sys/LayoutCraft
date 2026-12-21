@@ -511,6 +511,42 @@ impl Server {
                 self.engine.page_op(op, p, 0, &text)?;
                 Ok("ok".into())
             }
+            "fit_curve" => {
+                let p = self.page(a)?;
+                let id = a.get("id").map(id_text).filter(|id| !id.is_empty() && !id.contains('|')).ok_or("id must be a shape id")?;
+                self.engine.page_op(35, p, 0, &id)?;
+                Ok("ok".into())
+            }
+            "background_pages" => {
+                Ok(pretty(&serde_json::from_str::<Value>(&self.engine.background_info_json()?).map_err(|e| e.to_string())?))
+            }
+            "set_background_page" => {
+                let p = self.page(a)?;
+                let background = a.get("background").map(id_text).unwrap_or_default();
+                if !background.is_empty() {
+                    let info: Value = serde_json::from_str(&self.engine.background_info_json()?).map_err(|e| e.to_string())?;
+                    let known = info["backgrounds"].as_array().is_some_and(|list| list.iter().any(|b| b["id"].as_str() == Some(background.as_str())));
+                    if !known {
+                        return Err("no background page has that id (see background_pages)".into());
+                    }
+                }
+                self.engine.page_op(12, p, 0, &background)?;
+                Ok("ok".into())
+            }
+            "make_background_page" => {
+                let p = self.page(a)?;
+                self.engine.page_op(13, p, 0, "")?;
+                Ok("ok".into())
+            }
+            "make_foreground_page" => {
+                let background = required_text(a, "background")?;
+                if background.contains('|') {
+                    return Err("no background page has that id".into());
+                }
+                let shown = self.engine.page_op(14, 0, 0, &background)?;
+                let page: usize = shown.trim().parse().map_err(|_| format!("unexpected page index {shown}"))?;
+                Ok(pretty(&json!({ "page": page })))
+            }
             "add_connector" => {
                 let p = self.page(a)?;
                 let (from, to) = (connector_end(a, "from")?, connector_end(a, "to")?);
@@ -1651,7 +1687,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 109);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 114);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -2067,6 +2103,58 @@ mod tests {
         assert_eq!(shapes.as_array().unwrap().len(), 1);
         assert!(call(&mut s, "open", json!({"path":"../plan.dxf"})).0, "outside the root");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fit_curve_and_background_page_tools() {
+        let root = std::env::temp_dir().join(format!("lcmcp-curve-bg-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut s = Server::new(root.clone());
+        // fit_curve smooths an open polyline in one step; other shapes are refused
+        let (err, text) = call(&mut s, "draw_path", json!({"kind":"polyline","points":[[1,1],[3,2],[5,1],[7,2]]}));
+        assert!(!err, "{text}");
+        let id = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        let before = call(&mut s, "export", json!({"format":"svg"})).1;
+        let (err, text) = call(&mut s, "fit_curve", json!({"id":id}));
+        assert!(!err, "{text}");
+        let after = call(&mut s, "export", json!({"format":"svg"})).1;
+        assert_ne!(before, after, "the outline is now a smooth spline");
+        assert!(call(&mut s, "fit_curve", json!({"id":"nope"})).0, "no such shape");
+        assert!(call(&mut s, "fit_curve", json!({})).0, "an id is required");
+
+        // background pages: list, make, assign, clear, restore
+        let info: Value = serde_json::from_str(&call(&mut s, "background_pages", json!({})).1).unwrap();
+        assert!(info["backgrounds"].as_array().unwrap().is_empty() && info["assigned"][0].is_null(), "{info}");
+        let (err, text) = call(&mut s, "add_page", json!({"name":"Border"}));
+        assert!(!err, "{text}");
+        let (err, text) = call(&mut s, "make_background_page", json!({"page":1}));
+        assert!(!err, "{text}");
+        let info: Value = serde_json::from_str(&call(&mut s, "background_pages", json!({})).1).unwrap();
+        let backgrounds = info["backgrounds"].as_array().unwrap();
+        assert_eq!(backgrounds.len(), 1, "{info}");
+        assert_eq!(backgrounds[0]["name"], "Border");
+        let bg = backgrounds[0]["id"].as_str().unwrap().to_string();
+        assert!(call(&mut s, "set_background_page", json!({"page":0,"background":"nope"})).0, "unknown background page");
+        let (err, text) = call(&mut s, "set_background_page", json!({"page":0,"background":bg}));
+        assert!(!err, "{text}");
+        let info: Value = serde_json::from_str(&call(&mut s, "background_pages", json!({})).1).unwrap();
+        assert_eq!(info["assigned"][0], bg, "{info}");
+        let page: Value = serde_json::from_str(&call(&mut s, "get_page", json!({"page":0})).1).unwrap();
+        assert_eq!(page["background"]["name"], "Border", "{page}");
+        let (err, text) = call(&mut s, "set_background_page", json!({"page":0,"background":""}));
+        assert!(!err, "{text}");
+        let info: Value = serde_json::from_str(&call(&mut s, "background_pages", json!({})).1).unwrap();
+        assert!(info["assigned"][0].is_null(), "{info}");
+        let (err, text) = call(&mut s, "set_background_page", json!({"page":0,"background":bg}));
+        assert!(!err, "{text}");
+        let (err, text) = call(&mut s, "make_foreground_page", json!({"background":bg}));
+        assert!(!err, "{text}");
+        let restored: Value = serde_json::from_str(&text).unwrap();
+        assert!(restored["page"].is_number(), "{text}");
+        let info: Value = serde_json::from_str(&call(&mut s, "background_pages", json!({})).1).unwrap();
+        assert!(info["backgrounds"].as_array().unwrap().is_empty(), "{info}");
+        assert!(call(&mut s, "make_foreground_page", json!({"background":bg})).0, "it is no longer a background page");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

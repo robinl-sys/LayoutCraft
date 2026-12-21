@@ -66,6 +66,9 @@ the GitHub releases page.
 - First-run welcome guide: on a new installation a Welcome to LayoutCraft window lists six first steps (draw, connect, style,
   lay out the page, save and export, help) with a Start drawing button that marks the guide as seen (`welcome-seen.txt`);
   Help > First steps opens it again at any time (#349).
+- MCP parity tools (114 tools): `fit_curve` fits a smooth curve through an open polyline's points (the desktop's Home >
+  Tools > Fit Curve), and `background_pages`, `set_background_page`, `make_background_page` and `make_foreground_page`
+  read, assign, clear and change background pages like Design > Background page (#349).
 
 ## 0.3.2 (20 December 2026)
 

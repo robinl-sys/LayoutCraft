@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 109 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 114 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -49,6 +49,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `draw_shape` | `kind` rectangle / rounded / ellipse / diamond / triangle / textbox / line, corners `x0 y0 x1 y1`, optional `text` and `style` |
 | `draw_path` | `kind` polyline / polygon / curve / arc through `points` (`bow` for an arc), optional `text` and `style` |
 | `edit_points` | `action` list / move / insert / delete / bend on the points of a freeform shape |
+| `fit_curve` | fit a smooth spline through the points of an open polyline or freeform shape (Home > Tools > Fit Curve); one undo step |
 | `add_connector` | draw a connector from `from` to `to`; each end is glued to a shape (`id`, `side` 0 whole shape / 1 top / 2 right / 3 bottom / 4 left) or loose at a page position (`x`, `y` in inches) |
 | `insert_shape_on_connector` | insert a new default-size shape (`kind` rectangle, rounded, ellipse, diamond, triangle or textbox) halfway along connector `connector`: the connector is split into two (glued ends stay glued, loose ends stay put, route style and line ends kept) in one undo step; returns the new shape id |
 | `set_text`, `style_shapes`, `delete_shapes` | text, style (fill, line, weight, pattern, fontPt, fontFamily, textColor, bold, italic, underline, fillTrans, lineTrans, shadow, beginArrow, endArrow, lock: the position, size, turn and delete locks, which these tools do not check), delete |
@@ -81,6 +82,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `find_shapes` | find shapes by a part of the text, alt text, name or Shape Data value (`query`), or by a Shape Data row (`dataName`, optional exact `dataValue`); one page or `allPages`; the rows of `list_shapes` plus the page index |
 | `add_border`, `remove_border` | Design > Borders & Titles: a border (Frame, Double frame, Frame with title block, Title bar) as a background page beneath a page, and off again. The model shows the background as part of the page, so `list_shapes` then lists the border shapes too |
 | `get_page` | one page in one answer: index, name, size, shape and connector counts, layers, the assigned background page |
+| `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` | background pages: list them and which each shown page has beneath it; assign one to a page or clear it; turn a page into a background page; turn a background page back into an ordinary page (returns its page index) — one undo step each |
 | `compare_files` | compare two drawing files below the root (.vsdx, .drawio, .excalidraw, .dxf) without touching the open drawing: added / removed / changed, optional CSV file; ids of .drawio / .excalidraw / .dxf files shift when shapes are added or removed |
 | `insert_picture` | a PNG / JPEG / GIF / BMP file below the root as a picture shape in the box (x0, y0)-(x1, y1) inches |
 | `open_stencil`, `drop_master` | open a stencil (a .vssx / .vsdx below the root, or the built-in Basic shapes without a path) and drop one of its masters with its centre at (x, y) inches |

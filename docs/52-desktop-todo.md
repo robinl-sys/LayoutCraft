@@ -150,7 +150,7 @@ Rows where all three hosts have the feature are left out.
 | Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | yes (same app) | `insert_container`, `fit_container`, `container_settings` (margin, grow, lock), `disband_container` (2026-12-13; growing one step at a time is not a tool) |
 | Lock a shape | style edit (op 10) `lock` | yes | yes | the `lock` key of `style_shapes`'s style object, named in its description since 2026-12-13 (it writes the lock cells; the MCP tools themselves do not check them) |
 | Move a text block | `page_op` 41 | yes | yes (same app) | `move_text_block` (2026-12-13) |
-| Edit points, fit curve | `page_op` 27, 28, 29, 34, 35 | yes | yes (same app) | `edit_points` (list / move / insert / delete / bend on a freeform; `fit_curve` is not a tool) |
+| Edit points, fit curve | `page_op` 27, 28, 29, 34, 35 | yes | yes (same app) | `edit_points` (list / move / insert / delete / bend on a freeform), `fit_curve` (2026-12-21) |
 | Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline`, `draw_stroke` | yes (Ctrl+7, Ctrl+5, Ctrl+4) | yes (same app) | `draw_path` (polyline, polygon, curve, arc) |
 | Reverse connector ends | `reverse_ends` | yes | yes | `reverse_connector` (2026-12-13) |
 | Change Shape | `replace_shape` | yes | yes | `change_shape` (2026-12-13) |
@@ -159,7 +159,7 @@ Rows where all three hosts have the feature are left out.
 | Page breaks | `page_breaks_json` | yes | yes (same app) | `page_breaks` (2026-12-20) |
 | Print and print preview | `print_page_rgba`, PDF export | yes | no printer (the Print pane says so); PDF export downloads | PDF export only |
 | Tidy Spacing | `tidy` | yes | yes (same app) | `tidy_spacing` (2026-12-13; our own rule, see above) |
-| Assign a background page | `page_op` | yes | yes (same app) | no (`add_border` makes one; `get_page` reports it) |
+| Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
 
@@ -167,7 +167,7 @@ Two notes for the people who change the hosts:
 
 - The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
   `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
-- The MCP server has 107 tools and covers much of the app, but some desktop commands have no tool (fit curve, AutoRecover,
+- The MCP server has 114 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
   version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 

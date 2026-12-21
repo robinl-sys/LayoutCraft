@@ -1405,7 +1405,27 @@ impl Server {
                 if id.contains('|') {
                     return Err("no comment has that id".into());
                 }
-                self.engine.page_op(21, 0, 0, &format!("{id}|{}|{}", now(), required_text(a, "text")?))?;
+                let text = a.get("text").and_then(Value::as_str);
+                let author = a.get("author").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty());
+                let initials = a.get("initials").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+                if author.is_none() && initials.is_some() {
+                    return Err("initials need an author".into());
+                }
+                let resolved = match a.get("resolved") {
+                    None | Some(Value::Null) => None,
+                    Some(value) => Some(value.as_bool().ok_or("resolved must be true or false")?),
+                };
+                if text.is_none() && author.is_none() && resolved.is_none() {
+                    return Err("give text, author or resolved to change a comment".into());
+                }
+                let pair: Option<(String, String)> = author.map(|name| {
+                    let derived = initials.map(str::to_string).unwrap_or_else(|| name.split_whitespace().filter_map(|word| word.chars().next()).flat_map(char::to_uppercase).collect());
+                    (name.to_string(), derived)
+                });
+                if pair.as_ref().is_some_and(|(name, init)| name.contains('|') || init.contains('|')) {
+                    return Err("author and initials cannot contain |".into());
+                }
+                self.engine.edit_comment(&id, text, pair.as_ref().map(|(name, init)| (name.as_str(), init.as_str())), resolved, &now())?;
                 Ok("ok".into())
             }
             "review_begin" => {
@@ -2307,6 +2327,18 @@ mod tests {
         assert!(!call(&mut s, "edit_comment", json!({"id":note,"text":"done"})).0);
         let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
         assert!(list.as_array().unwrap().iter().any(|c| c["text"] == "done"));
+        // resolve, reopen, and change the author, each in one undo step
+        assert!(!call(&mut s, "edit_comment", json!({"id":note,"resolved":true})).0);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
+        assert!(list.as_array().unwrap().iter().any(|c| id_text(&c["id"]) == note && c["resolved"] == true));
+        assert!(!call(&mut s, "edit_comment", json!({"id":note,"author":"Bo Li","resolved":false})).0);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
+        let entry = list.as_array().unwrap().iter().find(|c| id_text(&c["id"]) == note).unwrap().clone();
+        assert_eq!((entry["author"].as_str(), entry["initials"].as_str()), (Some("Bo Li"), Some("BL")), "{entry}");
+        assert!(entry.get("resolved").is_none(), "reopened: the flag is gone: {entry}");
+        assert!(call(&mut s, "edit_comment", json!({"id":note})).0, "nothing to change is refused");
+        assert!(call(&mut s, "edit_comment", json!({"id":note,"resolved":"yes"})).0, "resolved must be a flag");
+        assert!(call(&mut s, "edit_comment", json!({"id":note,"initials":"X"})).0, "initials need an author");
         // a reply names its parent and goes with it
         let (err, text) = call(&mut s, "reply_comment", json!({"id":note.clone(),"text":"agreed","author":"Bo Li"}));
         assert!(!err, "{text}");

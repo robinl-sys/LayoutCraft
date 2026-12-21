@@ -72,6 +72,12 @@ fn comment_threads(list: &[serde_json::Value]) -> Vec<(usize, serde_json::Value)
     out
 }
 
+/// The initials of a comment author: the first letter of each word, upper case ("Ada Lovelace" -> "AL"); "ME" when empty.
+fn comment_initials(name: &str) -> String {
+    let initials: String = name.split_whitespace().filter_map(|word| word.chars().next()).flat_map(char::to_uppercase).collect();
+    if initials.is_empty() { "ME".to_string() } else { initials }
+}
+
 fn iso_now() -> String {
     let seconds = host::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     iso_from_unix(seconds)
@@ -5707,6 +5713,41 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.app.comments_open);
     }
 
+    /// A comment thread can be resolved and reopened and its author changed; a new comment takes the author typed in Your name.
+    #[test]
+    fn a_comment_thread_can_be_resolved_reopened_and_its_author_changed() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.comments_open = true;
+        driver.app.comment_text = "Check this".to_string();
+        driver.app.comment_author = "Grace Hopper".to_string();
+        driver.frames(4);
+        let press = |driver: &mut Driver, label: &str| {
+            let button = *driver.texts(label).first().unwrap_or_else(|| panic!("no {label:?} button"));
+            driver.click(button.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        let entries = |driver: &Driver| -> Vec<serde_json::Value> { serde_json::from_str::<serde_json::Value>(&driver.app.engine.comments_json().unwrap()).unwrap().as_array().unwrap().clone() };
+        press(&mut driver, "Add comment");
+        let all = entries(&driver);
+        assert_eq!((all[0]["author"].as_str(), all[0]["initials"].as_str()), (Some("Grace Hopper"), Some("GH")), "{}", driver.app.status);
+        let depth = driver.app.engine.undo_depth();
+        press(&mut driver, "Resolve thread");
+        assert_eq!(entries(&driver)[0]["resolved"], true, "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "resolving is one undo step");
+        assert!(!driver.texts("Reopen thread").is_empty(), "a resolved thread offers Reopen thread");
+        press(&mut driver, "Reopen thread");
+        assert!(entries(&driver)[0].get("resolved").is_none(), "reopened: {}", driver.app.status);
+        press(&mut driver, "Edit author");
+        assert!(driver.app.comment_author_edit.is_some(), "the author fields open");
+        driver.app.comment_author_edit.as_mut().unwrap().1 = "Ada Lovelace".to_string();
+        driver.app.comment_author_edit.as_mut().unwrap().2 = "AL".to_string();
+        driver.frames(2);
+        press(&mut driver, "Save author");
+        let all = entries(&driver);
+        assert_eq!((all[0]["author"].as_str(), all[0]["initials"].as_str()), (Some("Ada Lovelace"), Some("AL")), "{}", driver.app.status);
+        assert!(driver.app.comment_author_edit.is_none());
+    }
+
     #[test]
     fn a_shape_can_be_named_in_the_inspector() {
         let (mut driver, ids) = Driver::new();
@@ -11323,6 +11364,10 @@ struct LayoutCraftApp {
     /// The comment being answered and the reply typed so far.
     comment_reply: Option<(String, String)>,
     comment_text: String,
+    /// The author name new comments and replies carry (kept in comment-author.txt).
+    comment_author: String,
+    /// A comment whose author is being changed: (id, author, initials).
+    comment_author_edit: Option<(String, String, String)>,
     /// The comment whose text is being changed: its ID and the text in the field.
     comment_edit: Option<(String, String)>,
     help_about_open: bool,
@@ -11614,6 +11659,8 @@ impl LayoutCraftApp {
             review_open: false,
             comment_reply: None,
             comment_text: String::new(),
+            comment_author: settings::read_text("comment-author.txt").map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).unwrap_or_else(|| "Me".to_string()),
+            comment_author_edit: None,
             comment_edit: None,
             help_about_open: false,
             whats_new_open: false,
@@ -21541,11 +21588,18 @@ impl eframe::App for LayoutCraftApp {
             if self.comment_reply.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
                 self.comment_reply = None;
             }
+            if self.comment_author_edit.as_ref().is_some_and(|(id, _, _)| list.iter().all(|comment| &id_of(comment) != id)) {
+                self.comment_author_edit = None;
+            }
             let threads = comment_threads(&list);
             let (mut reply_to, mut send_reply, mut cancel_reply): (Option<String>, bool, bool) = (None, false, false);
             let mut change: Option<(String, String)> = None;
             let mut delete: Option<String> = None;
+            let mut resolve: Option<(String, bool)> = None;
+            let mut edit_author: Option<(String, String, String)> = None;
+            let mut author_name_changed = false;
             let (mut save, mut cancel) = (false, false);
+            let (mut save_author, mut cancel_author) = (false, false);
             egui::Window::new("Comments").open(&mut open).collapsible(false).default_width(420.0).show(&ctx, |ui| {
                 if list.is_empty() {
                     ui.label("No comments yet.");
@@ -21558,7 +21612,12 @@ impl eframe::App for LayoutCraftApp {
                             let shape = comment["shape"].as_str().map_or("the page".to_string(), |shape| format!("shape {shape}"));
                             let author = comment["author"].as_str().unwrap_or("");
                             let head = if *depth > 0 { format!("{author} replied, {}", comment["date"].as_str().unwrap_or("")) } else { format!("{author} on {shape} (page {page}), {}", comment["date"].as_str().unwrap_or("")) };
-                            ui.label(egui::RichText::new(head).small().weak());
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(head).small().weak());
+                                if comment["resolved"] == true {
+                                    ui.label(egui::RichText::new("Resolved").small().strong());
+                                }
+                            });
                             ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
                             ui.horizontal(|ui| {
                                 if ui.small_button("Reply").on_hover_text(format!("Answer this comment by {author}")).clicked() {
@@ -21570,7 +21629,32 @@ impl eframe::App for LayoutCraftApp {
                                 if ui.small_button("Delete comment").on_hover_text(format!("Delete this comment by {author} and its replies (Undo brings them back)")).clicked() {
                                     delete = Some(id_of(comment));
                                 }
+                                if *depth == 0 {
+                                    let resolved = comment["resolved"] == true;
+                                    if ui.small_button(if resolved { "Reopen thread" } else { "Resolve thread" }).on_hover_text(if resolved { "Mark this thread open again" } else { "Mark this thread resolved (kept in the file)" }).clicked() {
+                                        resolve = Some((id_of(comment), !resolved));
+                                    }
+                                }
+                                if ui.small_button("Edit author").on_hover_text(format!("Change who wrote this comment by {author}")).clicked() {
+                                    edit_author = Some((id_of(comment), author.to_string(), comment["initials"].as_str().unwrap_or("").to_string()));
+                                }
                             });
+                            if let Some((cid, name, initials)) = self.comment_author_edit.as_mut() {
+                                if *cid == id_of(comment) {
+                                    ui.horizontal(|ui| {
+                                        let name_label = ui.label("Author");
+                                        ui.add(egui::TextEdit::singleline(name).desired_width(160.0)).labelled_by(name_label.id);
+                                        let initials_label = ui.label("Initials");
+                                        ui.add(egui::TextEdit::singleline(initials).desired_width(60.0)).labelled_by(initials_label.id);
+                                    });
+                                    ui.horizontal(|ui| {
+                                        save_author = ui.add_enabled(!name.trim().is_empty() && !initials.trim().is_empty(), egui::Button::new("Save author")).clicked();
+                                        if ui.button("Cancel author").clicked() {
+                                            cancel_author = true;
+                                        }
+                                    });
+                                }
+                            }
                             if let Some((parent, text)) = self.comment_reply.as_mut() {
                                 if *parent == id_of(comment) {
                                     let label = ui.label("Your reply:");
@@ -21595,22 +21679,40 @@ impl eframe::App for LayoutCraftApp {
                         cancel = ui.button("Cancel").clicked();
                     });
                 } else {
+                    ui.horizontal(|ui| {
+                        let name_label = ui.label("Your name");
+                        let response = ui.add(egui::TextEdit::singleline(&mut self.comment_author).desired_width(180.0)).labelled_by(name_label.id);
+                        if response.changed() {
+                            author_name_changed = true;
+                        }
+                    });
                     let label = ui.label(match &self.selected {
                         Some(id) => format!("New comment on shape {id}:"),
                         None => "New comment on the page:".to_string(),
                     });
                     ui.add(egui::TextEdit::multiline(&mut self.comment_text).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
-                    if ui.add_enabled(!self.comment_text.trim().is_empty(), egui::Button::new("Add comment")).clicked() {
+                    if ui.add_enabled(!self.comment_text.trim().is_empty() && !self.comment_author.trim().is_empty(), egui::Button::new("Add comment")).clicked() {
                         add = true;
                     }
                 }
             });
             let page = self.page_index;
             let selected = self.selected.clone();
+            let author_name = {
+                let trimmed = self.comment_author.trim();
+                if trimmed.is_empty() { "Me".to_string() } else { trimmed.to_string() }
+            };
+            let author_initials = comment_initials(&author_name);
+            if author_name_changed {
+                let trimmed = self.comment_author.trim();
+                if !trimmed.is_empty() {
+                    let _ = settings::write_text("comment-author.txt", trimmed);
+                }
+            }
             if add {
                 let shape = self.selected.clone().unwrap_or_default();
                 // the text comes last, so it may contain the separator
-                let text = format!("{shape}|Me|ME|{}|{}", iso_now(), self.comment_text.trim());
+                let text = format!("{shape}|{author_name}|{author_initials}|{}|{}", iso_now(), self.comment_text.trim());
                 let result = self.engine.page_op(20, page, 0, &text).map(|_| ());
                 if result.is_ok() {
                     self.comment_text.clear();
@@ -21618,7 +21720,7 @@ impl eframe::App for LayoutCraftApp {
                 self.finish_edit(&ctx, result, "Comment added", selected);
             } else if send_reply {
                 if let Some((parent, text)) = self.comment_reply.clone() {
-                    let result = self.engine.page_op(47, page, 0, &format!("{parent}|Me|ME|{}|{}", iso_now(), text.trim())).map(|_| ());
+                    let result = self.engine.page_op(47, page, 0, &format!("{parent}|{author_name}|{author_initials}|{}|{}", iso_now(), text.trim())).map(|_| ());
                     if result.is_ok() {
                         self.comment_reply = None;
                     }
@@ -21641,9 +21743,26 @@ impl eframe::App for LayoutCraftApp {
                         self.finish_edit(&ctx, result, "Comment changed", selected);
                     }
                 }
+            } else if let Some((cid, resolved)) = resolve {
+                let result = self.engine.edit_comment(&cid, None, None, Some(resolved), &iso_now());
+                self.finish_edit(&ctx, result, if resolved { "Comment thread resolved" } else { "Comment thread reopened" }, selected);
+            } else if save_author {
+                if let Some((cid, name, initials)) = self.comment_author_edit.clone() {
+                    let result = self.engine.edit_comment(&cid, None, Some((name.trim(), initials.trim())), None, &iso_now());
+                    if result.is_ok() {
+                        self.comment_author_edit = None;
+                    }
+                    self.finish_edit(&ctx, result, "Comment author changed", selected);
+                }
             }
             if cancel {
                 self.comment_edit = None;
+            }
+            if cancel_author {
+                self.comment_author_edit = None;
+            }
+            if let Some((cid, name, initials)) = edit_author {
+                self.comment_author_edit = Some((cid, name, initials));
             }
             if cancel_reply {
                 self.comment_reply = None;

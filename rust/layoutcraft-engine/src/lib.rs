@@ -3615,9 +3615,12 @@ impl Engine {
                 list.into_iter()
                     .map(|c| {
                         let mut entry = serde_json::json!({"id": c.id, "author": c.author, "initials": c.initials, "page": c.page_index.map(|i| i as i64).unwrap_or(-1), "shape": c.shape_id, "date": c.date, "editDate": c.edit_date, "text": c.text});
-                        // only a reply names its parent: a comment that starts a thread is listed exactly as before
+                        // only a reply names its parent and only a resolved comment says so: other comments are listed as before
                         if let Some(parent) = &c.parent_id {
                             entry["parent"] = serde_json::json!(parent);
+                        }
+                        if c.resolved {
+                            entry["resolved"] = serde_json::json!(true);
                         }
                         entry
                     })
@@ -3625,6 +3628,14 @@ impl Engine {
             )
             .to_string(),
         )
+    }
+
+    /// Change what is given of comment `id` in ONE undo step: its text, its author and initials, and whether it is resolved.
+    /// The edit date becomes `now` (`YYYY-MM-DDTHH:MM:SS`) when the text or the author changes. A refused change writes nothing.
+    pub fn edit_comment(&mut self, id: &str, text: Option<&str>, author: Option<(&str, &str)>, resolved: Option<bool>, now: &str) -> Result<(), String> {
+        let package = self.package_ref()?;
+        let bytes = layoutcraft_vsdx::comments::edit_comment(package, id, text, author, resolved, now).map_err(|e| e.to_string())?;
+        self.commit(bytes)
     }
 
     /// The hyperlinks of shape `id` as JSON. Read-only.

@@ -227,7 +227,8 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
 - **MCP:** `reply_comment` (`id`, `text`, optional `author`, `initials`); 81 tools.
 - **Desktop:** the Comments window shows each thread together, replies indented, with a Reply button (an inline field with Send reply and Cancel reply); Delete comment says it removes the replies too.
 - **Tests:** `layoutcraft-engine/tests/comment_replies.rs` (same shape, thread of three, reopen, cascade delete and one undo, refusals), the MCP tool test, the app tests (thread order, answering and deleting). The Visio probe was run by hand, not in a test (it needs Visio).
-- **Not built:** the **docked** comments pane (the Comments window is still a floating window); resolving a thread; editing the author name (the app writes "Me").
+- **Resolved threads and author names (2026-12-21):** a thread can be resolved and reopened (Comment thread resolved / Reopen thread on the comment that starts it; stored as the extra attribute `LayoutCraftResolved='1'` of its comment, which Visio does not know and ignores; like `ParentCommentID`, Visio is expected to drop it when it saves, not separately measured), and a comment's author and initials can be changed (Edit author on any comment, one undo step, the edit date becomes now, a new author is added to the author list). New comments and replies carry the author in the Your name field of the window (default "Me", kept in `comment-author.txt`), with initials from the words' first letters (MCP `edit_comment` takes `author`, `initials` and `resolved`, one undo step; engine `edit_comment`). Tests: `layoutcraft-engine/tests/comments_resolve_author.rs`, the MCP comment test, app `a_comment_thread_can_be_resolved_reopened_and_its_author_changed`.
+- **Not built:** the **docked** comments pane (the Comments window is still a floating window).
 
 ## Read-only share file (todo T3-12 step 2)
 

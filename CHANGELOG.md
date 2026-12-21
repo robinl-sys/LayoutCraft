@@ -41,6 +41,11 @@ the GitHub releases page.
   page as a DOT `digraph` (rank direction, node label/shape/fill/line/text look, edges with label, direction, colour, width
   and dash) or as GraphML (node label and shape, directed edges with label); `Engine::export_dot` / `export_graphml`
   return notes for what cannot be written (#349).
+- Comments: a thread can be resolved and reopened (Resolve thread / Reopen thread in the Comments window; marked
+  Resolved), a comment's author and initials can be changed (Edit author), and new comments and replies carry the name in
+  the window's Your name field (default "Me", kept in `comment-author.txt`) instead of always "Me". Engine
+  `edit_comment` and MCP `edit_comment` (optional `text`, `author`, `initials`, `resolved`) do the same in one undo step
+  (#349).
 
 ## 0.3.2 (20 December 2026)
 

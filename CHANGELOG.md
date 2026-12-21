@@ -22,6 +22,9 @@ the GitHub releases page.
   `ShapeRouteStyle` 2 and stay straight when their shapes move. The engine has `ConnectorRouteStyle` with
   `connector_route_style`/`set_connector_route_style`, and the MCP tool `set_connector_route_style` (108 tools) does the
   same for AI assistants (#349).
+- Performance benchmark: `large_drawing_bench` now also times PNG renders at 0.5x, 1x and 2x and has a `--pictures` mode for
+  generated drawings of embedded SVG pictures; `tools/bench-large-drawings.sh` runs both and the timings are recorded in
+  docs/07 (#349). Measurement only, no timing assertions.
 
 ## 0.3.2 (20 December 2026)
 

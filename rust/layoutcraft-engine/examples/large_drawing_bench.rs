@@ -1,13 +1,15 @@
 //! Times the everyday steps on generated drawings of 100, 500 and 2000 shapes with glued connectors: build, save, open, draw the page (SVG and
-//! PNG), move a selection, undo. Prints a Markdown table (median of the runs) and, on Windows, the peak memory of the process.
+//! PNG at 0.5x, 1x and 2x), move a selection, undo. Prints a Markdown table (median of the runs) and, on Windows, the peak memory of the
+//! process. `--pictures` measures generated picture-heavy drawings instead: a grid of embedded SVG pictures (each an SVG of 60 plain
+//! shapes, drawn by this generator), timed for build, save, open, SVG and PNG at 0.5x, 1x and 2x, and peak memory.
 //!
-//! usage: cargo run --release -p layoutcraft-engine --example large_drawing_bench -- [--runs N] [--commands] [--write DIR] [sizes...]
+//! usage: cargo run --release -p layoutcraft-engine --example large_drawing_bench -- [--runs N] [--commands] [--pictures] [--write DIR] [sizes...]
 //! The drawing is built inside one page batch (`begin_batch`/`end_batch`, one undo step); `--commands` builds it one
 //! command at a time instead. `--write DIR` writes the generated drawings as `.vsdx` files (our own writer) into DIR
 //! and exits without timing, so the same public fixtures can be used with other programs or measurements.
 //!
-//! The drawings are made here (a grid of boxes with a label each, a connector from every box to the next), so no third-party file is used.
-//! Timing code lives in this example, not in the library (AGENTS.md rule 9).
+//! The drawings are made here (a grid of boxes with a label each, a connector from every box to the next; or the generated SVG pictures), so no
+//! third-party file is used. Timing code lives in this example, not in the library (AGENTS.md rule 9).
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -42,6 +44,34 @@ fn build(count: usize, commands: bool) -> Engine {
     engine
 }
 
+/// An SVG picture of 60 plain shapes (rectangles, circles and triangles) in a 64 x 48 px box, generated here.
+fn picture_svg() -> Vec<u8> {
+    let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48" viewBox="0 0 64 48">"#);
+    for n in 0..60u32 {
+        let (col, row) = (n % 10, n / 10);
+        let (x, y) = (2.0 + col as f64 * 6.0, 2.0 + row as f64 * 7.0);
+        match n % 3 {
+            0 => svg.push_str(&format!(r##"<rect x="{x}" y="{y}" width="4.5" height="5" fill="#4472c4" stroke="#1f3864"/>"##)),
+            1 => svg.push_str(&format!(r##"<circle cx="{}" cy="{}" r="2.3" fill="#ed7d31" stroke="#833c0b"/>"##, x + 2.25, y + 2.5)),
+            _ => svg.push_str(&format!(r##"<polygon points="{x},{} {},{} {},{}" fill="#70ad47" stroke="#2f5818"/>"##, y + 5.0, x + 2.25, y, x + 4.5, y + 5.0)),
+        }
+    }
+    svg.push_str("</svg>");
+    svg.into_bytes()
+}
+
+/// A grid of `count` embedded SVG pictures (one undo step each, as drops are).
+fn build_pictures(count: usize, picture: &[u8]) -> Engine {
+    let mut engine = Engine::new();
+    engine.new_blank(60.0, 60.0, false, "Page-1").unwrap();
+    let columns = (count as f64).sqrt().ceil() as usize;
+    for n in 0..count {
+        let (column, row) = ((n % columns) as f64, (n / columns) as f64);
+        engine.place_picture(0, picture, 1.0 + column * 1.0, 1.0 + row * 0.8).unwrap();
+    }
+    engine
+}
+
 #[cfg(windows)]
 fn peak_memory_mb() -> f64 {
     #[repr(C)]
@@ -70,6 +100,7 @@ fn main() {
     let mut runs = 3usize;
     let mut sizes = Vec::new();
     let mut commands = false;
+    let mut pictures = false;
     let mut write_dir: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -77,6 +108,8 @@ fn main() {
             runs = args.next().and_then(|n| n.parse().ok()).unwrap_or(3);
         } else if arg == "--commands" {
             commands = true;
+        } else if arg == "--pictures" {
+            pictures = true;
         } else if arg == "--write" {
             write_dir = args.next().map(PathBuf::from);
         } else if let Ok(n) = arg.parse::<usize>() {
@@ -84,10 +117,21 @@ fn main() {
         }
     }
     if sizes.is_empty() {
-        sizes = vec![100, 500, 2000];
+        sizes = if pictures { vec![100, 300] } else { vec![100, 500, 2000] };
     }
     if let Some(dir) = &write_dir {
         std::fs::create_dir_all(dir).unwrap();
+        if pictures {
+            let picture = picture_svg();
+            for &count in &sizes {
+                let engine = build_pictures(count, &picture);
+                let bytes = engine.export().unwrap();
+                let path = dir.join(format!("pictures-{count}.vsdx"));
+                std::fs::write(&path, &bytes).unwrap();
+                println!("{} ({} bytes)", path.display(), bytes.len());
+            }
+            return;
+        }
         for &count in &sizes {
             let engine = build(count, false);
             let bytes = engine.export().unwrap();
@@ -97,13 +141,54 @@ fn main() {
         }
         return;
     }
-    println!("| shapes | build s | save ms | open ms | svg ms | png ms | move 10 ms | undo ms | peak MB |");
-    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    if pictures {
+        println!("| pictures | build s | save ms | open ms | svg ms | png 0.5x ms | png 1x ms | png 2x ms | peak MB |");
+        println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+        let picture = picture_svg();
+        for count in sizes {
+            let start = Instant::now();
+            let engine = build_pictures(count, &picture);
+            let build_s = start.elapsed().as_secs_f64();
+            let (mut save, mut open, mut svg, mut half, mut one, mut two) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+            let time = |f: &mut dyn FnMut()| {
+                let start = Instant::now();
+                f();
+                start.elapsed().as_secs_f64() * 1000.0
+            };
+            for _ in 0..runs {
+                let mut bytes = Vec::new();
+                save.push(time(&mut || bytes = engine.export().unwrap().to_vec()));
+                open.push(time(&mut || {
+                    let mut other = Engine::new();
+                    other.open(bytes.clone()).unwrap();
+                }));
+                svg.push(time(&mut || {
+                    engine.svg(0, false).unwrap().unwrap();
+                }));
+                half.push(time(&mut || {
+                    engine.png(0, 0.5).unwrap().unwrap();
+                }));
+                one.push(time(&mut || {
+                    engine.png(0, 1.0).unwrap().unwrap();
+                }));
+                two.push(time(&mut || {
+                    engine.png(0, 2.0).unwrap().unwrap();
+                }));
+            }
+            println!(
+                "| {count} | {build_s:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
+                median(save), median(open), median(svg), median(half), median(one), median(two), peak_memory_mb()
+            );
+        }
+        return;
+    }
+    println!("| shapes | build s | save ms | open ms | svg ms | png 0.5x ms | png 1x ms | png 2x ms | move 10 ms | undo ms | peak MB |");
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     for count in sizes {
         let start = Instant::now();
         let mut engine = build(count, commands);
         let build_s = start.elapsed().as_secs_f64();
-        let (mut save, mut open, mut svg, mut png, mut moved, mut undo) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+        let (mut save, mut open, mut svg, mut half, mut one, mut two, mut moved, mut undo) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
         let time = |f: &mut dyn FnMut()| {
             let start = Instant::now();
             f();
@@ -119,8 +204,14 @@ fn main() {
             svg.push(time(&mut || {
                 engine.svg(0, false).unwrap().unwrap();
             }));
-            png.push(time(&mut || {
+            half.push(time(&mut || {
                 engine.png(0, 0.5).unwrap().unwrap();
+            }));
+            one.push(time(&mut || {
+                engine.png(0, 1.0).unwrap().unwrap();
+            }));
+            two.push(time(&mut || {
+                engine.png(0, 2.0).unwrap().unwrap();
             }));
             let ids: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
             moved.push(time(&mut || engine.edit(0, 5, &ids.join("\n"), 0.1, 0.0, 0.0, 0.0, 0).unwrap()));
@@ -129,8 +220,8 @@ fn main() {
             }));
         }
         println!(
-            "| {count} | {build_s:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
-            median(save), median(open), median(svg), median(png), median(moved), median(undo), peak_memory_mb()
+            "| {count} | {build_s:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
+            median(save), median(open), median(svg), median(half), median(one), median(two), median(moved), median(undo), peak_memory_mb()
         );
     }
 }

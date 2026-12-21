@@ -18425,15 +18425,15 @@ impl LayoutCraftApp {
         };
         let mut open = true;
         let (mut save, mut cancel) = (false, false);
-        egui::Window::new("Hyperlinks").open(&mut open).collapsible(false).default_width(420.0).show(ctx, |ui| {
-            ui.label(format!("Shape {}", draft.shape));
+        egui::Window::new(i18n::tr("hyperlink.title")).open(&mut open).collapsible(false).default_width(420.0).show(ctx, |ui| {
+            ui.label(i18n::trf("hyperlink.shape", &[("shape", &draft.shape)]));
             let mut remove = None;
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (at, link) in draft.links.iter_mut().enumerate() {
                     ui.group(|ui| {
                         egui::Grid::new(("link", at)).num_columns(2).show(ui, |ui| {
-                            for (label, key) in [("Address", "address"), ("Sub-address (page or bookmark)", "subAddress"), ("Description", "description")] {
-                                let name = ui.label(label);
+                            for (label, key) in [("hyperlink.address", "address"), ("hyperlink.sub_address", "subAddress"), ("hyperlink.description", "description")] {
+                                let name = ui.label(i18n::tr(label));
                                 let mut value = link[key].as_str().unwrap_or("").to_string();
                                 let edit = ui.text_edit_singleline(&mut value).labelled_by(name.id);
                                 if at == 0 && key == "address" && std::mem::take(&mut draft.focus) {
@@ -18446,7 +18446,7 @@ impl LayoutCraftApp {
                                 ui.end_row();
                             }
                         });
-                        if ui.button("Remove this link").clicked() {
+                        if ui.button(i18n::tr("hyperlink.remove")).clicked() {
                             remove = Some(at);
                         }
                     });
@@ -18455,15 +18455,15 @@ impl LayoutCraftApp {
             if let Some(at) = remove {
                 draft.links.remove(at);
             }
-            if ui.button("Add a link").clicked() {
+            if ui.button(i18n::tr("hyperlink.add")).clicked() {
                 draft.links.push(blank_link());
             }
             if !draft.error.is_empty() {
                 ui.label(&draft.error);
             }
             ui.horizontal(|ui| {
-                save = ui.button("OK").clicked();
-                cancel = ui.button("Cancel").clicked();
+                save = ui.button(i18n::tr("common.ok")).clicked();
+                cancel = ui.button(i18n::tr("common.cancel")).clicked();
             });
         });
         if cancel || !open || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {

@@ -98,5 +98,13 @@
   "overview.zoom": "Zoom",
   "outline.title": "Outline",
   "outline.empty": "No drawing is open.",
-  "outline.page": "Page: {name}"
+  "outline.page": "Page: {name}",
+  "common.ok": "OK",
+  "hyperlink.title": "Hyperlinks",
+  "hyperlink.shape": "Shape {shape}",
+  "hyperlink.address": "Address",
+  "hyperlink.sub_address": "Sub-address (page or bookmark)",
+  "hyperlink.description": "Description",
+  "hyperlink.remove": "Remove this link",
+  "hyperlink.add": "Add a link"
 }

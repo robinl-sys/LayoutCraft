@@ -5,7 +5,7 @@
 //! the delimiter, line breaks and `""` for one quote; a line feed or carriage return + line feed ends a row; blank rows are skipped; a
 //! byte order mark at the start is ignored. The first row is a header unless `has_header` is false. Without a parent column the boxes are
 //! laid out in a grid and not connected. The text is read from memory: this module opens no file and no network connection.
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
@@ -239,15 +239,51 @@ pub fn parse_csv(text: &str, delimiter: Option<char>) -> Result<Vec<Vec<String>>
     Ok(rows)
 }
 
-/// One box of the diagram: its id, its label and its parent's index.
+/// One box of the diagram: its id, its label, its parents (other rows, or shapes already on the page) and the row it came from.
 struct Node {
     id: String,
     label: String,
-    parent: Option<usize>,
+    parents: Vec<usize>,
+    external_parents: Vec<String>,
+    cells: Vec<String>,
+}
+
+/// A shape already on the page that a parent cell may name: by its text or by its Shape Data row `id`.
+struct ExistingShape {
+    id: String,
+    label: String,
+    data_id: Option<String>,
+}
+
+fn existing_shapes(engine: &Engine, page: usize) -> Vec<ExistingShape> {
+    let Some(model) = engine.document.as_ref().and_then(|document| document.pages.get(page)) else { return Vec::new() };
+    model
+        .shapes
+        .iter()
+        .filter_map(|shape| {
+            let id = shape.visio_id.clone()?;
+            let data_id = shape.data.iter().find(|row| row.name.eq_ignore_ascii_case("id")).map(|row| row.value.trim().to_string()).filter(|value| !value.is_empty());
+            Some(ExistingShape { id, label: shape.label.trim().to_string(), data_id })
+        })
+        .collect()
+}
+
+/// The right edge of the shapes already on the page, in inches from the page's left edge.
+fn existing_right_inches(engine: &Engine, page: usize) -> Option<f64> {
+    let model = engine.document.as_ref()?.pages.get(page)?;
+    model.shapes.iter().filter(|shape| shape.visio_id.is_some()).map(|shape| (shape.x + shape.w) / 96.0).fold(None, |acc: Option<f64>, right| Some(acc.map_or(right, |a| a.max(right))))
 }
 
 /// The boxes and what to tell the user, from the data rows and the spec.
 fn nodes(rows: &[Vec<String>], spec: &TableSpec) -> Result<(Vec<Node>, Vec<String>), String> {
+    let (found, warnings, _) = nodes_with_existing(rows, spec, &[])?;
+    Ok((found, warnings))
+}
+
+/// `nodes` with the shapes already on the page: a parent cell may list several ids separated by `;` (or `|`), and an id that is
+/// not a row of the table may name one of those shapes (by its text or its Shape Data row `id`). The last value says whether any
+/// parent is such an existing shape.
+fn nodes_with_existing(rows: &[Vec<String>], spec: &TableSpec, existing: &[ExistingShape]) -> Result<(Vec<Node>, Vec<String>, bool), String> {
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     for (name, column) in [("id", Some(spec.id_column)), ("label", Some(spec.label_column)), ("parent", spec.parent_column)] {
         if let Some(column) = column.filter(|column| *column >= width) {
@@ -258,7 +294,7 @@ fn nodes(rows: &[Vec<String>], spec: &TableSpec) -> Result<(Vec<Node>, Vec<Strin
     let mut warnings = Vec::new();
     let mut found: Vec<Node> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
-    let mut parents: Vec<String> = Vec::new();
+    let mut parent_cells: Vec<String> = Vec::new();
     for (line, row) in rows.iter().enumerate() {
         let id = cell(row, spec.id_column);
         let label = cell(row, spec.label_column);
@@ -274,33 +310,80 @@ fn nodes(rows: &[Vec<String>], spec: &TableSpec) -> Result<(Vec<Node>, Vec<Strin
             warnings.push(format!("row {}: the label is empty, the id is shown", line + 1 + usize::from(spec.has_header)));
         }
         at.insert(id.clone(), found.len());
-        parents.push(spec.parent_column.map_or_else(String::new, |column| cell(row, column)));
-        found.push(Node { label: if label.is_empty() { id.clone() } else { label }, id, parent: None });
+        parent_cells.push(spec.parent_column.map_or_else(String::new, |column| cell(row, column)));
+        found.push(Node { label: if label.is_empty() { id.clone() } else { label }, id, parents: Vec::new(), external_parents: Vec::new(), cells: row.clone() });
     }
+    let mut uses_existing = false;
     for index in 0..found.len() {
-        let wanted = &parents[index];
-        if wanted.is_empty() {
+        let raw = parent_cells[index].clone();
+        if raw.is_empty() {
             continue;
         }
-        match at.get(wanted) {
-            Some(parent) if *parent == index => warnings.push(format!("\"{}\" is its own parent, shown as a root", found[index].id)),
-            Some(parent) => found[index].parent = Some(*parent),
-            None => warnings.push(format!("\"{}\": the parent \"{wanted}\" is not a row, shown as a root", found[index].id)),
-        }
-    }
-    // a loop of parents has no root: cut it at the first row of the loop
-    for start in 0..found.len() {
-        let (mut seen, mut at_node) = (BTreeSet::new(), start);
-        while let Some(parent) = found[at_node].parent {
-            if !seen.insert(at_node) || parent == start {
-                warnings.push(format!("\"{}\" is part of a loop of parents, shown as a root", found[start].id));
-                found[start].parent = None;
-                break;
+        let tokens: Vec<String> = raw.split([';', '|']).map(str::trim).filter(|token| !token.is_empty()).map(str::to_string).collect();
+        let mut own = false;
+        let mut unknown: Vec<String> = Vec::new();
+        for wanted in tokens {
+            if wanted == found[index].id {
+                own = true;
+                continue;
             }
-            at_node = parent;
+            match at.get(&wanted) {
+                Some(&parent) if parent != index => {
+                    if !found[index].parents.contains(&parent) {
+                        found[index].parents.push(parent);
+                    }
+                }
+                Some(_) => own = true,
+                None => match existing.iter().find(|shape| shape.label == wanted || shape.data_id.as_deref() == Some(wanted.as_str())) {
+                    Some(shape) => {
+                        uses_existing = true;
+                        if !found[index].external_parents.contains(&shape.id) {
+                            found[index].external_parents.push(shape.id.clone());
+                        }
+                    }
+                    None => unknown.push(wanted),
+                },
+            }
+        }
+        let id = found[index].id.clone();
+        if found[index].parents.is_empty() && found[index].external_parents.is_empty() {
+            if own {
+                warnings.push(format!("\"{id}\" is its own parent, shown as a root"));
+            }
+            for wanted in unknown {
+                warnings.push(format!("\"{id}\": the parent \"{wanted}\" is not a row, shown as a root"));
+            }
+        } else {
+            if own {
+                warnings.push(format!("\"{id}\" is its own parent, left out"));
+            }
+            for wanted in unknown {
+                warnings.push(format!("\"{id}\": the parent \"{wanted}\" is not a row, left out"));
+            }
         }
     }
-    Ok((found, warnings))
+    // a loop of parents has no root: cut each edge that closes a loop
+    let mut state = vec![0u8; found.len()];
+    for start in 0..found.len() {
+        if state[start] == 0 {
+            cut_cycles(start, &mut found, &mut state, &mut warnings);
+        }
+    }
+    Ok((found, warnings, uses_existing))
+}
+
+fn cut_cycles(node: usize, found: &mut [Node], state: &mut [u8], warnings: &mut Vec<String>) {
+    state[node] = 1;
+    let parents = found[node].parents.clone();
+    for parent in parents {
+        if state[parent] == 1 {
+            found[node].parents.retain(|other| *other != parent);
+            warnings.push(format!("\"{}\" is part of a loop of parents, shown as a root", found[node].id));
+        } else if state[parent] == 0 {
+            cut_cycles(parent, found, state, warnings);
+        }
+    }
+    state[node] = 2;
 }
 
 fn split(text: &str, spec: &TableSpec) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
@@ -324,7 +407,7 @@ pub fn preview(text: &str, spec: &TableSpec) -> Result<TablePreview, String> {
     let (columns, rows) = split(text, spec)?;
     let spec = resolve_names(spec, &columns)?;
     let (found, warnings) = nodes(&rows, &spec)?;
-    Ok(TablePreview { columns, rows: rows.len(), boxes: found.len(), connectors: found.iter().filter(|node| node.parent.is_some()).count(), sample: rows.iter().take(5).cloned().collect(), warnings })
+    Ok(TablePreview { columns, rows: rows.len(), boxes: found.len(), connectors: found.iter().map(|node| node.parents.len() + node.external_parents.len()).sum(), sample: rows.iter().take(5).cloned().collect(), warnings })
 }
 
 /// The box size and gaps of the layout, in inches.
@@ -332,8 +415,8 @@ const BOX: (f64, f64) = (1.6, 0.6);
 const GAP: (f64, f64) = (0.4, 0.7);
 const MARGIN: f64 = 0.5;
 
-/// Where each box goes, in inches from the page's top left: a tidy tree (leaves side by side, a parent centred over its children, a level
-/// per row) or, without parents, a grid.
+/// Where each box goes, in inches from the page's top left: a tidy tree (leaves side by side, a parent centred over its children, a
+/// level per row: the longest path from a root, so a child with two parents sits below both) or, without parents, a grid.
 fn layout(found: &[Node], grid: bool) -> (Vec<(f64, f64)>, (f64, f64)) {
     if grid {
         let columns = (found.len() as f64).sqrt().ceil().max(1.0) as usize;
@@ -341,36 +424,60 @@ fn layout(found: &[Node], grid: bool) -> (Vec<(f64, f64)>, (f64, f64)) {
         let size = (MARGIN * 2.0 + columns as f64 * (BOX.0 + GAP.0) - GAP.0, MARGIN * 2.0 + found.len().div_ceil(columns) as f64 * (BOX.1 + GAP.1) - GAP.1);
         return (at, size);
     }
-    let mut children: Vec<Vec<usize>> = vec![Vec::new(); found.len()];
+    let n = found.len();
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (index, node) in found.iter().enumerate() {
-        if let Some(parent) = node.parent {
+        for &parent in &node.parents {
             children[parent].push(index);
         }
     }
-    let mut x = vec![0.0f64; found.len()];
-    let mut depth = vec![0usize; found.len()];
-    let mut next_leaf = 0.0f64;
-    // iterative post-order over every root
-    for root in (0..found.len()).filter(|index| found[*index].parent.is_none()) {
-        let mut stack = vec![(root, 0usize, 0usize)];
-        while let Some((node, level, child)) = stack.pop() {
-            depth[node] = level;
-            if child < children[node].len() {
-                stack.push((node, level, child + 1));
-                stack.push((children[node][child], level + 1, 0));
-            } else if children[node].is_empty() {
-                x[node] = next_leaf;
-                next_leaf += 1.0;
-            } else {
-                let (first, last) = (x[children[node][0]], x[*children[node].last().unwrap_or(&node)]);
-                x[node] = (first + last) / 2.0;
+    let mut depth = vec![0usize; n];
+    let mut indegree: Vec<usize> = found.iter().map(|node| node.parents.len()).collect();
+    let mut queue: std::collections::VecDeque<usize> = (0..n).filter(|index| indegree[*index] == 0).collect();
+    while let Some(node) = queue.pop_front() {
+        for &child in &children[node] {
+            depth[child] = depth[child].max(depth[node] + 1);
+            indegree[child] -= 1;
+            if indegree[child] == 0 {
+                queue.push_back(child);
             }
         }
     }
+    let mut x = vec![0.0f64; n];
+    let mut placed = vec![false; n];
+    let mut next_leaf = 0.0f64;
+    for root in (0..n).filter(|index| found[*index].parents.is_empty()) {
+        if !placed[root] {
+            place_columns(root, &children, &mut x, &mut placed, &mut next_leaf);
+        }
+    }
     let levels = depth.iter().copied().max().unwrap_or(0) + 1;
-    let at: Vec<(f64, f64)> = (0..found.len()).map(|n| (MARGIN + x[n] * (BOX.0 + GAP.0), MARGIN + depth[n] as f64 * (BOX.1 + GAP.1))).collect();
+    let at: Vec<(f64, f64)> = (0..n).map(|index| (MARGIN + x[index] * (BOX.0 + GAP.0), MARGIN + depth[index] as f64 * (BOX.1 + GAP.1))).collect();
     let size = (MARGIN * 2.0 + next_leaf.max(1.0) * (BOX.0 + GAP.0) - GAP.0, MARGIN * 2.0 + levels as f64 * (BOX.1 + GAP.1) - GAP.1);
     (at, size)
+}
+
+/// Gives each box a leaf column once (a child shared by two parents keeps the place it got first) and centres a parent over its
+/// children's columns.
+fn place_columns(node: usize, children: &[Vec<usize>], x: &mut [f64], placed: &mut [bool], next_leaf: &mut f64) {
+    placed[node] = true;
+    if children[node].is_empty() {
+        x[node] = *next_leaf;
+        *next_leaf += 1.0;
+        return;
+    }
+    for &child in &children[node] {
+        if !placed[child] {
+            place_columns(child, children, x, placed, next_leaf);
+        }
+    }
+    let columns: Vec<f64> = children[node].iter().filter(|child| placed[**child]).map(|child| x[*child]).collect();
+    if columns.is_empty() {
+        x[node] = *next_leaf;
+        *next_leaf += 1.0;
+    } else {
+        x[node] = columns.iter().sum::<f64>() / columns.len() as f64;
+    }
 }
 
 /// What an import made.
@@ -384,18 +491,25 @@ pub struct TableImport {
 }
 
 impl Engine {
-    /// Make a diagram of the table `text` on `page` (ONE undo step): a box per row, a connector from each row's parent to it, laid out as a tree
-    /// (or a grid without parents) from the page's top left. The page is made larger when the diagram does not fit; nothing is moved or deleted.
+    /// Make a diagram of the table `text` on `page` (ONE undo step): a box per row, a connector from each row's parent to it (a
+    /// parent cell may list several ids separated by `;` or `|`; an id that is not a row may name a shape already on the page by
+    /// its text or Shape Data row `id`), laid out as a tree (or a grid without parents) from the page's top left (to the right of
+    /// the existing shapes when a parent is one of them). Every column except the label and parent columns is written to the box
+    /// as a Shape Data row named after the column. The page is made larger when the diagram does not fit; nothing is moved or deleted.
     pub fn import_table(&mut self, page: usize, text: &str, spec: &TableSpec) -> Result<TableImport, String> {
         let (columns, rows) = split(text, spec)?;
         let spec = resolve_names(spec, &columns)?;
-        let (found, warnings) = nodes(&rows, &spec)?;
+        let existing = existing_shapes(self, page);
+        let (found, warnings, uses_existing) = nodes_with_existing(&rows, &spec, &existing)?;
         if found.is_empty() {
             return Err("no row has an id".to_string());
         }
         let size: Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
         let (page_w, page_h) = (size["w"].as_f64().unwrap_or(11.0), size["h"].as_f64().unwrap_or(8.5));
-        let (places, need) = layout(&found, spec.parent_column.is_none());
+        let (places, mut need) = layout(&found, spec.parent_column.is_none());
+        let offset_x = if uses_existing { existing_right_inches(self, page).map(|right| right + GAP.0).unwrap_or(0.0).max(MARGIN) } else { 0.0 };
+        let places: Vec<(f64, f64)> = places.into_iter().map(|(x, y)| (x + offset_x, y)).collect();
+        need.0 += offset_x;
         let depth = self.undo_depth();
         let result = (|| -> Result<TableImport, String> {
             if need.0 > page_w || need.1 > page_h {
@@ -408,12 +522,27 @@ impl Engine {
                 let (x0, y1) = (place.0, page_h - place.1);
                 let id = self.draw(page, 1, x0, y1 - BOX.1, x0 + BOX.0, y1)?;
                 self.edit(page, 8, &format!("{id}\n{}", node.label), 0.0, 0.0, 0.0, 0.0, 0)?;
+                for (column, name) in columns.iter().enumerate() {
+                    if Some(column) == spec.parent_column || (column == spec.label_column && column != spec.id_column) {
+                        continue;
+                    }
+                    let value = node.cells.get(column).map_or("", |text| text.trim());
+                    if value.is_empty() {
+                        continue;
+                    }
+                    let row = json!({ "name": name, "label": name, "value": value, "prompt": "", "format": "", "type": 0, "invisible": false });
+                    self.edit(page, 17, &format!("{id}\n{row}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+                }
                 shapes.push(id);
             }
             let mut connectors = 0;
             for (index, node) in found.iter().enumerate() {
-                if let Some(parent) = node.parent {
+                for &parent in &node.parents {
                     self.add_connector(page, &shapes[parent], None, &shapes[index], None)?;
+                    connectors += 1;
+                }
+                for parent in &node.external_parents {
+                    self.add_connector(page, parent, None, &shapes[index], None)?;
                     connectors += 1;
                 }
             }
@@ -436,6 +565,23 @@ impl Engine {
     /// `preview` for a host that passes the spec as JSON.
     pub fn table_preview_json(text: &str, spec_json: &str) -> Result<String, String> {
         Ok(preview(text, &TableSpec::from_json(spec_json)?)?.to_json().to_string())
+    }
+
+    /// What `import_table` would make on `page` of the open drawing: as `preview`, but parent cells that name shapes already on
+    /// the page count as connectors and are not warned about.
+    pub fn table_preview_on_page(&self, page: usize, text: &str, spec: &TableSpec) -> Result<TablePreview, String> {
+        let (columns, rows) = split(text, spec)?;
+        let spec = resolve_names(spec, &columns)?;
+        let existing = existing_shapes(self, page);
+        let (found, warnings, _) = nodes_with_existing(&rows, &spec, &existing)?;
+        Ok(TablePreview {
+            columns,
+            rows: rows.len(),
+            boxes: found.len(),
+            connectors: found.iter().map(|node| node.parents.len() + node.external_parents.len()).sum(),
+            sample: rows.iter().take(5).cloned().collect(),
+            warnings,
+        })
     }
 }
 

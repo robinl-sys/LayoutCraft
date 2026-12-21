@@ -203,6 +203,24 @@ pub fn excalidraw(bytes: &[u8]) {
     }
 }
 
+pub fn dxf(bytes: &[u8]) {
+    let mut engine = Engine::new();
+    let opened = engine.import_dxf(bytes).is_ok();
+    count(opened);
+    if opened {
+        exercise(&mut engine, bytes);
+    }
+}
+
+pub fn model_json(bytes: &[u8]) {
+    let mut engine = Engine::new();
+    let opened = engine.open_model_json(bytes).is_ok();
+    count(opened);
+    if opened {
+        exercise(&mut engine, bytes);
+    }
+}
+
 pub fn metafile(bytes: &[u8]) {
     use layoutcraft_vsdx::emf::{emf_natural_size, emf_to_svg_at, is_enhanced_metafile, metafile_to_svg_at, wmf_to_svg_at};
     let _ = is_enhanced_metafile(bytes);

@@ -21,38 +21,62 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - Save the drawing's model as `.layoutcraft.json` (desktop app, File > Save model JSON...; MCP `save` with that ending). The
   file is the model, not the package: picture bytes, master definitions and package-only parts are not in it, and the host
   says what it left behind.
-- Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, PNG, a
-  presentation (`.pptx`, one slide per page, each a picture of the page), BPMN 2.0 for the current page, and a single
-  HTML web page with a tab per page (or a read-only share file). Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
+- Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, PNG (the
+  current page, with a resolution of 48 to 600 dpi — 96 dpi is screen size, 192 the default — and a transparent background
+  if wanted), a presentation (`.pptx`, one slide per page, each a picture of the page), BPMN 2.0,
+  Mermaid flowchart, Graphviz DOT and GraphML for the current page, and a single HTML web page with a tab per page (or a read-only share file).
+  Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
   relative positions, but not the page origin or size (the drawing is placed from its own box); a custom filled shape can come
   back as an SVG-picture shape (the documented fallback), and some connector and Excalidraw text-frame detail is not kept yet
-  (#298). The browser shell also exports PNG (and SVG/PNG per page in a ZIP) and can copy the
-  selection as an image. The exported SVG is made from the drawing, not from the view: fitting the page to the window
-  (Ctrl+Shift+W) or panning and zooming leaves the text positions in the export unchanged (test
+  (#298). The File page's Copy as Picture copies the selection as a picture. In the browser build the same commands are
+  there and the file is downloaded (see "Browser version" below). The exported SVG is made from the drawing, not from the view:
+  fitting the page to the window (Ctrl+Shift+W) or panning and zooming leaves the text positions in the export unchanged (test
   `fitting_the_page_does_not_move_svg_export_text`).
-- Print from the desktop app (File > Print, Ctrl+P): every page, as the PDF of File > Export, to a printer of the print queue
-  (CUPS `lp` on Linux and macOS, with the printer and the number of copies). On Windows the PDF opens in the system's viewer instead.
+- Print from the desktop app (File > Print, Ctrl+P): every page. On Windows Print sends each page as a picture (up to 300 dpi)
+  to a chosen printer through the print spooler, with copies and the header and footer; "Open as PDF" saves the vector PDF
+  instead. On Linux and macOS Print hands the PDF to the print queue (CUPS `lp`), with the printer and the number of copies.
+  No printing has yet been tried on a real printer, and the browser build says printing is not available yet (export a PDF).
 
 ## Editing (desktop app)
 
 - Draw and move shapes, resize, rotate, flip, group/ungroup, change z-order, align and distribute, duplicate,
-  cut/copy/paste, undo/redo, snapping to grid, shapes and guides, pan and zoom. An empty page shows a short hint over the
+  cut/copy/paste, undo/redo, snapping to grid, shapes and guides, pan and zoom. The Select menu selects all, shapes,
+  connectors, containers, shapes by layer or by master, and by type (pictures, groups, shapes with text). An empty page shows a short hint over the
   paper ("This page is empty": drop a shape from the Shapes panel or pick one on the Draw tab, connect with the Connector
-  tool, save with Ctrl+S); it goes as soon as the page has a shape.
+  tool, save with Ctrl+S); it goes as soon as the page has a shape. On first start a Welcome to LayoutCraft window walks
+  through the first steps (draw, connect, style, lay out the page, save and export, help); Start drawing closes it and it
+  stays closed for the next start (`welcome-seen.txt`), and Help > First steps opens it again.
 - Check the spelling of the page's texts with Review > Spelling or F7 (tick Check every page for the whole drawing): each word not in the built-in English dictionary is listed with suggestions to change it (one undo step each), Ignore, Ignore all or Add to dictionary (kept in the settings folder).
 - Connectors that stay glued to shapes, and text editing on shapes. Draw them with the connector tool (Ctrl+3) between
   shapes or the empty page, or from the arrows shown around the shape under the pointer (View > Add and Connect Arrows):
-  drag an arrow to connect, click it to place a connected shape. Arrowheads are under Home > Shape Styles > Line ends;
-  Reverse Ends is in Home > Arrange. File > Options > This drawing and Snap and Attach have "Route connectors around other shapes" (off by default; a connector routed again after a glued shape moves keeps clear of other shapes; until the drawing is closed). View > Show > Page Overview shows the whole page with a frame round the part the window shows: click or drag inside the frame to move the view, drag the frame's border to resize it and zoom around its centre, or use the wheel and slider.
+  drag an arrow to connect, click it to place a connected shape. Resting the pointer on a shape shows its connection
+  points (the X marks), and pulling a connector marks the point it will land on. Arrowheads are under Home > Shape Styles > Line ends;
+  File > Options > This drawing and Snap and Attach also choose what new connectors are drawn as: right-angle elbows
+  (the default) or straight lines (a session setting, written as `ShapeRouteStyle` 2; straight connectors stay straight
+  when their shapes move);
+  Reverse Ends is in Home > Arrange. Right-click a connector > Insert shape on connector places a new rectangle, rounded
+  rectangle, ellipse, diamond, triangle or text box halfway along its route and splits the connector in two (glued ends
+  stay glued, loose ends stay put, the halves keep the route style and arrowheads; one undo step; engine
+  `insert_shape_on_connector`, MCP `insert_shape_on_connector`). File > Options > This drawing and Snap and Attach have "Route connectors around other shapes" (off by default; a connector routed again after a glued shape moves keeps clear of other shapes; until the drawing is closed). View > Show > Page Overview shows the whole page with a frame round the part the window shows: click or drag inside the frame to move the view, drag the frame's border to resize it and zoom around its centre, or use the wheel and slider.
 - Several drawings at once (desktop app): File > New tab and File > Open in new tab... open more documents beside the shown one; a document tab strip appears above the ribbon while more than one is open (click a tab to switch, × closes a tab with no unsaved changes; a tab with unsaved changes says so and stays open until saved). Each tab keeps its own drawing, undo history, selection, page position and view. Ctrl+T opens a new tab; Ctrl+Tab, Ctrl+F6 and Ctrl+Shift+Tab move between tabs. Limits: AutoRecover copies only the shown tab, the file-changed-on-disk check runs for the shown tab (and when a tab is shown again), there is no tiling or moving a tab into a second window, and the browser build has New tab but Open in new tab says it is not available there.
-- Pages: add, duplicate, rename, delete, reorder; move or copy selected shapes to another page from its tab's menu or by dragging them onto the tab (Ctrl copies); Ctrl+drag the right or bottom page edge to resize the page; link a shape to another page (Link to page...), follow it with Ctrl+click, and return with Back in the page tab strip or Alt+Left; page setup; borders and titles; layers; document properties.
-- A Shapes pane with a built-in "Basic shapes" stencil plus stencils you open, among them those of the My Shapes folder (More shapes > My Shapes, [54](54-my-shapes.md)).
+- Pages: add, duplicate, rename, delete, reorder; move or copy selected shapes to another page from its tab's menu or by dragging them onto the tab (Ctrl copies); Ctrl+drag the right or bottom page edge to resize the page; link a shape to another page (Link to page...), follow it with Ctrl+click, and return with Back in the page tab strip or Alt+Left; page setup; borders and titles; layers; document properties. View > Show > Outline opens an Outline window listing every page and, under each, its shapes (group members nested under their group) and connectors; clicking a page goes to it and clicking a shape or connector selects it (on its page).
+- A Shapes pane with the built-in "Basic shapes" stencil, and under More shapes > Built-in stencils the other stencils that
+  ship with the product: **Flowchart** (14 shapes), **General** (23: arrows, callout, text box, cloud and more), **Network** (14),
+  **UML** (14) and **BPMN** (139), all drawn by the project ([62](62-open-stencils.md)); plus stencils you open, among them those
+  of the My Shapes folder (More shapes > My Shapes, [54](54-my-shapes.md)).
 - Check a file (File > Check a file..., MCP `validate_package`): a read-only list of what is wrong in a Visio package, by part ([53](53-package-check.md)). A stencil that cannot be opened is refused in plain words.
 - Check Diagram (finds loose connectors, overlaps and similar problems), Compare File, Reports (inventory of shapes and
   Shape Data), and comments.
 - Visio containers and swimlanes are imported and rendered. The desktop app puts a container round the selected shapes
   (Insert > Container); a container's right-click menu selects its contents, fits it to them, sets its margin and whether it
-  grows, locks its membership and disbands it. There is one plain container look, and no callouts or lists ([45](45-containers.md)).
+  grows, locks its membership and disbands it. There is one plain container look; CFF lanes are not editable.
+  A shape's right-click menu has **Add callout**: a rounded callout with the text "Callout" is placed up and to the right
+  of the shape and attached to it (one undo step; engine `callout_add`, also the MCP `add_callout`), selected so F2 types
+  its text; moving either shape makes the tail follow. A callout's right-click menu has **Detach callout** (it stays on
+  the page as an ordinary shape, one undo step), and the right-click menu of selected shapes has **Make list** (top to
+  bottom, left to right, bottom to top or right to left: the items line up 1.5 mm apart and a new list shape holds them,
+  selected, one undo step; engine `list_create`), the same list the MCP tool `create_list` makes
+  ([45](45-containers.md)).
 - View > UI color mode (also in File > Options): the window is dark, light or follows the operating system (light when the system does not say; on Linux the desktop portal or the GTK theme settings are read at start, so a later change needs a restart). The name avoids confusion with the drawing's Design > Themes. The drawing
   keeps its own colours; those are Design > Themes and Variants.
 ## Options (todo T3-06)
@@ -62,19 +86,25 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - **Files.** The two folder fields are typed paths (no folder picker yet); empty means the default. In the browser the folder fields are disabled with a note, since the browser build has no folder access. The settings are kept in `myshapes.txt`, `template-folder.txt`, `template-a4.txt` and `recent.txt` (cleared) and the language in `language.txt`.
 - **Language.** Only English is built in so far; the list shows the languages in the language tables, and a second language appears here once one is added and reviewed.
 - **SVG choice.** Choosing "Ask each time" forgets the remembered answer (the same as unticking "Remember my choice" in the SVG question), so the question comes back for dropped files; Insert > Picture always asks.
-- **This drawing.** The same glue controls as Snap and Attach (attach where dropped, connection points, and the four kept-for-other-programs bits), each change one undo step, and "Route connectors around other shapes" (obstacle avoidance), a session switch that adds no undo step. Ruler & Grid, container settings and page setup stay in their own windows because they belong to a page or shape.
+- **This drawing.** The same glue controls as Snap and Attach (attach where dropped, connection points, and the four kept-for-other-programs bits), each change one undo step, "Route connectors around other shapes" (obstacle avoidance) and "New connectors" right-angle elbows or straight lines (route style), session switches that add no undo step. Ruler & Grid, container settings and page setup stay in their own windows because they belong to a page or shape.
 - **Not moved here:** view toggles and snap strength (View tab and Snap and Attach), wheel zoom, auto layout or other per-command settings.
 - **Restore the defaults** resets the quick access toolbar and hidden ribbon commands only, as before.
 - Simplified ribbon (T3-11, 2026-12-20): opt-in via the Options checkbox; `Ribbon::simplify()` filters `ribbon-web.json`'s commands to `ribbon::SIMPLIFIED_COMMANDS` (23 ids: new/open/export, clipboard and duplicate/delete, connector and hand tools, font family/size/bold, fill and line colours, Find, picture, text box, Spelling, Rulers, Grid, Fit and 100%). The picked tab falls back to Home when it disappears.
 - Command search (T3-11, 2026-12-20): the box in the tab row (Alt+Q) shows the last five commands run when opened empty — clicking one runs it, Esc closes the list without reopening — and remembers them in `recent-commands.txt`. Commands are remembered when run from the ribbon, the search results, the recent list or a key tip letter. Typo tolerance of one letter was already there. Test: `command_search_lists_recent_commands_when_empty_and_a_recent_one_runs`.
 - Tests: `options_gathers_the_scattered_settings_and_changes_them` (every section and label, UI color mode changes the theme and says its new name, glue change one undo step, template paper, clear recent, language and SVG choices shown); the control-name test opens Options and finds every control named; `options_customise_the_quick_toolbar_and_the_ribbon` still passes.
 
-- Keyboard shortcuts are listed under Help > Keyboard shortcuts; Help > What's New shows the notes of this build from the changelog (the pending entries, or the newest release after a release).
+- Keyboard shortcuts are listed under Help > Keyboard shortcuts; Help > What's New shows the notes of this build from the changelog (the pending entries, or the newest release after a release); Help > First steps opens the welcome guide again.
 
 ## Browser version
 
-A few commands are not in the desktop app yet. They appear greyed out in its ribbon with the hover text
-"not in the native app yet". PNG export and copy as image are in the browser shell.
+The browser build is the same egui app compiled to WebAssembly ([71](71-browser-host.md)); there is no separate browser
+shell and no separate ribbon. File > Open, a dropped drawing, File > New tab, Save as a download, the export formats as
+downloads and File > Open model JSON work; palette, quick access toolbar, Quick Shapes counts, the metric/US choice and
+language are kept in the browser's local storage. Not available yet: printing (it says to export a PDF), opening a second
+file (Open in new tab), Check a file, Open and Repair, Compare File, the template chooser (built-in templates work),
+Insert Picture and adding SVG files; those say "not available in the browser yet" in the status line. Folder-backed
+settings (recent list, opened stencils, My Shapes, template folder), AutoRecover and version history remember nothing there.
+Commands the app lacks are left out of the ribbon on both hosts (`ribbon::is_built`).
 
 ## AI assistant
 
@@ -96,13 +126,14 @@ Help > AI assistant (MCP) window shows the client configuration.
 
 2026-12-16. File > "Diagram from a table..." (and the MCP tool `import_table`) makes a diagram from CSV text: one rounded box per row, and a connector from each row's parent to it. The code is `layoutcraft-engine/src/table_import.rs` (`preview`, `Engine::import_table`), so the app and the MCP server give the same result.
 
-- **Format.** Comma, semicolon or tab separated (found from the first line, or given). Fields in double quotes may hold the delimiter, line breaks and `""` for a quote. Blank lines are skipped; a byte order mark is ignored; CRLF or LF. The first row is a header unless told otherwise. A column is chosen by its number (counted from 1) or by its header name, matched without case: the window lists the columns as `1: id`, `2: name`, ... and chooses None for no parent column; the MCP tool takes a number or a header name and refuses an unknown or repeated name. The id column names a row, the label column is the text of its box (default: the id), the parent column holds the id of the row's parent (empty: a root; no parent column at all: a grid without connectors).
-- **Limits (refused with a message, never cut):** 200 rows, 64 columns, 2 MB. No file or network access in the engine: the app reads the file you type in, the tool reads only below its root (and `csv` text needs no file).
+- **Format.** Comma, semicolon or tab separated (found from the first line, or given). Fields in double quotes may hold the delimiter, line breaks and `""` for a quote. Blank lines are skipped; a byte order mark is ignored; CRLF or LF. The first row is a header unless told otherwise. A column is chosen by its number (counted from 1) or by its header name, matched without case: the window lists the columns as `1: id`, `2: name`, ... and chooses None for no parent column; the MCP tool takes a number or a header name and refuses an unknown or repeated name. The id column names a row, the label column is the text of its box (default: the id), the parent column holds the id of the row's parent (empty: a root; no parent column at all: a grid without connectors). A parent cell may list several parent ids separated by `;` or `|` (one connector from each). Every column except the label and parent columns is written to the box as a Shape Data row named after the column (a parent loop is cut, each row of the loop then a root where its last parent edge was cut).
+- **Adding to an existing tree.** A parent that is not a row of the table may name a shape already on the page, by its text or by its Shape Data row `id` (as an earlier diagram from a table wrote it); the new box hangs from that shape and the new boxes are placed to the right of the existing drawing (the page grows when needed). The preview on the page counts those connectors and does not warn about them.
+- **Limits (refused with a message, never cut):** 200 rows, 64 columns, 2 MB. No file or network access in the engine: the app reads the file you type in or choose with **Choose file...** (a file dialog for `.csv`, `.tsv`, `.txt`; the browser has no file dialog there), the tool reads only below its root (and `csv` text needs no file).
 - **Layout.** A tidy tree: leaves side by side, a parent centred over its children, one level per row, from the page's top left; boxes 1.6 x 0.6 in. The page is made larger when the diagram does not fit (nothing is moved or deleted). Placed as new shapes: the document's own styles apply.
 - **What it tells you (preview and result `warnings`):** an empty id (row left out), an id used twice (the later row left out), an empty label (the id is shown), a parent that is not a row, a row that is its own parent, a loop of parents (each becomes a root, the loop is cut).
 - **One undo step.** All boxes, connectors and the page growth are one step (`collapse_history`); a failure part way undoes what it did and returns the error.
 - **Tests.** The reader (quotes, blank lines, CRLF, BOM, delimiters, limits), the tree layout, the warnings, one undo step and the page growth, and choosing columns by header name (unknown and repeated names refused) (`tests/table_import.rs`), the MCP tool below the root (preview, draw, by number and by header name, outside the root, both or neither input), and the app window (draws on the button, one undo; columns picked by header name) and its control names.
-- **Not built:** several parents per row, extra columns as shape data, an import that adds to a tree already drawn (it always adds new boxes), a file picker in the window (the path is typed), and the page tab it draws on is the current one.
+- **Not built:** spreadsheet workbooks (`.xlsx`); the window draws on the current page only and the file is read by the app (no live source). Link data to shapes has the same **Choose file...** button.
 
 ## AutoRecover (todo T2-01)
 
@@ -113,7 +144,7 @@ Help > AI assistant (MCP) window shows the client configuration.
 - **Two apps at once.** Each running app touches a lock file beside its copy every 30 s; a copy whose lock is younger than two minutes belongs to a running app and is not offered to another one. A copy with no lock, or an old one, is offered. This does not use the process list, so a process number that is reused cannot hide a copy; the price is that a copy of an app that crashed less than two minutes ago is offered only at the start after that.
 - **Setting.** Options: a check box and the interval, kept in `autorecover.txt`. A test run neither reads nor writes the user's own files.
 - **Tests.** The setting; a copy written and the app "killed" (no discard) found by a later run, holding exactly what was written, with the original byte for byte unchanged; a running app's copy not offered; a clean save and a half-written file; the app writes a copy of an edited drawing, not of a clean one, respects the interval and removes the copy when switched off; a recovered copy opens unsaved with no path. **Not done:** a test that kills a real process (the kill is simulated by not cleaning up), and a manual check in the running app.
-- **Not covered:** only the one open drawing is copied (the app has one drawing window); the copy is a whole file each time (a very large drawing takes as long as a save, on the window's thread); the browser shell has no AutoRecover.
+- **Not covered:** only the shown drawing tab is copied (a parked tab has no copy until it is shown again); the copy is a whole file each time (a very large drawing takes as long as a save, on the window's thread); the browser build has no AutoRecover.
 
 ## Mermaid flowchart import (todo T2-03)
 
@@ -137,7 +168,7 @@ Layout: layers by the longest path from a node nothing points at (a link back to
 
 Tests: the reader (shapes, labels, chains, quotes, comments, subgraphs and nesting, the loss messages, refusals, layers with a loop), the new page and its one undo step down to the bytes, the directions, frames behind their nodes (also nested), a refused text adds nothing, and the MCP tool (new page, losses, below the root, not both inputs).
 
-**Export as Mermaid text (2026-12-19).** `Engine::export_mermaid(page)` (MCP `export` with `format: "mermaid"`, and File > Export > "Mermaid flowchart" as `.mmd`) writes a page as a `flowchart` in the subset above: each plain box, rounded box, ellipse or diamond is a node (`n1`, `n2`, ... in page order) with its text; glued connectors between two of them are arrows, with their text as a link label. The direction is chosen from the layout: left to right when the nodes lie wider than tall, otherwise top to bottom. What cannot be written is in `notes`: shapes that are not a plain box, ellipse or diamond (lines, free forms, triangles, pictures, groups), connectors without two glued shape ends, positions and styles (Mermaid stores no layout), a `|` in a link's text (written `/`), and shapes without text (they come back with the node id as text). A double quote in a node's text is written as Mermaid's `#quot;` and a line break as `<br/>`. Tests: `mermaid_export.rs` unit test and `layoutcraft-engine/tests/mermaid_export.rs` (an imported chart written and read back, LR kept, the notes). **Not built:** a Mermaid export of subgraph frames (a frame comes out as a plain shape), link and node styles, sequence and class diagrams; the writer's connector styles are not set (all links are plain arrows).
+**Export as Mermaid text (2026-12-19; subgraphs and styles 2026-12-21).** `Engine::export_mermaid(page)` (MCP `export` with `format: "mermaid"`, and File > Export > "Mermaid flowchart" as `.mmd`) writes a page as a `flowchart` in the subset above: each plain box, rounded box, ellipse or diamond is a node (`n1`, `n2`, ... in page order) with its text; glued connectors between two of them are arrows, with their text as a link label (`-->`, `<-->` for arrowheads at both ends, `---` for none). The direction is chosen from the layout: left to right when the nodes lie wider than tall, otherwise top to bottom. A plain rectangle with text, drawn before other shapes, whose box holds the centre of at least one shape drawn later and which no connector is glued to, is written as a `subgraph` frame (`s1`, `s2`, ...) around the nodes inside it; frames inside frames nest, and a frame is not counted as a node (`subgraphs` in the result). Fills, line colours, widths, dash patterns, text colours and font sizes are written as Mermaid `style` lines for nodes and frames and `linkStyle` lines for links (numbered in link order); bold, italic, underline, font family, opacity, gradients, patterns, alignment and arrowhead shapes other than plain arrows cannot be written and are named in `notes`. What else cannot be written is in `notes`: shapes that are not a plain box, ellipse or diamond (lines, free forms, triangles, pictures, groups), connectors without two glued shape ends, a start arrowhead without an end arrowhead, positions (Mermaid stores no layout), a `|` in a link's text (written `/`), and shapes without text (they come back with the node id as text). A double quote in a node's text is written as Mermaid's `#quot;` and a line break as `<br/>`. Tests: `mermaid_export.rs` unit tests (nodes, links, nested subgraph frames read back, style lines and the notes) and `layoutcraft-engine/tests/mermaid_export.rs` (an imported chart written and read back, LR kept, the notes). **Not built:** sequence and class diagrams; the link types stay plain arrows (look is in `linkStyle`).
 
 ## Graphviz DOT reader (todo T4-07, engine and MCP)
 
@@ -149,7 +180,13 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
 - **Reported in `losses`, not drawn:** subgraph and cluster frames (their nodes are drawn), colours, fonts, sizes, line styles, arrow heads, `node [..]`
   and `edge [..]` defaults, ports, an undirected graph's missing arrows (drawn with arrows). Other text is refused with its line.
 - At most 200 nodes and 200 KB. Tests: `dot.rs` unit tests, `layoutcraft-engine/tests/dot_import.rs`, the MCP test.
-- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model), HTML-like labels,
+- **Export (2026-12-21):** `Engine::export_dot(page)` (MCP `export` with `format: "dot"`, File > Export > Graphviz DOT as `.dot`, and
+  MCP/desktop text paths) writes a `digraph G` with `rankdir` (LR/TB from the layout), nodes `n1..` with their label, shape (`box`,
+  `ellipse`, `diamond`; `style="filled,rounded"` for rounded boxes), fill/line colour and pen width, dash style, text colour and size
+  (points), and glued connectors as edges with their label, `dir=both/none/back` for non-default arrowheads and line colour/width/dash;
+  `notes` name skipped shapes, loose connectors, bold/italic/font family/opacity/gradients/patterns and missing positions. The text
+  reads back through the DOT reader.
+- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model), subgraph clusters on export, HTML-like labels,
   `record` field shapes, edge ports.
 
 ## GraphML reader (todo T4-07, engine and MCP)
@@ -171,6 +208,11 @@ refusing a DTD.
   refused in plain words.
 - Tests: `graphml.rs` unit tests, `layoutcraft-engine/tests/graphml_import.rs` (hand-written GraphML of our own), the MCP test and a tool-list
   entry.
+- **Export (2026-12-21):** `Engine::export_graphml(page)` (MCP `export` with `format: "graphml"` as `.graphml`, File > Export > GraphML, and
+  the MCP/desktop text paths) writes a GraphML `graph` (`edgedefault="directed"`) with node keys `label` and `shape` (`box`, `rounded`,
+  `ellipse`, `diamond`) and an edge key `label`, one `<node>` per plain shape and one `<edge>` per connector with two glued ends; `notes`
+  name skipped shapes, loose connectors and that positions, colours and styles are not written. The text reads back through the GraphML
+  reader.
 - **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), layout coordinates or colours/fonts/styles, GraphML ports, nested-graph frames,
   hyperedges.
 
@@ -187,6 +229,12 @@ slide count and size). It was NOT opened in PowerPoint or another presentation p
 same package (`desktop_export` in `layoutcraft-app/src/main.rs`); the status line says how many slides were made and that they are pictures, not
 editable shapes. Test: `the_export_window_offers_a_presentation` (the window lists it and the desktop path writes a presentation package, not the
 SVG fallback).
+
+2026-12-21. **Document properties in the presentation:** when any of the drawing's properties are set (title, subject, creator,
+keywords, description, category — the fields of File > Document Properties), the package carries them in `docProps/core.xml`
+(`dc:title`, `dc:subject`, `dc:creator`, `cp:keywords`, `dc:description`, `cp:category`), with the content type and package
+relationship that part needs; with all of them empty there is no `docProps/core.xml` and the package is as before. Test:
+`document_properties_are_written_into_the_presentation`.
 
 Not built: speaker notes, editable shapes on the slides, a choice of pages, hyperlinks.
 

@@ -76,3 +76,97 @@ fn a_left_to_right_layout_runs_along_x_and_a_selection_leaves_the_rest() {
     assert!(b.0 > a.0 && c.0 > a.0, "b and c are to the right of a: {a:?} {b:?} {c:?}");
     assert_eq!(centre(&engine, &ids[3]), outside, "a shape outside the selection stays");
 }
+
+#[test]
+fn a_tree_layout_centres_each_parent_over_its_children_and_a_chosen_root_turns_the_tree() {
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let root = engine.draw(0, 0, 1.0, 6.0, 2.2, 6.6).unwrap();
+    let left = engine.draw(0, 0, 1.0, 2.0, 2.0, 2.6).unwrap();
+    let right = engine.draw(0, 0, 5.0, 4.0, 6.0, 4.6).unwrap();
+    let leaf = engine.draw(0, 0, 8.0, 1.0, 9.0, 1.6).unwrap();
+    for (from, to) in [(&root, &left), (&root, &right), (&left, &leaf)] {
+        engine.add_connector(0, from, None, to, None).unwrap();
+    }
+    let depth = engine.undo_depth();
+    assert!(engine.layout_tree_plan(0, &[], true, 1, Some("999")).is_err(), "an unknown root is refused");
+    let moves = engine.layout_tree_plan(0, &[], true, 1, None).unwrap();
+    assert!(!moves.is_empty());
+    let moved = engine.layout_tree_apply(0, &[], true, 1, None).unwrap();
+    assert_eq!(moved, moves.len());
+    assert_eq!(engine.undo_depth(), depth + 1, "one undo step");
+    let at: Vec<(f64, f64)> = [&root, &left, &right, &leaf].iter().map(|id| centre(&engine, id)).collect();
+    assert!(at[1].1 > at[0].1 && at[2].1 > at[0].1, "children are below the root: {at:?}");
+    assert!((at[1].1 - at[2].1).abs() < 1e-6, "children are side by side in one row: {at:?}");
+    assert!(at[3].1 > at[1].1, "the grandchild is below its parent: {at:?}");
+    assert!((at[0].0 - (at[1].0 + at[2].0) / 2.0).abs() < 1e-6, "the root is centred over its two children: {at:?}");
+    assert!(at[1].0 < at[2].0 || at[1].0 > at[2].0, "children are apart across");
+    // choosing the grandchild as root turns the whole tree: the old root is now a leaf below the new root
+    engine.undo().unwrap();
+    assert_eq!(engine.undo_depth(), depth);
+    engine.layout_tree_apply(0, &[], true, 1, Some(&leaf)).unwrap();
+    let at: Vec<(f64, f64)> = [&root, &left, &right, &leaf].iter().map(|id| centre(&engine, id)).collect();
+    assert!(at[1].1 > at[3].1, "with the grandchild as root its old parent is below it: {at:?}");
+    assert!(at[0].1 > at[1].1, "the old root is below that: {at:?}");
+}
+
+#[test]
+fn a_tree_layout_left_to_right_puts_parents_left_of_their_children() {
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let parent = engine.draw(0, 0, 1.0, 5.0, 2.2, 5.6).unwrap();
+    let child = engine.draw(0, 0, 8.0, 1.0, 9.0, 1.6).unwrap();
+    engine.add_connector(0, &parent, None, &child, None).unwrap();
+    engine.layout_tree_apply(0, &[], false, 1, Some(&parent)).unwrap();
+    let (p, c) = (centre(&engine, &parent), centre(&engine, &child));
+    assert!(c.0 > p.0 && (c.1 - p.1).abs() < 1e-6, "the child is to the right of the parent on the same row: {p:?} {c:?}");
+}
+
+fn shape_centre(engine: &Engine, id: &str) -> (f64, f64) {
+    let s = engine.document().unwrap().pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id)).unwrap();
+    (s.x + s.w / 2.0, s.y + s.h / 2.0)
+}
+
+#[test]
+fn a_container_and_a_list_move_as_units_with_their_contents() {
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let a = engine.draw(0, 0, 1.0, 4.0, 2.0, 4.5).unwrap();
+    let b = engine.draw(0, 0, 1.4, 3.0, 2.4, 3.5).unwrap();
+    let container = engine.insert_container(0, &[a.clone(), b.clone()]).unwrap();
+    let c = engine.draw(0, 0, 7.0, 1.0, 8.0, 1.5).unwrap();
+    engine.add_connector(0, &a, None, &c, None).unwrap();
+    let before: Vec<(f64, f64)> = [&container, &a, &b, &c].iter().map(|id| shape_centre(&engine, id)).collect();
+    let depth = engine.undo_depth();
+    let moved = engine.layout_apply(0, &[], true, 1).unwrap();
+    assert!(moved >= 1, "the unit and the outside shape moved");
+    assert_eq!(engine.undo_depth(), depth + 1, "one undo step");
+    let after: Vec<(f64, f64)> = [&container, &a, &b, &c].iter().map(|id| shape_centre(&engine, id)).collect();
+    let delta = |i: usize| (after[i].0 - before[i].0, after[i].1 - before[i].1);
+    assert!(delta(0).0.abs() > 1.0 || delta(0).1.abs() > 1.0, "the container unit moved");
+    for member in [1, 2] {
+        assert!((delta(member).0 - delta(0).0).abs() < 1e-6 && (delta(member).1 - delta(0).1).abs() < 1e-6, "member {member} moved with its container: unit {:?} member {:?}", delta(0), delta(member));
+    }
+    assert!(after[0].1 < after[3].1, "the container unit is above the shape it points to (model y runs down)");
+    engine.undo().unwrap();
+    let back: Vec<(f64, f64)> = [&container, &a, &b, &c].iter().map(|id| shape_centre(&engine, id)).collect();
+    assert_eq!(back, before, "undo restores the unit");
+
+    // a list: its items move with the list box
+    let mut listed = Engine::new();
+    listed.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let i1 = listed.draw(0, 0, 1.0, 5.0, 2.0, 5.5).unwrap();
+    let i2 = listed.draw(0, 0, 1.2, 4.0, 2.2, 4.5).unwrap();
+    let list = listed.list_create(0, &[i1.clone(), i2.clone()], 0).unwrap();
+    let out = listed.draw(0, 0, 8.0, 1.0, 9.0, 1.5).unwrap();
+    listed.add_connector(0, &i1, None, &out, None).unwrap();
+    let before: Vec<(f64, f64)> = [&list, &i1, &i2, &out].iter().map(|id| shape_centre(&listed, id)).collect();
+    let moved = listed.layout_apply(0, &[], true, 1).unwrap();
+    assert!(moved >= 1);
+    let after: Vec<(f64, f64)> = [&list, &i1, &i2, &out].iter().map(|id| shape_centre(&listed, id)).collect();
+    let delta = |i: usize| (after[i].0 - before[i].0, after[i].1 - before[i].1);
+    assert!(delta(0).0.abs() > 1.0 || delta(0).1.abs() > 1.0, "the list unit moved");
+    for item in [1, 2] {
+        assert!((delta(item).0 - delta(0).0).abs() < 1e-6 && (delta(item).1 - delta(0).1).abs() < 1e-6, "item {item} moved with its list: unit {:?} item {:?}", delta(0), delta(item));
+    }
+}

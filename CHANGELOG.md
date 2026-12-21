@@ -9,7 +9,89 @@ the GitHub releases page.
 
 ## Not released yet
 
-Nothing yet.
+- PNG export options: File > Export > PNG now takes a resolution (48 to 600 dpi; 96 dpi is screen size, 192 the default that
+  was the old twice-screen size) and a "Transparent background (no paper colour)" checkbox. The engine
+  (`Engine::png_with_options`) and the MCP `export` tool (`dpi` and `transparent` for `png`) do the same, and the
+  renderer can leave the paper rectangle out of SVG and PNG rasters (#349).
+- Select > By type: pick the pictures (shapes or groups holding a picture), the groups (not containers) or the shapes with
+  text on the shown page, with their counts in the menu; engine `shapes_by_type` and `page_shape_types_json` (#349).
+- Connection points on hover: resting the pointer on a shape (without dragging or using a connector tool) draws the X
+  marks of its connection points, so where a connector will attach is visible before one is started (#349).
+- Connector route style: Options > This drawing and Snap and Attach choose what new connectors are drawn as —
+  right-angle elbows (the default) or straight lines — as a session setting; straight connectors are written with
+  `ShapeRouteStyle` 2 and stay straight when their shapes move. The engine has `ConnectorRouteStyle` with
+  `connector_route_style`/`set_connector_route_style`, and the MCP tool `set_connector_route_style` (108 tools) does the
+  same for AI assistants (#349).
+- Performance benchmark: `large_drawing_bench` now also times PNG renders at 0.5x, 1x and 2x and has a `--pictures` mode for
+  generated drawings of embedded SVG pictures; `tools/bench-large-drawings.sh` runs both and the timings are recorded in
+  docs/07 (#349). Measurement only, no timing assertions.
+- Insert a shape on a connector: right-click a connector > Insert shape on connector (rectangle, rounded rectangle,
+  ellipse, diamond, triangle or text box) puts a new shape halfway along its route and splits the connector into two;
+  glued ends stay glued, loose ends stay put, and the halves keep the connector's route style and arrowheads, in one undo
+  step. Engine `insert_shape_on_connector` and MCP `insert_shape_on_connector` (109 tools) (#349).
+- Diagram from a table: a parent cell may list several parent ids separated by `;` or `|` (a connector from each), every
+  column other than label and parent becomes a Shape Data row named after the column, and a parent that is not a row can
+  name a shape already on the page (by its text or Shape Data `id`), so a second table adds to an existing tree: those
+  boxes are placed to the right of the existing drawing and the preview counts their connectors (#349).
+- Mermaid export: plain boxes with text drawn behind other shapes (and holding no connector) are written as nested
+  `subgraph ... end` frames instead of plain nodes; fills, line colours/widths/dash, text colours and font sizes become
+  `style` and `linkStyle` lines; two-way connectors use `<-->` and arrowless ones `---`; what Mermaid cannot hold (bold,
+  italic, font family, opacity, gradients, alignment, exotic arrowhead shapes) is named in the notes (#349).
+- Graphviz DOT and GraphML export: File > Export (and MCP `export` with `format: "dot"` or `"graphml"`) write the current
+  page as a DOT `digraph` (rank direction, node label/shape/fill/line/text look, edges with label, direction, colour, width
+  and dash) or as GraphML (node label and shape, directed edges with label); `Engine::export_dot` / `export_graphml`
+  return notes for what cannot be written (#349).
+- Comments: a thread can be resolved and reopened (Resolve thread / Reopen thread in the Comments window; marked
+  Resolved), a comment's author and initials can be changed (Edit author), and new comments and replies carry the name in
+  the window's Your name field (default "Me", kept in `comment-author.txt`) instead of always "Me". Engine
+  `edit_comment` and MCP `edit_comment` (optional `text`, `author`, `initials`, `resolved`) do the same in one undo step
+  (#349).
+- Comments pane: the Comments view is now docked at the right side of the window (resizable panel with a Close button;
+  Review > Comments opens and closes it; Esc closes it when no field has the keyboard) instead of a floating window (#349).
+- Review changes: the Review window now shows the Before and After pictures of the shown page side by side, both framed to the
+  whole page at the same scale so changes line up, and redraws them as the drawing changes (engine `review_before_rgba` /
+  `review_after_rgba`) (#349).
+- Help > Keyboard shortcuts: a search box filters the rows by keys or action (without case); a group's name shows all its rows
+  and a search with no match says so (#349).
+- Automatic layout as a tree (org chart): the Lay out the page window has a Layout choice (Layers along connectors / Tree
+  (org chart)) and a Root choice; each parent is centred above its children and a chosen root turns the tree through its
+  connectors. Engine `layout_tree_plan` / `layout_tree_apply`; MCP `layout_page` takes `layout: "tree"` and `root` (#349).
+- Automatic layout keeps containers and lists together: a container or list and what it holds are one unit (its box is the union of
+  the unit, connectors of its members connect the unit) and move together in the layered and the tree layout; a unit with a locked,
+  grouped or unselected shape stays put (#349).
+- Lay out the page shows where the shapes will go: while the window is open, ghost outlines on the page mark the new places (a
+  container or list with its contents), and they follow the chosen layout, direction, spacing and root (#349).
+- Outline window: View > Show > Outline opens a window listing every page and, under each, its shapes (group members nested)
+  and connectors; click a page to go to it or a shape/connector to select it (engine `outline_json`) (#349).
+- First-run welcome guide: on a new installation a Welcome to LayoutCraft window lists six first steps (draw, connect, style,
+  lay out the page, save and export, help) with a Start drawing button that marks the guide as seen (`welcome-seen.txt`);
+  Help > First steps opens it again at any time (#349).
+- MCP parity tools (114 tools): `fit_curve` fits a smooth curve through an open polyline's points (the desktop's Home >
+  Tools > Fit Curve), and `background_pages`, `set_background_page`, `make_background_page` and `make_foreground_page`
+  read, assign, clear and change background pages like Design > Background page (#349).
+- Review marks on the drawing: while the Review window is open, shapes and connectors added or changed since the review
+  began are framed on the page and tagged Added (green) or Changed (amber), also by their wording and not by colour
+  alone; the marks go when the changes are kept, rejected or the window is closed (removed shapes stay in the list and
+  the Before picture) (#349).
+- `page_picture` can draw a selection: give `selection` as a list of shape or connector ids and only their box (with a
+  small margin) is rendered, at the same bounded scale as the whole page (engine `picture_region` / `png_region`,
+  renderer `render_region_png`); an unknown id or an empty list is refused with the reason (#349).
+- File picker for CSV tables: the "Diagram from a table" and "Link data to shapes" windows have a Choose file...
+  button that opens a file dialog for `.csv`, `.tsv` and `.txt` and loads the file, beside the typed path and Load
+  (the browser says choosing a table file is not available) (#349).
+- Presentation (.pptx) export writes the drawing's document properties (title, subject, creator, keywords, description,
+  category) into `docProps/core.xml`, with the content type and package relationship; with every property empty the
+  package has no core properties part, as before (#349).
+- Accessibility: the control-name test for assistive technology now also opens the Welcome guide, the Lay out the page
+  window (layers and tree with root), the Outline window, the Background page window and the Review window; every control
+  in them has a name (#349).
+- Add callout: a shape's right-click menu adds a rounded callout with the text "Callout" up and to the right of the
+  shape, attached to it with a tail that follows; one undo step, and the new callout is selected for typing. Engine
+  `callout_add` now does the shape, text and attachment as one undo step, and the MCP `add_callout` tool calls it (#349).
+- Detach callout and Make list: a callout's right-click menu lets it go from its target (it stays on the page, one undo
+  step), and the right-click menu of selected shapes puts them into a new list top to bottom, left to right, bottom to top
+  or right to left (the items line up 1.5 mm apart and the new list is selected; one undo step; engine `list_create`)
+  (#349).
 
 ## 0.3.2 (20 December 2026)
 

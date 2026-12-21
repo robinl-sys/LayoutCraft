@@ -133,6 +133,8 @@ impl LayoutCraftApp {
         let mut glue = before_glue;
         let before_avoid = self.engine.avoid_shapes();
         let mut avoid = before_avoid;
+        let before_route = self.engine.connector_route_style();
+        let mut route_style = before_route;
         let has_drawing = self.engine.package.is_some();
         ui.heading("Options");
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -349,7 +351,25 @@ impl LayoutCraftApp {
             });
             ui.separator();
 
-            ui.heading("This drawing");
+            ui.horizontal(|ui| {
+                ui.heading("This drawing");
+                ui.add_enabled_ui(has_drawing, |ui| {
+                    let label = ui.label("New connectors:");
+                    let current = match route_style {
+                        layoutcraft_engine::ConnectorRouteStyle::RightAngle => "Right-angle elbows",
+                        layoutcraft_engine::ConnectorRouteStyle::Straight => "Straight lines",
+                    };
+                    egui::ComboBox::from_id_salt("connector-route-style")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::RightAngle, "Right-angle elbows");
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::Straight, "Straight lines");
+                        })
+                        .response
+                        .labelled_by(label.id)
+                        .on_hover_text("The route style connectors made from now on get, until the drawing is closed; not saved with the drawing");
+                });
+            });
             ui.add_enabled_ui(has_drawing, |ui| {
                 use layoutcraft_engine::gluesettings as bits;
                 let mut on = glue & bits::GLUE_OFF == 0;
@@ -520,6 +540,13 @@ impl LayoutCraftApp {
         if avoid != before_avoid {
             self.engine.set_avoid_shapes(avoid);
             self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
+        }
+        if route_style != before_route {
+            self.engine.set_connector_route_style(route_style);
+            self.status = match route_style {
+                layoutcraft_engine::ConnectorRouteStyle::RightAngle => "New connectors: right-angle elbows (until the drawing is closed).".to_string(),
+                layoutcraft_engine::ConnectorRouteStyle::Straight => "New connectors: straight lines (until the drawing is closed).".to_string(),
+            };
         }
         if let Some(id) = shortcut_capture {
             self.shortcut_capture = Some(id);

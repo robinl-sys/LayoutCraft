@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 107 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 114 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -43,13 +43,15 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `new_drawing` | empty drawing, `width`, `height` (inches), `metric`, `name` |
 | `new_from_template` | a new drawing from a built-in template of our own: `template` one of `flowchart`, `org-chart`, `timeline`, `network`, `floor-plan`, `cross-functional`, `basic-electrical`; `metric` true for A4 paper (otherwise US Letter) ([52](52-desktop-todo.md)) |
 | `open` / `save` | `.vsdx`, `.drawio`, `.excalidraw`, `.dxf` (open; a `.dxf` becomes a new drawing and the answer says what was not imported) and `.vsdx` (save), below the root |
-| `export` | `svg`, `png`, `dxf`, `excalidraw` or `mermaid` (one page), `drawio` (all pages), `pptx` (all pages as slides, needs a path), `share` (read-only HTML); with `path` it writes the file, without it returns the text (`png` and `pptx` need a path; `scale` 0.1 to 8) |
+| `export` | `svg`, `png`, `dxf`, `excalidraw`, `mermaid`, `dot` or `graphml` (one page), `drawio` (all pages), `pptx` (all pages as slides, needs a path), `share` (read-only HTML); with `path` it writes the file, without it returns the text (`png` and `pptx` need a path; for `png`, `scale` 0.1 to 8 or `dpi` 48 to 600 — 96 = screen size, not both — and `transparent` true leaves the paper colour out) |
 | `list_pages`, `list_shapes` | pages with sizes and shape counts; shapes with id, type, x, y, w, h, rotation, text, fill, line |
 | `page_breaks` | where the printer cuts a page into sheets: `x` and `y` cut positions in inches from the lower left, `sheets` [across, down]; empty when one sheet holds it ([52](52-desktop-todo.md)) |
 | `draw_shape` | `kind` rectangle / rounded / ellipse / diamond / triangle / textbox / line, corners `x0 y0 x1 y1`, optional `text` and `style` |
 | `draw_path` | `kind` polyline / polygon / curve / arc through `points` (`bow` for an arc), optional `text` and `style` |
 | `edit_points` | `action` list / move / insert / delete / bend on the points of a freeform shape |
+| `fit_curve` | fit a smooth spline through the points of an open polyline or freeform shape (Home > Tools > Fit Curve); one undo step |
 | `add_connector` | draw a connector from `from` to `to`; each end is glued to a shape (`id`, `side` 0 whole shape / 1 top / 2 right / 3 bottom / 4 left) or loose at a page position (`x`, `y` in inches) |
+| `insert_shape_on_connector` | insert a new default-size shape (`kind` rectangle, rounded, ellipse, diamond, triangle or textbox) halfway along connector `connector`: the connector is split into two (glued ends stay glued, loose ends stay put, route style and line ends kept) in one undo step; returns the new shape id |
 | `set_text`, `style_shapes`, `delete_shapes` | text, style (fill, line, weight, pattern, fontPt, fontFamily, textColor, bold, italic, underline, fillTrans, lineTrans, shadow, beginArrow, endArrow, lock: the position, size, turn and delete locks, which these tools do not check), delete |
 | `move_shapes`, `rotate_shapes`, `flip_shapes` | move by (dx, dy) inches, rotate by degrees counter-clockwise, mirror |
 | `align_shapes`, `distribute_shapes` | left / center / right / top / middle / bottom to the first shape; even spacing of three or more |
@@ -58,13 +60,14 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `apply_quick_style` | give shapes one quick style of the Shape Styles gallery (`Plain`, `Soft fill`, `Blue accent`, `Green accent`, `Orange accent`, `Shadow`, `Dark`): fill, line, text colour and shadow together, one undo step |
 | `set_connector_ends` | the line ends connectors made from now on get, for the session: `beginArrow` / `endArrow` 0-45, `beginSize` / `endSize` 0-6; not an edit; answers the ends in use |
 | `set_avoid_shapes` | route connectors round the other shapes of the page when a move or resize routes them again: `avoid` true or false for the session (off by default; not an edit); without it, answers `{avoidShapes}` |
+| `set_connector_route_style` | the route style connectors made from now on get, for the session: `style` `right-angle` (elbows, the default) or `straight` (a straight line that stays straight when a shape moves); not an edit; without it, answers `{routeStyle}` |
 | `reverse_connector` | begin and end of a connector trade places, glue included; the line ends stay at their end of the line |
-| `page_picture` | a picture of a page as an MCP image (base64 PNG) with its size in pixels, so an assistant can look at the result of an edit; `scale` 0.1-4 pixels per 96th of an inch (default 1); more than 3000 pixels on a side or 3 MB is refused with the reason. No crop box or selection yet |
+| `page_picture` | a picture of a page, or of a selection, as an MCP image (base64 PNG) with its size in pixels, so an assistant can look at the result of an edit; `scale` 0.1-4 pixels per 96th of an inch (default 1); `selection` lists shape or connector ids to draw just their box (with a 4 px margin) instead of the whole page; more than 3000 pixels on a side or 3 MB is refused with the reason |
 | `shape_parts` | the painted parts of one stencil or master shape (a server symbol: body, front, lights), each with the id of the page-level shape that holds its paint, its fill and line colour, and whether it can be recoloured. Pass that id to `style_shapes` to recolour the part alone; the other parts and the other instances stay as they are. Parts without such a shape, and tint parts, are listed but not editable. The desktop app shows the same list in the inspector (Parts) |
 | `set_connector_route` / `move_connector_segment` | keep (`keep`) or give back (`auto`) the routes of connectors (no `ids` = the page); move one segment of a route sideways by `offset` inches (docs/66) |
 | `document_properties` | read the document properties and change the ones given (title, subject, creator, keywords, description, category, manager, company); one undo step |
 | `insert_container`, `fit_container`, `container_settings`, `disband_container` | a container round shapes (returns its id); fit it round its members; read and change its margin (inches, 0-5), grow-as-needed and membership lock (one undo step for the changes of one call; answers the settings and the members); take it away and keep the members |
-| `list_comments`, `add_comment`, `edit_comment`, `delete_comment` | the drawing's comments; add one to a page or a shape (author defaults to "AI assistant", the date is now in UTC; returns its id); change its text; delete it |
+| `list_comments`, `add_comment`, `edit_comment`, `delete_comment` | the drawing's comments; add one to a page or a shape (author defaults to "AI assistant", the date is now in UTC; returns its id); `edit_comment` changes what is given of a comment — its text, its author and initials, or `resolved` true/false (a resolved comment lists `resolved: true`) — in one undo step; delete it |
 | `list_guides`, `add_guide`, `move_guide`, `delete_guide` | the ruler guides of a page; add a vertical guide at x or a horizontal one at y (inches; returns its id); move one; delete one |
 | `change_shape` | replace a shape by an instance of a master of an open stencil (`stencil`) or of the drawing (`master` ID); glued connectors are routed again; returns the new id |
 | `tidy_spacing` | straighten and evenly space two or more shapes in the rows and columns they roughly form (our own rule, not compared with another product); returns how many moved |
@@ -79,6 +82,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `find_shapes` | find shapes by a part of the text, alt text, name or Shape Data value (`query`), or by a Shape Data row (`dataName`, optional exact `dataValue`); one page or `allPages`; the rows of `list_shapes` plus the page index |
 | `add_border`, `remove_border` | Design > Borders & Titles: a border (Frame, Double frame, Frame with title block, Title bar) as a background page beneath a page, and off again. The model shows the background as part of the page, so `list_shapes` then lists the border shapes too |
 | `get_page` | one page in one answer: index, name, size, shape and connector counts, layers, the assigned background page |
+| `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` | background pages: list them and which each shown page has beneath it; assign one to a page or clear it; turn a page into a background page; turn a background page back into an ordinary page (returns its page index) — one undo step each |
 | `compare_files` | compare two drawing files below the root (.vsdx, .drawio, .excalidraw, .dxf) without touching the open drawing: added / removed / changed, optional CSV file; ids of .drawio / .excalidraw / .dxf files shift when shapes are added or removed |
 | `insert_picture` | a PNG / JPEG / GIF / BMP file below the root as a picture shape in the box (x0, y0)-(x1, y1) inches |
 | `open_stencil`, `drop_master` | open a stencil (a .vssx / .vsdx below the root, or the built-in Basic shapes without a path) and drop one of its masters with its centre at (x, y) inches |
@@ -106,13 +110,13 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 
 ## Callouts (2026-12-16)
 
-`list_callouts`, `add_callout` (target, text, optional width and height in inches), `attach_callout` (callout, target) and `detach_callout` (callout) work on the callout relationship of `docs/45-containers.md`. Attaching and detaching are one undo step each.
+`list_callouts`, `add_callout` (target, text, optional width and height in inches), `attach_callout` (callout, target) and `detach_callout` (callout) work on the callout relationship of `docs/45-containers.md`. Adding a callout (its rounded shape, text and attachment; engine `callout_add`), attaching and detaching are one undo step each.
 
 `create_list` (ids, direction right, left, down or up): put shapes into a new list; the first stays, the rest follow with a 1.5 mm gap, the list is the box round them; one undo step.
 
 `create_table` (left, top, rows, columns, optional cellWidth, cellHeight, header, cells): draw a table as a group of rectangles; one undo step.
 
-`layout_page` (ids optional, direction down or right, spacing tight, normal or loose, preview): automatic layout in layers along the connectors; preview returns the moves, otherwise one undo step.
+`layout_page` (ids optional, direction down or right, spacing tight, normal or loose, `layout` layers or tree, `root` shape id for a tree, preview): automatic layout in layers along the connectors, or as a tree (org chart: each parent centred over its children, a chosen root turns the tree); containers and lists and what they hold are laid out as one unit; preview returns the moves, otherwise one undo step.
 
 `link_data` (csv or path, keyColumn, matchField, overwrite, ids): put the columns of a table into the Shape Data of the shapes whose text is the key; hand-typed values are kept unless overwrite; one undo step.
 

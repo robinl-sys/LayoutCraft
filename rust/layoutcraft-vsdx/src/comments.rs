@@ -39,6 +39,8 @@ pub struct CommentInfo {
     pub text: String,
     /// The comment this one answers (a reply); None for a comment that starts a thread.
     pub parent_id: Option<String>,
+    /// Marked resolved in LayoutCraft (`LayoutCraftResolved='1'`), an attribute Visio does not know and ignores.
+    pub resolved: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -156,6 +158,7 @@ pub fn list_comments(package: &Package) -> Result<Vec<CommentInfo>> {
             edit_date: e.get("EditDate").unwrap_or("").to_string(),
             text: e.text.clone(),
             parent_id: e.get("ParentCommentID").map(str::to_string),
+            resolved: e.get("LayoutCraftResolved") == Some("1"),
         });
     }
     Ok(out)
@@ -223,6 +226,19 @@ fn next_id<'a>(ids: impl Iterator<Item = &'a str>) -> u64 {
     ids.filter_map(|v| v.parse::<u64>().ok()).max().unwrap_or(0) + 1
 }
 
+/// The author entry of `author` (with `initials`), adding it to the author list when it is not there yet; returns its ID.
+fn ensure_author(parsed: &mut Parsed, author: &str, initials: &str) -> String {
+    match parsed.authors.iter().find(|a| a.get("Name") == author) {
+        Some(a) => a.id.clone(),
+        None => {
+            let id = next_id(parsed.authors.iter().map(|a| a.id.as_str())).to_string();
+            let resolution = format!("<resolutionId provider=\"None\"><localId name=\"{}\"/></resolutionId>", escape_attr(author));
+            parsed.authors.push(Author { id: id.clone(), attrs: vec![("Name".into(), author.to_string()), ("Initials".into(), initials.to_string()), ("ResolutionID".into(), resolution), ("ID".into(), id.clone())] });
+            id
+        }
+    }
+}
+
 /// Add a comment by `author` (`initials`) to page `page_index`, attached to shape `shape_id` or, with `None`, to the page itself.
 /// `now` is the local time `YYYY-MM-DDTHH:MM:SS`. Returns the new package bytes and the new comment's ID.
 pub fn add_comment(package: &Package, page_index: usize, shape_id: Option<&str>, author: &str, initials: &str, text: &str, now: &str) -> Result<(Vec<u8>, String)> {
@@ -246,15 +262,7 @@ pub fn add_comment(package: &Package, page_index: usize, shape_id: Option<&str>,
     if parsed.entries.len() >= MAX_COMMENTS {
         return Err(Error(format!("a drawing can have at most {MAX_COMMENTS} comments")));
     }
-    let author_id = match parsed.authors.iter().find(|a| a.get("Name") == author) {
-        Some(a) => a.id.clone(),
-        None => {
-            let id = next_id(parsed.authors.iter().map(|a| a.id.as_str())).to_string();
-            let resolution = format!("<resolutionId provider=\"None\"><localId name=\"{}\"/></resolutionId>", escape_attr(author));
-            parsed.authors.push(Author { id: id.clone(), attrs: vec![("Name".into(), author.to_string()), ("Initials".into(), initials.to_string()), ("ResolutionID".into(), resolution), ("ID".into(), id.clone())] });
-            id
-        }
-    };
+    let author_id = ensure_author(&mut parsed, author, initials);
     let id = next_id(parsed.entries.iter().filter_map(|e| e.get("CommentID"))).to_string();
     let mut attrs = vec![("AuthorID".to_string(), author_id), ("PageID".to_string(), page_id)];
     if let Some(shape) = shape_id {
@@ -317,15 +325,7 @@ pub fn add_reply(package: &Package, parent: &str, author: &str, initials: &str, 
     if parsed.entries.len() >= MAX_COMMENTS {
         return Err(Error(format!("a drawing can have at most {MAX_COMMENTS} comments")));
     }
-    let author_id = match parsed.authors.iter().find(|a| a.get("Name") == author) {
-        Some(a) => a.id.clone(),
-        None => {
-            let id = next_id(parsed.authors.iter().map(|a| a.id.as_str())).to_string();
-            let resolution = format!("<resolutionId provider=\"None\"><localId name=\"{}\"/></resolutionId>", escape_attr(author));
-            parsed.authors.push(Author { id: id.clone(), attrs: vec![("Name".into(), author.to_string()), ("Initials".into(), initials.to_string()), ("ResolutionID".into(), resolution), ("ID".into(), id.clone())] });
-            id
-        }
-    };
+    let author_id = ensure_author(&mut parsed, author, initials);
     let id = next_id(parsed.entries.iter().filter_map(|e| e.get("CommentID"))).to_string();
     let mut attrs = vec![("AuthorID".to_string(), author_id), ("PageID".to_string(), page_id)];
     if let Some(shape) = shape {
@@ -340,4 +340,78 @@ pub fn add_reply(package: &Package, parent: &str, author: &str, initials: &str, 
     ]);
     parsed.entries.push(Entry { attrs, text: text.to_string() });
     Ok((write_back(package, &parsed)?, id))
+}
+
+/// Mark comment `id` resolved (true) or open again (false), in the extra attribute `LayoutCraftResolved` (the reply link
+/// `ParentCommentID` is kept the same way: Visio does not know the attribute, opens the file and shows the comment; it dropped
+/// `ParentCommentID` when it saved, and is expected to drop this one too, which was not separately measured). Its edit date
+/// does not change.
+pub fn set_comment_resolved(package: &Package, id: &str, resolved: bool) -> Result<Vec<u8>> {
+    let mut parsed = load(package)?.ok_or_else(|| Error("the drawing has no comments".to_string()))?;
+    let entry = parsed.entries.iter_mut().find(|e| e.get("CommentID") == Some(id)).ok_or_else(|| Error(format!("no comment {id}")))?;
+    if resolved {
+        entry.set("LayoutCraftResolved", "1");
+    } else {
+        entry.attrs.retain(|(name, _)| name != "LayoutCraftResolved");
+    }
+    write_back(package, &parsed)
+}
+
+/// Change the author (and initials) of comment `id`; its edit date becomes `now`. A new author is added to the author list.
+pub fn set_comment_author(package: &Package, id: &str, author: &str, initials: &str, now: &str) -> Result<Vec<u8>> {
+    check_name("author", author)?;
+    check_name("initials", initials)?;
+    check_date(now)?;
+    let mut parsed = load(package)?.ok_or_else(|| Error("the drawing has no comments".to_string()))?;
+    let author_id = ensure_author(&mut parsed, author, initials);
+    if let Some(existing) = parsed.authors.iter_mut().find(|a| a.id == author_id) {
+        existing.attrs.retain(|(name, _)| name != "Initials");
+        existing.attrs.push(("Initials".to_string(), initials.to_string()));
+    }
+    let entry = parsed.entries.iter_mut().find(|e| e.get("CommentID") == Some(id)).ok_or_else(|| Error(format!("no comment {id}")))?;
+    entry.set("AuthorID", &author_id);
+    entry.set("EditDate", now);
+    write_back(package, &parsed)
+}
+
+/// Change what is given of comment `id` in ONE package write: its text, its author and initials, and whether it is resolved.
+/// The edit date becomes `now` when the text or the author changes. Returns an error when nothing is given.
+pub fn edit_comment(package: &Package, id: &str, text: Option<&str>, author: Option<(&str, &str)>, resolved: Option<bool>, now: &str) -> Result<Vec<u8>> {
+    if text.is_none() && author.is_none() && resolved.is_none() {
+        return Err(Error("give text, author or resolved to change a comment".to_string()));
+    }
+    if let Some(text) = text {
+        check_text(text)?;
+    }
+    if let Some((name, initials)) = author {
+        check_name("author", name)?;
+        check_name("initials", initials)?;
+    }
+    if (text.is_some() || author.is_some()) && now != "" {
+        check_date(now)?;
+    }
+    let mut parsed = load(package)?.ok_or_else(|| Error("the drawing has no comments".to_string()))?;
+    let author_id = author.map(|(name, initials)| ensure_author(&mut parsed, name, initials));
+    if let (Some((_, initials)), Some(author_id)) = (author, author_id.as_deref()) {
+        if let Some(existing) = parsed.authors.iter_mut().find(|a| a.id == author_id) {
+            existing.attrs.retain(|(key, _)| key != "Initials");
+            existing.attrs.push(("Initials".to_string(), initials.to_string()));
+        }
+    }
+    let entry = parsed.entries.iter_mut().find(|e| e.get("CommentID") == Some(id)).ok_or_else(|| Error(format!("no comment {id}")))?;
+    if let Some(text) = text {
+        entry.text = text.to_string();
+    }
+    if let Some(author_id) = author_id {
+        entry.set("AuthorID", &author_id);
+    }
+    match resolved {
+        Some(true) => entry.set("LayoutCraftResolved", "1"),
+        Some(false) => entry.attrs.retain(|(name, _)| name != "LayoutCraftResolved"),
+        None => {}
+    }
+    if (text.is_some() || author.is_some()) && !now.is_empty() {
+        entry.set("EditDate", now);
+    }
+    write_back(package, &parsed)
 }

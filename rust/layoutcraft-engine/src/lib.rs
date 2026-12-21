@@ -29,6 +29,8 @@ pub mod sharefile;
 pub mod bpmn;
 pub mod mermaid;
 pub mod mermaid_export;
+pub mod graph_export;
+pub mod outline;
 pub mod spellcheck;
 pub mod dot;
 pub mod graphml;
@@ -51,7 +53,7 @@ use std::collections::BTreeMap;
 
 pub use layoutcraft_vsdx::groupedit::EndTarget;
 use layoutcraft_model::Document;
-use layoutcraft_render::{render_png, scene_from_document_with_options, to_svg, Scene, SceneOptions};
+use layoutcraft_render::{render_png, render_png_with, render_region_png, scene_from_document_with_options, to_svg, Scene, SceneOptions};
 use layoutcraft_vsdx::groupedit::GroupEditor;
 use layoutcraft_vsdx::{import_document, media_bytes, Package};
 
@@ -92,6 +94,16 @@ impl Default for ConnectorEnds {
     fn default() -> Self {
         Self { begin: 0, end: 4, begin_size: 2, end_size: 2 }
     }
+}
+
+/// The route style connectors made from now on get (`set_connector_route_style`): right-angle elbows (the default) or a straight
+/// line. The session keeps the choice; it is not part of the drawing. A straight connector is written with `ShapeRouteStyle` 2 and
+/// stays straight when its shapes move.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ConnectorRouteStyle {
+    #[default]
+    RightAngle,
+    Straight,
 }
 
 /// A quick style: a name and the look it gives a shape, in the words of `Engine::edit` op 10. The colours and names are
@@ -194,6 +206,8 @@ pub struct Engine {
     pub preview: Option<(usize, u64, GroupEditor, Vec<layoutcraft_vsdx::Connect>)>,
     /// The line ends new connectors get (see `set_connector_ends`); the session keeps it, the drawing does not.
     connector_ends: ConnectorEnds,
+    /// The route style new connectors get (see `set_connector_route_style`); the session keeps it, the drawing does not.
+    connector_route_style: ConnectorRouteStyle,
     /// Set when the open drawing was converted from an old Visio format (`.vsd`, `.vdx`, ...): what the user has to know.
     /// The drawing is a new `.vsdx` package from then on; the old file is never written.
     pub conversion: Option<Conversion>,
@@ -518,6 +532,53 @@ impl Engine {
     /// The page as a PNG, `scale` pixels for each of the 96 per inch of the page. `None` when no document is open.
     pub fn png(&self, page: usize, scale: f64) -> Option<Result<Vec<u8>, String>> {
         self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_png(&scene, scale)))
+    }
+
+    /// `png` with `transparent` true: the page's paper is left out, so areas outside the shapes are transparent instead of the
+    /// paper colour (an opaque background is the default of [`Engine::png`]).
+    pub fn png_with_options(&self, page: usize, scale: f64, transparent: bool) -> Option<Result<Vec<u8>, String>> {
+        self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_png_with(&scene, scale, transparent)))
+    }
+
+    /// A PNG of one window `region` of page `page` (`[x, y, width, height]` in scene pixels from the page's top left corner, as
+    /// returned by [`Engine::picture_region`]) at `scale` device pixels for each scene pixel.
+    pub fn png_region(&self, page: usize, region: [f64; 4], scale: f64) -> Option<Result<Vec<u8>, String>> {
+        self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_region_png(&scene, scale, region)))
+    }
+
+    /// The box `[x, y, width, height]` (scene pixels from the page's top left corner, 4 px margin) around the shapes and
+    /// connectors `ids` of page `page`; `None` when none of them are on the page. Pairs with [`Engine::png_region`].
+    pub fn picture_region(&self, page: usize, ids: &[String]) -> Option<[f64; 4]> {
+        let scene = self.page_scene(page, false)?.ok()?;
+        let wanted = |id: &Option<String>| id.as_deref().is_some_and(|id| ids.iter().any(|want| want == id));
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let mut add = |x: f64, y: f64| {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        };
+        for item in &scene.items {
+            match item {
+                layoutcraft_render::SceneItem::Shape(shape) if wanted(&shape.visio_id) => {
+                    add(shape.x, shape.y);
+                    add(shape.x + shape.w, shape.y + shape.h);
+                }
+                layoutcraft_render::SceneItem::Connector(conn) if wanted(&conn.visio_id) => {
+                    add(conn.from.x, conn.from.y);
+                    add(conn.to.x, conn.to.y);
+                    for point in &conn.waypoints {
+                        add(point.x, point.y);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !min_x.is_finite() {
+            return None;
+        }
+        let margin = 4.0;
+        Some([min_x - margin - scene.min_x, min_y - margin - scene.min_y, (max_x - min_x) + 2.0 * margin, (max_y - min_y) + 2.0 * margin])
     }
 
     fn page_scene(&self, page: usize, print: bool) -> Option<Result<Scene, String>> {
@@ -1280,6 +1341,35 @@ impl Engine {
         self.adopt(bytes)
     }
 
+    /// Add a new rounded callout with the text `text` attached to `target` on `page`, ONE undo step; returns the callout's id.
+    /// Placed as Visio places a callout dropped on a target: its left edge 0.554 in right of the target's left edge and its bottom 0.252 in above
+    /// the target's top (see `docs/45-containers.md`). `width` and `height` are kept between 0.2 and 20 in.
+    pub fn callout_add(&mut self, page: usize, target: &str, text: &str, width: f64, height: f64) -> Result<String, String> {
+        let target = target.trim();
+        let b = self.boxes(page).get(target).copied().ok_or_else(|| format!("no shape {target}"))?;
+        let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
+        let page_h = size["h"].as_f64().ok_or("the page has no height")?;
+        // boxes are scene pixels (96 to the inch, y down); the page is in inches with y up from the lower left corner
+        let (left, top) = (b.0 / 96.0, page_h - b.1 / 96.0);
+        let (w, h) = (width.clamp(0.2, 20.0), height.clamp(0.2, 20.0));
+        let (x0, y0) = (left + 0.554, top + 0.252);
+        let depth = self.undo_depth();
+        let id = self.draw(page, 1, x0, y0, x0 + w, y0 + h)?;
+        let made = (|| -> Result<(), String> {
+            self.edit(page, 8, &format!("{id}\n{text}"), 0.0, 0.0, 0.0, 0.0, 0)?;
+            self.callout_attach(page, &id, target)?;
+            Ok(())
+        })();
+        if let Err(error) = made {
+            while self.undo_depth() > depth {
+                let _ = self.undo();
+            }
+            return Err(error);
+        }
+        self.collapse_history(depth);
+        Ok(id)
+    }
+
     /// Attach `callout` to `target`: the two `Relationships` terms and the tail from where they stand, ONE undo step. A callout has one target, so
     /// an earlier one is let go. Refused for the same shape twice, for a missing shape, and for a callout that is itself the target of other
     /// callouts' chain is not checked (Visio allows a callout on a callout).
@@ -1655,10 +1745,11 @@ impl Engine {
         self.ensure_preview(page)?;
         let editor = &self.preview.as_ref().ok_or("no preview")?.2;
         let plan = editor.plan_between(from, to).map_err(|e| e.to_string())?;
+        let route = if self.connector_route_style == ConnectorRouteStyle::Straight { vec![plan.begin, plan.end] } else { plan.route };
         Ok(serde_json::json!({
             "begin": { "x": plan.begin.0, "y": plan.begin.1, "n": plan.begin_site },
             "end": { "x": plan.end.0, "y": plan.end.1, "n": plan.end_site },
-            "route": plan.route.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(),
+            "route": route.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(),
         })
         .to_string())
     }
@@ -2528,6 +2619,17 @@ impl Engine {
         self.connector_ends = ends;
     }
 
+    /// The route style connectors made now get: right-angle elbows (the default) or a straight line. The choice is the session's,
+    /// stays until it is changed, and is not an edit: setting it adds no undo step.
+    pub fn connector_route_style(&self) -> ConnectorRouteStyle {
+        self.connector_route_style
+    }
+
+    /// Choose the route style that connectors made from now on get (see `connector_route_style`).
+    pub fn set_connector_route_style(&mut self, style: ConnectorRouteStyle) {
+        self.connector_route_style = style;
+    }
+
     /// Put the chosen line ends on the connector just written, before it is committed, so making the connector is one
     /// undo step rather than two.
     fn with_connector_ends(&self, page: usize, bytes: Vec<u8>, id: &str) -> Result<Vec<u8>, String> {
@@ -2547,7 +2649,10 @@ impl Engine {
             return self.add_connector_between(page, &EndTarget::Glue(from.to_string(), from_site), &EndTarget::Glue(to.to_string(), to_site));
         }
         let package = self.package_ref()?;
-        let (bytes, id) = layoutcraft_vsdx::groupedit::add_connector(package, page, (from, from_site), (to, to_site)).map_err(|e| e.to_string())?;
+        let straight = self.connector_route_style == ConnectorRouteStyle::Straight;
+        let from_end = EndTarget::Glue(from.to_string(), from_site);
+        let to_end = EndTarget::Glue(to.to_string(), to_site);
+        let (bytes, id) = layoutcraft_vsdx::groupedit::add_connector_between_styled(package, page, &from_end, &to_end, straight).map_err(|e| e.to_string())?;
         let bytes = self.with_connector_ends(page, bytes, &id)?;
         self.commit(bytes)?;
         Ok(id)
@@ -2561,9 +2666,10 @@ impl Engine {
                 return Err(format!("a batch is open on page {batch_page}: end or cancel it first"));
             }
             let ends = self.connector_ends;
+            let straight = self.connector_route_style == ConnectorRouteStyle::Straight;
             let package = self.package.as_ref().ok_or("no document")?;
             let batch = self.batch.as_mut().expect("batch checked");
-            let id = batch.builder.add_connector(package, from, to).map_err(|error| error.to_string())?;
+            let id = batch.builder.add_connector_styled(package, from, to, straight).map_err(|error| error.to_string())?;
             let cells = vec![
                 ("BeginArrow".to_string(), ends.begin.to_string()),
                 ("EndArrow".to_string(), ends.end.to_string()),
@@ -2574,7 +2680,8 @@ impl Engine {
             return Ok(id);
         }
         let package = self.package_ref()?;
-        let (bytes, id) = layoutcraft_vsdx::groupedit::add_connector_between(package, page, from, to).map_err(|e| e.to_string())?;
+        let straight = self.connector_route_style == ConnectorRouteStyle::Straight;
+        let (bytes, id) = layoutcraft_vsdx::groupedit::add_connector_between_styled(package, page, from, to, straight).map_err(|e| e.to_string())?;
         let bytes = self.with_connector_ends(page, bytes, &id)?;
         self.commit(bytes)?;
         Ok(id)
@@ -2698,6 +2805,73 @@ impl Engine {
             }
         };
         let result = made.and_then(|id| self.add_connector(page, from, None, &id, None).map(|_| id));
+        self.one_step_or_nothing(depth, result)
+    }
+
+    /// Insert a default-size closed shape of `kind` (0 rectangle, 1 rounded rectangle, 2 ellipse, 3 diamond, 4 triangle, 5 text box)
+    /// onto connector `connector`, centred at the point halfway along its route, and split the connector in two: from the old
+    /// begin end to the new shape, and from the new shape to the old end. Glued ends stay glued to the same shapes (and connection
+    /// points), loose ends stay at their page position, the two new connectors keep the old connector's route style and line ends
+    /// (arrowheads and sizes), and the old connector is removed. ONE undo step; returns the new shape's id.
+    pub fn insert_shape_on_connector(&mut self, page: usize, connector: &str, kind: i32) -> Result<String, String> {
+        if !(0..=5).contains(&kind) {
+            return Err(format!("shape kind {kind} cannot be inserted on a connector (use 0 to 5: rectangle, rounded rectangle, ellipse, diamond, triangle or text box)"));
+        }
+        let list: serde_json::Value = serde_json::from_str(&self.connectors_json(page)?).map_err(|e| e.to_string())?;
+        let found = list.as_array().and_then(|list| list.iter().find(|c| c["id"].as_str() == Some(connector))).ok_or_else(|| format!("shape {connector} is not a connector"))?.clone();
+        let end_point = |end: &str| -> Result<(f64, f64), String> {
+            let e = &found[end];
+            Ok((e["x"].as_f64().ok_or("the connector end has no position")?, e["y"].as_f64().ok_or("the connector end has no position")?))
+        };
+        let end_target = |end: &str| -> Result<EndTarget, String> {
+            let (x, y) = end_point(end)?;
+            Ok(match found[end]["glue"]["sheet"].as_str() {
+                Some(sheet) => EndTarget::Glue(sheet.to_string(), found[end]["glue"]["n"].as_u64().map(|n| n as usize)),
+                None => EndTarget::Free(x, y),
+            })
+        };
+        let (begin_target, end_target) = (end_target("begin")?, end_target("end")?);
+        let route: Vec<(f64, f64)> = found["route"].as_array().map(|list| list.iter().filter_map(|p| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?))).collect()).unwrap_or_default();
+        let midpoint = match route_midpoint(&route) {
+            Some(point) => point,
+            None => {
+                let ((bx, by), (ex, ey)) = (end_point("begin")?, end_point("end")?);
+                ((bx + ex) / 2.0, (by + ey) / 2.0)
+            }
+        };
+        // the old connector's own route style and line ends, so the two halves look like it
+        let stored = self.document.as_ref().and_then(|document| document.pages.get(page)).and_then(|page| page.connectors.iter().find(|c| c.visio_id.as_deref() == Some(connector)));
+        let old_style = stored.and_then(|c| c.route_style);
+        let arrows: Option<serde_json::Map<String, serde_json::Value>> = serde_json::from_str::<serde_json::Value>(&self.shape_sheet_json(page, connector)?)
+            .ok()
+            .and_then(|sheet| {
+                let cells = sheet["cells"].as_array()?.clone();
+                let mut out = serde_json::Map::new();
+                for (cell, key) in [("BeginArrow", "beginArrow"), ("EndArrow", "endArrow"), ("BeginArrowSize", "beginArrowSize"), ("EndArrowSize", "endArrowSize")] {
+                    if let Some(value) = cells.iter().find(|c| c["name"] == cell).and_then(|c| c["value"].as_str()).and_then(|v| v.trim().parse::<u64>().ok()) {
+                        out.insert(key.to_string(), serde_json::json!(value));
+                    }
+                }
+                (!out.is_empty()).then_some(out)
+            });
+        let previous_style = self.connector_route_style;
+        match old_style {
+            Some(2) => self.connector_route_style = ConnectorRouteStyle::Straight,
+            Some(1) => self.connector_route_style = ConnectorRouteStyle::RightAngle,
+            _ => {}
+        }
+        let depth = self.undo_depth();
+        let result = (|| -> Result<String, String> {
+            let shape = self.place_shape(page, kind, midpoint.0, midpoint.1)?;
+            let first = self.add_connector_between(page, &begin_target, &EndTarget::Glue(shape.clone(), None))?;
+            let second = self.add_connector_between(page, &EndTarget::Glue(shape.clone(), None), &end_target)?;
+            if let Some(style) = arrows {
+                self.edit(page, 10, &format!("{first}\n{second}\n{}", serde_json::Value::Object(style)), 0.0, 0.0, 0.0, 0.0, 0)?;
+            }
+            self.edit(page, 4, connector, 0.0, 0.0, 0.0, 0.0, 0)?;
+            Ok(shape)
+        })();
+        self.connector_route_style = previous_style;
         self.one_step_or_nothing(depth, result)
     }
 
@@ -2862,6 +3036,57 @@ impl Engine {
             .filter(|(_, of, layers)| master.is_none_or(|master| of.as_deref() == Some(master)) && layer.is_none_or(|layer| layers.contains(&layer)))
             .map(|(id, ..)| id)
             .collect())
+    }
+
+    /// The page-level shapes (a group as one, through its root id) of a kind, in file order: `picture` (a shape or a group
+    /// holding a picture), `group` (a group that is not a container) or `text` (a shape that is not a group and whose text is
+    /// not empty). The ids are the ones [`Engine::shapes_by`] returns. For Select > By type.
+    pub fn shapes_by_type(&self, page: usize, kind: &str) -> Result<Vec<String>, String> {
+        if !matches!(kind, "picture" | "group" | "text") {
+            return Err(format!("unknown shape type {kind}: expected picture, group or text"));
+        }
+        let package = self.package_ref()?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        let roots: Vec<String> = editor.page_shapes_by_master_and_layer().into_iter().map(|(id, ..)| id).collect();
+        let Some(model_page) = self.document.as_ref().and_then(|document| document.pages.get(page)) else {
+            return Ok(Vec::new());
+        };
+        let is_group = |root: &str| {
+            model_page
+                .groups
+                .iter()
+                .any(|group| group.get("rootId").and_then(serde_json::Value::as_str) == Some(root) && group.get("kind").and_then(serde_json::Value::as_str) == Some("group"))
+        };
+        let mut out = Vec::new();
+        for root in roots {
+            let members: Vec<&layoutcraft_model::Shape> = model_page
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    let in_group = shape.group.as_ref().and_then(|group| group.get("rootId")).and_then(serde_json::Value::as_str) == Some(root.as_str());
+                    shape.visio_id.as_deref() == Some(root.as_str()) || in_group
+                })
+                .collect();
+            let matched = match kind {
+                "picture" => members.iter().any(|shape| shape.image.is_some() || shape.shape_type == "image"),
+                "group" => is_group(&root),
+                _ => !is_group(&root) && members.iter().any(|shape| !shape.label.trim().is_empty()),
+            };
+            if matched {
+                out.push(root);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The counts for Select > By type as JSON `[{id, name, count}]`: pictures, groups, shapes with text.
+    pub fn page_shape_types_json(&self, page: usize) -> Result<String, String> {
+        let item = |id: &str, name: &str, kind: &str| -> Result<serde_json::Value, String> {
+            let count = self.shapes_by_type(page, kind)?.len();
+            Ok(serde_json::json!({ "id": id, "name": name, "count": count }))
+        };
+        let list = vec![item("picture", "Pictures", "picture")?, item("group", "Groups", "group")?, item("text", "Shapes with text", "text")?];
+        Ok(serde_json::Value::Array(list).to_string())
     }
 
     /// The masters of the open document as JSON `[{id, name (the name Visio shows), w, h}]` (size in inches of the master's top shape; 0 when unknown), in document order of their ids.
@@ -3461,9 +3686,12 @@ impl Engine {
                 list.into_iter()
                     .map(|c| {
                         let mut entry = serde_json::json!({"id": c.id, "author": c.author, "initials": c.initials, "page": c.page_index.map(|i| i as i64).unwrap_or(-1), "shape": c.shape_id, "date": c.date, "editDate": c.edit_date, "text": c.text});
-                        // only a reply names its parent: a comment that starts a thread is listed exactly as before
+                        // only a reply names its parent and only a resolved comment says so: other comments are listed as before
                         if let Some(parent) = &c.parent_id {
                             entry["parent"] = serde_json::json!(parent);
+                        }
+                        if c.resolved {
+                            entry["resolved"] = serde_json::json!(true);
                         }
                         entry
                     })
@@ -3471,6 +3699,14 @@ impl Engine {
             )
             .to_string(),
         )
+    }
+
+    /// Change what is given of comment `id` in ONE undo step: its text, its author and initials, and whether it is resolved.
+    /// The edit date becomes `now` (`YYYY-MM-DDTHH:MM:SS`) when the text or the author changes. A refused change writes nothing.
+    pub fn edit_comment(&mut self, id: &str, text: Option<&str>, author: Option<(&str, &str)>, resolved: Option<bool>, now: &str) -> Result<(), String> {
+        let package = self.package_ref()?;
+        let bytes = layoutcraft_vsdx::comments::edit_comment(package, id, text, author, resolved, now).map_err(|e| e.to_string())?;
+        self.commit(bytes)
     }
 
     /// The hyperlinks of shape `id` as JSON. Read-only.
@@ -4013,4 +4249,27 @@ mod page_break_tests {
         assert!(x.len() == 1 && y.is_empty(), "{x:?} {y:?}");
         assert!((x[0] - 8.0 / (10.5 / 8.5)).abs() < 1e-9 && across == 2 && down == 1, "{x:?} {across} {down}");
     }
+}
+
+/// The point halfway along a polyline route (by length), or `None` when it has no segment with length. Used by
+/// [`Engine::insert_shape_on_connector`].
+fn route_midpoint(route: &[(f64, f64)]) -> Option<(f64, f64)> {
+    if route.len() < 2 {
+        return None;
+    }
+    let length = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
+    let total: f64 = route.windows(2).map(|pair| length(pair[0], pair[1])).sum();
+    if !(total > 1e-9) {
+        return None;
+    }
+    let mut left = total / 2.0;
+    for pair in route.windows(2) {
+        let one = length(pair[0], pair[1]);
+        if one >= left && one > 0.0 {
+            let t = left / one;
+            return Some((pair[0].0 + (pair[1].0 - pair[0].0) * t, pair[0].1 + (pair[1].1 - pair[0].1) * t));
+        }
+        left -= one;
+    }
+    route.last().copied()
 }

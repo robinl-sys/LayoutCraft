@@ -111,8 +111,13 @@ impl PageBatch {
     /// Add a connector between two ends (a shape in the drawing or one drawn in this batch, or a loose
     /// point) and return its id. The route is planned on the shapes resolved so far.
     pub fn add_connector(&mut self, package: &Package, from: &EndTarget, to: &EndTarget) -> Result<String> {
+        self.add_connector_styled(package, from, to, false)
+    }
+
+    /// [`PageBuilder::add_connector`] with a choice of route style (`straight` true: ShapeRouteStyle 2 and a straight geometry).
+    pub fn add_connector_styled(&mut self, package: &Package, from: &EndTarget, to: &EndTarget, straight: bool) -> Result<String> {
         let id = self.next_id.to_string();
-        let (xml, rows, master) = connector_between_parts(&self.editor, package, self.page, from, to, &id, &self.catalog)?;
+        let (xml, rows, master) = connector_between_parts(&self.editor, package, self.page, from, to, &id, &self.catalog, straight)?;
         self.add_new_shape(&id, xml)?;
         let reserved = master.as_deref().and_then(|m| self.catalog.masters.get(m)).map_or(0, |m| m.shapes.len().saturating_sub(1) as u64);
         self.next_id += 1 + reserved;

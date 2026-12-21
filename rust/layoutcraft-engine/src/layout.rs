@@ -10,7 +10,7 @@
 //! Locked shapes (position locked) and shapes inside a group stay where they are and are left out of the layers. `layout_plan` only computes the
 //! moves (the preview); `layout_apply` makes them, ONE undo step. Inches, y up.
 use crate::Engine;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How far apart the shapes are put: the gap between neighbours in a layer, in inches; the gap between layers is one and a half times it.
 pub const SPACING_PRESETS: [(&str, f64); 3] = [("Tight", 0.3), ("Normal", 0.5), ("Loose", 0.9)];
@@ -30,6 +30,23 @@ struct Node {
     cy: f64,
     w: f64,
     h: f64,
+}
+
+fn uf_find(parent: &mut BTreeMap<String, String>, id: &str) -> String {
+    let current = parent.get(id).cloned().unwrap_or_else(|| id.to_string());
+    if current == id {
+        return current;
+    }
+    let root = uf_find(parent, &current);
+    parent.insert(id.to_string(), root.clone());
+    root
+}
+
+fn uf_union(parent: &mut BTreeMap<String, String>, a: &str, b: &str) {
+    let (ra, rb) = (uf_find(parent, a), uf_find(parent, b));
+    if ra != rb {
+        parent.insert(ra, rb);
+    }
 }
 
 /// The moves that lay `nodes` out along `edges` (indices into `nodes`), `down` for layers from top to bottom, else from left to right.
@@ -178,19 +195,157 @@ fn plan(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64) -> Vec<L
     moves
 }
 
+/// Where one tree node is put: leaves side by side along the across axis, each parent centred over its children's places.
+fn place_tree_node(node: usize, level: usize, children: &[Vec<usize>], nodes: &[Node], down: bool, gap: f64, depth: &mut [usize], across: &mut [f64], cursor: &mut f64) {
+    depth[node] = level;
+    let size_across = |i: usize| if down { nodes[i].w } else { nodes[i].h };
+    if children[node].is_empty() {
+        across[node] = *cursor + size_across(node) / 2.0;
+        *cursor += size_across(node) + gap;
+    } else {
+        for &child in &children[node] {
+            place_tree_node(child, level + 1, children, nodes, down, gap, depth, across, cursor);
+        }
+        let total: f64 = children[node].iter().map(|child| across[*child]).sum();
+        across[node] = total / children[node].len() as f64;
+    }
+}
+
+/// The moves a tree (org-chart) layout makes: parent above children (or left of them), each parent centred over its children,
+/// leaves side by side; a node has one parent (the first connector into it), a loop edge is dropped, and `root` makes that node
+/// the root (edges into it are dropped).
+fn plan_tree(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64, root: Option<usize>) -> Vec<LayoutMove> {
+    let n = nodes.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let along = |i: usize| if down { -nodes[i].cy } else { nodes[i].cx };
+    let across = |i: usize| if down { nodes[i].cx } else { -nodes[i].cy };
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|a, b| (along(*a), across(*a), &nodes[*a].id).partial_cmp(&(along(*b), across(*b), &nodes[*b].id)).unwrap_or(std::cmp::Ordering::Equal));
+    let mut parent: Vec<Option<usize>> = vec![None; n];
+    if let Some(chosen) = root {
+        // a chosen root turns the tree: walk the connectors in both directions out from it (breadth first, in place order)
+        let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for &(a, b) in edges {
+            if a != b {
+                adjacency[a].push(b);
+                adjacency[b].push(a);
+            }
+        }
+        for list in &mut adjacency {
+            list.sort_by_key(|i| order.iter().position(|o| o == i));
+            list.dedup();
+        }
+        let mut seen = vec![false; n];
+        seen[chosen] = true;
+        let mut queue = std::collections::VecDeque::from([chosen]);
+        while let Some(node) = queue.pop_front() {
+            for &next in &adjacency[node] {
+                if !seen[next] {
+                    seen[next] = true;
+                    parent[next] = Some(node);
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    for &(a, b) in edges {
+        if a == b || Some(b) == root || parent[b].is_some() {
+            continue;
+        }
+        // adding a -> b closes a loop when a is already a descendant of b
+        let mut cursor = Some(a);
+        let mut loop_edge = false;
+        while let Some(shape) = cursor {
+            if shape == b {
+                loop_edge = true;
+                break;
+            }
+            cursor = parent[shape];
+        }
+        if !loop_edge {
+            parent[b] = Some(a);
+        }
+    }
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for index in 0..n {
+        if let Some(p) = parent[index] {
+            children[p].push(index);
+        }
+    }
+    for list in &mut children {
+        list.sort_by_key(|i| order.iter().position(|o| o == i));
+    }
+    let mut roots: Vec<usize> = Vec::new();
+    if let Some(r) = root {
+        roots.push(r);
+    }
+    for &i in &order {
+        if parent[i].is_none() && Some(i) != root {
+            roots.push(i);
+        }
+    }
+    let size_along = |i: usize| if down { nodes[i].h } else { nodes[i].w };
+    let size_across = |i: usize| if down { nodes[i].w } else { nodes[i].h };
+    let mut depth = vec![0usize; n];
+    let mut new_across = vec![0.0f64; n];
+    let start_across = (0..n).map(|i| across(i) - size_across(i) / 2.0).fold(f64::MAX, f64::min);
+    let mut cursor_across = start_across;
+    for root_node in roots {
+        place_tree_node(root_node, 0, &children, nodes, down, gap, &mut depth, &mut new_across, &mut cursor_across);
+    }
+    let levels = depth.iter().copied().max().unwrap_or(0) + 1;
+    let mut thick = vec![0.0f64; levels];
+    for i in 0..n {
+        thick[depth[i]] = thick[depth[i]].max(size_along(i));
+    }
+    let start = order.iter().map(|&i| along(i) - size_along(i) / 2.0).fold(f64::MAX, f64::min);
+    let mut new_along = vec![0.0f64; n];
+    let mut cursor = start;
+    for level in 0..levels {
+        cursor += thick[level] / 2.0;
+        for i in 0..n {
+            if depth[i] == level {
+                new_along[i] = cursor;
+            }
+        }
+        cursor += thick[level] / 2.0 + gap * 1.5;
+    }
+    let mut moves = Vec::new();
+    for i in 0..n {
+        let (nx, ny) = if down { (new_across[i], -new_along[i]) } else { (new_along[i], -new_across[i]) };
+        let (dx, dy) = (nx - nodes[i].cx, ny - nodes[i].cy);
+        if dx.abs() > 1e-6 || dy.abs() > 1e-6 {
+            moves.push(LayoutMove { id: nodes[i].id.clone(), dx, dy });
+        }
+    }
+    moves
+}
+
 impl Engine {
     /// The moves an automatic layout of `page` would make (the preview; nothing changes). `ids` are the shapes to lay out (none: every page-level
     /// shape that is not a connector); `down` lays the layers out from top to bottom, else from left to right; `spacing` is 0 Tight, 1 Normal or
     /// 2 Loose (`SPACING_PRESETS`). Locked shapes and shapes in groups are not moved. Connectors follow their shapes when the moves are made.
     pub fn layout_plan(&self, page: usize, ids: &[String], down: bool, spacing: usize) -> Result<Vec<LayoutMove>, String> {
         let gap = SPACING_PRESETS.get(spacing).ok_or("spacing is 0 (tight), 1 (normal) or 2 (loose)")?.1;
+        let (nodes, edges) = self.layout_graph(page, ids)?;
+        Ok(plan(&nodes, &edges, down, gap))
+    }
+
+    /// The shapes and parent-to-child connectors a layout works on: page-level shapes in `ids` (all when empty), not locked,
+    /// not inside a group and not lines; connector edges between two of them by shape id.
+    fn layout_graph(&self, page: usize, ids: &[String]) -> Result<(Vec<Node>, Vec<(usize, usize)>), String> {
         let document = self.document.as_ref().ok_or("no document")?;
         let page_data = document.pages.get(page).ok_or_else(|| format!("no page {page}"))?;
         let package = self.package.as_ref().ok_or("no document")?;
         let height = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.height.unwrap_or(11.0);
         let info: serde_json::Value = serde_json::from_str(&self.group_info_json(page)?).map_err(|e| e.to_string())?;
         let locked: Vec<String> = info.as_array().map_or_else(Vec::new, |list| list.iter().filter(|s| s["locked"] == true || s["editable"] == false).filter_map(|s| s["id"].as_str().map(str::to_string)).collect());
-        let mut nodes: Vec<Node> = Vec::new();
+        // the page-level shapes a layout may move, with their boxes in inches (y up): centre x, y and width, height
+        let all_shape_ids: Vec<String> = page_data.shapes.iter().filter_map(|shape| shape.visio_id.clone()).collect();
+        let mut boxes: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
+        let mut page_order: Vec<String> = Vec::new();
         for shape in &page_data.shapes {
             let Some(id) = shape.visio_id.as_deref() else { continue };
             if shape.group.is_some() || locked.iter().any(|l| l == id) || (!ids.is_empty() && !ids.iter().any(|wanted| wanted == id)) {
@@ -199,23 +354,139 @@ impl Engine {
             if matches!(shape.shape_type.as_str(), "line") {
                 continue;
             }
-            nodes.push(Node { id: id.to_string(), cx: (shape.x + shape.w / 2.0) / 96.0, cy: height - (shape.y + shape.h / 2.0) / 96.0, w: shape.w / 96.0, h: shape.h / 96.0 });
+            boxes.insert(id.to_string(), ((shape.x + shape.w / 2.0) / 96.0, height - (shape.y + shape.h / 2.0) / 96.0, shape.w / 96.0, shape.h / 96.0));
+            page_order.push(id.to_string());
         }
-        let index: BTreeMap<&str, usize> = nodes.iter().enumerate().map(|(i, node)| (node.id.as_str(), i)).collect();
+        // containers and lists move as one unit with what they hold; a unit with a shape that cannot move (locked, in a group,
+        // not in the selection) is left out, so no shape is moved alone out of its container or list
+        let mut parent: BTreeMap<String, String> = page_order.iter().map(|id| (id.clone(), id.clone())).collect();
+        let mut blocked: BTreeSet<String> = Default::default();
+        let mut held_by: BTreeMap<String, String> = Default::default();
+        for record in &page_data.containers {
+            let Some(root) = record["visioId"].as_str() else { continue };
+            let mut held: Vec<String> = Vec::new();
+            for key in ["members", "items"] {
+                for id in record[key].as_array().into_iter().flatten().filter_map(|value| value.as_str()) {
+                    if all_shape_ids.iter().any(|shape| shape == id) && !held.iter().any(|seen| seen == id) {
+                        held.push(id.to_string());
+                    }
+                }
+            }
+            if held.is_empty() {
+                continue;
+            }
+            let root_movable = boxes.contains_key(root);
+            let all_held_movable = held.iter().all(|id| boxes.contains_key(id));
+            if root_movable && all_held_movable {
+                for id in &held {
+                    uf_union(&mut parent, root, id);
+                    held_by.entry(id.clone()).or_insert_with(|| root.to_string());
+                }
+            } else {
+                let movable: Vec<String> = held.iter().filter(|id| boxes.contains_key(*id)).cloned().collect();
+                if root_movable {
+                    blocked.insert(root.to_string());
+                    for id in &movable {
+                        uf_union(&mut parent, root, id);
+                    }
+                }
+                for id in movable {
+                    blocked.insert(id);
+                }
+            }
+        }
+        let mut components: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut component_order: Vec<String> = Vec::new();
+        for id in &page_order {
+            let root = uf_find(&mut parent, id);
+            if !components.contains_key(&root) {
+                component_order.push(root.clone());
+                components.insert(root.clone(), Vec::new());
+            }
+            components.get_mut(&root).map(|members| members.push(id.clone()));
+        }
+        let mut nodes: Vec<Node> = Vec::new();
+        let mut shape_to_node: BTreeMap<String, usize> = BTreeMap::new();
+        for root in component_order {
+            let Some(members) = components.remove(&root) else { continue };
+            if members.iter().any(|id| blocked.contains(id)) || blocked.contains(&root) {
+                continue;
+            }
+            // the unit is named by its top-most container or list (a unit inside another has no place of its own), else by its first shape
+            let record_roots: Vec<&str> = page_data
+                .containers
+                .iter()
+                .filter_map(|record| record["visioId"].as_str())
+                .filter(|root| members.iter().any(|id| id == root))
+                .collect();
+            let representative = record_roots
+                .iter()
+                .find(|root| !held_by.contains_key(**root))
+                .or_else(|| record_roots.first())
+                .map(|root| (*root).to_string())
+                .unwrap_or_else(|| members[0].clone());
+            let (mut left, mut right, mut bottom, mut top) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+            for id in &members {
+                if let Some(&(cx, cy, w, h)) = boxes.get(id) {
+                    left = left.min(cx - w / 2.0);
+                    right = right.max(cx + w / 2.0);
+                    bottom = bottom.min(cy - h / 2.0);
+                    top = top.max(cy + h / 2.0);
+                }
+            }
+            let slot = nodes.len();
+            nodes.push(Node { id: representative, cx: (left + right) / 2.0, cy: (bottom + top) / 2.0, w: right - left, h: top - bottom });
+            for id in members {
+                shape_to_node.insert(id, slot);
+            }
+        }
         let mut edges = Vec::new();
         for connector in &page_data.connectors {
             let sheet = |id: &Option<String>| id.as_deref().map(|id| id.strip_prefix("shape:visio:").unwrap_or(id).to_string());
-            if let (Some(a), Some(b)) = (sheet(&connector.from.shape_id).and_then(|id| index.get(id.as_str())), sheet(&connector.to.shape_id).and_then(|id| index.get(id.as_str()))) {
-                edges.push((*a, *b));
+            let (from, to) = (
+                sheet(&connector.from.shape_id).and_then(|id| shape_to_node.get(&id).copied()),
+                sheet(&connector.to.shape_id).and_then(|id| shape_to_node.get(&id).copied()),
+            );
+            if let (Some(a), Some(b)) = (from, to) {
+                if a != b {
+                    edges.push((a, b));
+                }
             }
         }
-        Ok(plan(&nodes, &edges, down, gap))
+        Ok((nodes, edges))
+    }
+
+    /// The moves a tree (org-chart) layout of `page` would make: each parent above its children (or to their left, with `down`
+    /// false), a parent centred over its children, children side by side, one parent per shape (the first connector into it; a
+    /// connector that closes a loop is dropped). `root` makes that shape the root and turns the tree: the shapes connected to it
+    /// are walked from it in both directions (breadth first, in present place order) so every connected shape hangs from it; a
+    /// shape not connected to the root becomes another tree from the shapes nothing points to. `ids`, `spacing`, locked shapes
+    /// and shapes in groups are as in `layout_plan`.
+    pub fn layout_tree_plan(&self, page: usize, ids: &[String], down: bool, spacing: usize, root: Option<&str>) -> Result<Vec<LayoutMove>, String> {
+        let gap = SPACING_PRESETS.get(spacing).ok_or("spacing is 0 (tight), 1 (normal) or 2 (loose)")?.1;
+        let (nodes, edges) = self.layout_graph(page, ids)?;
+        let root_index = match root {
+            None => None,
+            Some(id) => Some(nodes.iter().position(|node| node.id == id).ok_or_else(|| format!("shape {id} is not one of the shapes to lay out (locked shapes and shapes in groups are not laid out)"))?),
+        };
+        Ok(plan_tree(&nodes, &edges, down, gap, root_index))
     }
 
     /// Lay `page` out (see `layout_plan`), ONE undo step; returns the number of shapes moved. Nothing is changed (and no undo step made) when
     /// everything is in its place already.
     pub fn layout_apply(&mut self, page: usize, ids: &[String], down: bool, spacing: usize) -> Result<usize, String> {
         let moves = self.layout_plan(page, ids, down, spacing)?;
+        self.apply_layout_moves(page, moves)
+    }
+
+    /// Lay `page` out as a tree (see `layout_tree_plan`), ONE undo step; returns the number of shapes moved. Nothing is changed
+    /// (and no undo step made) when everything is in its place already.
+    pub fn layout_tree_apply(&mut self, page: usize, ids: &[String], down: bool, spacing: usize, root: Option<&str>) -> Result<usize, String> {
+        let moves = self.layout_tree_plan(page, ids, down, spacing, root)?;
+        self.apply_layout_moves(page, moves)
+    }
+
+    fn apply_layout_moves(&mut self, page: usize, moves: Vec<LayoutMove>) -> Result<usize, String> {
         if moves.is_empty() {
             return Ok(0);
         }

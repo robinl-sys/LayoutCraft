@@ -1,6 +1,6 @@
 # Known gaps and recommended next steps
 
-This is the working backlog, reviewed on 2026-11-26 against `main` at 0a45c7c; the rows closed by #54 and #56 to #59 were updated afterwards. The previous version (2026-10-27) was written
+This is the working backlog, reviewed on 2026-11-26 against `main` at 0a45c7c; the rows closed by #54 and #56 to #59 were updated afterwards, and stale rows were refreshed on 2026-12-21 against `main` at `518fd28` (v0.3.2: automatic layout, Windows printing, callouts/lists in engine and MCP, data-graphics import, package-check layers, browser host). The previous version (2026-10-27) was written
 for the JavaScript editor, which has since been removed ([42](42-javascript-removal.md)); items that only described that
 editor were dropped (they remain in the Git history). Each item says how far it can be trusted:
 
@@ -44,7 +44,7 @@ Differences from a Visio-made blank drawing noted then (none caused a dialog; al
 | Non-uniform `SplineStart` knot layouts are approximated; curves are sampled | Unverified | |
 | `Rounding` on non-rectangular geometry is approximated by the bounding rectangle | Unverified | |
 | Drawing-scale edge cases (rotated, anisotropic, background pages at another scale: scaled to the page, not yet compared with Visio) | Unverified | |
-| Data graphics made by Visio are not instantiated or rebound; no recordsets | Unverified | |
+| Data graphics made by Visio are not rebound or regenerated; no recordsets | Code | Import tags native data graphics (text callout, heading, bar, icon) and keeps their geometry (`restore_native_data_graphic` in `layoutcraft-vsdx/src/media.rs`, test `native_data_graphics.rs` on the private corpus); recordsets and data connections are not read (the old binary reader only notes that external data links are not carried over). Creating or editing data graphics and a legend is not built ([52](52-desktop-todo.md)). |
 | Rectangular gradients, 3-D lighting and rotation, some shadow defaults are approximate | Unverified | |
 | Parts of themes and quick styles (pattern fills, bevel and 3-D effects) are not modelled | Unverified | |
 
@@ -70,7 +70,7 @@ layers; guides; ungrouping imported groups.
 | Adding or removing lanes of an imported cross-functional chart | Unverified | |
 | `docProps/thumbnail` is not regenerated | Code | Nothing writes it when an opened drawing is edited |
 | Page titles in `docProps/app.xml` are not updated when pages change | Code | No code writes `TitlesOfParts` |
-| No schema or Visio validation of saved files | Code | See section 7. A read-only check of the package (ZIP, content types, relationships, XML well-formed) exists since 2026-12-07 ([53](53-package-check.md)); the file-format and reference layers do not |
+| No full schema or Visio validation of saved files | Code | Check a file (`validate_package`, [53](53-package-check.md)) covers the package (ZIP, content types, relationships, XML well-formed), a drawing-element layer (root elements, required IDs and relationships, missing cell names, connect ends) and a reference layer (duplicate shape IDs, dangling connects, missing masters) as warnings; no XSD validation against [MS-VSDX] (section 7) |
 
 ## 4. Building a package from the model
 
@@ -83,20 +83,20 @@ setup are not carried over; connectors keep only their current route; the theme 
 
 | Gap | Status | Notes |
 | --- | --- | --- |
-| Not every command of the browser ribbon exists in the desktop app | Code | Ten web commands were not built on 2026-12-12 (`is_built` in `ribbon.rs`); the list is in [43](43-ui-parity.md) section 3. The list in [42](42-javascript-removal.md) is a snapshot |
-| No automatic layout in the engine, app, shell or MCP tools | Code | |
+| A few ribbon commands are not built | Code | The browser is the same egui app as the desktop since 0.3.0 ([71](71-browser-host.md)), so there is one ribbon; `ribbon::is_built` leaves commands the app lacks out of it on both hosts. Rows of [43](43-ui-parity.md) section 3 describe the old JavaScript shell and are history ([42](42-javascript-removal.md)) |
+| Automatic layout is layered or tree and not compared with Visio | Partly | Engine (`layout_plan`/`layout_apply`, `layout_tree_plan`/`layout_tree_apply`), right-click page > Lay out the page (2026-12-17) and MCP `layout_page`: deterministic layers along connectors or a tree (org chart) with a root choice, direction, spacing presets, locked shapes stay, page or selection, one undo; since 2026-12-21 containers and lists move as units and ghost outlines on the page show where the shapes will go. Not built: long edges skipping layers, more than one parent per shape, dummy points; not compared with Visio ([52](52-desktop-todo.md)) |
 | ~~No autosave or recovery of unsaved work~~ Built for the desktop app (T2-01, `docs/48`); the browser build has none | Code | |
-| Printing on Windows only opens the drawing as a PDF in the system's viewer; on Linux and macOS File > Print hands the PDF to CUPS (`lp`), with a printer and copies and no other settings | Code | `layoutcraft-app/src/print.rs` |
+| Printing is untested on real printers and has thin settings | Code | `layoutcraft-app/src/print.rs`. On Windows File > Print sends each page as a picture (up to 300 dpi) to the chosen printer through the spooler (GDI), with copies and header/footer; on Linux and macOS it hands the PDF to CUPS (`lp`), with a printer and copies. No paper size, orientation or tray choice, no progress or cancel, the job runs on the window thread; never tried on a real printer ([48](48-features.md)); the browser build has no printing yet (`docs/71`) |
 | The model's own JSON file could not be opened or saved from the hosts | Fixed 2026-12-13 | The desktop app opens and saves `.layoutcraft.json` (File > Open model JSON / Save model JSON). The file is the model, not the package: picture bytes, master definitions and package-only parts are not in it, and the save says so. The browser host opens it with File > Open model JSON and saves it as a download. |
-| Container commands in the desktop app are a menu, not a tab, with one plain container look; no callouts, lists or swimlane editing | Code | Insert > Container and the container's right-click menu (select contents, fit to contents, settings, disband, lock membership) exist since 2026-12-12; [52](52-desktop-todo.md), [45](45-containers.md) |
-| Connector routing: obstacle avoidance off by default (switches in Options > This drawing, Snap and Attach and MCP `set_avoid_shapes`; keeps a bent route clear of third shapes, measured in Visio, default changes only after the conformance gate); walk preference and some route settings are not fully used | Partly | docs/66 |
+| Container commands in the desktop app are a menu, not a tab, with one plain container look; callouts and lists only in the shape right-click menu; no desktop table UI and no swimlane editing | Code | Insert > Container and the container's right-click menu (select contents, fit to contents, settings, disband, lock membership) exist since 2026-12-12. The callout relationship, its tail, attach and detach (`callout_add`, `add_callout`, `attach_callout`, `detach_callout`, `list_callouts`) and `list_create` exist in the engine and MCP (2026-12-16); since 2026-12-21 the desktop shape right-click menu has Add callout, Detach callout and Make list, not a ribbon command. Tables are an engine/MCP group of rectangles (`table_create`), no desktop command. Swimlanes and CFF lanes import and render only; the built-in Cross-functional template draws plain rectangles. [52](52-desktop-todo.md), [45](45-containers.md) |
+| Connector routing: obstacle avoidance off by default (switches in Options > This drawing, Snap and Attach and MCP `set_avoid_shapes`; keeps a bent route clear of third shapes, measured in Visio, default changes only after the conformance gate); walk preference and some route settings are not fully used; route style is right-angle or straight for new connectors (Options > This drawing / Snap and Attach / MCP `set_connector_route_style`, session-only), no curved choice and no per-connector change | Partly | docs/66 |
 
 ## 6. Browser/platform gaps
 
 | Gap | Status | Notes |
 | --- | --- | --- |
-| The "Compare with file" picker offers `.vsd` but none of the other old formats | Code | The open and stencil pickers offer them all |
-| Opened stencils are remembered in IndexedDB, per browser and origin | Code | Cleared with site data |
+| Compare File is not available in the browser | Code | Desktop Compare uses the open picker (all formats the engine opens); in the wasm build `compare_dialog` calls the stub that answers "Opening a second file here is not available in the browser yet" (`docs/71`); MCP `compare_files` reads `.vsdx`, `.drawio`, `.excalidraw` and `.dxf` |
+| Browser settings are a few local-storage entries; folder-backed ones remember nothing | Code | The wasm build keeps palette, quick access toolbar/ribbon, Quick Shapes counts, metric/US choice and language in `localStorage` (per browser profile and origin). The recent list, opened stencils, My Shapes and template folders, AutoRecover, version history and the remembered SVG choice go through `settings::file`, which has no folder in the browser; IndexedDB is not used (`docs/71` stage 3) |
 | No service worker or offline install | Code | |
 | Supported browsers beyond Chrome and Edge | Unverified | |
 | ZIP64 and encrypted packages | Unverified | The reader (`craft-zip`) limits a package to 100,000 entries, each part to 256 MiB and all parts to 512 MiB, and refuses two entries with one name (`tests/hostile_zip.rs`); no ZIP64 drawing has been tried |
@@ -105,12 +105,12 @@ setup are not carried over; connectors keep only their current route; the theme 
 
 | Gap | Status | Notes |
 | --- | --- | --- |
-| No Visio round trip in CI | Partly | CI has no Visio, so a maintainer records what Visio makes of the public fixtures (`tools/record-visio-roundtrip.ps1` writes `fixtures/public/visio-recorded.json`: Visio opens each file, reports pages, top-level shapes, connectors and texts, and saves a copy) and CI compares our reading with it (`layoutcraft-conformance` test `visio_recorded`). Recorded 2026-12-17 with Visio 16: all 7 fixtures agree. Visio hung when asked to open its own saved copy again under automation, so that step is not recorded. The record must be made again when a fixture is added or changed |
-| No XSD validation against [MS-VSDX] | Code | The package layer of [53](53-package-check.md) exists; required elements and attributes are not checked |
+| No Visio inside CI: public fixtures are compared with a recorded Visio run | Partly | CI has no Visio, so a maintainer records what Visio makes of the public fixtures (`tools/record-visio-roundtrip.ps1` writes `fixtures/public/visio-recorded.json`: Visio opens each file, reports pages, top-level shapes, connectors and texts, and saves a copy) and CI compares our reading with it (`layoutcraft-conformance` test `visio_recorded`). Recorded 2026-12-17 with Visio 16: all 7 fixtures agree. Visio hung when asked to open its own saved copy again under automation, so that step is not recorded. The record must be made again when a fixture is added or changed |
+| No XSD validation against [MS-VSDX] | Code | The package, drawing-element and reference layers of [53](53-package-check.md) exist (a wrong root element, a missing ID or relationship, a shape/cell/connect missing a required attribute are warnings); no XSD validation |
 | Tests that need the private corpus do not run without it | Code | `cfg(private_fixtures)`, [38](38-private-fixtures.md) |
 | Very large documents and memory use | Measured 2026-12-20 (section "Large drawings" at the end, with generated public fixtures): edits and page batches stay fast at 2000 shapes; opening and drawing take under a second, and a one-command-at-a-time build is still quadratic | The browser build and Visio were not measured |
 | Accessibility review of the canvas and ribbon | Done by tests and reading on 2026-12-16 ([69](69-accessibility-review.md)); no screen reader tried | Keyboard-only create and connect and shapes for screen readers are built (2026-12-18, #340); reading by a real screen reader is still untested |
-| Windows builds are not code-signed | Code | [36](36-packaging.md), [50](50-code-signing-policy.md) |
+| Windows builds are not code-signed | Code | Signing and notarisation scripts exist but have never run (no certificates); `SHA256SUMS.txt` is published. [36](36-packaging.md), [50](50-code-signing-policy.md) |
 
 ## Next steps
 
@@ -207,8 +207,9 @@ What it says:
 - **Building with a page batch is quick**: 0.1 s at 100 shapes, 0.4 s at 500 and 2.1 s at 2000 (one undo step for the whole drawing);
   building the same drawing one command at a time (`--commands`) is still quadratic (26 minutes at 2000 shapes with the node cache).
   MCP has `begin_batch`, `end_batch` and `cancel_batch` for the same session.
-- Not measured: a drag with the pointer in the app (the engine is called once per drop, not per mouse move), zoom and pan, drawings with
-  many pictures, the browser build, and Visio on the same drawings, so there is no claim against Visio here.
+- Not measured: a drag with the pointer in the app (the engine is called once per drop, not per mouse move), zoom and pan, the browser
+  build, and Visio on the same drawings, so there is no claim against Visio here. Drawings with many pictures and PNG renders at
+  0.5x, 1x and 2x are measured below (2026-12-21).
 - Filed as issues #324 (edit cost) and #325 (the quadratic cost of building a drawing by commands, MCP and scripted use); both are fixed.
 
 ### Generated public fixtures and timings, 2026-12-20
@@ -227,7 +228,39 @@ browser not timed):
 | 500 | 0.4 s | cached | 137 ms | 16 ms | 104 ms | 27 ms | 15 ms | 125 MB |
 | 2000 | 2.8 s | cached | 530 ms | 66 ms | 375 ms | 82 ms | 52 ms | 478 MB |
 
-## Browser preferences between visits (todo T2-12), checked 2026-12-16
+### Picture-heavy drawings and PNG scales, measured 2026-12-21
 
-Not built, on purpose. The operator decided on 2026-12-13 that the JavaScript shell in `web/` is to be replaced by the egui app on wasm, and `AGENTS.md` rule 10 allows changes to the shell only for a proven shell bug. A new "clear my settings" button in `web/` would be new behaviour in the code that is going away. What the shell keeps today in the browser's local storage (read from `web/*.js`): `layoutcraft-options` (view options), `layoutcraft-data-sets`, `layoutcraft-ribbon-collapsed`, `layoutcraft-palette`, `layoutcraft-qat` (quick access toolbar), `layoutcraft-favourite-shapes`, `layoutcraft-mcp`, `layoutcraft-author`, `layoutcraft-tip-delay`. Not kept: a language (there is none yet, T3-05), recent files (a browser cannot reopen a file by path; only names could be kept). Carry into the egui-on-wasm host: the same settings through the app's own settings module, a recent-files list of names that reopens through a file picker, and one button that clears all of it. Maintainer decision needed if the old shell should get the clear button meanwhile.
+`large_drawing_bench --pictures [sizes]` builds generated drawings of embedded SVG pictures (each a 64 x 48 px SVG of 60 plain
+rectangles, circles and triangles, generated by the example; `place_picture`, one undo step per picture) and times build, save, open,
+SVG and PNG at 0.5x, 1x and 2x. The normal bench table now also times PNG at 1x and 2x (`tools/bench-large-drawings.sh` runs both).
+Same machine and release build as above (Intel Core i5-8250U, 16 GB, Windows 11 Pro, median of three runs; engine only, editor and
+browser not timed):
+
+| Shapes | Build (batch) | Save | Open | SVG | PNG 0.5x | PNG 1x | PNG 2x | Move 10 | Undo | Peak memory |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 0.1 s | cached | 29 ms | 3 ms | 20 ms | 31 ms | 69 ms | 12 ms | 6 ms | 61 MB |
+| 500 | 0.4 s | cached | 137 ms | 16 ms | 102 ms | 164 ms | 356 ms | 28 ms | 15 ms | 253 MB |
+| 2000 | 2.7 s | cached | 527 ms | 66 ms | 376 ms | 591 ms | 1522 ms | 84 ms | 52 ms | 1013 MB |
+
+| Pictures | Build | Save | Open | SVG | PNG 0.5x | PNG 1x | PNG 2x | Peak memory |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 2.1 s | 0 ms | 21 ms | 7 ms | 68 ms | 96 ms | 211 ms | 73 MB |
+| 300 | 12.7 s | 1 ms | 60 ms | 19 ms | 196 ms | 255 ms | 531 ms | 369 MB |
+
+What it says:
+
+- **A full-page raster at 2x is costly**: PNG 2x takes about 4 times PNG 1x (1522 ms at 2000 shapes) and the peak memory of the
+  normal runs rises from 478 MB (2026-12-20 table, PNG 0.5x only) to 1013 MB at 2000 shapes because the 2x page here is 60 x 60 in
+  (11520 x 11520 px). The editor does not render whole pages at 2x when zoomed: it asks for a bounded detail region
+  (`render_region_rgba`, at most 64 million pixels). The PNG 2x column is that full-page export, not an editor frame time.
+- **Picture-heavy drawings open and draw quickly**: 300 embedded SVG pictures open in 60 ms, export as SVG in 19 ms and draw as
+  PNG at 0.5x in 196 ms (369 MB peak). Building the drawing is the slow part: one `place_picture` per undo step takes 2.1 s for
+  100 pictures and 12.7 s for 300 (each call renders the SVG to PNG and rewrites the page; a page batch does not take pictures).
+  That cost is for inserting hundreds of pictures one at a time, like building shapes one command at a time; it is not an open,
+  draw or edit cost.
+- Still not measured: a pointer drag or zoom and pan in the running app, the browser build, a phone, and Visio on these drawings.
+
+## Browser preferences between visits (todo T2-12), refreshed 2026-12-21
+
+Done in the egui-on-wasm host (0.3.0–0.3.2, [71](71-browser-host.md) stage 3): settings kept through `settings::read_text`/`write_text` live in the page's local storage under `layoutcraft:<file name>` — the palette (`appearance.txt`), the quick access toolbar and hidden ribbon commands, Quick Shapes counts, the metric/US choice and the language. Settings that still go through `settings::file` have no folder in the browser and remember nothing there: the recent list, opened stencils, My Shapes folder, template folder, AutoRecover, version history and the SVG import choice. The browser has no AutoRecover or version history. There is no single "clear my settings" button; local storage is per browser profile and origin and can be cleared with the site data.
 

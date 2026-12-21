@@ -98,3 +98,20 @@ fn undoing_past_the_start_or_opening_another_drawing_ends_the_review() {
     engine.new_blank(8.0, 6.0, false, "Other").unwrap();
     assert!(!engine.review_active(), "a new drawing ends it");
 }
+
+#[test]
+fn the_before_picture_is_the_drawing_at_review_start_and_matches_the_after_size() {
+    let mut engine = Engine::default();
+    engine.new_blank(8.0, 6.0, false, "Page-1").unwrap();
+    engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+    engine.review_begin().unwrap();
+    engine.draw(0, 0, 4.0, 1.0, 5.0, 2.0).unwrap();
+    let (bw, bh, before) = engine.review_before_rgba(0, 1.0).expect("the Before picture");
+    let (aw, ah, after) = engine.review_after_rgba(0, 1.0).expect("the After picture");
+    assert_eq!((bw, bh), (aw, ah), "Before and After have the same size for the same page and scale");
+    assert!(bw > 0 && bh > 0);
+    assert_ne!(before, after, "the added shape shows in After only");
+    // after keeping, there is no Before drawing any more
+    engine.review_accept().unwrap();
+    assert!(engine.review_before_rgba(0, 1.0).is_err());
+}

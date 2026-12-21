@@ -91,3 +91,59 @@ fn columns_can_be_chosen_by_header_name() {
     let missing = TableSpec::from_json(r#"{"parentColumn":"manager"}"#).unwrap();
     assert!(preview(TREE, &missing).unwrap_err().contains("no parent column is called \"manager\""));
 }
+
+#[test]
+fn several_parents_and_extra_columns_become_connectors_and_shape_data() {
+    let mut engine = blank();
+    let spec = TableSpec::from_json(r#"{"idColumn":1,"labelColumn":2,"parentColumn":3}"#).unwrap();
+    let csv = "id,name,boss,team\nr,Root,,Core\na,Ada,r,Ops\nb,Bo,r,Ops\nc,Cy,a;b,Ops";
+    let made = engine.import_table(0, csv, &spec).unwrap();
+    assert_eq!((made.boxes, made.connectors), (4, 4), "a and b hang from r, and c from both a and b: {}", made.warnings.join(" | "));
+    let doc = engine.document().unwrap();
+    let cy = doc.pages[0].shapes.iter().find(|s| s.label == "Cy").expect("the Cy box");
+    let cy_id = cy.visio_id.clone().unwrap();
+    let names: Vec<(&str, &str)> = cy.data.iter().map(|row| (row.name.as_str(), row.value.as_str())).collect();
+    assert!(names.contains(&("id", "c")), "the id column is Shape Data: {names:?}");
+    assert!(names.contains(&("team", "Ops")), "the extra team column is Shape Data: {names:?}");
+    assert!(names.iter().all(|(name, _)| *name != "name" && *name != "boss"), "label and parent columns are not Shape Data: {names:?}");
+    let all: serde_json::Value = serde_json::from_str(&engine.connectors_json(0).unwrap()).unwrap();
+    let into_cy = all.as_array().unwrap().iter().filter(|c| c["end"]["glue"]["sheet"].as_str() == Some(cy_id.as_str())).count();
+    assert_eq!(into_cy, 2, "two connectors end at Cy, one from Ada and one from Bo");
+}
+
+#[test]
+fn a_second_table_can_attach_to_shapes_already_on_the_page() {
+    let mut engine = blank();
+    let grid = TableSpec::from_json(r#"{"idColumn":1,"labelColumn":2}"#).unwrap();
+    let first = engine.import_table(0, "id,name\n1,Ada\n2,Bo", &grid).unwrap();
+    assert_eq!((first.boxes, first.connectors), (2, 0));
+    let (ada_id, bo_id) = {
+        let doc = engine.document().unwrap();
+        let find = |label: &str| doc.pages[0].shapes.iter().find(|s| s.label == label).unwrap().visio_id.clone().unwrap();
+        (find("Ada"), find("Bo"))
+    };
+    let right_of_existing = engine.document().unwrap().pages[0].shapes.iter().map(|s| s.x + s.w).fold(f64::MIN, f64::max);
+    let spec = TableSpec::from_json(r#"{"idColumn":1,"labelColumn":2,"parentColumn":3}"#).unwrap();
+    let csv = "id,name,boss,dept\n3,Cy,Ada,Ops\n4,Di,2,Ops";
+    let seen = engine.table_preview_on_page(0, csv, &spec).unwrap();
+    assert_eq!((seen.boxes, seen.connectors), (2, 2), "two boxes and two connectors to the existing shapes: {:?}", seen.warnings);
+    assert!(seen.warnings.is_empty(), "the existing parents are not warned about: {:?}", seen.warnings);
+    let depth = engine.undo_depth();
+    let second = engine.import_table(0, csv, &spec).unwrap();
+    assert_eq!((second.boxes, second.connectors), (2, 2));
+    assert_eq!(engine.undo_depth(), depth + 1, "the second table is one undo step");
+    let doc = engine.document().unwrap();
+    let new_ids: Vec<String> = second.shapes.clone();
+    for id in &new_ids {
+        let shape = doc.pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id.as_str())).unwrap();
+        assert!(shape.x > right_of_existing, "a new box is placed to the right of the existing drawing: {} vs {right_of_existing}", shape.x);
+    }
+    let cy_id = doc.pages[0].shapes.iter().find(|s| s.label == "Cy").unwrap().visio_id.clone().unwrap();
+    let di_id = doc.pages[0].shapes.iter().find(|s| s.label == "Di").unwrap().visio_id.clone().unwrap();
+    let all: serde_json::Value = serde_json::from_str(&engine.connectors_json(0).unwrap()).unwrap();
+    let glued = |child: &str, parent: &str| all.as_array().unwrap().iter().any(|c| c["begin"]["glue"]["sheet"].as_str() == Some(parent) && c["end"]["glue"]["sheet"].as_str() == Some(child));
+    assert!(glued(&cy_id, &ada_id), "Cy hangs from the existing Ada by its text: {all}");
+    assert!(glued(&di_id, &bo_id), "Di hangs from the existing Bo by its Shape Data id: {all}");
+    engine.undo().unwrap();
+    assert_eq!(engine.document().unwrap().pages[0].shapes.len(), 2, "one undo removes the second table's boxes");
+}

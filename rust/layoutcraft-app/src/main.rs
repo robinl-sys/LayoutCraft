@@ -50,6 +50,21 @@ mod system_theme;
 /// The current time as `YYYY-MM-DDTHH:MM:SS` (UTC; no date-time dependency: days since 1970 -> civil date).
 /// The comments in reading order for the Comments window: each comment that starts a thread, then its replies (and theirs) one level further in.
 /// A reply whose parent is gone is shown as a comment of its own, so nothing is hidden.
+/// The rows of the Outline window from an outline JSON tree: (depth, shape id to select, text), depth first.
+fn collect_outline_rows(nodes: &[serde_json::Value], depth: usize, out: &mut Vec<(usize, String, String)>) {
+    for node in nodes {
+        let select = node["select"].as_str().or(node["id"].as_str()).unwrap_or("").to_string();
+        if select.is_empty() {
+            continue;
+        }
+        let text = node["text"].as_str().unwrap_or("").to_string();
+        out.push((depth, select, text));
+        if let Some(children) = node["children"].as_array() {
+            collect_outline_rows(children, depth + 1, out);
+        }
+    }
+}
+
 fn comment_threads(list: &[serde_json::Value]) -> Vec<(usize, serde_json::Value)> {
     let id_of = |comment: &serde_json::Value| comment["id"].as_str().map_or_else(|| comment["id"].to_string(), str::to_string);
     let known: Vec<String> = list.iter().map(&id_of).collect();
@@ -70,6 +85,12 @@ fn comment_threads(list: &[serde_json::Value]) -> Vec<(usize, serde_json::Value)
         }
     }
     out
+}
+
+/// The initials of a comment author: the first letter of each word, upper case ("Ada Lovelace" -> "AL"); "ME" when empty.
+fn comment_initials(name: &str) -> String {
+    let initials: String = name.split_whitespace().filter_map(|word| word.chars().next()).flat_map(char::to_uppercase).collect();
+    if initials.is_empty() { "ME".to_string() } else { initials }
 }
 
 fn iso_now() -> String {
@@ -1382,6 +1403,8 @@ enum Kind {
     Layer(u32),
     /// The shapes made from the master with this id.
     Master(String),
+    /// The shapes of a kind ("picture", "group" or "text") for Select > By type.
+    Type(String),
 }
 
 /// A ribbon command with its icon over its name, as high as a group.
@@ -2992,6 +3015,7 @@ mod app_frame_tests {
             let ctx = egui::Context::default();
             let mut app = LayoutCraftApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
             app.stencil_autoopen_done = true;
+            app.welcome_open = false;
             app.engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
             let ids: Vec<String> = [1.0, 6.0].iter().map(|x| app.engine.draw(0, 0, *x, 3.0, x + 2.0, 5.0).unwrap()).collect();
             for id in &ids {
@@ -4302,6 +4326,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             }
         };
         look(&mut driver, "start");
+        driver.app.welcome_open = true;
+        look(&mut driver, "welcome");
+        driver.app.welcome_open = false;
         driver.app.inspector_open = true;
         look(&mut driver, "inspector");
         driver.app.data_pane = Some(DataPane::default());
@@ -4321,6 +4348,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         look(&mut driver, "table");
         assert!(!driver.texts("Draw the diagram").is_empty(), "the table window with a preview and its button was drawn");
         driver.app.table_window = None;
+        driver.app.layout_window = Some(crate::LayoutWindow { down: true, spacing: 1, ids: vec![ids[0].clone(), ids[1].clone()], tree: false, root: None });
+        look(&mut driver, "layout");
+        assert!(!driver.texts("Lay out the page").is_empty(), "the layout window was drawn");
+        driver.app.layout_window = Some(crate::LayoutWindow { down: false, spacing: 2, ids: vec![ids[0].clone(), ids[1].clone()], tree: true, root: Some(ids[0].clone()) });
+        look(&mut driver, "layout tree");
+        assert!(!driver.texts("Root").is_empty(), "the layout window with the tree and root choices was drawn");
+        driver.app.layout_window = None;
+        driver.app.outline_open = true;
+        look(&mut driver, "outline");
+        assert!(!driver.texts("Outline").is_empty(), "the outline window was drawn");
+        driver.app.outline_open = false;
+        driver.app.background_open = true;
+        look(&mut driver, "background page");
+        assert!(!driver.texts("No background pages yet.").is_empty(), "the background page window was drawn");
+        driver.app.background_open = false;
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        driver.app.engine.draw(0, 0, 3.0, 6.0, 4.5, 7.0).unwrap();
+        driver.app.build_page(&ctx, false);
+        look(&mut driver, "review");
+        assert!(!driver.texts("Keep the changes").is_empty(), "the Review window was drawn");
+        let reject = driver.texts("Reject the changes")[0];
+        driver.click(reject.center(), Modifiers::NONE);
+        driver.frames(3);
         driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         look(&mut driver, "export");
         assert!(driver.app.file_page_open() && !driver.texts("Export\u{2026}").is_empty(), "the Export pane was drawn on the File page");
@@ -4373,6 +4423,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
         driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "id,name,boss\n1,Ada,\n2,Bo,1\n3,Cy,1".to_string(), id_column: 1, label_column: 2, parent_column: 3, has_header: true, note: String::new() });
         driver.frames(3);
+        assert_eq!(driver.texts("Choose file...").len(), 1, "the window offers a file picker beside the path");
         let draw = driver.texts("Draw the diagram");
         assert!(!draw.is_empty(), "the preview offers the button");
         driver.click(draw[0].center(), Modifiers::NONE);
@@ -4574,6 +4625,28 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(picked, wanted, "{}", driver.app.status);
         // a drawing without masters offers no master to pick
         assert!(driver.app.engine.page_masters_json(0).unwrap() == "[]");
+    }
+
+    #[test]
+    fn the_select_menu_picks_shapes_by_type_groups_and_shapes_with_text() {
+        let (mut driver, ids) = Driver::new();
+        let plain = driver.app.engine.draw(0, 0, 5.0, 0.5, 6.0, 1.5).unwrap();
+        driver.app.engine.group_op(0, 0, &format!("{}\n{plain}", ids[0])).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let choose = |driver: &mut Driver, path: &[&str]| {
+            for label in path {
+                let found = driver.texts(label).into_iter().filter(|text| text.left() >= 0.0).min_by(|a, b| a.top().total_cmp(&b.top()));
+                let at = found.unwrap_or_else(|| panic!("nothing says {label:?}"));
+                driver.click(at.center(), Modifiers::NONE);
+                driver.frames(3);
+            }
+        };
+        choose(&mut driver, &["Select \u{25be}", "By type", "Groups (1)"]);
+        assert_eq!(driver.app.all_selected().len(), 1, "one group selected: {}", driver.app.status);
+        assert_ne!(driver.app.all_selected()[0], ids[1], "the ungrouped shape is not selected");
+        choose(&mut driver, &["Select \u{25be}", "By type", "Shapes with text (1)"]);
+        assert_eq!(driver.app.all_selected(), vec![ids[1].clone()], "only the ungrouped shape with text");
     }
 
     #[test]
@@ -4979,6 +5052,43 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(glued["end"]["glue"], serde_json::json!({ "sheet": ids[1], "n": top_site }), "the released end glues to the X the preview marked: {}", driver.app.status);
     }
 
+    /// Resting the pointer on a shape draws the X marks of its connection points (no selection or connector tool needed);
+    /// moving the pointer off the shape takes them away.
+    #[test]
+    fn resting_the_pointer_on_a_shape_shows_its_connection_points() {
+        let (mut driver, ids) = Driver::new();
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let sites = driver.app.sites_of(&ids[0]);
+        assert!(!sites.is_empty(), "a drawn rectangle has connection points");
+        let marked = |driver: &Driver, at: egui::Pos2| -> bool {
+            driver
+                .drawn
+                .iter()
+                .filter(|clipped| match &clipped.shape {
+                    egui::Shape::LineSegment { points, stroke } => stroke.color == super::appearance::mark::SITE && (points[0] - at).length() < 6.0 && (points[1] - at).length() < 6.0,
+                    _ => false,
+                })
+                .count()
+                >= 2
+        };
+        driver.run(vec![Event::PointerMoved(driver.middle_of(&ids[0]))]);
+        driver.frames(3);
+        for (n, site) in &sites {
+            let at = driver.app.scene_to_screen(*site, image);
+            assert!(marked(&driver, at), "connection point {n} of the hovered shape is marked at {at:?}");
+        }
+        // the other shape is not hovered, so its points are not drawn yet
+        let other = driver.app.sites_of(&ids[1])[0].1;
+        let other_at = driver.app.scene_to_screen(other, image);
+        assert!(!marked(&driver, other_at), "only the shape under the pointer shows its points");
+        // moving the pointer off the shapes takes the marks away
+        let away = image.min + egui::vec2(24.0, 24.0);
+        driver.run(vec![Event::PointerMoved(away)]);
+        driver.frames(3);
+        let at = driver.app.scene_to_screen(sites[0].1, image);
+        assert!(!marked(&driver, at), "no connection point is marked once the pointer leaves the shape");
+    }
+
     #[test]
     fn the_connection_point_tool_places_points_on_a_turned_flipped_shape() {
         let (mut driver, ids) = Driver::new();
@@ -5124,6 +5234,54 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert_eq!(driver.app.engine.undo_depth(), depth + 1, "{}", driver.app.status);
         assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before + 2);
+    }
+
+    /// The Review window shows the Before and After page pictures side by side, framed to the whole page, and draws them again
+    /// when the drawing changes.
+    #[test]
+    fn the_review_window_shows_before_and_after_pictures_side_by_side() {
+        let (mut driver, _ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        driver.frames(4);
+        assert!(!driver.texts("Before").is_empty() && !driver.texts("After").is_empty(), "both pictures are labelled");
+        let pictures = driver.app.review_pictures.as_ref().expect("the pictures are drawn");
+        let (before, after) = (pictures.before.as_ref().expect("the Before picture"), pictures.after.as_ref().expect("the After picture"));
+        assert_eq!(before.size(), after.size(), "Before and After have the same size: {:?} vs {:?}", before.size(), after.size());
+        let before_rect = *driver.texts("Before").first().unwrap();
+        let after_rect = *driver.texts("After").first().unwrap();
+        assert!(before_rect.right() < after_rect.left(), "Before stands side by side left of After: {before_rect:?} vs {after_rect:?}");
+        let key = pictures.key;
+        driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.frames(3);
+        assert_ne!(driver.app.review_pictures.as_ref().unwrap().key, key, "an edit redraws the pictures");
+        assert!(!driver.texts("Before").is_empty() && !driver.texts("After").is_empty());
+    }
+
+    /// While the Review window is open, shapes added and changed since the review began are outlined and tagged on the
+    /// drawing; the marks go when the changes are rejected or kept.
+    #[test]
+    fn the_review_window_marks_added_and_changed_shapes_on_the_drawing() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        driver.frames(3);
+        assert!(driver.texts("Added").is_empty() && driver.texts("Changed").is_empty(), "nothing is marked before an edit");
+        driver.app.engine.draw(0, 0, 3.0, 6.0, 4.5, 7.0).unwrap();
+        driver.app.engine.edit(0, 2, &ids[0], 0.5, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        assert!(!driver.texts("Added").is_empty(), "the new shape is tagged Added: {}", driver.app.status);
+        assert!(!driver.texts("Changed").is_empty(), "the moved shape is tagged Changed: {}", driver.app.status);
+        let framed = |driver: &Driver, colour: egui::Color32| driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == colour && rect.stroke.width >= 2.0));
+        assert!(framed(&driver, crate::appearance::mark::REVIEW_ADDED), "an Added frame is drawn");
+        assert!(framed(&driver, crate::appearance::mark::REVIEW_CHANGED), "a Changed frame is drawn");
+        // rejecting clears the marks
+        let reject = driver.texts("Reject the changes")[0];
+        driver.click(reject.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.review_marks.is_empty());
+        assert!(driver.texts("Added").is_empty() && driver.texts("Changed").is_empty(), "the marks go with the review");
     }
 
     #[test]
@@ -5448,6 +5606,33 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(last.center().y > 0.0 && last.center().y < 900.0, "the last row scrolled into the window: {last:?}");
     }
 
+    /// The Keyboard shortcuts window has a search box: rows whose keys or action hold the text (without case) stay, the rest go;
+    /// a group's name shows all its rows, and a search with no match says so.
+    #[test]
+    fn the_keyboard_shortcuts_window_filters_rows_by_search() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.help_shortcuts_open = true;
+        driver.frames(4);
+        assert!(!driver.texts("Search shortcuts").is_empty(), "the search box has a label");
+        assert!(!driver.texts("Undo").is_empty() && !driver.texts("Redo").is_empty(), "all rows show before a search");
+        driver.app.shortcut_search = "zoom".to_string();
+        driver.frames(3);
+        assert!(!driver.texts("Zoom in / out").is_empty() && !driver.texts("Zoom at the pointer").is_empty(), "actions holding zoom stay");
+        assert!(driver.texts("Undo").is_empty() && driver.texts("Move it").is_empty(), "other groups' rows are filtered out");
+        driver.app.shortcut_search = "ctrl+shift+w".to_string();
+        driver.frames(3);
+        assert!(!driver.texts("Fit the page to the window").is_empty() && driver.texts("Zoom in / out").is_empty(), "keys are searched without case");
+        driver.app.shortcut_search = "Editing".to_string();
+        driver.frames(3);
+        assert!(!driver.texts("Undo").is_empty() && !driver.texts("Redo").is_empty(), "a group's name shows its rows");
+        driver.app.shortcut_search = "nothingmatchesthis".to_string();
+        driver.frames(3);
+        assert!(!driver.texts("No shortcut matches \"nothingmatchesthis\".").is_empty(), "a search with no match says so");
+        driver.app.shortcut_search.clear();
+        driver.frames(3);
+        assert!(!driver.texts("Undo").is_empty() && !driver.texts("Redo").is_empty(), "clearing the search shows all rows again");
+    }
+
     #[test]
     fn the_file_page_shows_the_own_title_bar_and_its_window_buttons() {
         let (mut driver, _ids) = Driver::new();
@@ -5644,6 +5829,43 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(texts(&driver).is_empty(), "{}", driver.app.status);
         driver.key(Key::Escape, Modifiers::NONE);
         assert!(!driver.app.comments_open);
+    }
+
+    /// A comment thread can be resolved and reopened and its author changed; a new comment takes the author typed in Your name.
+    #[test]
+    fn a_comment_thread_can_be_resolved_reopened_and_its_author_changed() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.comments_open = true;
+        driver.app.comment_text = "Check this".to_string();
+        driver.app.comment_author = "Grace Hopper".to_string();
+        driver.frames(4);
+        let title = *driver.texts("Comments").first().expect("the Comments panel heading");
+        assert!(title.left() > driver.width - 420.0, "the Comments pane is docked at the right side: {title:?} in {} wide", driver.width);
+        let press = |driver: &mut Driver, label: &str| {
+            let button = *driver.texts(label).first().unwrap_or_else(|| panic!("no {label:?} button"));
+            driver.click(button.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        let entries = |driver: &Driver| -> Vec<serde_json::Value> { serde_json::from_str::<serde_json::Value>(&driver.app.engine.comments_json().unwrap()).unwrap().as_array().unwrap().clone() };
+        press(&mut driver, "Add comment");
+        let all = entries(&driver);
+        assert_eq!((all[0]["author"].as_str(), all[0]["initials"].as_str()), (Some("Grace Hopper"), Some("GH")), "{}", driver.app.status);
+        let depth = driver.app.engine.undo_depth();
+        press(&mut driver, "Resolve thread");
+        assert_eq!(entries(&driver)[0]["resolved"], true, "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "resolving is one undo step");
+        assert!(!driver.texts("Reopen thread").is_empty(), "a resolved thread offers Reopen thread");
+        press(&mut driver, "Reopen thread");
+        assert!(entries(&driver)[0].get("resolved").is_none(), "reopened: {}", driver.app.status);
+        press(&mut driver, "Edit author");
+        assert!(driver.app.comment_author_edit.is_some(), "the author fields open");
+        driver.app.comment_author_edit.as_mut().unwrap().1 = "Ada Lovelace".to_string();
+        driver.app.comment_author_edit.as_mut().unwrap().2 = "AL".to_string();
+        driver.frames(2);
+        press(&mut driver, "Save author");
+        let all = entries(&driver);
+        assert_eq!((all[0]["author"].as_str(), all[0]["initials"].as_str()), (Some("Ada Lovelace"), Some("AL")), "{}", driver.app.status);
+        assert!(driver.app.comment_author_edit.is_none());
     }
 
     #[test]
@@ -6686,6 +6908,26 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     /// T3-06 Options consolidation: the scattered settings sit in one window in sections and edit the same state.
+    /// Options > This drawing chooses the route style of new connectors (a session setting, not a drawing edit).
+    #[test]
+    fn options_choose_the_route_style_of_new_connectors() {
+        let (mut driver, _ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
+        driver.frames(3);
+        assert!(!driver.texts("New connectors:").is_empty(), "Options has the route style choice");
+        let depth = driver.app.engine.undo_depth();
+        let current = *driver.texts("Right-angle elbows").first().expect("the current route style");
+        driver.click(current.center(), Modifiers::NONE);
+        driver.frames(3);
+        let straight = *driver.texts("Straight lines").first().expect("the straight line choice");
+        driver.click(straight.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.connector_route_style(), layoutcraft_engine::ConnectorRouteStyle::Straight, "{}", driver.app.status);
+        assert!(driver.app.status.contains("straight lines"), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth, "the route style is not a drawing edit");
+    }
+
     #[test]
     fn options_gathers_the_scattered_settings_and_changes_them() {
         let (mut driver, _ids) = Driver::new();
@@ -7208,9 +7450,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         driver.frames(3);
         assert!(driver.app.file_page_open() && driver.app.export_open, "Export is a pane of the File page");
-        assert!(!driver.texts("PNG (the current page as a picture, twice the screen size)").is_empty(), "the Export pane lists PNG");
+        assert!(!driver.texts("PNG (the current page as a picture at the resolution chosen below)").is_empty(), "the Export pane lists PNG");
+        driver.app.export_format = 6;
+        driver.frames(2);
+        assert!(!driver.texts("Resolution").is_empty() && !driver.texts("Transparent background (no paper colour)").is_empty(), "PNG shows its resolution and transparent background choices");
         let png = driver.app.engine.png(0, 2.0).unwrap().unwrap();
         assert!(png.starts_with(b"\x89PNG"), "the engine makes a PNG");
+        let clear = crate::desktop_export(&mut driver.app.engine, 0, "png", false, 96.0 / 96.0, true).expect("a transparent PNG").0;
+        let opaque = crate::desktop_export(&mut driver.app.engine, 0, "png", false, 96.0 / 96.0, false).expect("an opaque PNG").0;
+        assert!(clear.starts_with(b"\x89PNG") && opaque.starts_with(b"\x89PNG") && clear != opaque, "transparent and opaque pictures differ");
+    }
+
+    /// File > Export lists Graphviz DOT and GraphML, and the desktop export path writes their text.
+    #[test]
+    fn the_export_pane_offers_dot_and_graphml() {
+        let (mut driver, _ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(3);
+        assert!(!driver.texts("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)").is_empty(), "the Export pane lists DOT");
+        assert!(!driver.texts("GraphML (the current page: nodes with label and shape, glued connectors as edges)").is_empty(), "the Export pane lists GraphML");
+        let (dot, what) = crate::desktop_export(&mut driver.app.engine, 0, "dot", false, 2.0, false).expect("dot export");
+        let dot = String::from_utf8(dot).unwrap();
+        assert!(dot.starts_with("digraph G {") && dot.contains("label="), "{what}: {dot}");
+        let (graphml, what) = crate::desktop_export(&mut driver.app.engine, 0, "graphml", false, 2.0, false).expect("graphml export");
+        let graphml = String::from_utf8(graphml).unwrap();
+        assert!(graphml.contains("<graphml") && graphml.contains("<node "), "{what}: {graphml}");
     }
 
     /// The Export window offers a presentation (.pptx), and the desktop export path writes a presentation package, not the SVG fallback.
@@ -7222,7 +7487,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(driver.app.file_page_open() && driver.app.export_open);
         assert!(!driver.texts("Presentation (.pptx: every page as a slide picture, not editable shapes)").is_empty(), "the Export pane lists the presentation");
-        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pptx", false).expect("the page exports as a presentation");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pptx", false, 2.0, false).expect("the page exports as a presentation");
         assert!(bytes.starts_with(b"PK"), "the export path writes a presentation package, not the fallback SVG");
         assert!(what.contains("slide(s)"), "the status line says what was made: {what}");
     }
@@ -7234,7 +7499,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let id = driver.app.engine.draw(0, 0, 9.1, 0.12, 10.85, 0.85).unwrap();
         driver.app.engine.edit(0, 8, &format!("{id}\nEdge text"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let export = |driver: &mut Driver| {
-            let (bytes, _) = crate::desktop_export(&mut driver.app.engine, 0, "svg", false).expect("the page exports as SVG");
+            let (bytes, _) = crate::desktop_export(&mut driver.app.engine, 0, "svg", false, 2.0, false).expect("the page exports as SVG");
             String::from_utf8(bytes).unwrap()
         };
         let text_at = |svg: &str, span: &str| -> (String, String) {
@@ -7268,7 +7533,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(driver.app.file_page_open() && driver.app.export_open);
         assert!(!driver.texts("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)").is_empty(), "the Export pane lists Mermaid");
-        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "mmd", false).expect("the page exports as Mermaid text");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "mmd", false, 2.0, false).expect("the page exports as Mermaid text");
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.starts_with("flowchart "), "the export path writes Mermaid flowchart text: {text}");
         assert!(text.contains("label"), "the shape text is in it");
@@ -7296,6 +7561,126 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             driver.frames(3);
             assert_eq!(driver.app.engine.connector_route_pinned(0, &connector), Some(pinned), "{}", driver.app.status);
         }
+    }
+
+    /// Right-clicking a connector offers Insert shape on connector: the chosen shape lands on the route and the connector
+    /// is split into two in one undo step.
+    #[test]
+    fn the_context_menu_of_a_connector_inserts_a_shape_on_it() {
+        let (mut driver, ids) = Driver::new();
+        let connector = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let route = driver.app.connector_routes().into_iter().find(|(id, _)| *id == connector).expect("the connector is drawn").1;
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let at = driver.app.scene_to_screen(route[0] + (route[1] - route[0]) * 0.5, image);
+        driver.run(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        driver.frames(3);
+        let menu = *driver.texts("Insert shape on connector").first().expect("the menu offers the insert");
+        driver.click(menu.center(), Modifiers::NONE);
+        driver.frames(3);
+        let ellipse = *driver.texts("Ellipse").first().expect("the menu offers Ellipse");
+        driver.click(ellipse.center(), Modifiers::NONE);
+        driver.frames(4);
+        driver.wait_for_the_page();
+        let selected = driver.app.all_selected();
+        assert_eq!(selected.len(), 1, "{}", driver.app.status);
+        let new_shape = selected[0].clone();
+        assert_ne!(new_shape, connector, "the new shape is selected, not the old connector");
+        let doc = driver.app.engine.document().unwrap();
+        assert!(doc.pages[0].connectors.iter().all(|c| c.visio_id.as_deref() != Some(connector.as_str())), "the old connector is gone");
+        assert_eq!(doc.pages[0].connectors.len(), 2, "split into two connectors");
+        driver.app.engine.undo().unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(2);
+        let doc = driver.app.engine.document().unwrap();
+        assert_eq!(doc.pages[0].connectors.len(), 1, "one undo restores the original connector");
+        assert_eq!(doc.pages[0].connectors[0].visio_id.as_deref(), Some(connector.as_str()));
+    }
+
+    /// The right-click menu of a shape adds a callout attached to it, one undo step; the callout is selected and can be typed in.
+    #[test]
+    fn the_context_menu_of_a_shape_adds_an_attached_callout() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.frames(3);
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let frame = driver.app.scene_rect_to_screen(LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(&ids[0]).unwrap()), image);
+        let at = frame.center();
+        driver.run(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        driver.frames(3);
+        let item = *driver.texts("Add callout").first().expect("the menu offers Add callout");
+        driver.click(item.center(), Modifiers::NONE);
+        driver.frames(4);
+        driver.wait_for_the_page();
+        let selected = driver.app.all_selected();
+        assert_eq!(selected.len(), 1, "{}", driver.app.status);
+        let callout = selected[0].clone();
+        assert_ne!(callout, ids[0], "the new callout is selected");
+        let links: serde_json::Value = serde_json::from_str(&driver.app.engine.callouts_json(0).unwrap()).unwrap();
+        assert_eq!(links.as_array().unwrap().len(), 1, "{links}");
+        assert_eq!((links[0]["callout"].as_str(), links[0]["target"].as_str()), (Some(callout.as_str()), Some(ids[0].as_str())));
+        // the callout's menu offers Detach callout; one undo puts the attachment back
+        let frame = driver.app.scene_rect_to_screen(LayoutCraftApp::selection_scene_rect(driver.app.scene_shape(&callout).unwrap()), image);
+        let at = frame.center();
+        driver.run(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            driver.run(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        driver.frames(3);
+        let detach_item = *driver.texts("Detach callout").first().expect("the menu of a callout offers Detach callout");
+        driver.click(detach_item.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert_eq!(driver.app.engine.callouts_json(0).unwrap().trim(), "[]", "the callout is let go: {}", driver.app.status);
+        driver.app.undo(&driver.ctx.clone());
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(2);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&driver.app.engine.callouts_json(0).unwrap()).unwrap().as_array().unwrap().len(), 1, "one undo restores the attachment");
+        let doc = driver.app.engine.document().unwrap();
+        let shape = doc.pages[0].shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(callout.as_str())).expect("the callout is on the page");
+        assert_eq!(shape.label, "Callout");
+        let before = doc.pages[0].shapes.len();
+        let ctx = driver.ctx.clone();
+        driver.app.undo(&ctx);
+        driver.app.build_page(&ctx, false);
+        driver.frames(2);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before - 1, "one undo removes the callout");
+        assert_eq!(driver.app.engine.callouts_json(0).unwrap().trim(), "[]", "and its attachment");
+    }
+
+    /// The shape menu makes a list of the selected shapes (they line up and the list is selected); one undo takes it away.
+    #[test]
+    fn the_shape_menu_makes_a_list_of_the_selected_shapes() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.extra_selected = vec![ids[1].clone()];
+        driver.frames(3);
+        let ctx = driver.ctx.clone();
+        let before = driver.app.engine.undo_depth();
+        driver.app.run_action(&ctx, None, Some(crate::Action::MakeList(0)));
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), before + 1, "{}", driver.app.status);
+        let list = driver.app.selected.clone().expect("the new list is selected");
+        assert!(list != ids[0] && list != ids[1], "the list itself is selected");
+        let doc = driver.app.engine.document().unwrap();
+        let mut held: Vec<String> = doc.pages[0].shapes.iter().filter(|shape| shape.list_of.iter().any(|one| one == &list)).filter_map(|shape| shape.visio_id.clone()).collect();
+        held.sort();
+        let mut want = ids.clone();
+        want.sort();
+        assert_eq!(held, want, "the two shapes are items of the new list");
+        assert!(doc.pages[0].shapes.iter().any(|shape| shape.visio_id.as_deref() == Some(list.as_str())), "the list itself is on the page");
+        driver.app.undo(&ctx);
+        driver.app.build_page(&ctx, false);
+        driver.frames(2);
+        let doc = driver.app.engine.document().unwrap();
+        assert!(doc.pages[0].shapes.iter().all(|shape| shape.list_of.is_empty()), "one undo removes the list");
     }
 
     /// The right-click command puts a shape placed from a master back to the master's size and angle, keeping its pin.
@@ -8594,6 +8979,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!notes.is_empty() && !driver.texts(&format!("\u{2022} {}", notes[0])).is_empty(), "the first note is drawn: {:?}", notes.first());
     }
 
+    /// The welcome guide opens on first start, closes with Start drawing and stays closed; Help > First steps opens it again.
+    #[test]
+    fn the_welcome_guide_shows_first_and_reopens_from_help() {
+        let (mut driver, _) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        driver.app.welcome_open = true;
+        driver.frames(3);
+        assert!(!driver.texts("Welcome to LayoutCraft").is_empty(), "the guide is drawn: {}", driver.app.status);
+        let start = driver.named("Start drawing");
+        assert!(!start.is_empty(), "the start button is named: {:?}", driver.named.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>());
+        driver.click(start[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.welcome_open, "the Start drawing button closes the guide");
+        assert!(driver.texts("Welcome to LayoutCraft").is_empty());
+        assert!(crate::settings::read_text("welcome-seen.txt").is_some(), "the guide is marked as seen for the next start");
+        let help_tab = *driver.texts("Help").first().expect("the Help tab");
+        driver.click(help_tab.center(), Modifiers::NONE);
+        driver.frames(3);
+        let button = driver.named("First steps");
+        assert!(!button.is_empty(), "the Help tab has a First steps button: {:?}", driver.named.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>());
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.welcome_open, "{}", driver.app.status);
+        assert!(!driver.texts("Welcome to LayoutCraft").is_empty());
+        let _ = ctx;
+    }
+
     #[test]
     fn a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen() {
         let (mut driver, _ids) = Driver::new();
@@ -8641,6 +9054,90 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_ne!(places(&driver.app), before, "the shapes moved");
         driver.app.engine.undo().unwrap();
         assert_eq!(places(&driver.app), before);
+    }
+
+    /// The layout window offers a tree (org chart) layout whose chosen root turns the tree; one undo step.
+    #[test]
+    fn the_layout_window_lays_out_a_tree_from_a_chosen_root() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        driver.app.run_action(&ctx, None, Some(crate::Action::AutoLayout));
+        driver.frames(3);
+        {
+            let window = driver.app.layout_window.as_mut().expect("the layout window");
+            window.tree = true;
+            window.root = Some(ids[1].clone());
+            window.down = true;
+        }
+        driver.frames(3);
+        assert!(!driver.texts("Tree (org chart)").is_empty(), "the window offers the tree layout");
+        assert!(!driver.texts("Root").is_empty(), "the window offers a root choice");
+        assert!(
+            driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == super::appearance::mark::SNAP)),
+            "ghost outlines show where the shapes will go while the layout window is open"
+        );
+        let depth = driver.app.engine.undo_depth();
+        let button = driver.named("Lay out");
+        assert_eq!(button.len(), 1, "the window offers Lay out");
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step: {}", driver.app.status);
+        assert!(
+            !driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == super::appearance::mark::SNAP)),
+            "the ghost outlines go when the layout is applied"
+        );
+        let centre = |id: &str| {
+            let shape = driver.app.engine.document().unwrap().pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id)).unwrap();
+            (shape.x + shape.w / 2.0, shape.y + shape.h / 2.0)
+        };
+        let (a, b) = (centre(&ids[0]), centre(&ids[1]));
+        assert!(b.1 < a.1, "the chosen root is above the other shape (model y runs down): a={a:?} b={b:?}");
+        assert!((a.0 - b.0).abs() < 2.0, "the child is centred under its parent: a={a:?} b={b:?}");
+    }
+
+    /// The Outline window lists pages and their shapes and connectors; clicking a shape selects it and clicking another page goes there.
+    #[test]
+    fn the_outline_window_lists_pages_shapes_and_selects_on_click() {
+        let (mut driver, ids) = Driver::new();
+        driver.app.engine.page_op(1, 0, 0, "Second page").unwrap();
+        driver.app.engine.edit(0, 8, &format!("{}
+Alpha", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let line = driver.app.engine.add_connector(0, &ids[0], None, &ids[1], None).unwrap();
+        driver.app.engine.edit(0, 8, &format!("{line}
+Flow"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let view = *driver.texts("View").first().expect("the View tab");
+        driver.click(view.center(), Modifiers::NONE);
+        driver.frames(3);
+        // the Show group may sit below the fold of a 1400 px window: widen first
+        driver.width = 1920.0;
+        driver.frames(3);
+        let outline_button = driver.texts("Outline");
+        if let Some(button) = outline_button.first() {
+            driver.click(button.center(), Modifiers::NONE);
+            driver.frames(3);
+        } else {
+            driver.app.outline_open = true;
+            driver.frames(3);
+        }
+        assert!(driver.app.outline_open, "the Outline window is open");
+        assert!(!driver.texts("Page: Page-1").is_empty() && !driver.texts("Page: Second page").is_empty(), "both pages are listed");
+        assert!(!driver.texts("Alpha").is_empty() && !driver.texts("Flow").is_empty(), "a shape and a connector are listed");
+        driver.app.selected = None;
+        driver.frames(2);
+        let alpha = *driver.texts("Alpha").last().expect("Alpha in the outline");
+        driver.click(alpha.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.selected.as_deref(), Some(ids[0].as_str()), "clicking a shape selects it");
+        let second = *driver.texts("Page: Second page").first().expect("Second page in the outline");
+        driver.click(second.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.page_index, 1, "clicking a page goes to it");
     }
 
     #[test]
@@ -9968,6 +10465,13 @@ mod file_dialog {
         run_csv(true, "Save list as", Some(default_name))
     }
 
+    pub fn open_csv() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        run_ext(false, "Open a table file", None, "CSV and text files", "csv;*.tsv;*.txt")
+    }
+
     pub fn open() -> Option<PathBuf> {
         if cfg!(test) {
             return None;
@@ -10013,6 +10517,7 @@ mod file_dialog {
     pub fn open_package() -> Option<PathBuf> { crate::host::unavailable("Choosing a package file (check, repair, template)"); None }
     pub fn open_svg_files() -> Vec<PathBuf> { crate::host::unavailable("Adding SVG files"); Vec::new() }
     pub fn open_picture() -> Option<PathBuf> { crate::host::unavailable("Inserting a picture"); None }
+    pub fn open_csv() -> Option<PathBuf> { crate::host::unavailable("Choosing a table file"); None }
 }
 
 #[cfg(not(any(windows, target_arch = "wasm32")))]
@@ -10057,6 +10562,12 @@ mod file_dialog {
     }
     pub fn save_csv(default_name: &str) -> Option<PathBuf> {
         FileDialog::new().set_title("Save list as").set_file_name(default_name).add_filter("CSV files", &["csv"]).save_file()
+    }
+    pub fn open_csv() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        FileDialog::new().set_title("Open a table file").add_filter("CSV and text files", &["csv", "tsv", "txt"]).pick_file()
     }
     pub fn save_ext(default_name: &str, label: &str, ext: &str) -> Option<PathBuf> {
         FileDialog::new().set_title("Export as").set_file_name(default_name).add_filter(label, &[ext]).save_file()
@@ -10432,6 +10943,10 @@ struct LayoutWindow {
     down: bool,
     spacing: usize,
     ids: Vec<String>,
+    /// False: layers along connectors; true: tree (org chart).
+    tree: bool,
+    /// The chosen root of a tree layout (None: automatic).
+    root: Option<String>,
 }
 
 struct TemplateWindow {
@@ -10668,7 +11183,7 @@ fn open_diagram_text(kind: &str, text: &str, name: &str) -> Result<(Engine, Stri
     Ok((engine, notice))
 }
 
-fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool) -> Result<(Vec<u8>, String), String> {
+fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool, png_scale: f64, png_transparent: bool) -> Result<(Vec<u8>, String), String> {
     if ext == "pdf" {
         engine.export_pdf(2.0).map(|p| {
             let what = format!("{} page(s), {} as vector pages{}", p.pages, p.vector_pages, if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) });
@@ -10701,9 +11216,17 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool)
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
             (made.text.into_bytes(), format!("{} node(s), {} link(s) in a Mermaid flowchart{notes}", made.nodes, made.links))
         })
+    } else if ext == "dot" {
+        engine.export_dot(page).map(|graph| (graph.text.into_bytes(), format!("the page as Graphviz DOT: {} node(s), {} edge(s)", graph.nodes, graph.edges)))
+    } else if ext == "graphml" {
+        engine.export_graphml(page).map(|graph| (graph.text.into_bytes(), format!("the page as GraphML: {} node(s), {} edge(s)", graph.nodes, graph.edges)))
     } else if ext == "png" {
-        match engine.png(page, 2.0) {
-            Some(Ok(bytes)) => Ok((bytes, "the page as a picture".to_string())),
+        match engine.png_with_options(page, png_scale, png_transparent) {
+            Some(Ok(bytes)) => {
+                let dpi = (png_scale * 96.0).round() as u32;
+                let background = if png_transparent { ", transparent background" } else { "" };
+                Ok((bytes, format!("the page as a picture at {dpi} dpi{background}")))
+            }
             Some(Err(error)) => Err(error),
             None => Err("no document".to_string()),
         }
@@ -10768,6 +11291,23 @@ struct SpellIssue {
     start: usize,
     end: usize,
     suggestions: Vec<String>,
+}
+
+/// One shape or connector added or changed since a review began, marked on the drawing while the Review window is open.
+struct ReviewMark {
+    page: i64,
+    kind: String,
+    what: String,
+    id: String,
+}
+
+/// The Before and After page pictures of the Review window, with the key they were drawn for (page, scale, undo depth, pages).
+struct ReviewPictures {
+    key: (usize, u64, usize, usize),
+    before: Option<egui::TextureHandle>,
+    after: Option<egui::TextureHandle>,
+    before_error: Option<String>,
+    after_error: Option<String>,
 }
 
 struct LayoutCraftApp {
@@ -10900,6 +11440,8 @@ struct LayoutCraftApp {
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
     repair_report: Option<(String, serde_json::Value)>,
     help_shortcuts_open: bool,
+    /// The text the Keyboard shortcuts window shows only matching rows for.
+    shortcut_search: String,
     /// The editable keyboard shortcuts (Tools, Arrange, Text, View): defaults changed by the person in Options (`shortcuts.txt`).
     key_bindings: shortcuts::ShortcutMap,
     /// The height of the ribbon's command area (File > Options, kept in `ribbon-size.txt`).
@@ -10913,6 +11455,8 @@ struct LayoutCraftApp {
     snap_open: bool,
     /// The Page Overview window is open.
     overview_open: bool,
+    /// The Outline window (pages, shapes, connectors) is open.
+    outline_open: bool,
     /// Where the Page Overview drew its thumbnail last (for tests).
     overview_thumb: egui::Rect,
     /// The Page Overview frame is being dragged at its border to zoom.
@@ -11124,6 +11668,9 @@ struct LayoutCraftApp {
     /// The header and footer text of Print (kept for the session).
     print_marks: layoutcraft_engine::pdf::PageMarks,
     export_format: usize,
+    /// PNG export of the Export pane: resolution in dots per inch (96 = screen size) and whether the paper is left out.
+    export_png_dpi: f64,
+    export_png_transparent: bool,
     borders_open: bool,
     border_style: usize,
     border_title: String,
@@ -11166,14 +11713,24 @@ struct LayoutCraftApp {
     disk_changed: Option<filewatch::Finding>,
     /// The Review window (a review of a batch of changes, `layoutcraft-engine/src/review.rs`) is shown.
     review_open: bool,
+    /// The Before and After pictures shown side by side in the Review window.
+    review_pictures: Option<ReviewPictures>,
+    /// The shapes and connectors of the review's differences, drawn framed on the canvas while the Review window is open.
+    review_marks: Vec<ReviewMark>,
     /// The comment being answered and the reply typed so far.
     comment_reply: Option<(String, String)>,
     comment_text: String,
+    /// The author name new comments and replies carry (kept in comment-author.txt).
+    comment_author: String,
+    /// A comment whose author is being changed: (id, author, initials).
+    comment_author_edit: Option<(String, String, String)>,
     /// The comment whose text is being changed: its ID and the text in the field.
     comment_edit: Option<(String, String)>,
     help_about_open: bool,
     /// Help > What's New is shown: the notes of this build from the changelog.
     whats_new_open: bool,
+    /// The welcome and first-steps guide is shown: on first start, and again from Help > First steps.
+    welcome_open: bool,
     about_logo: help::Logo,
     mcp_open: bool,
     mcp_server: String,
@@ -11281,6 +11838,7 @@ impl LayoutCraftApp {
             hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
             help_shortcuts_open: false,
+            shortcut_search: String::new(),
             key_bindings: shortcuts::ShortcutMap::default(),
             ribbon_size: ribbon::RibbonSize::default(),
             shortcut_capture: None,
@@ -11288,6 +11846,7 @@ impl LayoutCraftApp {
             focus_at_frame_start: false,
             snap_open: false,
             overview_open: false,
+            outline_open: false,
             overview_thumb: egui::Rect::NOTHING,
             overview_resizing: false,
             spellcheck_open: false,
@@ -11421,6 +11980,8 @@ impl LayoutCraftApp {
             print_copies: 1,
             print_marks: layoutcraft_engine::pdf::PageMarks::default(),
             export_format: 0,
+            export_png_dpi: 192.0,
+            export_png_transparent: false,
             borders_open: false,
             border_style: 0,
             border_title: String::new(),
@@ -11456,11 +12017,16 @@ impl LayoutCraftApp {
             alt_was_down: false,
             disk_changed: None,
             review_open: false,
+            review_pictures: None,
+            review_marks: Vec::new(),
             comment_reply: None,
             comment_text: String::new(),
+            comment_author: settings::read_text("comment-author.txt").map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).unwrap_or_else(|| "Me".to_string()),
+            comment_author_edit: None,
             comment_edit: None,
             help_about_open: false,
             whats_new_open: false,
+            welcome_open: initial.is_none() && settings::read_text("welcome-seen.txt").is_none(),
             about_logo: Default::default(),
             mcp_open: false,
             mcp_server: mcpinfo::server_placeholder().to_string(),
@@ -11582,7 +12148,7 @@ impl LayoutCraftApp {
         if !self.export_open {
             return;
         }
-        const FORMATS: [(&str, &str, &str); 11] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files")];
+        const FORMATS: [(&str, &str, &str); 13] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files"), ("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)", "dot", "DOT files"), ("GraphML (the current page: nodes with label and shape, glued connectors as edges)", "graphml", "GraphML files")];
         let (mut go, mut cancel) = (false, false);
         ui.heading("Export");
         ui.label("Export the current page as:");
@@ -11590,6 +12156,14 @@ impl LayoutCraftApp {
             ui.set_max_width(760.0);
             for (i, (text, _, _)) in FORMATS.iter().enumerate() {
                 ui.radio_value(&mut self.export_format, i, *text);
+            }
+            if FORMATS[self.export_format].1 == "png" {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Resolution");
+                    ui.add(egui::DragValue::new(&mut self.export_png_dpi).range(48.0..=600.0).speed(4.0).suffix(" dpi")).labelled_by(label.id);
+                    ui.label("(96 dpi = screen size; 192 dpi is the old default)");
+                });
+                ui.checkbox(&mut self.export_png_transparent, "Transparent background (no paper colour)");
             }
             ui.horizontal(|ui| {
                 if ui.button("Export\u{2026}").clicked() {
@@ -11612,7 +12186,8 @@ impl LayoutCraftApp {
             let (_, ext, label) = FORMATS[self.export_format];
             let page = self.page_index;
             let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
-            let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7);
+            let png_scale = (self.export_png_dpi / 96.0).clamp(0.5, 6.25);
+            let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent);
             let message = match made {
                 Ok((text, what)) => {
                     if let Some(path) = file_dialog::save_ext(&format!("{stem}.{ext}"), label, ext) {
@@ -14860,6 +15435,12 @@ impl LayoutCraftApp {
         let ids: Vec<String> = match &kind {
             Kind::Layer(layer) => by(None, Some(*layer)),
             Kind::Master(master) => by(Some(master), None),
+            Kind::Type(kind) => {
+                let wanted = self.engine.shapes_by_type(self.page_index, kind).unwrap_or_default();
+                let mut picked: Vec<String> = shapes.iter().zip(&groups).filter(|(_, owner)| wanted.contains(owner)).map(|(id, _)| id.clone()).collect();
+                picked.extend(connectors.iter().filter(|id| wanted.contains(id)).cloned());
+                picked
+            }
             Kind::All => shapes.into_iter().chain(connectors).collect(),
             Kind::Shapes => shapes,
             Kind::Connectors => connectors,
@@ -15357,6 +15938,29 @@ impl LayoutCraftApp {
                         .response
                         .on_disabled_hover_text("No shape on this page is made from a master");
                     });
+                    let types: Vec<(String, String, u64)> = self
+                        .engine
+                        .page_shape_types_json(self.page_index)
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                        .and_then(|value| value.as_array().cloned())
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|entry| Some((entry["id"].as_str()?.to_string(), entry["name"].as_str()?.to_string(), entry["count"].as_u64()?)))
+                        .collect();
+                    let any_type = types.iter().any(|(_, _, count)| *count > 0);
+                    ui.add_enabled_ui(any_type, |ui| {
+                        ui.menu_button("By type", |ui| {
+                            for (id, name, count) in &types {
+                                if ui.add_enabled(*count > 0, egui::Button::new(format!("{name} ({count})"))).on_hover_text(format!("Select the {name} on this page")).clicked() {
+                                    *action = Some(Action::SelectKind(Kind::Type(id.clone())));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_disabled_hover_text("No picture, group or shape with text on this page");
+                    });
                     ui.separator();
                     if ui.add(egui::Button::new("Lasso select").selected(self.tool == Tool::Lasso)).clicked() {
                         *action = Some(Action::Lasso);
@@ -15512,6 +16116,7 @@ impl LayoutCraftApp {
             || (native == ribbon::Native::SnapGuides && self.snap_guides)
             || (native == ribbon::Native::ShowGrid && self.show_grid)
             || (native == ribbon::Native::PageOverview && self.overview_open)
+            || (native == ribbon::Native::Outline && self.outline_open)
             || (native == ribbon::Native::ShowRulers && self.show_rulers)
             || (native == ribbon::Native::ShowGuides && self.show_guides)
             || (native == ribbon::Native::ConnectArrows && self.connect_arrows)
@@ -15548,6 +16153,7 @@ impl LayoutCraftApp {
                 }
             }
             ribbon::Native::PageOverview => self.overview_open = !self.overview_open,
+            ribbon::Native::Outline => self.outline_open = !self.outline_open,
             ribbon::Native::SnapGrid => self.snap_grid = !self.snap_grid,
             ribbon::Native::SnapShapes => self.snap_shapes = !self.snap_shapes,
             ribbon::Native::SnapGuides => self.snap_guides = !self.snap_guides,
@@ -16052,6 +16658,40 @@ impl LayoutCraftApp {
         self.finish_edit(ctx, result, "Deleted the point", Some(id));
     }
 
+    /// Add a rounded callout with the text "Callout" attached to the selected shape (engine `callout_add`: one undo step) and select it.
+    fn add_callout(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.selected.clone().filter(|_| self.extra_selected.is_empty()) else {
+            self.status = "Select one shape to add a callout to.".to_string();
+            return;
+        };
+        let made = self.engine.callout_add(self.page_index, &id, "Callout", 1.5, 0.5);
+        let result = made.as_ref().map(|_| ()).map_err(|error| error.clone());
+        self.finish_edit(ctx, result, "Added a callout", made.ok());
+    }
+
+    /// Let the selected callout go from its target, staying on the page (one undo step).
+    fn detach_callout(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.selected.clone().filter(|_| self.extra_selected.is_empty()) else {
+            self.status = "Select one callout to detach.".to_string();
+            return;
+        };
+        let result = self.engine.callout_detach(self.page_index, &id);
+        self.finish_edit(ctx, result, "Detached the callout", Some(id));
+    }
+
+    /// Put the selected shapes into a new list in `direction` (0 left to right, 1 right to left, 2 top to bottom, 3 bottom to top); one
+    /// undo step, and the new list is selected.
+    fn make_list(&mut self, ctx: &egui::Context, direction: u32) {
+        let ids = self.all_selected();
+        if ids.is_empty() {
+            self.status = "Select the shapes to make a list of.".to_string();
+            return;
+        }
+        let made = self.engine.list_create(self.page_index, &ids, direction);
+        let result = made.as_ref().map(|_| ()).map_err(|error| error.clone());
+        self.finish_edit(ctx, result, "Made a list", made.ok());
+    }
+
     /// Fit a smooth curve through the selected open polyline's points (one undo step).
     fn fit_curve(&mut self, ctx: &egui::Context) {
         let Some(id) = self.selected.clone() else {
@@ -16151,6 +16791,7 @@ impl LayoutCraftApp {
             N::Find => Action::Find,
             N::HelpAbout => Action::HelpAbout,
             N::WhatsNew => Action::WhatsNew,
+            N::FirstSteps => Action::FirstSteps,
             N::HelpMcp => Action::HelpMcp,
             N::PageSetup => Action::PageSetup,
             N::Comments => Action::Comments,
@@ -16173,7 +16814,7 @@ impl LayoutCraftApp {
             // the tool is taken where the button is drawn
             N::ConnectionPoint => Action::Fit,
             // the snap switches, the grid step and Lock are state, handled where the button is drawn
-            N::SnapGrid | N::SnapShapes | N::SnapGuides | N::GridStep | N::ShowGrid | N::ShowRulers | N::ShowGuides | N::ConnectArrows | N::Inspector | N::Lock | N::BackgroundPage | N::PaperColour | N::TextBlock | N::EditPoints | N::FitCurve | N::PageBreaks | N::PageOverview => Action::Fit,
+            N::SnapGrid | N::SnapShapes | N::SnapGuides | N::GridStep | N::ShowGrid | N::ShowRulers | N::ShowGuides | N::ConnectArrows | N::Inspector | N::Lock | N::BackgroundPage | N::PaperColour | N::TextBlock | N::EditPoints | N::FitCurve | N::PageBreaks | N::PageOverview | N::Outline => Action::Fit,
             N::ReverseEnds => Action::ReverseEnds,
         }
     }
@@ -16728,6 +17369,249 @@ impl LayoutCraftApp {
     }
 
     /// The Find window: Enter or "Find next" selects the next match, Esc closes.
+    /// The Comments panel, docked at the right side: threads with their replies, resolve and author actions, and the form
+    /// for a new comment or a reply. Review > Comments opens and closes it (Esc closes it when no field has the keyboard).
+    fn draw_comments_pane(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if self.comments_open {
+            let mut add = false;
+            let list = self.engine.comments_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+            let id_of = |comment: &serde_json::Value| comment["id"].as_str().map_or_else(|| comment["id"].to_string(), str::to_string);
+            // an undo can take away the comment being changed
+            if self.comment_edit.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
+                self.comment_edit = None;
+            }
+            if self.comment_reply.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
+                self.comment_reply = None;
+            }
+            if self.comment_author_edit.as_ref().is_some_and(|(id, _, _)| list.iter().all(|comment| &id_of(comment) != id)) {
+                self.comment_author_edit = None;
+            }
+            let threads = comment_threads(&list);
+            let (mut reply_to, mut send_reply, mut cancel_reply): (Option<String>, bool, bool) = (None, false, false);
+            let mut change: Option<(String, String)> = None;
+            let mut delete: Option<String> = None;
+            let mut resolve: Option<(String, bool)> = None;
+            let mut edit_author: Option<(String, String, String)> = None;
+            let mut author_name_changed = false;
+            let (mut save, mut cancel) = (false, false);
+            let (mut save_author, mut cancel_author) = (false, false);
+            egui::Panel::right("comments")
+                .default_size(340.0)
+                .resizable(true)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading("Comments");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Close").on_hover_text("Close this panel (Review > Comments)").clicked() {
+                                self.comments_open = false;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                if list.is_empty() {
+                    ui.label("No comments yet.");
+                }
+                for (depth, comment) in &threads {
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(16.0 * (*depth).min(6) as f32);
+                        ui.vertical(|ui| {
+                            let page = comment["page"].as_i64().map_or("-".to_string(), |page| (page + 1).to_string());
+                            let shape = comment["shape"].as_str().map_or("the page".to_string(), |shape| format!("shape {shape}"));
+                            let author = comment["author"].as_str().unwrap_or("");
+                            let head = if *depth > 0 { format!("{author} replied, {}", comment["date"].as_str().unwrap_or("")) } else { format!("{author} on {shape} (page {page}), {}", comment["date"].as_str().unwrap_or("")) };
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(head).small().weak());
+                                if comment["resolved"] == true {
+                                    ui.label(egui::RichText::new("Resolved").small().strong());
+                                }
+                            });
+                            ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Reply").on_hover_text(format!("Answer this comment by {author}")).clicked() {
+                                    reply_to = Some(id_of(comment));
+                                }
+                                if ui.small_button("Edit comment").on_hover_text(format!("Change the text of this comment by {author}")).clicked() {
+                                    change = Some((id_of(comment), comment["text"].as_str().unwrap_or("").to_string()));
+                                }
+                                if ui.small_button("Delete comment").on_hover_text(format!("Delete this comment by {author} and its replies (Undo brings them back)")).clicked() {
+                                    delete = Some(id_of(comment));
+                                }
+                                if *depth == 0 {
+                                    let resolved = comment["resolved"] == true;
+                                    if ui.small_button(if resolved { "Reopen thread" } else { "Resolve thread" }).on_hover_text(if resolved { "Mark this thread open again" } else { "Mark this thread resolved (kept in the file)" }).clicked() {
+                                        resolve = Some((id_of(comment), !resolved));
+                                    }
+                                }
+                                if ui.small_button("Edit author").on_hover_text(format!("Change who wrote this comment by {author}")).clicked() {
+                                    edit_author = Some((id_of(comment), author.to_string(), comment["initials"].as_str().unwrap_or("").to_string()));
+                                }
+                            });
+                            if let Some((cid, name, initials)) = self.comment_author_edit.as_mut() {
+                                if *cid == id_of(comment) {
+                                    ui.horizontal(|ui| {
+                                        let name_label = ui.label("Author");
+                                        ui.add(egui::TextEdit::singleline(name).desired_width(160.0)).labelled_by(name_label.id);
+                                        let initials_label = ui.label("Initials");
+                                        ui.add(egui::TextEdit::singleline(initials).desired_width(60.0)).labelled_by(initials_label.id);
+                                    });
+                                    ui.horizontal(|ui| {
+                                        save_author = ui.add_enabled(!name.trim().is_empty() && !initials.trim().is_empty(), egui::Button::new("Save author")).clicked();
+                                        if ui.button("Cancel author").clicked() {
+                                            cancel_author = true;
+                                        }
+                                    });
+                                }
+                            }
+                            if let Some((parent, text)) = self.comment_reply.as_mut() {
+                                if *parent == id_of(comment) {
+                                    let label = ui.label("Your reply:");
+                                    ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(360.0)).labelled_by(label.id);
+                                    ui.horizontal(|ui| {
+                                        send_reply = ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Send reply")).clicked();
+                                        if ui.button("Cancel reply").clicked() {
+                                            cancel_reply = true;
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                    });
+                    ui.separator();
+                }
+                if let Some((_, changed)) = self.comment_edit.as_mut() {
+                    let label = ui.label("Change the comment:");
+                    ui.add(egui::TextEdit::multiline(changed).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
+                    ui.horizontal(|ui| {
+                        save = ui.add_enabled(!changed.trim().is_empty(), egui::Button::new("Save comment")).clicked();
+                        cancel = ui.button("Cancel").clicked();
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        let name_label = ui.label("Your name");
+                        let response = ui.add(egui::TextEdit::singleline(&mut self.comment_author).desired_width(180.0)).labelled_by(name_label.id);
+                        if response.changed() {
+                            author_name_changed = true;
+                        }
+                    });
+                    let label = ui.label(match &self.selected {
+                        Some(id) => format!("New comment on shape {id}:"),
+                        None => "New comment on the page:".to_string(),
+                    });
+                    ui.add(egui::TextEdit::multiline(&mut self.comment_text).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
+                    if ui.add_enabled(!self.comment_text.trim().is_empty() && !self.comment_author.trim().is_empty(), egui::Button::new("Add comment")).clicked() {
+                        add = true;
+                    }
+                }
+                    });
+                });
+            let page = self.page_index;
+            let selected = self.selected.clone();
+            let author_name = {
+                let trimmed = self.comment_author.trim();
+                if trimmed.is_empty() { "Me".to_string() } else { trimmed.to_string() }
+            };
+            let author_initials = comment_initials(&author_name);
+            if author_name_changed {
+                let trimmed = self.comment_author.trim();
+                if !trimmed.is_empty() {
+                    let _ = settings::write_text("comment-author.txt", trimmed);
+                }
+            }
+            if add {
+                let shape = self.selected.clone().unwrap_or_default();
+                // the text comes last, so it may contain the separator
+                let text = format!("{shape}|{author_name}|{author_initials}|{}|{}", iso_now(), self.comment_text.trim());
+                let result = self.engine.page_op(20, page, 0, &text).map(|_| ());
+                if result.is_ok() {
+                    self.comment_text.clear();
+                }
+                self.finish_edit(&ctx, result, "Comment added", selected);
+            } else if send_reply {
+                if let Some((parent, text)) = self.comment_reply.clone() {
+                    let result = self.engine.page_op(47, page, 0, &format!("{parent}|{author_name}|{author_initials}|{}|{}", iso_now(), text.trim())).map(|_| ());
+                    if result.is_ok() {
+                        self.comment_reply = None;
+                    }
+                    self.finish_edit(&ctx, result, "Reply added", selected);
+                }
+            } else if let Some(id) = delete {
+                let result = self.engine.page_op(22, page, 0, &id).map(|_| ());
+                self.finish_edit(&ctx, result, "Comment deleted", selected);
+            } else if save {
+                if let Some((id, changed)) = self.comment_edit.clone() {
+                    let before = list.iter().find(|comment| id_of(comment) == id).and_then(|comment| comment["text"].as_str());
+                    // saving the same text writes nothing
+                    if before == Some(changed.trim()) {
+                        self.comment_edit = None;
+                    } else {
+                        let result = self.engine.page_op(21, page, 0, &format!("{id}|{}|{}", iso_now(), changed.trim())).map(|_| ());
+                        if result.is_ok() {
+                            self.comment_edit = None;
+                        }
+                        self.finish_edit(&ctx, result, "Comment changed", selected);
+                    }
+                }
+            } else if let Some((cid, resolved)) = resolve {
+                let result = self.engine.edit_comment(&cid, None, None, Some(resolved), &iso_now());
+                self.finish_edit(&ctx, result, if resolved { "Comment thread resolved" } else { "Comment thread reopened" }, selected);
+            } else if save_author {
+                if let Some((cid, name, initials)) = self.comment_author_edit.clone() {
+                    let result = self.engine.edit_comment(&cid, None, Some((name.trim(), initials.trim())), None, &iso_now());
+                    if result.is_ok() {
+                        self.comment_author_edit = None;
+                    }
+                    self.finish_edit(&ctx, result, "Comment author changed", selected);
+                }
+            }
+            if cancel {
+                self.comment_edit = None;
+            }
+            if cancel_author {
+                self.comment_author_edit = None;
+            }
+            if let Some((cid, name, initials)) = edit_author {
+                self.comment_author_edit = Some((cid, name, initials));
+            }
+            if cancel_reply {
+                self.comment_reply = None;
+            }
+            if let Some(parent) = reply_to {
+                self.comment_reply = Some((parent, String::new()));
+            }
+            if change.is_some() {
+                self.comment_edit = change;
+            }
+            // Esc closes it, unless a text field has the keyboard (then Esc only leaves the field)
+            if !self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.comments_open = false;
+            }
+        }
+    }
+
+    /// Draw the Before and After page pictures of the Review window when the page, the scale or the drawing changed.
+    fn update_review_pictures(&mut self, ctx: &egui::Context, page: usize, scale: f64) {
+        let key = (page, scale.to_bits(), self.engine.undo_depth(), self.engine.page_count().unwrap_or(0));
+        if self.review_pictures.as_ref().is_some_and(|pictures| pictures.key == key) {
+            return;
+        }
+        let draw = |result: Result<(u32, u32, Vec<u8>), String>, name: &str| -> (Option<egui::TextureHandle>, Option<String>) {
+            match result {
+                Ok((width, height, rgba)) => {
+                    let image = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba);
+                    (Some(ctx.load_texture(format!("review-{name}-{page}-{}", key.2), image, egui::TextureOptions::LINEAR)), None)
+                }
+                Err(error) => (None, Some(error)),
+            }
+        };
+        let before_result = self.engine.review_before_rgba(page, scale);
+        let after_result = self.engine.review_after_rgba(page, scale);
+        let (before, before_error) = draw(before_result, "before");
+        let (after, after_error) = draw(after_result, "after");
+        self.review_pictures = Some(ReviewPictures { key, before, after, before_error, after_error });
+    }
+
     fn draw_find(&mut self, ctx: &egui::Context) {
         let Some(find) = self.find.as_mut() else {
             return;
@@ -18340,6 +19224,56 @@ impl LayoutCraftApp {
 
     /// The Page Overview window: the whole page small, with a frame round the part the canvas shows. A click or drag moves
     /// the view there, the wheel zooms, and the slider sets the zoom. Esc closes.
+    /// The Outline window: the pages of the drawing and, under each, its shapes (group members nested under their group) and
+    /// connectors. Clicking a page goes to it; clicking a shape or connector selects it (and goes to its page).
+    fn draw_outline_window(&mut self, ctx: &egui::Context) {
+        if !self.outline_open {
+            return;
+        }
+        let mut open = true;
+        let pages: Vec<serde_json::Value> = self.engine.outline_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+        let mut goto_page: Option<usize> = None;
+        let mut pick: Option<(usize, String)> = None;
+        egui::Window::new("Outline").open(&mut open).collapsible(false).resizable(true).default_width(300.0).show(ctx, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(520.0).show(ui, |ui| {
+                if pages.is_empty() {
+                    ui.label("No drawing is open.");
+                }
+                for page in &pages {
+                    let index = page["index"].as_u64().unwrap_or(0) as usize;
+                    let name = page["name"].as_str().unwrap_or("");
+                    let current = index == self.page_index;
+                    if ui.selectable_label(current, format!("Page: {name}")).clicked() {
+                        goto_page = Some(index);
+                    }
+                    let mut rows: Vec<(usize, String, String)> = Vec::new();
+                    collect_outline_rows(page["shapes"].as_array().map_or(&[], Vec::as_slice), 1, &mut rows);
+                    for (depth, select, text) in rows {
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0 * depth as f32);
+                            let selected = current && (self.selected.as_deref() == Some(select.as_str()) || self.extra_selected.iter().any(|id| id == &select));
+                            if ui.selectable_label(selected, text).clicked() {
+                                pick = Some((index, select));
+                            }
+                        });
+                    }
+                }
+            });
+        });
+        if let Some(page) = goto_page {
+            self.go_to_page(ctx, page);
+        }
+        if let Some((page, id)) = pick {
+            if page != self.page_index {
+                self.go_to_page(ctx, page);
+            }
+            self.selected = Some(id);
+            self.extra_selected.clear();
+            self.canvas_keys = true;
+        }
+        self.outline_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
+    }
+
     fn draw_overview_window(&mut self, ctx: &egui::Context) {
         if !self.overview_open {
             return;
@@ -18594,6 +19528,8 @@ impl LayoutCraftApp {
         let mut glue = before;
         let before_avoid = self.engine.avoid_shapes();
         let mut avoid = before_avoid;
+        let before_route = self.engine.connector_route_style();
+        let mut route_style = before_route;
         let has_drawing = self.engine.package.is_some();
         egui::Window::new("Snap and Attach").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.label("Dragged and drawn shapes snap to:");
@@ -18650,6 +19586,22 @@ impl LayoutCraftApp {
                     }
                 });
                 ui.checkbox(&mut avoid, "Route connectors around other shapes").on_hover_text("Off by default: a connector routed again after a glued shape moves may pass through other shapes. On: it keeps clear of them (worked out when a shape moves; until the drawing is closed)");
+                ui.horizontal(|ui| {
+                    let label = ui.label("New connectors:");
+                    let current = match route_style {
+                        layoutcraft_engine::ConnectorRouteStyle::RightAngle => "Right-angle elbows",
+                        layoutcraft_engine::ConnectorRouteStyle::Straight => "Straight lines",
+                    };
+                    egui::ComboBox::from_id_salt("connector-route-style")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::RightAngle, "Right-angle elbows");
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::Straight, "Straight lines");
+                        })
+                        .response
+                        .labelled_by(label.id)
+                        .on_hover_text("The route style connectors made from now on get, until the drawing is closed; not saved with the drawing");
+                });
             });
         });
         if let Some(command) = guide_command {
@@ -18672,6 +19624,13 @@ impl LayoutCraftApp {
         if avoid != before_avoid {
             self.engine.set_avoid_shapes(avoid);
             self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
+        }
+        if route_style != before_route {
+            self.engine.set_connector_route_style(route_style);
+            self.status = match route_style {
+                layoutcraft_engine::ConnectorRouteStyle::RightAngle => "New connectors: right-angle elbows (until the drawing is closed).".to_string(),
+                layoutcraft_engine::ConnectorRouteStyle::Straight => "New connectors: straight lines (until the drawing is closed).".to_string(),
+            };
         }
         self.snap_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
     }
@@ -19798,6 +20757,10 @@ impl eframe::App for LayoutCraftApp {
             }
         }
 
+        if !self.full_screen {
+            self.draw_comments_pane(ui);
+        }
+
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
@@ -20025,6 +20988,14 @@ impl eframe::App for LayoutCraftApp {
                 let switches = self.selected.clone().map(|id| (self.handles_of(&id).actions, id));
                 let single_shape = if has_selection && !several { self.selected.clone() } else { None };
                 let page_link = single_shape.as_deref().and_then(|id| self.page_link_target(self.page_index, id));
+                let connector_selected = single_shape.as_ref().is_some_and(|id| self.is_connector(id));
+                let callout_selected = single_shape.as_deref().is_some_and(|id| {
+                    self.engine
+                        .callouts_json(self.page_index)
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                        .is_some_and(|links| links.as_array().is_some_and(|list| list.iter().any(|link| link["callout"].as_str() == Some(id))))
+                });
                 let mut switched = None;
                 if !magnifier {
                     response.context_menu(|ui| {
@@ -20084,6 +21055,12 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Flip vertical", true, Action::Arrange(ArrangeCmd::Flip(true)));
                             ui.separator();
                             pick(ui, "Edit text", true, Action::EditText);
+                            if single_shape.is_some() && !connector_selected {
+                                pick(ui, "Add callout", true, Action::AddCallout);
+                            }
+                            if callout_selected {
+                                pick(ui, "Detach callout", true, Action::DetachCallout);
+                            }
                             if single_shape.is_some() {
                                 pick(ui, "Link to page...", true, Action::LinkToPage);
                             }
@@ -20096,6 +21073,26 @@ impl eframe::App for LayoutCraftApp {
                                 ui.close();
                             }
                             pick(ui, "Style settings", true, Action::StyleSettings);
+                            if connector_selected {
+                                ui.menu_button("Insert shape on connector", |ui| {
+                                    for (kind, name) in [(0, "Rectangle"), (1, "Rounded rectangle"), (2, "Ellipse"), (3, "Diamond"), (4, "Triangle"), (5, "Text box")] {
+                                        if ui.button(name).clicked() {
+                                            action = Some(Action::InsertOnConnector(kind));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                            if !connector_selected {
+                                ui.menu_button("Make list", |ui| {
+                                    for (direction, name) in [(2, "Top to bottom"), (0, "Left to right"), (3, "Bottom to top"), (1, "Right to left")] {
+                                        if ui.button(name).clicked() {
+                                            action = Some(Action::MakeList(direction));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
                             // opens the window; it stays as it is when it is open already
                             if ui.button("Shape Fields").clicked() {
                                 if self.data_pane.is_none() {
@@ -20559,6 +21556,17 @@ impl eframe::App for LayoutCraftApp {
                             }
                         }
                     }
+                    // resting the pointer on a shape (no drag, no line being drawn) shows its connection points, so it is
+                    // clear where a connector would attach before a connector is started
+                    if self.drag.is_none() && self.pencil.is_empty() {
+                        if let Some(over) = pointer_scene.and_then(|at| self.pick_shape_near(at)) {
+                            for id in self.group_chain(&over) {
+                                if !site_ids.contains(&id) {
+                                    site_ids.push(id);
+                                }
+                            }
+                        }
+                    }
                     let mut marked_landing = false;
                     for id in site_ids {
                         let sites = self.sites_of(&id);
@@ -20588,6 +21596,76 @@ impl eframe::App for LayoutCraftApp {
                             let at = self.scene_to_screen(preview.end, image_rect);
                             painter.circle_stroke(at, 8.5, egui::Stroke::new(1.8, appearance::mark::SNAP));
                             painter.circle_filled(at, 3.0, appearance::mark::SNAP);
+                        }
+                    }
+                }
+                // while the layout window is open, ghost outlines show where the layout moves would put the shapes
+                if let Some(window) = self.layout_window.as_ref() {
+                    let moves = if window.tree {
+                        self.engine.layout_tree_plan(self.page_index, &window.ids, window.down, window.spacing, window.root.as_deref())
+                    } else {
+                        self.engine.layout_plan(self.page_index, &window.ids, window.down, window.spacing)
+                    };
+                    if let Ok(moves) = moves {
+                        let colour = appearance::mark::SNAP;
+                        let outline = egui::Stroke::new(1.8, colour);
+                        let fill = egui::Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), 28);
+                        for one in &moves {
+                            let ids = self.engine.with_contents(self.page_index, std::slice::from_ref(&one.id));
+                            for id in ids {
+                                if let Some(scene) = self.scene_shape(&id) {
+                                    let rect = Self::shape_scene_rect(scene);
+                                    let delta = egui::vec2((one.dx * 96.0) as f32, (-one.dy * 96.0) as f32);
+                                    let moved = egui::Rect::from_min_max(rect.min + delta, rect.max + delta);
+                                    let screen = self.scene_rect_to_screen(moved, image_rect);
+                                    painter.rect_filled(screen, 2.0, fill);
+                                    painter.rect_stroke(screen, 2.0, outline, egui::StrokeKind::Middle);
+                                }
+                            }
+                        }
+                    }
+                }
+                // while the Review window is open, frames mark the shapes and connectors added or changed since the review began
+                if !self.review_marks.is_empty() {
+                    let page = self.page_index as i64;
+                    let tag = |painter: &egui::Painter, at: egui::Pos2, colour: egui::Color32, text: &str| {
+                        let width = 7.0 * text.chars().count() as f32 + 10.0;
+                        let box_rect = egui::Rect::from_min_size(at, egui::vec2(width, 16.0));
+                        painter.rect_filled(box_rect, 2.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 235));
+                        painter.text(box_rect.min + egui::vec2(5.0, 8.0), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(11.0), colour);
+                    };
+                    for mark in &self.review_marks {
+                        if mark.page != page {
+                            continue;
+                        }
+                        let (colour, text) = if mark.kind == "added" { (appearance::mark::REVIEW_ADDED, "Added") } else { (appearance::mark::REVIEW_CHANGED, "Changed") };
+                        let stroke = egui::Stroke::new(2.2, colour);
+                        if mark.what == "shape" {
+                            if let Some(scene) = self.scene_shape(&mark.id) {
+                                let screen = self.scene_rect_to_screen(Self::shape_scene_rect(scene), image_rect);
+                                painter.rect_stroke(screen, 3.0, stroke, egui::StrokeKind::Outside);
+                                let at = egui::pos2(screen.min.x, (screen.min.y - 18.0).max(image_rect.min.y));
+                                tag(&painter, at, colour, text);
+                            }
+                        } else if let Some(connector) = self.scene.as_ref().and_then(|scene| {
+                            scene.items.iter().find_map(|item| match item {
+                                SceneItem::Connector(conn) if conn.visio_id.as_deref() == Some(mark.id.as_str()) => Some(conn),
+                                _ => None,
+                            })
+                        }) {
+                            let (mut min_x, mut max_x) = (connector.from.x.min(connector.to.x), connector.from.x.max(connector.to.x));
+                            let (mut min_y, mut max_y) = (connector.from.y.min(connector.to.y), connector.from.y.max(connector.to.y));
+                            for point in &connector.waypoints {
+                                min_x = min_x.min(point.x);
+                                max_x = max_x.max(point.x);
+                                min_y = min_y.min(point.y);
+                                max_y = max_y.max(point.y);
+                            }
+                            let rect = egui::Rect::from_min_max(egui::pos2(min_x as f32, min_y as f32), egui::pos2(max_x.max(min_x + 1.0) as f32, max_y.max(min_y + 1.0) as f32));
+                            let screen = self.scene_rect_to_screen(rect, image_rect);
+                            painter.rect_stroke(screen.expand(3.0), 3.0, stroke, egui::StrokeKind::Outside);
+                            let at = egui::pos2(screen.min.x, (screen.min.y - 20.0).max(image_rect.min.y));
+                            tag(&painter, at, colour, text);
                         }
                     }
                 }
@@ -21288,134 +22366,6 @@ impl eframe::App for LayoutCraftApp {
             }
             self.page_setup_open = open;
         }
-        if self.comments_open {
-            let mut open = true;
-            let mut add = false;
-            let list = self.engine.comments_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|value| value.as_array().cloned()).unwrap_or_default();
-            let id_of = |comment: &serde_json::Value| comment["id"].as_str().map_or_else(|| comment["id"].to_string(), str::to_string);
-            // an undo can take away the comment being changed
-            if self.comment_edit.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
-                self.comment_edit = None;
-            }
-            if self.comment_reply.as_ref().is_some_and(|(id, _)| list.iter().all(|comment| &id_of(comment) != id)) {
-                self.comment_reply = None;
-            }
-            let threads = comment_threads(&list);
-            let (mut reply_to, mut send_reply, mut cancel_reply): (Option<String>, bool, bool) = (None, false, false);
-            let mut change: Option<(String, String)> = None;
-            let mut delete: Option<String> = None;
-            let (mut save, mut cancel) = (false, false);
-            egui::Window::new("Comments").open(&mut open).collapsible(false).default_width(420.0).show(&ctx, |ui| {
-                if list.is_empty() {
-                    ui.label("No comments yet.");
-                }
-                for (depth, comment) in &threads {
-                    ui.horizontal_top(|ui| {
-                        ui.add_space(16.0 * (*depth).min(6) as f32);
-                        ui.vertical(|ui| {
-                            let page = comment["page"].as_i64().map_or("-".to_string(), |page| (page + 1).to_string());
-                            let shape = comment["shape"].as_str().map_or("the page".to_string(), |shape| format!("shape {shape}"));
-                            let author = comment["author"].as_str().unwrap_or("");
-                            let head = if *depth > 0 { format!("{author} replied, {}", comment["date"].as_str().unwrap_or("")) } else { format!("{author} on {shape} (page {page}), {}", comment["date"].as_str().unwrap_or("")) };
-                            ui.label(egui::RichText::new(head).small().weak());
-                            ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Reply").on_hover_text(format!("Answer this comment by {author}")).clicked() {
-                                    reply_to = Some(id_of(comment));
-                                }
-                                if ui.small_button("Edit comment").on_hover_text(format!("Change the text of this comment by {author}")).clicked() {
-                                    change = Some((id_of(comment), comment["text"].as_str().unwrap_or("").to_string()));
-                                }
-                                if ui.small_button("Delete comment").on_hover_text(format!("Delete this comment by {author} and its replies (Undo brings them back)")).clicked() {
-                                    delete = Some(id_of(comment));
-                                }
-                            });
-                            if let Some((parent, text)) = self.comment_reply.as_mut() {
-                                if *parent == id_of(comment) {
-                                    let label = ui.label("Your reply:");
-                                    ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(360.0)).labelled_by(label.id);
-                                    ui.horizontal(|ui| {
-                                        send_reply = ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Send reply")).clicked();
-                                        if ui.button("Cancel reply").clicked() {
-                                            cancel_reply = true;
-                                        }
-                                    });
-                                }
-                            }
-                        });
-                    });
-                    ui.separator();
-                }
-                if let Some((_, changed)) = self.comment_edit.as_mut() {
-                    let label = ui.label("Change the comment:");
-                    ui.add(egui::TextEdit::multiline(changed).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
-                    ui.horizontal(|ui| {
-                        save = ui.add_enabled(!changed.trim().is_empty(), egui::Button::new("Save comment")).clicked();
-                        cancel = ui.button("Cancel").clicked();
-                    });
-                } else {
-                    let label = ui.label(match &self.selected {
-                        Some(id) => format!("New comment on shape {id}:"),
-                        None => "New comment on the page:".to_string(),
-                    });
-                    ui.add(egui::TextEdit::multiline(&mut self.comment_text).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
-                    if ui.add_enabled(!self.comment_text.trim().is_empty(), egui::Button::new("Add comment")).clicked() {
-                        add = true;
-                    }
-                }
-            });
-            let page = self.page_index;
-            let selected = self.selected.clone();
-            if add {
-                let shape = self.selected.clone().unwrap_or_default();
-                // the text comes last, so it may contain the separator
-                let text = format!("{shape}|Me|ME|{}|{}", iso_now(), self.comment_text.trim());
-                let result = self.engine.page_op(20, page, 0, &text).map(|_| ());
-                if result.is_ok() {
-                    self.comment_text.clear();
-                }
-                self.finish_edit(&ctx, result, "Comment added", selected);
-            } else if send_reply {
-                if let Some((parent, text)) = self.comment_reply.clone() {
-                    let result = self.engine.page_op(47, page, 0, &format!("{parent}|Me|ME|{}|{}", iso_now(), text.trim())).map(|_| ());
-                    if result.is_ok() {
-                        self.comment_reply = None;
-                    }
-                    self.finish_edit(&ctx, result, "Reply added", selected);
-                }
-            } else if let Some(id) = delete {
-                let result = self.engine.page_op(22, page, 0, &id).map(|_| ());
-                self.finish_edit(&ctx, result, "Comment deleted", selected);
-            } else if save {
-                if let Some((id, changed)) = self.comment_edit.clone() {
-                    let before = list.iter().find(|comment| id_of(comment) == id).and_then(|comment| comment["text"].as_str());
-                    // saving the same text writes nothing
-                    if before == Some(changed.trim()) {
-                        self.comment_edit = None;
-                    } else {
-                        let result = self.engine.page_op(21, page, 0, &format!("{id}|{}|{}", iso_now(), changed.trim())).map(|_| ());
-                        if result.is_ok() {
-                            self.comment_edit = None;
-                        }
-                        self.finish_edit(&ctx, result, "Comment changed", selected);
-                    }
-                }
-            }
-            if cancel {
-                self.comment_edit = None;
-            }
-            if cancel_reply {
-                self.comment_reply = None;
-            }
-            if let Some(parent) = reply_to {
-                self.comment_reply = Some((parent, String::new()));
-            }
-            if change.is_some() {
-                self.comment_edit = change;
-            }
-            // Esc closes it, unless a text field has the keyboard (then Esc only leaves the field)
-            self.comments_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
-        }
         self.draw_find(&ctx);
         self.draw_links(&ctx);
         self.draw_page_link_picker(&ctx);
@@ -21425,6 +22375,7 @@ impl eframe::App for LayoutCraftApp {
         self.draw_snap_window(&ctx);
         self.draw_ruler_grid_window(&ctx);
         self.draw_overview_window(&ctx);
+        self.draw_outline_window(&ctx);
         self.draw_spellcheck_window(&ctx);
         self.draw_container_window(&ctx);
         self.draw_background_window(&ctx);
@@ -21437,25 +22388,45 @@ impl eframe::App for LayoutCraftApp {
         if self.help_shortcuts_open {
             let mut open = true;
             egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).resizable(true).default_width(900.0).default_height(600.0).show(&ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Search shortcuts");
+                    ui.add(egui::TextEdit::singleline(&mut self.shortcut_search).desired_width(280.0).hint_text("Keys or action, e.g. zoom or Ctrl+")).labelled_by(label.id);
+                    let count: usize = help::SHORTCUTS.iter().map(|(_, rows)| rows.len()).sum();
+                    if self.shortcut_search.trim().is_empty() {
+                        ui.label(egui::RichText::new(format!("{count} shortcuts")).small().weak());
+                    }
+                });
+                ui.separator();
+                let query = self.shortcut_search.trim().to_lowercase();
                 // the list is longer than a 1080p screen: scroll inside the window; one table for every group keeps the
                 // keys and the actions in one pair of columns (each group's own grid would size its columns apart)
-                let max_height = (ctx.content_rect().height() - 140.0).clamp(180.0, 620.0);
+                let max_height = (ctx.content_rect().height() - 180.0).clamp(160.0, 600.0);
+                let mut shown = 0usize;
                 egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(max_height).show(ui, |ui| {
                     egui::Grid::new("shortcuts-table").num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
                         for (group, rows) in help::SHORTCUTS {
+                            let group_matches = query.is_empty() || group.to_lowercase().contains(&query);
+                            let matching: Vec<&(&str, &str)> = rows.iter().filter(|(keys, what)| group_matches || keys.to_lowercase().contains(&query) || what.to_lowercase().contains(&query)).collect();
+                            if matching.is_empty() {
+                                continue;
+                            }
                             ui.strong(*group);
                             ui.label("");
                             ui.end_row();
-                            for (keys, what) in *rows {
+                            for (keys, what) in matching {
                                 ui.monospace(*keys);
                                 ui.label(*what);
                                 ui.end_row();
+                                shown += 1;
                             }
                             ui.label("");
                             ui.label("");
                             ui.end_row();
                         }
                     });
+                    if shown == 0 {
+                        ui.label(format!("No shortcut matches \"{}\".", self.shortcut_search.trim()));
+                    }
                 });
             });
             self.help_shortcuts_open = open;
@@ -21472,6 +22443,38 @@ impl eframe::App for LayoutCraftApp {
             self.help_about_open = open;
             if !open {
                 self.about_logo = Default::default();
+            }
+        }
+        if self.welcome_open {
+            let mut open = true;
+            let mut start = false;
+            egui::Window::new("Welcome to LayoutCraft").open(&mut open).collapsible(false).resizable(false).default_width(540.0).show(&ctx, |ui| {
+                ui.heading("Welcome to LayoutCraft");
+                ui.add(egui::Label::new("LayoutCraft is a diagram editor that opens, draws and saves Visio drawings (.vsdx).").wrap());
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("First steps").strong());
+                for step in [
+                    "1. Draw: choose a shape in the Shapes panel, or pick one on the Draw tab and drag on the page. Double-click a shape (or press F2) to type its text.",
+                    "2. Connect: pick the Connector tool on the Home tab, hover a shape to see its connection points and drag to the second shape.",
+                    "3. Style: select shapes and use the Font, Shape Styles and Arrange groups on the Home tab for fill, line, text, align and group.",
+                    "4. Arrange a diagram: right-click the page and choose \"Lay out the page...\" to lay out connected shapes automatically.",
+                    "5. Save and share: Ctrl+S saves the drawing; the Export tab writes PNG, SVG, PDF or diagram text (Mermaid, DOT, GraphML).",
+                    "6. Help: F1 lists the keyboard shortcuts; the Help tab has this guide again (First steps) and What's New.",
+                ] {
+                    ui.add(egui::Label::new(step).wrap());
+                    ui.add_space(3.0);
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Start drawing").clicked() {
+                        start = true;
+                    }
+                    ui.label(egui::RichText::new("Open an existing drawing with Ctrl+O or File > Open.").small());
+                });
+            });
+            if start || !open {
+                self.welcome_open = false;
+                let _ = settings::write_text("welcome-seen.txt", "1\n");
             }
         }
         if self.whats_new_open {
@@ -21649,9 +22652,44 @@ impl eframe::App for LayoutCraftApp {
             let mut apply = false;
             let page = self.page_index;
             if let Some(window) = self.layout_window.as_mut() {
-                let would_move = self.engine.layout_plan(page, &window.ids, window.down, window.spacing);
+                let root_choices: Vec<(String, String)> = self
+                    .engine
+                    .document
+                    .as_ref()
+                    .and_then(|document| document.pages.get(page))
+                    .map(|page_data| {
+                        page_data
+                            .shapes
+                            .iter()
+                            .filter(|shape| shape.group.is_none())
+                            .filter_map(|shape| {
+                                let id = shape.visio_id.clone()?;
+                                if !window.ids.is_empty() && !window.ids.contains(&id) {
+                                    return None;
+                                }
+                                let label = shape.label.trim();
+                                Some((id.clone(), if label.is_empty() { id } else { format!("{label} ({id})") }))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let would_move = if window.tree {
+                    self.engine.layout_tree_plan(page, &window.ids, window.down, window.spacing, window.root.as_deref())
+                } else {
+                    self.engine.layout_plan(page, &window.ids, window.down, window.spacing)
+                };
                 egui::Window::new("Lay out the page").open(&mut open).collapsible(false).resizable(false).show(&ctx, |ui| {
-                    ui.label(if window.ids.is_empty() { "Puts the shapes of the page in layers along their connectors.".to_string() } else { format!("Puts the {} selected shapes in layers along their connectors.", window.ids.len()) });
+                    ui.label(match (window.tree, window.ids.is_empty()) {
+                        (false, true) => "Puts the shapes of the page in layers along their connectors.".to_string(),
+                        (false, false) => format!("Puts the {} selected shapes in layers along their connectors.", window.ids.len()),
+                        (true, true) => "Puts the shapes of the page in a tree (org chart): each parent above its children.".to_string(),
+                        (true, false) => format!("Puts the {} selected shapes in a tree (org chart).", window.ids.len()),
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Layout");
+                        ui.radio_value(&mut window.tree, false, "Layers along connectors");
+                        ui.radio_value(&mut window.tree, true, "Tree (org chart)");
+                    });
                     ui.horizontal(|ui| {
                         ui.label("Direction");
                         ui.radio_value(&mut window.down, true, "Top to bottom");
@@ -21663,12 +22701,34 @@ impl eframe::App for LayoutCraftApp {
                             ui.radio_value(&mut window.spacing, n, *name);
                         }
                     });
+                    if window.tree {
+                        ui.horizontal(|ui| {
+                            let label = ui.label("Root");
+                            let selected = window
+                                .root
+                                .as_ref()
+                                .and_then(|id| root_choices.iter().find(|(choice, _)| choice == id))
+                                .map(|(_, name)| name.clone())
+                                .unwrap_or_else(|| "Automatic (the shapes nothing points to)".to_string());
+                            egui::ComboBox::from_id_salt("layout-root")
+                                .selected_text(selected)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut window.root, None, "Automatic (the shapes nothing points to)");
+                                    for (id, name) in &root_choices {
+                                        ui.selectable_value(&mut window.root, Some(id.clone()), name);
+                                    }
+                                })
+                                .response
+                                .labelled_by(label.id);
+                        });
+                    }
                     match &would_move {
                         Ok(moves) if moves.is_empty() => {
                             ui.label("Everything is in its place already.");
                         }
                         Ok(moves) => {
                             ui.label(format!("{} shape(s) would move. Locked shapes and shapes in groups stay.", moves.len()));
+                            ui.label(egui::RichText::new("Outlined shapes on the page show where they will go.").small().weak());
                         }
                         Err(error) => {
                             ui.label(format!("Cannot lay out: {error}"));
@@ -21680,9 +22740,14 @@ impl eframe::App for LayoutCraftApp {
                 });
             }
             if apply {
-                let (ids, down, spacing) = self.layout_window.as_ref().map(|w| (w.ids.clone(), w.down, w.spacing)).unwrap_or_default();
+                let (ids, down, spacing, tree, root) = self.layout_window.as_ref().map(|w| (w.ids.clone(), w.down, w.spacing, w.tree, w.root.clone())).unwrap_or_default();
                 let selected = self.selected.clone();
-                let result = self.engine.layout_apply(page, &ids, down, spacing).map(|_| ());
+                let result = if tree {
+                    self.engine.layout_tree_apply(page, &ids, down, spacing, root.as_deref())
+                } else {
+                    self.engine.layout_apply(page, &ids, down, spacing)
+                }
+                .map(|_| ());
                 self.layout_window = None;
                 self.finish_edit(&ctx, result, "Laid out", selected);
             } else if !open {
@@ -21693,9 +22758,45 @@ impl eframe::App for LayoutCraftApp {
             let mut open = true;
             let (mut keep, mut reject) = (false, false);
             let changes = self.engine.review_changes();
-            egui::Window::new("Review changes").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| match &changes {
+            let review_page = self.page_index;
+            let page_width = self.engine.page_size_json(review_page).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|size| size["w"].as_f64()).unwrap_or(8.5);
+            let picture_scale = (320.0 / (page_width * 96.0)).clamp(0.05, 2.0);
+            if changes.is_ok() {
+                self.update_review_pictures(&ctx, review_page, picture_scale);
+            }
+            self.review_marks = match &changes {
+                Ok(changes) => changes
+                    .diffs
+                    .iter()
+                    .filter(|diff| diff.kind != "removed" && (diff.what == "shape" || diff.what == "connector"))
+                    .map(|diff| ReviewMark { page: diff.page, kind: diff.kind.clone(), what: diff.what.clone(), id: diff.id.clone() })
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
+            egui::Window::new("Review changes").open(&mut open).collapsible(false).default_width(760.0).show(&ctx, |ui| match &changes {
                 Ok(changes) => {
+                    if let Some(pictures) = self.review_pictures.as_ref() {
+                        ui.horizontal(|ui| {
+                            for (label, texture, error) in [("Before", pictures.before.as_ref(), pictures.before_error.as_ref()), ("After", pictures.after.as_ref(), pictures.after_error.as_ref())] {
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(label).strong());
+                                    if let Some(texture) = texture {
+                                        let size = texture.resolution_vec2();
+                                        ui.add(egui::Image::new(egui::load::SizedTexture::new(texture.id(), size)));
+                                    } else if let Some(error) = error {
+                                        ui.label(format!("No picture: {error}"));
+                                    } else {
+                                        ui.label("Drawing...");
+                                    }
+                                });
+                            }
+                        });
+                        ui.separator();
+                    }
                     ui.label(format!("Since the review began: {} added, {} removed, {} changed.", changes.added, changes.removed, changes.changed));
+                    if !self.review_marks.is_empty() {
+                        ui.add(egui::Label::new("Outlined on the drawing: green Added, amber Changed. Removed ones are in the list and the Before picture.").wrap());
+                    }
                     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                         if changes.diffs.is_empty() {
                             ui.label("Nothing has changed yet.");
@@ -21721,17 +22822,24 @@ impl eframe::App for LayoutCraftApp {
             if keep {
                 let result = self.engine.review_accept().map(|_| ());
                 self.review_open = false;
+                self.review_pictures = None;
+                self.review_marks.clear();
                 self.finish_edit(&ctx, result, "Changes kept", selected);
             } else if reject {
                 let result = self.engine.review_reject().map(|_| ());
                 self.review_open = false;
+                self.review_pictures = None;
+                self.review_marks.clear();
                 self.finish_edit(&ctx, result, "Changes rejected", None);
             } else if changes.is_err() {
                 self.review_open = false;
+                self.review_pictures = None;
+                self.review_marks.clear();
             }
             if !open {
                 // the window is only hidden: the review goes on until the changes are kept or rejected
                 self.review_open = false;
+                self.review_marks.clear();
             }
         }
         if !self.recovery_offer.is_empty() {
@@ -21771,14 +22879,23 @@ impl eframe::App for LayoutCraftApp {
         if self.table_window.is_some() {
             let mut open = true;
             let mut draw = false;
+            let table_page = self.page_index;
+            let table_engine = &self.engine;
             if let Some(window) = self.table_window.as_mut() {
                 egui::Window::new("Diagram from a table").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
                     ui.set_max_width(520.0);
-                    ui.label("Paste CSV text, or load a file. One box per row; a parent column joins each row to its parent. Up to 200 rows.");
+                    ui.label("Paste CSV text, or load a file. One box per row; a parent column joins each row to its parent (several parents separated by ; or |). Extra columns become Shape Data; a parent that is not a row can name a shape already on the page. Up to 200 rows.");
                     ui.horizontal(|ui| {
                         let label = ui.label("File");
                         ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv file")).labelled_by(label.id);
-                        if ui.button("Load").clicked() {
+                        let mut load = ui.button("Load").clicked();
+                        if ui.button("Choose file...").on_hover_text("Pick a CSV or text file in a file dialog").clicked() {
+                            if let Some(path) = file_dialog::open_csv() {
+                                window.path = path.display().to_string();
+                                load = true;
+                            }
+                        }
+                        if load {
                             window.note = match std::fs::read_to_string(window.path.trim()) {
                                 Ok(text) => {
                                     window.text = text;
@@ -21803,7 +22920,7 @@ impl eframe::App for LayoutCraftApp {
                     if window.text.trim().is_empty() {
                         ui.label(if window.note.is_empty() { "Nothing to preview yet." } else { window.note.as_str() });
                     } else {
-                        match layoutcraft_engine::table_import::preview(&window.text, &window.spec()) {
+                        match table_engine.table_preview_on_page(table_page, &window.text, &window.spec()) {
                             Ok(preview) => {
                                 ui.label(format!("{} row(s): {} box(es), {} connector(s). Columns: {}", preview.rows, preview.boxes, preview.connectors, preview.columns.join(" | ")));
                                 for row in &preview.sample {
@@ -21932,7 +23049,14 @@ impl eframe::App for LayoutCraftApp {
                     ui.horizontal(|ui| {
                         let label = ui.label("File");
                         ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv file")).labelled_by(label.id);
-                        if ui.button("Load").clicked() {
+                        let mut load = ui.button("Load").clicked();
+                        if ui.button("Choose file...").on_hover_text("Pick a CSV or text file in a file dialog").clicked() {
+                            if let Some(path) = file_dialog::open_csv() {
+                                window.path = path.display().to_string();
+                                load = true;
+                            }
+                        }
+                        if load {
                             window.note = match std::fs::read_to_string(window.path.trim()) {
                                 Ok(text) => {
                                     window.text = text;
@@ -22156,9 +23280,22 @@ impl LayoutCraftApp {
                 };
                 self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
             }
+            Some(Action::AddCallout) => self.add_callout(&ctx),
+            Some(Action::DetachCallout) => self.detach_callout(&ctx),
+            Some(Action::MakeList(direction)) => self.make_list(&ctx, direction),
+            Some(Action::InsertOnConnector(kind)) => {
+                let selected = self.selected.clone();
+                let result = match &selected {
+                    Some(id) if self.is_connector(id) => self.engine.insert_shape_on_connector(self.page_index, id, kind),
+                    Some(_) => Err("select a connector to insert a shape on it".to_string()),
+                    None => Err("no connector is selected".to_string()),
+                };
+                let new_shape = result.as_ref().ok().cloned();
+                self.finish_edit(&ctx, result.map(|_| ()), "Inserted a shape on the connector", new_shape.or(selected));
+            }
             Some(Action::AutoLayout) => {
                 let picked = self.all_selected();
-                self.layout_window = Some(LayoutWindow { down: true, spacing: 1, ids: if picked.len() >= 2 { picked } else { Vec::new() } });
+                self.layout_window = Some(LayoutWindow { down: true, spacing: 1, ids: if picked.len() >= 2 { picked } else { Vec::new() }, tree: false, root: None });
             }
             Some(Action::PinRoutes { all, pinned }) => {
                 let selected = self.selected.clone();
@@ -22187,7 +23324,10 @@ impl LayoutCraftApp {
                 } else if !self.master_view_blocks() {
                     if !self.engine.review_active() {
                         match self.engine.review_begin() {
-                            Ok(()) => self.status = "Review started: the drawing as it is now is Before. Make the changes, then keep or reject them in the Review window.".to_string(),
+                            Ok(()) => {
+                                self.review_pictures = None;
+                                self.status = "Review started: the drawing as it is now is Before. Make the changes, then keep or reject them in the Review window.".to_string();
+                            }
                             Err(error) => self.status = format!("Could not start a review: {error}"),
                         }
                     }
@@ -22294,6 +23434,7 @@ impl LayoutCraftApp {
             Some(Action::SpellCheck) => self.run_spellcheck(&ctx),
             Some(Action::HelpAbout) => self.help_about_open = true,
             Some(Action::WhatsNew) => self.whats_new_open = true,
+            Some(Action::FirstSteps) => self.welcome_open = true,
             Some(Action::HelpMcp) => self.mcp_open = true,
             Some(Action::PageSetup) => {
                 let size = self.engine.page_size_json(self.page_index).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
@@ -22542,6 +23683,14 @@ enum Action {
     ResetToMaster,
     /// Keep the selected connector's route (true) or give it back to the router (false).
     PinRoute(bool),
+    /// Insert a shape of this draw kind (0..5) on the selected connector, splitting it in two.
+    InsertOnConnector(i32),
+    /// Add a callout attached to the selected shape (right-click menu).
+    AddCallout,
+    /// Let the selected callout go from its target, staying on the page.
+    DetachCallout,
+    /// Put the selected shapes into a new list in this direction (0 left to right, 1 right to left, 2 top to bottom, 3 bottom to top).
+    MakeList(u32),
     /// Keep (or give back to the router) the routes of the selected connectors, or of every connector of the page.
     PinRoutes { all: bool, pinned: bool },
     /// Take the lasso: the next drag selects what it encloses.
@@ -22632,6 +23781,8 @@ enum Action {
     HelpAbout,
     /// Help > What's New: the notes of this build.
     WhatsNew,
+    /// Help > First steps: the welcome guide.
+    FirstSteps,
     HelpMcp,
     PageSetup,
     Comments,

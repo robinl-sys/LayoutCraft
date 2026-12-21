@@ -57,13 +57,41 @@ impl Engine {
             zip.write_all(bytes).map_err(|e| e.to_string())
         };
         let n = names.len();
+        // the drawing's document properties become the presentation's core properties (docProps/core.xml), when any is set
+        let props = self.package.as_ref().map(layoutcraft_vsdx::docprops::read_doc_props).unwrap_or_default();
+        let fields = [props.title.trim(), props.subject.trim(), props.creator.trim(), props.keywords.trim(), props.description.trim(), props.category.trim()];
+        let has_props = fields.iter().any(|text| !text.is_empty());
         let mut types = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/><Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/><Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/><Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>");
         for i in 1..=n {
             types.push_str(&format!("<Override PartName=\"/ppt/slides/slide{i}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>"));
         }
+        if has_props {
+            types.push_str("<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>");
+        }
         types.push_str("</Types>");
         put("[Content_Types].xml", types.as_bytes())?;
-        put("_rels/.rels", rels(&[("rId1".into(), "officeDocument", "ppt/presentation.xml".into())]).as_bytes())?;
+        let core_rel = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
+        let root_rels = if has_props {
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"ppt/presentation.xml\"/><Relationship Id=\"rId2\" Type=\"{core_rel}\" Target=\"docProps/core.xml\"/></Relationships>"
+            )
+        } else {
+            rels(&[("rId1".into(), "officeDocument", "ppt/presentation.xml".into())])
+        };
+        put("_rels/.rels", root_rels.as_bytes())?;
+        if has_props {
+            let tag = |xml: &str, text: &str| if text.is_empty() { String::new() } else { format!("<{xml}>{}</{xml}>", escape(text)) };
+            let core = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">{}{}{}{}{}{}</cp:coreProperties>",
+                tag("dc:title", fields[0]),
+                tag("dc:subject", fields[1]),
+                tag("dc:creator", fields[2]),
+                tag("cp:keywords", fields[3]),
+                tag("dc:description", fields[4]),
+                tag("cp:category", fields[5])
+            );
+            put("docProps/core.xml", core.as_bytes())?;
+        }
 
         let slide_ids: String = (1..=n).map(|i| format!("<p:sldId id=\"{}\" r:id=\"rId{}\"/>", 255 + i, i + 2)).collect();
         let presentation = format!(

@@ -2,7 +2,7 @@
 //! it is edited here, together with the tool it describes, and served as is. The retired Node server (last in commit c9aa852) had the same list.
 use std::path::{Component, Path, PathBuf};
 
-use layoutcraft_engine::{EndTarget, Engine};
+use layoutcraft_engine::{ConnectorRouteStyle, EndTarget, Engine};
 use serde_json::{json, Value};
 
 const TOOLS_LIST: &str = include_str!("../tests/oracle/tools-list.json");
@@ -185,15 +185,30 @@ impl Server {
         Ok(())
     }
 
-    /// `export` with format png: binary, so it needs a path below the root.
+    /// `export` with format png: binary, so it needs a path below the root. `scale` (pixels per 96th of an inch, 0.1 to 8,
+    /// default 1) or `dpi` (48 to 600, 96 = screen size) sets the size; `transparent` true leaves the paper colour out. Giving
+    /// both `scale` and `dpi` is refused.
     fn export_png(&mut self, a: &Value, page: usize) -> ToolResult {
         let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("a png export needs a path")?;
         let full = self.inside(Some(&json!(shown)))?;
-        let scale = match a.get("scale") {
-            None | Some(Value::Null) => 1.0,
-            Some(value) => value.as_f64().filter(|scale| (0.1..=8.0).contains(scale)).ok_or("scale must be from 0.1 to 8")?,
+        let scale = match a.get("dpi") {
+            None | Some(Value::Null) => match a.get("scale") {
+                None | Some(Value::Null) => 1.0,
+                Some(value) => value.as_f64().filter(|scale| (0.1..=8.0).contains(scale)).ok_or("scale must be from 0.1 to 8")?,
+            },
+            Some(value) => {
+                if a.get("scale").is_some_and(|scale| !scale.is_null()) {
+                    return Err("give either scale or dpi, not both".to_string());
+                }
+                let dpi = value.as_f64().filter(|dpi| (48.0..=600.0).contains(dpi)).ok_or("dpi must be from 48 to 600")?;
+                dpi / 96.0
+            }
         };
-        let bytes = self.engine.png(page, scale).ok_or("no document")??;
+        let transparent = match a.get("transparent") {
+            None | Some(Value::Null) => false,
+            Some(value) => value.as_bool().ok_or("transparent must be true or false")?,
+        };
+        let bytes = self.engine.png_with_options(page, scale, transparent).ok_or("no document")??;
         if let Some(dir) = full.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
@@ -210,7 +225,23 @@ impl Server {
                 None | Some(Value::Null) => 1.0,
                 Some(value) => value.as_f64().filter(|scale| (0.1..=4.0).contains(scale)).ok_or("scale must be from 0.1 to 4")?,
             };
-            let bytes = self.engine.png(page, scale).ok_or("no document")??;
+            let selection: Vec<String> = match a.get("selection") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(value) => {
+                    let list = value.as_array().ok_or("selection must be an array of shape or connector ids")?;
+                    let ids = list.iter().map(|id| id.as_str().map(str::to_string).ok_or("selection must be an array of shape or connector ids")).collect::<Result<Vec<_>, _>>()?;
+                    if ids.is_empty() {
+                        return Err("selection must name at least one shape or connector".to_string());
+                    }
+                    ids
+                }
+            };
+            let bytes = if selection.is_empty() {
+                self.engine.png(page, scale).ok_or("no document")??
+            } else {
+                let region = self.engine.picture_region(page, &selection).ok_or("none of the shapes or connectors in selection are on that page")?;
+                self.engine.png_region(page, region, scale).ok_or("no document")??
+            };
             let side = |at: usize| bytes.get(at..at + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
             let (width, height) = (side(16), side(20));
             if width > PICTURE_MAX_SIDE || height > PICTURE_MAX_SIDE {
@@ -440,7 +471,9 @@ impl Server {
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
                     "share" => self.engine.export_share_file()?.html,
                     "mermaid" => self.engine.export_mermaid(p)?.text,
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid or share".into()),
+                    "dot" => self.engine.export_dot(p)?.text,
+                    "graphml" => self.engine.export_graphml(p)?.text,
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, dot, graphml or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -494,10 +527,54 @@ impl Server {
                 self.engine.page_op(op, p, 0, &text)?;
                 Ok("ok".into())
             }
+            "fit_curve" => {
+                let p = self.page(a)?;
+                let id = a.get("id").map(id_text).filter(|id| !id.is_empty() && !id.contains('|')).ok_or("id must be a shape id")?;
+                self.engine.page_op(35, p, 0, &id)?;
+                Ok("ok".into())
+            }
+            "background_pages" => {
+                Ok(pretty(&serde_json::from_str::<Value>(&self.engine.background_info_json()?).map_err(|e| e.to_string())?))
+            }
+            "set_background_page" => {
+                let p = self.page(a)?;
+                let background = a.get("background").map(id_text).unwrap_or_default();
+                if !background.is_empty() {
+                    let info: Value = serde_json::from_str(&self.engine.background_info_json()?).map_err(|e| e.to_string())?;
+                    let known = info["backgrounds"].as_array().is_some_and(|list| list.iter().any(|b| b["id"].as_str() == Some(background.as_str())));
+                    if !known {
+                        return Err("no background page has that id (see background_pages)".into());
+                    }
+                }
+                self.engine.page_op(12, p, 0, &background)?;
+                Ok("ok".into())
+            }
+            "make_background_page" => {
+                let p = self.page(a)?;
+                self.engine.page_op(13, p, 0, "")?;
+                Ok("ok".into())
+            }
+            "make_foreground_page" => {
+                let background = required_text(a, "background")?;
+                if background.contains('|') {
+                    return Err("no background page has that id".into());
+                }
+                let shown = self.engine.page_op(14, 0, 0, &background)?;
+                let page: usize = shown.trim().parse().map_err(|_| format!("unexpected page index {shown}"))?;
+                Ok(pretty(&json!({ "page": page })))
+            }
             "add_connector" => {
                 let p = self.page(a)?;
                 let (from, to) = (connector_end(a, "from")?, connector_end(a, "to")?);
                 let id = self.engine.add_connector_between(p, &from, &to)?;
+                Ok(pretty(&json!({ "id": id })))
+            }
+            "insert_shape_on_connector" => {
+                let p = self.page(a)?;
+                let kinds = ["rectangle", "rounded", "ellipse", "diamond", "triangle", "textbox"];
+                let kind = a.get("kind").and_then(Value::as_str).and_then(|k| kinds.iter().position(|x| *x == k)).ok_or_else(|| format!("kind must be one of {}", kinds.join(", ")))?;
+                let connector = a.get("connector").map(id_text).filter(|id| !id.is_empty()).ok_or("connector is required")?;
+                let id = self.engine.insert_shape_on_connector(p, &connector, kind as i32)?;
                 Ok(pretty(&json!({ "id": id })))
             }
             "set_text" => {
@@ -1021,10 +1098,10 @@ impl Server {
                 let spec = layoutcraft_engine::table_import::TableSpec::from_json(&json!({
                     "idColumn": a.get("idColumn"), "labelColumn": a.get("labelColumn"), "parentColumn": a.get("parentColumn"), "hasHeader": a.get("hasHeader"), "delimiter": a.get("delimiter"),
                 }).to_string())?;
+                let p = if self.engine.page_count().is_some() { self.page(a)? } else { 0 };
                 if a.get("preview").is_some_and(truthy) {
-                    return Ok(pretty(&layoutcraft_engine::table_import::preview(&text, &spec)?.to_json()));
+                    return Ok(pretty(&self.engine.table_preview_on_page(p, &text, &spec)?.to_json()));
                 }
-                let p = self.page(a)?;
                 Ok(pretty(&self.engine.import_table(p, &text, &spec)?.to_json()))
             }
             "link_data" => {
@@ -1171,6 +1248,21 @@ impl Server {
                 }
                 Ok(pretty(&json!({ "avoidShapes": self.engine.avoid_shapes() })))
             }
+            "set_connector_route_style" => {
+                if let Some(given) = a.get("style").filter(|v| !v.is_null()) {
+                    let style = match given.as_str() {
+                        Some("right-angle") => ConnectorRouteStyle::RightAngle,
+                        Some("straight") => ConnectorRouteStyle::Straight,
+                        _ => return Err("style must be right-angle or straight".into()),
+                    };
+                    self.engine.set_connector_route_style(style);
+                }
+                let route_style = match self.engine.connector_route_style() {
+                    ConnectorRouteStyle::RightAngle => "right-angle",
+                    ConnectorRouteStyle::Straight => "straight",
+                };
+                Ok(pretty(&json!({ "routeStyle": route_style })))
+            }
             "reverse_connector" => {
                 let p = self.page(a)?;
                 let id = a.get("id").map(id_text).ok_or("id is required")?;
@@ -1295,12 +1387,21 @@ impl Server {
                     "loose" => 2,
                     _ => return Err("spacing must be tight, normal or loose".into()),
                 };
+                let tree = match a.get("layout").and_then(Value::as_str).unwrap_or("layers") {
+                    "layers" => false,
+                    "tree" => true,
+                    _ => return Err("layout must be layers or tree".into()),
+                };
+                let root = a.get("root").and_then(Value::as_str).map(str::trim).filter(|root| !root.is_empty());
+                if root.is_some() && !tree {
+                    return Err("root is only used with layout tree".into());
+                }
                 if a.get("preview").and_then(Value::as_bool).unwrap_or(false) {
-                    let moves = self.engine.layout_plan(p, &ids, down, spacing)?;
+                    let moves = if tree { self.engine.layout_tree_plan(p, &ids, down, spacing, root)? } else { self.engine.layout_plan(p, &ids, down, spacing)? };
                     let list: Vec<Value> = moves.iter().map(|m| json!({ "id": m.id, "dx": inch(m.dx), "dy": inch(m.dy) })).collect();
                     return Ok(pretty(&json!({ "moves": list, "applied": false })));
                 }
-                let moved = self.engine.layout_apply(p, &ids, down, spacing)?;
+                let moved = if tree { self.engine.layout_tree_apply(p, &ids, down, spacing, root)? } else { self.engine.layout_apply(p, &ids, down, spacing)? };
                 Ok(pretty(&json!({ "moved": moved, "applied": true })))
             }
             "fit_container" => {
@@ -1365,7 +1466,27 @@ impl Server {
                 if id.contains('|') {
                     return Err("no comment has that id".into());
                 }
-                self.engine.page_op(21, 0, 0, &format!("{id}|{}|{}", now(), required_text(a, "text")?))?;
+                let text = a.get("text").and_then(Value::as_str);
+                let author = a.get("author").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty());
+                let initials = a.get("initials").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+                if author.is_none() && initials.is_some() {
+                    return Err("initials need an author".into());
+                }
+                let resolved = match a.get("resolved") {
+                    None | Some(Value::Null) => None,
+                    Some(value) => Some(value.as_bool().ok_or("resolved must be true or false")?),
+                };
+                if text.is_none() && author.is_none() && resolved.is_none() {
+                    return Err("give text, author or resolved to change a comment".into());
+                }
+                let pair: Option<(String, String)> = author.map(|name| {
+                    let derived = initials.map(str::to_string).unwrap_or_else(|| name.split_whitespace().filter_map(|word| word.chars().next()).flat_map(char::to_uppercase).collect());
+                    (name.to_string(), derived)
+                });
+                if pair.as_ref().is_some_and(|(name, init)| name.contains('|') || init.contains('|')) {
+                    return Err("author and initials cannot contain |".into());
+                }
+                self.engine.edit_comment(&id, text, pair.as_ref().map(|(name, init)| (name.as_str(), init.as_str())), resolved, &now())?;
                 Ok("ok".into())
             }
             "review_begin" => {
@@ -1400,21 +1521,7 @@ impl Server {
             "add_callout" => {
                 let p = self.page(a)?;
                 let target = required_text(a, "target")?;
-                let size: Value = serde_json::from_str(&self.engine.page_size_json(p)?).map_err(|e| e.to_string())?;
-                let page_h = size["h"].as_f64().unwrap_or(0.0);
-                let names: Value = serde_json::from_str(&self.engine.shape_names_json(p)?).map_err(|e| e.to_string())?;
-                let model = self.model();
-                let row = model["pages"][p]["shapes"]
-                    .as_array()
-                    .and_then(|list| list.iter().map(|s| shape_row(s, page_h, &names)).find(|r| r["id"].as_str() == Some(target.trim())))
-                    .ok_or_else(|| format!("no shape {target}"))?;
-                let f = |k: &str| row[k].as_f64().unwrap_or(0.0);
-                // placed as Visio places a callout dropped on a target: its left edge 0.55 in right of the target's left edge and its bottom 0.25 in above the target's top
-                let (w, h) = (num(a, "width").unwrap_or(1.5), num(a, "height").unwrap_or(0.5));
-                let (x0, y0) = (f("x") + 0.554, f("y") + f("h") + 0.252);
-                let id = self.engine.draw(p, 1, x0, y0, x0 + w, y0 + h)?;
-                self.engine.edit(p, 8, &format!("{id}\n{}", required_text(a, "text")?), 0.0, 0.0, 0.0, 0.0, 0)?;
-                self.engine.callout_attach(p, &id, target.trim())?;
+                let id = self.engine.callout_add(p, &target, &required_text(a, "text")?, num(a, "width").unwrap_or(1.5), num(a, "height").unwrap_or(0.5))?;
                 Ok(pretty(&json!({ "id": id })))
             }
             "attach_callout" => {
@@ -1582,7 +1689,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 107);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 114);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -1647,6 +1754,14 @@ mod tests {
         assert!(call(&mut s, "detach_callout", json!({"callout":callout.clone()})).0, "it has none now");
         assert!(!call(&mut s, "attach_callout", json!({"callout":callout,"target":target})).0);
         assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_callouts", json!({})).1).unwrap().as_array().unwrap().len(), 1);
+        // adding a callout (shape, text and attachment) is one undo step
+        let before: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let (err, text) = call(&mut s, "add_callout", json!({"target":target,"text":"one step"}));
+        assert!(!err, "{text}");
+        assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_callouts", json!({})).1).unwrap().as_array().unwrap().len(), 2);
+        assert_eq!(call(&mut s, "undo", json!({})).1, "undone");
+        assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_callouts", json!({})).1).unwrap().as_array().unwrap().len(), 1, "one undo removes the new callout and its attachment");
+        assert_eq!(serde_json::from_str::<Value>(&call(&mut s, "list_shapes", json!({})).1).unwrap().as_array().unwrap().len(), before.as_array().unwrap().len(), "the new shape is gone too");
     }
 
     #[test]
@@ -1701,6 +1816,22 @@ mod tests {
         assert!(y(&after, &a) > y(&after, &b), "the source is above its target");
         assert!(call(&mut s, "layout_page", json!({"direction":"sideways"})).0);
         assert!(call(&mut s, "layout_page", json!({"spacing":"huge"})).0);
+        // tree (org chart) layout with a chosen root, preview then apply
+        let (err, preview) = call(&mut s, "layout_page", json!({"layout":"tree","root":a.clone(),"direction":"down","preview":true}));
+        assert!(!err, "{preview}");
+        let preview: Value = serde_json::from_str(&preview).unwrap();
+        assert_eq!(preview["applied"], false);
+        assert!(!preview["moves"].as_array().unwrap().is_empty());
+        let (err, done) = call(&mut s, "layout_page", json!({"layout":"tree","root":a.clone(),"direction":"down"}));
+        assert!(!err && serde_json::from_str::<Value>(&done).unwrap()["applied"] == true, "{done}");
+        // with b as root the tree is turned: b is above a again
+        let (err, done) = call(&mut s, "layout_page", json!({"layout":"tree","root":b.clone(),"direction":"down"}));
+        assert!(!err, "{done}");
+        let after = shapes(&mut s);
+        assert!(y(&after, &b) > y(&after, &a), "with b chosen as root, b is above a");
+        assert!(call(&mut s, "layout_page", json!({"layout":"tree","root":"999"})).0, "an unknown root is refused");
+        assert!(call(&mut s, "layout_page", json!({"layout":"layers","root":a.clone()})).0, "root needs layout tree");
+        assert!(call(&mut s, "layout_page", json!({"layout":"sunburst"})).0, "layout must be layers or tree");
     }
 
     #[test]
@@ -1858,6 +1989,17 @@ mod tests {
         assert!(!err && out.starts_with("wrote flow.mmd"), "{out}");
         let text = std::fs::read_to_string(dir.join("flow.mmd")).unwrap();
         assert!(text.starts_with("flowchart TD") && text.contains("Start"), "{text}");
+        // DOT and GraphML write the same page: nodes with their labels and shapes, glued connectors as edges
+        let (err, dot) = call(&mut s, "export", json!({"format":"dot","page":1}));
+        assert!(!err && dot.starts_with("digraph G {") && dot.contains("Start") && dot.contains("->"), "{dot}");
+        let (err, out) = call(&mut s, "export", json!({"format":"dot","page":1,"path":"flow.dot"}));
+        assert!(!err && out.starts_with("wrote flow.dot"), "{out}");
+        assert!(std::fs::read_to_string(dir.join("flow.dot")).unwrap().starts_with("digraph G {"));
+        let (err, graphml) = call(&mut s, "export", json!({"format":"graphml","page":1}));
+        assert!(!err && graphml.contains("<graphml") && graphml.contains(">Start<") && graphml.contains("<edge "), "{graphml}");
+        let (err, out) = call(&mut s, "export", json!({"format":"graphml","page":1,"path":"flow.graphml"}));
+        assert!(!err && out.starts_with("wrote flow.graphml"), "{out}");
+        assert!(std::fs::read_to_string(dir.join("flow.graphml")).unwrap().contains("<graphml"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1974,6 +2116,58 @@ mod tests {
     }
 
     #[test]
+    fn fit_curve_and_background_page_tools() {
+        let root = std::env::temp_dir().join(format!("lcmcp-curve-bg-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut s = Server::new(root.clone());
+        // fit_curve smooths an open polyline in one step; other shapes are refused
+        let (err, text) = call(&mut s, "draw_path", json!({"kind":"polyline","points":[[1,1],[3,2],[5,1],[7,2]]}));
+        assert!(!err, "{text}");
+        let id = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        let before = call(&mut s, "export", json!({"format":"svg"})).1;
+        let (err, text) = call(&mut s, "fit_curve", json!({"id":id}));
+        assert!(!err, "{text}");
+        let after = call(&mut s, "export", json!({"format":"svg"})).1;
+        assert_ne!(before, after, "the outline is now a smooth spline");
+        assert!(call(&mut s, "fit_curve", json!({"id":"nope"})).0, "no such shape");
+        assert!(call(&mut s, "fit_curve", json!({})).0, "an id is required");
+
+        // background pages: list, make, assign, clear, restore
+        let info: Value = serde_json::from_str(&call(&mut s, "background_pages", json!({})).1).unwrap();
+        assert!(info["backgrounds"].as_array().unwrap().is_empty() && info["assigned"][0].is_null(), "{info}");
+        let (err, text) = call(&mut s, "add_page", json!({"name":"Border"}));
+        assert!(!err, "{text}");
+        let (err, text) = call(&mut s, "make_background_page", json!({"page":1}));
+        assert!(!err, "{text}");
+        let info: Value = serde_json::from_str(&call(&mut s, "background_pages", json!({})).1).unwrap();
+        let backgrounds = info["backgrounds"].as_array().unwrap();
+        assert_eq!(backgrounds.len(), 1, "{info}");
+        assert_eq!(backgrounds[0]["name"], "Border");
+        let bg = backgrounds[0]["id"].as_str().unwrap().to_string();
+        assert!(call(&mut s, "set_background_page", json!({"page":0,"background":"nope"})).0, "unknown background page");
+        let (err, text) = call(&mut s, "set_background_page", json!({"page":0,"background":bg}));
+        assert!(!err, "{text}");
+        let info: Value = serde_json::from_str(&call(&mut s, "background_pages", json!({})).1).unwrap();
+        assert_eq!(info["assigned"][0], bg, "{info}");
+        let page: Value = serde_json::from_str(&call(&mut s, "get_page", json!({"page":0})).1).unwrap();
+        assert_eq!(page["background"]["name"], "Border", "{page}");
+        let (err, text) = call(&mut s, "set_background_page", json!({"page":0,"background":""}));
+        assert!(!err, "{text}");
+        let info: Value = serde_json::from_str(&call(&mut s, "background_pages", json!({})).1).unwrap();
+        assert!(info["assigned"][0].is_null(), "{info}");
+        let (err, text) = call(&mut s, "set_background_page", json!({"page":0,"background":bg}));
+        assert!(!err, "{text}");
+        let (err, text) = call(&mut s, "make_foreground_page", json!({"background":bg}));
+        assert!(!err, "{text}");
+        let restored: Value = serde_json::from_str(&text).unwrap();
+        assert!(restored["page"].is_number(), "{text}");
+        let info: Value = serde_json::from_str(&call(&mut s, "background_pages", json!({})).1).unwrap();
+        assert!(info["backgrounds"].as_array().unwrap().is_empty(), "{info}");
+        assert!(call(&mut s, "make_foreground_page", json!({"background":bg})).0, "it is no longer a background page");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn paths_points_and_a_png() {
         let root = std::env::temp_dir().join(format!("lcmcp-path-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -1997,6 +2191,32 @@ mod tests {
         assert!(std::fs::read(root.join("out/page.png")).unwrap().starts_with(b"\x89PNG"));
         assert!(call(&mut s, "export", json!({"format":"png"})).0, "a png needs a path");
         assert!(call(&mut s, "export", json!({"format":"png","path":"../escape.png"})).0, "outside the root");
+        let (err, text) = call(&mut s, "export", json!({"format":"png","path":"out/clear.png","dpi":96,"transparent":true}));
+        assert!(!err, "{text}");
+        assert!(std::fs::read(root.join("out/clear.png")).unwrap().starts_with(b"\x89PNG"));
+        assert!(call(&mut s, "export", json!({"format":"png","path":"out/x.png","scale":1,"dpi":96})).0, "scale and dpi together are refused");
+        assert!(call(&mut s, "export", json!({"format":"png","path":"out/x.png","dpi":1000})).0, "a dpi out of range is refused");
+        assert!(call(&mut s, "export", json!({"format":"png","path":"out/x.png","transparent":"yes"})).0, "transparent must be a flag");
+        // insert a shape on a connector: split in two, one undo step, refusals
+        let (_, ta) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2}));
+        let a = serde_json::from_str::<Value>(&ta).unwrap()["id"].as_str().unwrap().to_string();
+        let (_, tb) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":6,"y0":1,"x1":7,"y1":2}));
+        let b = serde_json::from_str::<Value>(&tb).unwrap()["id"].as_str().unwrap().to_string();
+        let (err, line_text) = call(&mut s, "add_connector", json!({"from":{"id":a.clone()},"to":{"id":b.clone()}}));
+        assert!(!err, "{line_text}");
+        let line_id = serde_json::from_str::<Value>(&line_text).unwrap()["id"].as_str().unwrap().to_string();
+        assert!(call(&mut s, "insert_shape_on_connector", json!({"connector":line_id,"kind":"line"})).0, "a line cannot be inserted");
+        assert!(call(&mut s, "insert_shape_on_connector", json!({"connector":a,"kind":"ellipse"})).0, "a shape is not a connector");
+        let (err, text) = call(&mut s, "insert_shape_on_connector", json!({"connector":line_id,"kind":"ellipse"}));
+        assert!(!err, "{text}");
+        let made = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        let doc = s.engine.document().unwrap();
+        assert!(doc.pages[0].shapes.iter().any(|sh| sh.visio_id.as_deref() == Some(made.as_str())), "the shape is on the page");
+        assert!(doc.pages[0].connectors.iter().all(|c| c.visio_id.as_deref() != Some(line_id.as_str())), "the old connector is gone");
+        assert_eq!(doc.pages[0].connectors.len(), 2, "two connectors replace it");
+        assert!(!call(&mut s, "undo", json!({})).0, "one undo puts it back");
+        let doc = s.engine.document().unwrap();
+        assert!(doc.pages[0].connectors.iter().any(|c| c.visio_id.as_deref() == Some(line_id.as_str())), "the original connector is back");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -2099,6 +2319,24 @@ mod tests {
         assert!(err && text.contains("Use a smaller scale"), "a picture past the bound is refused: {text}");
         assert!(call(&mut s, "page_picture", json!({"scale":50})).0, "a scale out of range is refused");
         assert!(call(&mut s, "page_picture", json!({"page":9})).0, "no such page");
+        // a selection draws just its window, smaller than the page at the same scale
+        let small = serde_json::from_str::<Value>(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":2,"y0":6,"x1":3,"y1":7})).1).unwrap()["id"].as_str().unwrap().to_string();
+        let picture = |s: &mut Server, args: Value| s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"page_picture","arguments":args}})).unwrap()["result"].clone();
+        let size = |result: &Value| -> (u32, u32) {
+            let text = result["content"][0]["text"].as_str().unwrap();
+            let mut numbers = text.split_whitespace().filter_map(|word| word.parse::<u32>().ok());
+            (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0))
+        };
+        let full = picture(&mut s, json!({"scale":1}));
+        let cropped = picture(&mut s, json!({"scale":1,"selection":[small]}));
+        assert_ne!(cropped["isError"], json!(true), "{cropped}");
+        let ((full_w, full_h), (crop_w, crop_h)) = (size(&full), size(&cropped));
+        assert!(crop_w > 0 && crop_w < full_w && crop_h < full_h, "the selection window is smaller: {crop_w} x {crop_h} against {full_w} x {full_h}");
+        assert!(cropped["content"][1]["data"].as_str().unwrap().starts_with("iVBORw0KGgo"), "still a base64 PNG");
+        let (err, text) = call(&mut s, "page_picture", json!({"selection":["9999"]}));
+        assert!(err && text.contains("none of the shapes"), "a selection with nothing on the page is refused: {text}");
+        assert!(call(&mut s, "page_picture", json!({"selection":[]})).0, "an empty selection is refused");
+        assert!(call(&mut s, "page_picture", json!({"selection":"x"})).0, "a selection is a list of ids");
         assert_eq!(base64(b"Man"), "TWFu");
         assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64(b"M"), "TQ==");
@@ -2158,6 +2396,20 @@ mod tests {
         assert!(s.engine.avoid_shapes());
         assert!(call(&mut s, "set_avoid_shapes", json!({"avoid":"yes"})).0, "only true or false is accepted");
         assert!(call(&mut s, "set_avoid_shapes", json!({"avoid":false})).0 == false && !s.engine.avoid_shapes());
+        // route style of new connectors: right-angle unless asked, straight is written with ShapeRouteStyle 2
+        let (err, text) = call(&mut s, "set_connector_route_style", json!({}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["routeStyle"] == "right-angle", "{text}");
+        let (err, text) = call(&mut s, "set_connector_route_style", json!({"style":"straight"}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["routeStyle"] == "straight", "{text}");
+        assert!(s.engine.connector_route_style() == ConnectorRouteStyle::Straight);
+        assert!(call(&mut s, "set_connector_route_style", json!({"style":"wavy"})).0, "only right-angle or straight is accepted");
+        let (err, text) = call(&mut s, "add_connector", json!({"from":{"id":a.clone()},"to":{"id":b.clone()},"page":0}));
+        assert!(!err, "{text}");
+        let made = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        let straight = s.engine.document().unwrap().pages[0].connectors.iter().any(|c| c.visio_id.as_deref() == Some(made.as_str()) && c.route_style == Some(2));
+        assert!(straight, "the connector made under the straight style has ShapeRouteStyle 2");
+        let (err, _) = call(&mut s, "set_connector_route_style", json!({"style":"right-angle"}));
+        assert!(!err && s.engine.connector_route_style() == ConnectorRouteStyle::RightAngle);
         // reversing: the glued begin goes to the other shape
         let begin_x = |s: &mut Server| -> f64 {
             let all: Value = serde_json::from_str(&s.engine.connectors_json(0).unwrap()).unwrap();
@@ -2216,6 +2468,18 @@ mod tests {
         assert!(!call(&mut s, "edit_comment", json!({"id":note,"text":"done"})).0);
         let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
         assert!(list.as_array().unwrap().iter().any(|c| c["text"] == "done"));
+        // resolve, reopen, and change the author, each in one undo step
+        assert!(!call(&mut s, "edit_comment", json!({"id":note,"resolved":true})).0);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
+        assert!(list.as_array().unwrap().iter().any(|c| id_text(&c["id"]) == note && c["resolved"] == true));
+        assert!(!call(&mut s, "edit_comment", json!({"id":note,"author":"Bo Li","resolved":false})).0);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
+        let entry = list.as_array().unwrap().iter().find(|c| id_text(&c["id"]) == note).unwrap().clone();
+        assert_eq!((entry["author"].as_str(), entry["initials"].as_str()), (Some("Bo Li"), Some("BL")), "{entry}");
+        assert!(entry.get("resolved").is_none(), "reopened: the flag is gone: {entry}");
+        assert!(call(&mut s, "edit_comment", json!({"id":note})).0, "nothing to change is refused");
+        assert!(call(&mut s, "edit_comment", json!({"id":note,"resolved":"yes"})).0, "resolved must be a flag");
+        assert!(call(&mut s, "edit_comment", json!({"id":note,"initials":"X"})).0, "initials need an author");
         // a reply names its parent and goes with it
         let (err, text) = call(&mut s, "reply_comment", json!({"id":note.clone(),"text":"agreed","author":"Bo Li"}));
         assert!(!err, "{text}");

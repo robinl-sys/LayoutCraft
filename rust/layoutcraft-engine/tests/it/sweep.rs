@@ -1,4 +1,6 @@
 //! The mutation sweeps: fixed seed, fixed counts (times `LAYOUTCRAFT_HOSTILE_SCALE`), every case through the guarded runner.
+use layoutcraft_engine::Engine;
+
 use crate::hostile::{honest, mutate_attribute, mutate_bytes, mutate_json, mutate_xml, seed, scale, write_zip, Entry, Rng, Sweep};
 use crate::{pipeline, seeds};
 
@@ -175,8 +177,10 @@ fn damaged_stencils_never_panic() {
     sweep.finish();
 }
 
-fn text_sweep(name: &'static str, salt: u64, seeds_: Vec<String>, run: fn(&[u8]), mutate: fn(&mut Rng, &str) -> String) {
-    let mut rng = Rng::new(seed() ^ salt);
+/// Run the text mutations of a file format: `stream` picks a separate deterministic test sequence for each format
+/// (`Rng` is a plain test generator, not a cryptographic one; `stream` is only mixed into its starting state).
+fn text_sweep(name: &'static str, stream: u64, seeds_: Vec<String>, run: fn(&[u8]), mutate: fn(&mut Rng, &str) -> String) {
+    let mut rng = Rng::new(seed() ^ stream);
     let mut sweep = Sweep::new(name);
     for (k, original) in seeds_.iter().enumerate() {
         sweep.run(&format!("seed {k}"), original.clone().into_bytes(), run);
@@ -218,6 +222,36 @@ fn damaged_drawio_files_never_panic() {
 #[test]
 fn damaged_excalidraw_files_never_panic() {
     text_sweep("excalidraw", 5, vec![seeds::EXCALIDRAW.to_string()], pipeline::excalidraw, |rng, text| mutate_json(rng, text));
+}
+
+#[test]
+fn damaged_dxf_files_never_panic() {
+    let mut engine = Engine::new();
+    engine.new_blank(8.0, 6.0, false, "Page-1").unwrap();
+    let a = engine.draw(0, 0, 1.0, 1.0, 3.0, 2.0).unwrap();
+    engine.edit(0, 8, &format!("{a}\nRoom"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    let b = engine.draw(0, 0, 4.0, 1.0, 6.0, 2.0).unwrap();
+    engine.add_connector(0, &a, None, &b, None).unwrap();
+    let exported = engine.export_dxf(0).unwrap().dxf;
+    // a hand-written ASCII DXF from group-code / value pairs (our own text) beside the engine's own export
+    let minimal = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n10\n0\nENDSEC\n0\nEOF\n".to_string();
+    text_sweep("dxf", 7, vec![exported, minimal], pipeline::dxf, |rng, text| {
+        let mut bytes = text.as_bytes().to_vec();
+        mutate_bytes(rng, &mut bytes);
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
+}
+
+#[test]
+fn damaged_model_json_files_never_panic() {
+    let mut engine = Engine::new();
+    engine.new_blank(8.0, 6.0, false, "Page-1").unwrap();
+    let a = engine.draw(0, 0, 1.0, 1.0, 3.0, 2.0).unwrap();
+    engine.edit(0, 8, &format!("{a}\nAlpha"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    let b = engine.draw(0, 0, 4.0, 1.0, 6.0, 2.0).unwrap();
+    engine.add_connector(0, &a, None, &b, None).unwrap();
+    let seed = engine.json().expect("the model JSON of the drawing");
+    text_sweep("model-json", 8, vec![seed], pipeline::model_json, mutate_json);
 }
 
 #[test]

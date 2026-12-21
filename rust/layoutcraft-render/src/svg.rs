@@ -11,6 +11,8 @@ thread_local! {
     static FIT_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Device pixels per SVG unit: the hairline floor is one *device* pixel.
     static DEVICE_SCALE: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+    /// Whether the page's paper (its background rectangle) is drawn: off for a transparent PNG export.
+    static PAGE_BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 pub fn to_svg(scene: &Scene) -> String {
@@ -20,8 +22,14 @@ pub fn to_svg(scene: &Scene) -> String {
 /// SVG for a raster that will be drawn at `scale` device pixels per unit, so hairlines keep
 /// Visio's one-device-pixel minimum rather than one SVG unit.
 pub fn to_svg_scaled(scene: &Scene, scale: f64) -> String {
+    to_svg_scaled_with_options(scene, scale, true)
+}
+
+/// The SVG for a raster, with `background` false to leave the paper rectangle out (a transparent export).
+pub fn to_svg_scaled_with_options(scene: &Scene, scale: f64, background: bool) -> String {
     DEVICE_SCALE.with(|value| value.set(if scale.is_finite() && scale > 0.0 { scale } else { 1.0 }));
     FIT_TEXT.with(|flag| flag.set(scene.fit_text));
+    PAGE_BACKGROUND.with(|flag| flag.set(background));
     let (pixel_w, pixel_h) = scene.raster_size();
     let (pixel_w, pixel_h) = (pixel_w.to_string(), pixel_h.to_string());
     let mut out = String::new();
@@ -39,14 +47,16 @@ pub fn to_svg_scaled(scene: &Scene, scale: f64) -> String {
         out.push_str(&defs);
         out.push_str("</defs>");
     }
-    out.push_str(&format!(
-        r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"#,
-        num(scene.min_x),
-        num(scene.min_y),
-        num(scene.width),
-        num(scene.height),
-        escape(&scene.background)
-    ));
+    if PAGE_BACKGROUND.with(|flag| flag.get()) {
+        out.push_str(&format!(
+            r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"#,
+            num(scene.min_x),
+            num(scene.min_y),
+            num(scene.width),
+            num(scene.height),
+            escape(&scene.background)
+        ));
+    }
     for (index, item) in scene.items.iter().enumerate() {
         match item {
             SceneItem::Shape(shape) => match shape.visio_id.as_deref() {

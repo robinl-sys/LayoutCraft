@@ -37,15 +37,20 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
 
 ## Waiting on a decision
 
-- Layout: connector style and re-layout page. Both notes call it a large engine feature; agree what it should do before
-  building it.
+- Layout: connector route-style choice (straight / right-angle / curved) is still not built. Automatic layout was approved
+  on 2026-12-16 and built on 2026-12-17 (engine, desktop command and MCP `layout_page`: see "Automatic layout" below).
 
 ## Waiting on a Visio measurement
 
 - Align, distribute and rotate containers: how Visio moves a container's members under Align, Distribute and Rotate has
   not been measured. Measure it before building; do not guess.
-- Callouts and lists were measured through automation on 2026-12-16 (`docs/45-containers.md`, "Callouts and lists"); not built yet. Swimlanes and the
-  application's own drag of callouts and list items are still unmeasured.
+- Callouts and lists were measured through automation on 2026-12-16 (`docs/45-containers.md`, "Callouts and lists"); the
+  callout relationship, its tail and attach/detach, and `create_list`, are built in the engine and MCP (2026-12-16). Since
+  2026-12-21 a shape's right-click menu has **Add callout** (rounded callout with text "Callout", placed like a dropped
+  callout and attached, one undo step; engine `callout_add`), a callout's menu has **Detach callout**, and the selection's
+  menu has **Make list** in four directions (engine `list_create`, one undo step). Still no desktop way to create a table
+  (engine/MCP `table_create` only). Swimlanes and the application's own drag of callouts and list items are still
+  unmeasured.
 
 ## Missing in the desktop app
 
@@ -81,7 +86,7 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   from Palette), language, files and folders, SVG choice, This drawing glue settings, AutoRecover and stencil pairs are
   in the same window, in sections (`docs/48-features.md`, "Options").
 - [x] P2 Ribbon: the Draw tab. Built 2026-12-13: the drawing tools (rectangle to pencil, freeform and arc) moved from
-  Home > Tools > Shapes to Draw > Drawing Tools, in `web/ribbon.js` so both hosts show them there; on the desktop Edit
+  Home > Tools > Shapes to Draw > Drawing Tools, in the shared ribbon data (`ribbon-web.json`) so both hosts show them there; on the desktop Edit
   Points and Fit Curve stay on Home > Tools in a Points drop-down. Each tool's button carries its name and whether it is
   in use for assistive technology. Ink and touch drawing (pens, eraser, lasso) is not built.
 
@@ -109,17 +114,23 @@ commands exist; a new button changes those lists, so say so in the pull request.
 
 ## Missing in both hosts, not on this list
 
-Rows of [43](43-ui-parity.md) section 3 that neither the desktop app nor the browser has, as of 2026-12-12. They are not
-built and nobody is working on them; they are listed here so that a feature gap is not mistaken for parity. Move a row up
-into the lists above when it is picked.
+Rows of [43](43-ui-parity.md) section 3 that neither the desktop app nor the browser has, as of 2026-12-21 (the browser is
+the same app compiled to wasm, [71](71-browser-host.md), so "both hosts" means the app on both targets). They are not built
+and nobody is working on them; they are listed here so that a feature gap is not mistaken for parity. Move a row up into the
+lists above when it is picked.
 
-- Data: link data to shapes, refresh, data graphics and their legend (P3). Imported data graphics are also not rebound
-  ([07](07-known-gaps.md) section 2). On 2026-11-13 the maintainer decided to skip linked data for the browser shell; that
-  decision was not made again for the desktop app.
-- Layout: re-layout page and connector style (P2): under "Waiting on a decision" above. On 2026-11-13 the maintainer
-  decided to skip Auto Align & Space and Re-layout for the browser shell; whether that holds for the desktop app is the
-  open decision. Auto Align of connector lines (P3).
-- Callouts (P2): under "Waiting on a Visio measurement" above.
+- Data: data graphics (data bars, icon sets, colour by value) and their legend (P3). Imported Visio data graphics are
+  tagged and drawn but not rebound or regenerated ([07](07-known-gaps.md) section 2). Linking a CSV table to shapes by key
+  (File > Link data to shapes..., MCP `link_data`, 2026-12-17) is built; there is no workbook or live source, no record of
+  which values came from the table, and no refresh command beyond running the link again.
+- Layout: connector route-style choice (P2): under "Waiting on a decision" above. Automatic layout (layers along
+  connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); since 2026-12-21
+  also tree (org-chart) layout with a root choice, ghost outline preview on the page, and containers/lists as units
+  (2026-12-21). Not built: long edges skipping layers, more than one parent per shape, dummy points; Auto Align of
+  connector lines (P3).
+- Callouts and lists (P2): the relationship, tail, attach/detach and `create_list` exist in the engine and MCP; the desktop
+  shape right-click menu has Add callout (with Detach callout on a callout) and Make list (2026-12-21); none is on a ribbon
+  and there is no desktop table command (engine/MCP `table_create` only).
 - Process: sub-processes, import and export of a workflow (P3).
 - Review: tracked markup, language (P3). Spelling is built (Review > Proofing > Spelling or F7; see below).
 - Insert: icons (would need our own set), fields and symbols in text, picture crop (P3).
@@ -132,34 +143,37 @@ into the lists above when it is picked.
 `AGENTS.md` rule 8 puts behaviour in the engine so that the desktop app, the browser and the MCP server give the same
 result. Being in the engine does not make a feature usable from a host: the host has to call it. Checked on 2026-12-12 by
 searching `layoutcraft-app`, `layoutcraft-wasm` and `layoutcraft-mcp` (and `web/` for the browser) for the engine call
-behind each feature. Rows where all three hosts have the feature are left out.
+behind each feature, and refreshed on 2026-12-21: since 0.3.0 the browser is the same egui app compiled to wasm
+([71](71-browser-host.md)); `layoutcraft-wasm` and `web/` are gone, so a feature the app calls is in the browser too unless
+the host disables it (the file-folder dialogs, printing, Insert Picture, SVG drops; see "Browser version" in `docs/48`).
+Rows where all three hosts have the feature are left out.
 
 | Feature | Engine call | Desktop | Browser | MCP |
 |---|---|---|---|---|
-| Line ends for new connectors | `set_connector_ends` | yes | no | `set_connector_ends` (2026-12-13) |
-| Quick style gallery | `apply_quick_style`, `quick_styles_json` | yes | no | `apply_quick_style` (2026-12-13) |
-| Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | no | `insert_container`, `fit_container`, `container_settings` (margin, grow, lock), `disband_container` (2026-12-13; growing one step at a time is not a tool) |
+| Line ends for new connectors | `set_connector_ends` | yes | yes (same app) | `set_connector_ends` (2026-12-13) |
+| Quick style gallery | `apply_quick_style`, `quick_styles_json` | yes | yes (same app) | `apply_quick_style` (2026-12-13) |
+| Containers: insert, fit, grow, settings, membership lock, disband | `insert_container`, `fit_container`, `container_settings`, `set_container_lock`, `disband_container` | yes | yes (same app) | `insert_container`, `fit_container`, `container_settings` (margin, grow, lock), `disband_container` (2026-12-13; growing one step at a time is not a tool) |
 | Lock a shape | style edit (op 10) `lock` | yes | yes | the `lock` key of `style_shapes`'s style object, named in its description since 2026-12-13 (it writes the lock cells; the MCP tools themselves do not check them) |
-| Move a text block | `page_op` 41 | yes | not wired (the binding passes any page op) | `move_text_block` (2026-12-13) |
-| Edit points, fit curve | `page_op` 27, 28, 29, 34, 35 | yes | yes | no |
-| Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline`, `draw_stroke` | yes (Ctrl+7, Ctrl+5, Ctrl+4) | yes | no |
+| Move a text block | `page_op` 41 | yes | yes (same app) | `move_text_block` (2026-12-13) |
+| Edit points, fit curve | `page_op` 27, 28, 29, 34, 35 | yes | yes (same app) | `edit_points` (list / move / insert / delete / bend on a freeform), `fit_curve` (2026-12-21) |
+| Draw arcs, freeforms, pencil lines | `draw_curve`, `draw_arc`, `draw_polyline`, `draw_stroke` | yes (Ctrl+7, Ctrl+5, Ctrl+4) | yes (same app) | `draw_path` (polyline, polygon, curve, arc) |
 | Reverse connector ends | `reverse_ends` | yes | yes | `reverse_connector` (2026-12-13) |
 | Change Shape | `replace_shape` | yes | yes | `change_shape` (2026-12-13) |
-| Comments | `comments_json`, page ops | yes | yes | `list_comments`, `add_comment`, `edit_comment`, `delete_comment` (2026-12-13) |
+| Comments | `comments_json`, page ops | yes | yes | `list_comments`, `add_comment`, `edit_comment`, `delete_comment`, `reply_comment` (2026-12-13, reply 2026-12-16) |
 | Ruler guides | `guides_json`, `page_op` 16 to 18 | yes | yes | `list_guides`, `add_guide`, `move_guide`, `delete_guide` (2026-12-13) |
-| Page breaks | `page_breaks_json` | yes | own copy of the rule in `web/shell.js` (`pageBreaks`) | `page_breaks` (2026-12-20) |
-| Print and print preview | `print_page_rgba`, PDF export | yes | through the browser's print | PDF export only |
-| Tidy Spacing | `tidy` | yes | no | `tidy_spacing` (2026-12-13; our own rule, see above) |
-| Assign a background page | `page_op` | yes | partly | no (`add_border` makes one; `get_page` reports it) |
-| PNG export, copy as image | render to PNG | copy as image (whole page) | yes | no |
-| DXF and old binary formats opened | `dxf_import`, legacy import | yes | no | yes |
+| Page breaks | `page_breaks_json` | yes | yes (same app) | `page_breaks` (2026-12-20) |
+| Print and print preview | `print_page_rgba`, PDF export | yes | no printer (the Print pane says so); PDF export downloads | PDF export only |
+| Tidy Spacing | `tidy` | yes | yes (same app) | `tidy_spacing` (2026-12-13; our own rule, see above) |
+| Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
+| PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
+| DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
 
 Two notes for the people who change the hosts:
 
-- The browser's page breaks are a second copy of an engine rule; with the browser shell being retired
-  ([43](43-ui-parity.md) batch 10) it is left as it is, but a change to the rule must change both or move the shell to
-  `page_breaks_json`.
-- The MCP server has no tool for most of the desktop work of December 2026. Adding one is a change to the tool list
+- The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
+  `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
+- The MCP server has 114 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
+  version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 
 ## Not tried by hand
@@ -185,7 +199,7 @@ Added 2026-12-16 (todo T2-02). File > New from template... opens a window with a
 - A macro-enabled template (`.vstm`) is refused in plain words (its macros would not be run or kept); a stencil is refused as not a template; a plain drawing is accepted as a model. Old-format templates (`.vst`) are converted as when opening them.
 - Unsaved changes: the usual question is asked first.
 - Tests: `layoutcraft-vsdx/tests/template.rs` and `layoutcraft-engine/tests/new_from_template.rs` (templates made by our own writer), the list and search in `layoutcraft-app/src/templates.rs`, and the window end to end in `layoutcraft-app` (`a_template_from_the_list_starts_a_new_drawing_and_the_template_file_is_not_changed`).
-- Not done: a gallery with previews (the list is names only), a folder picker button (the folder is typed; on Windows the app has no folder dialog yet), Visio's own template folders by install path, and shipping our own templates (T3-04).
+- Not done: a gallery with previews (the list is names only), a folder picker button (the folder is typed; on Windows the app has no folder dialog yet), Visio's own template folders by install path. Our own built-in templates were added since (see "Built-in templates" below).
 
 ## Hover tips on shapes
 
@@ -195,7 +209,7 @@ Added 2026-12-16 (todo T2-08). A shape can carry a tip that shows when the point
 - **Editing:** the Shape Fields window has a "Screen tip" field above the rows; leaving it writes the tip (one undo step). An empty field removes the cell. Engine: `Engine::page_op(46, page, 0, "id|tip")` writes, `Engine::shape_tip(page, id)` reads (`layoutcraft_vsdx::screentip`). The tip is read from the file's page, not from the model, so the model and its golden files are unchanged.
 - **Showing:** the canvas shows the tip as the pointer's tooltip over the picked shape (not while dragging). The lookup is cached per shape and drawing state, so the page is not parsed on every frame.
 - **Connectors (2026-12-20):** the canvas shows a connector's own tip too when the pointer rests on a connector with no shape under it (the same `Comment` cell, read through `Engine::shape_tip` and the cached `hover_tip_of`). Test: `a_screen_tip_on_a_connector_is_shown_when_the_pointer_rests_on_it` in `layoutcraft-app`.
-- **Limits:** at most 1,024 characters; the tip of a group's member is not the group's (only the shape's own cells are read); the MCP tool `shape_tip` (2026-12-19) reads or sets a shape's tip (by shape id, including a connector's) and says `{shape, tip}`; no hover tip in the web shell.
+- **Limits:** at most 1,024 characters; the tip of a group's member is not the group's (only the shape's own cells are read); the MCP tool `shape_tip` (2026-12-19) reads or sets a shape's tip (by shape id, including a connector's) and says `{shape, tip}`.
 - **Tests:** `layoutcraft-vsdx/src/screentip.rs` (cell placement, group members, a `Comment` cell in a section is no tip), `layoutcraft-engine/tests/shape_tip.rs` (save, reopen, remove, refuse an unknown shape), and the window and the hover lookup in `layoutcraft-app`.
 
 ## Pages: move shapes to another page, page size
@@ -218,7 +232,8 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
 - **MCP:** `reply_comment` (`id`, `text`, optional `author`, `initials`); 81 tools.
 - **Desktop:** the Comments window shows each thread together, replies indented, with a Reply button (an inline field with Send reply and Cancel reply); Delete comment says it removes the replies too.
 - **Tests:** `layoutcraft-engine/tests/comment_replies.rs` (same shape, thread of three, reopen, cascade delete and one undo, refusals), the MCP tool test, the app tests (thread order, answering and deleting). The Visio probe was run by hand, not in a test (it needs Visio).
-- **Not built:** the **docked** comments pane (the Comments window is still a floating window); resolving a thread; editing the author name (the app writes "Me").
+- **Resolved threads and author names (2026-12-21):** a thread can be resolved and reopened (Comment thread resolved / Reopen thread on the comment that starts it; stored as the extra attribute `LayoutCraftResolved='1'` of its comment, which Visio does not know and ignores; like `ParentCommentID`, Visio is expected to drop it when it saves, not separately measured), and a comment's author and initials can be changed (Edit author on any comment, one undo step, the edit date becomes now, a new author is added to the author list). New comments and replies carry the author in the Your name field of the window (default "Me", kept in `comment-author.txt`), with initials from the words' first letters (MCP `edit_comment` takes `author`, `initials` and `resolved`, one undo step; engine `edit_comment`). Tests: `layoutcraft-engine/tests/comments_resolve_author.rs`, the MCP comment test, app `a_comment_thread_can_be_resolved_reopened_and_its_author_changed`.
+- **Docked pane (2026-12-21):** the Comments pane is docked at the right side of the window (a resizable right panel 340 px wide with a Close button; Review > Comments opens and closes it; Esc closes it unless a text field has the keyboard), no longer a floating window. The comment tests check that its heading sits on the right side of the window.
 
 ## Read-only share file (todo T3-12 step 2)
 
@@ -240,7 +255,9 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
 - **Desktop:** File > "Review changes..." starts a review and opens the Review window (counts, the list of differences up to 200, Keep the changes, Reject the changes). Closing the window only hides it; File > Review changes shows it again.
 - **MCP:** `review_begin`, `review_changes` (the differences; with `page` and `path` the Before picture as SVG below the root), `review_accept`, `review_reject`: 85 tools. An assistant calls `review_begin` first, edits, and the person looks at the window and decides; the assistant should not accept for the person.
 - **Tests:** `layoutcraft-engine/tests/review.rs` (changes by kind, keep as one step, reject and its undo, nothing changed, the Before picture, ending a review), the MCP tool test (below the root, one at a time), the app test (reject, then keep as one undo step).
-- **Not built:** the Before and After pictures **side by side in the window** (the window lists differences only; the MCP tool gives the Before picture), changes marked on the drawing itself, accepting part of a batch, a review that survives closing the app, and a review that starts by itself when an assistant connects (the person starts it, or the assistant calls `review_begin`).
+- **Before and After pictures side by side (2026-12-21):** the Review window shows the Before and After pictures of the shown page next to each other, framed to the whole page (engine `review_before_rgba` and `review_after_rgba`, same size and scale so changes line up), redrawn when the drawing changes (key: page, scale, undo depth, page count). Test: app `the_review_window_shows_before_and_after_pictures_side_by_side`, engine review test.
+- **Marked on the drawing (2026-12-21):** while the Review window is open, the shapes and connectors of the shown page that were added or changed since the review began are framed on the canvas and tagged "Added" (green) or "Changed" (amber); the window says so and the marks go when the changes are kept, rejected or the window is closed. Removed shapes are not on the page any more: they stay in the list and the Before picture. Test: app `the_review_window_marks_added_and_changed_shapes_on_the_drawing`.
+- **Not built:** accepting part of a batch, marks for removed shapes on the canvas, a review that survives closing the app, and a review that starts by itself when an assistant connects (the person starts it, or the assistant calls `review_begin`).
 
 ## A file changed on disk (todo T3-12 step 5)
 
@@ -296,14 +313,13 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 
 - `i18n::tr(key)` gives the text in the language in use, else in English, else the key itself (a missing translation shows English, a missing key shows
   its name, never a blank or a crash). `trf(key, &[(name, value)])` also puts values in.
-- The language comes from `language.txt` in the settings folder (one code, read at start; English when the file or the code is missing). There is no
-  language choice in Options yet: it is offered once a second language has been read through.
+- The language comes from `language.txt` in the settings folder (one code, read at start; English when the file or the code is missing). Options > Appearance and language shows a Language choice listing the languages in the tables; only English is built in so far, so it is the only entry.
 - **The check** (a unit test, so `cargo test -p layoutcraft-app` in CI runs it): every language has every key of English and no more, each text keeps
   the same `{placeholders}` (in any order), and every `i18n::tr("key")` or `trf("key", ..)` in `main.rs` names a key English has. The checker itself is
   tested with broken tables.
 - Pilot: the "The file changed on disk" window (`disk.*` keys).
 - **Not done:** the other texts of the app (several thousand strings in `main.rs`, the ribbon names in `ribbon-web.json`, the help, the MCP
-  descriptions and the web shell), plural forms and number or date formats (`craft-i18n` would bring ICU4X, `docs/51`), right-to-left layout, a
+  descriptions), plural forms and number or date formats (`craft-i18n` would bring ICU4X, `docs/51`), right-to-left layout, a
   language choice in Options, and any second language. The first languages named in the todo are German, French, Spanish, Simplified Chinese and
   Japanese; each needs a native-speaker review noted here before it is offered. Moving the rest is a long, mechanical job that should go a window at a
   time, with the check running.
@@ -326,7 +342,9 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   connected across them) added; its lane bodies and headers are plain rectangles drawn by the template.
 - 2026-12-20: **Basic electrical** (Battery 12 V -> Switch -> Lamp -> Resistor -> Ammeter in one circuit loop) added; the todo's last built-in template.
 - **MCP (2026-12-20):** `new_from_template` starts a drawing from any built-in template id with optional `metric` (A4) paper; test `new_from_template_builds_a_built_in_template_drawing` (tool list 106).
-- **Not built:** more built-in stencils for the Shapes panel (and their connection points) and a preview picture in the list.
+- **Built-in stencils:** More shapes > Built-in stencils lists Basic shapes (16 masters), Flowchart (14), General (23), Network (14),
+  UML (14) and BPMN (139), read-only and embedded like `Basic.vssx`; connection points come from the SVG sources ([62](62-open-stencils.md)).
+  **Not built:** a preview picture in the template list, and new sets from the candidate list in docs/62.
 
 ## Automatic layout (todo T3-02 step 1: engine and MCP)
 
@@ -344,16 +362,49 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   undo step and nothing happens (no undo step) when everything is in its place.
 - **Not Visio's Re-layout Page:** it was not compared with Visio yet (the layout of Visio's own command depends on the page's layout settings; a
   measurement through the automation interface is the next step). The rules above are ours.
-- **Not built:** the desktop command and its preview, tree layouts with a root choice (an org chart is laid out as layers today), radial or compact
-  layouts, long arrows that skip layers (no dummy points), aligning the layers' shapes on their connectors, containers and lists as units.
+- **Containers and lists as units (2026-12-21):** a container or list and what it holds move as one unit in both the layered and the
+  tree layout: the layout sees one node whose box is the union of the unit, connector edges from or to any member connect the unit,
+  and the engine's move of the container/list takes its members/items along; a unit with a locked, grouped or unselected shape is
+  left out so no shape is moved alone out of its container or list. Test: engine `a_container_and_a_list_move_as_units_with_their_contents`.
+- **Drawn preview (2026-12-21):** while the Lay out the page window is open, ghost outlines (transparent blue rectangles) on the page
+  show where the moves would put the shapes; a container or list is shown with its contents (engine `with_contents`), in both the
+  layered and the tree layout, and the outlines follow every choice in the window and go when it closes or the layout is applied.
+  Test: the layout app tests.
+- **Not built:** radial or compact layouts, long arrows that skip layers (no dummy points), aligning the layers' shapes on their
+  connectors, a tree layout that keeps several parents of one shape (a tree gives each shape one parent; the first connector into it).
 
 ### Automatic layout: the desktop command (T3-02 step 2)
 
 2026-12-17. Right-click on the empty page > "Lay out the page..." opens a small window: direction (top to bottom, left to right), spacing (Tight,
 Normal, Loose) and a live count of the shapes that would move ("Everything is in its place already" disables the button). With two or more shapes
 selected the layout is limited to them. "Lay out" is ONE undo step. The window only calls `layout_plan` and `layout_apply` of the engine (AGENTS.md 8).
-Test: `the_page_menu_lays_the_page_out_and_one_undo_puts_it_back`. Not built: a drawn preview of the new places on the page, a ribbon button (the
+Test: `the_page_menu_lays_the_page_out_and_one_undo_puts_it_back`. Not built: a ribbon button (the
 Arrange group is for the Visio parity layout of the ribbon), keyboard shortcut.
+
+### Tree (org chart) layout with a root choice (T3-02, 2026-12-21)
+
+`Engine::layout_tree_plan` / `layout_tree_apply` lay `page` out as a tree: each parent above its children (or to their left),
+each parent centred over its children, children side by side. A shape has one parent (the first connector into it; a
+connector that closes a loop is dropped); locked shapes, shapes in groups, `ids`, `spacing` and the one-undo-step apply
+are as for the layered layout. `root` (a shape id) makes that shape the root and turns the tree: the shapes connected to
+it are walked from it in both directions, breadth first in present place order, so every connected shape hangs from it;
+shapes not connected to the root become other trees. The window of right-click page > "Lay out the page..." has a Layout
+choice (Layers along connectors / Tree (org chart)) and, for a tree, a Root choice (Automatic or a shape). MCP `layout_page`
+takes `layout: "tree"` and `root` (refused with layers, and for a shape that is not laid out). Tests: engine
+`layout` (tree centred, root turns the tree, left-to-right), MCP `layout_page` test, app
+`the_layout_window_lays_out_a_tree_from_a_chosen_root`.
+- **Not built (tree):** a per-shape parent choice where one shape has several parents, a drawn preview, radial or compact
+  trees.
+
+## Outline window (page and diagram navigation, 2026-12-21)
+
+View > Show > Outline (ribbon command `paneOutline`) opens an Outline window: every page as `Page: <name>`, and under each its
+shapes in drawing order (group members nested under their group; a group with no shape of its own shows as a group row with
+the name from the page's group record, or "Group <id>", selecting its first member) and its connectors (their text, or
+"Connector <id>"). Clicking a page goes to it; clicking a shape or connector selects it and goes to its page if needed; the
+row of the selected shape is marked. Engine `Engine::outline_json` (`layoutcraft-engine/src/outline.rs`) builds the tree;
+tests: engine outline unit test, app `the_outline_window_lists_pages_shapes_and_selects_on_click`. Not built: renaming or
+reordering from the outline, expanding/collapsing subtrees.
 
 ## Linking data (todo T3-03 step 2, engine and MCP)
 

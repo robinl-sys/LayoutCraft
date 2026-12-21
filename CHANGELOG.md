@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- `cargo xtask bpmn-miwg` draws, renders, checks and writes back every file of the local BPMN MIWG reference set and prints a pass,
+  partial and fail table (saved in `docs/77-bpmn-miwg.md`; test ids and counts only, the reference files stay uncommitted) (#354).
 - New from template: a built-in **BPMN diagram** starter of our own on US Letter or A4: one pool with Sales and Warehouse lanes, an order
   received, checked, approved or rejected at a gateway, packed and shipped, drawn with the BPMN stencil's own masters so the page passes the
   process checks and exports as `.bpmn` (#354).

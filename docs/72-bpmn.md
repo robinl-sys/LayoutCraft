@@ -56,7 +56,9 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
   `the_reference_files_of_the_interchange_working_group_read_and_write_stably` reads `.cache/miwg-bpmn/*.bpmn` when the folder exists (it is
   git-ignored) and passes silently when it does not. To use it, put the reference files in that folder; the attribution is: BPMN MIWG test
   suite, CC BY 3.0, https://github.com/bpmn-miwg/bpmn-miwg-test-suite. On the 22 reference files so far, each one reads, writes, reads again
-  to an equal model, and writes the same bytes a second time.
+  to an equal model, and writes the same bytes a second time. `cargo xtask bpmn-miwg` draws, renders, checks and writes each file back and
+  prints the pass, partial and fail table in [77-bpmn-miwg.md](77-bpmn-miwg.md) (the stricter `bpmn_miwg.rs` test still fails on the cases
+  that lose a node, until they are fixed).
 - Our own fixtures are in `fixtures/public/bpmn/` (README there records the provenance: hand-written from the element names of the
   vocabulary, an invented extension namespace, no file or sample of any other project).
 
@@ -65,7 +67,7 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 The file layer and Phase 1 are built (below). Not built yet: a browser-shell BPMN entry, Save as `.bpmn` as the normal save, a picker for the
 reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, compensation
 and ad-hoc markers on every activity, data associations as such, and the Phase 2 items of the BPMN checklist (multi-file imports, XSD
-validation in CI, the MIWG result table, process documentation, sub-process drill-down, DI limits, localised labels). The coverage table
+validation in CI, process documentation, sub-process drill-down, DI limits, localised labels). The coverage table
 lists, per element of the vocabulary, whether it is read, written, kept as written, drawn, validated and tested.
 
 ## Phase 1: pages (2026-12-17)

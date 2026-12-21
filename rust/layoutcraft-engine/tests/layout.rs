@@ -121,3 +121,52 @@ fn a_tree_layout_left_to_right_puts_parents_left_of_their_children() {
     let (p, c) = (centre(&engine, &parent), centre(&engine, &child));
     assert!(c.0 > p.0 && (c.1 - p.1).abs() < 1e-6, "the child is to the right of the parent on the same row: {p:?} {c:?}");
 }
+
+fn shape_centre(engine: &Engine, id: &str) -> (f64, f64) {
+    let s = engine.document().unwrap().pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id)).unwrap();
+    (s.x + s.w / 2.0, s.y + s.h / 2.0)
+}
+
+#[test]
+fn a_container_and_a_list_move_as_units_with_their_contents() {
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let a = engine.draw(0, 0, 1.0, 4.0, 2.0, 4.5).unwrap();
+    let b = engine.draw(0, 0, 1.4, 3.0, 2.4, 3.5).unwrap();
+    let container = engine.insert_container(0, &[a.clone(), b.clone()]).unwrap();
+    let c = engine.draw(0, 0, 7.0, 1.0, 8.0, 1.5).unwrap();
+    engine.add_connector(0, &a, None, &c, None).unwrap();
+    let before: Vec<(f64, f64)> = [&container, &a, &b, &c].iter().map(|id| shape_centre(&engine, id)).collect();
+    let depth = engine.undo_depth();
+    let moved = engine.layout_apply(0, &[], true, 1).unwrap();
+    assert!(moved >= 1, "the unit and the outside shape moved");
+    assert_eq!(engine.undo_depth(), depth + 1, "one undo step");
+    let after: Vec<(f64, f64)> = [&container, &a, &b, &c].iter().map(|id| shape_centre(&engine, id)).collect();
+    let delta = |i: usize| (after[i].0 - before[i].0, after[i].1 - before[i].1);
+    assert!(delta(0).0.abs() > 1.0 || delta(0).1.abs() > 1.0, "the container unit moved");
+    for member in [1, 2] {
+        assert!((delta(member).0 - delta(0).0).abs() < 1e-6 && (delta(member).1 - delta(0).1).abs() < 1e-6, "member {member} moved with its container: unit {:?} member {:?}", delta(0), delta(member));
+    }
+    assert!(after[0].1 < after[3].1, "the container unit is above the shape it points to (model y runs down)");
+    engine.undo().unwrap();
+    let back: Vec<(f64, f64)> = [&container, &a, &b, &c].iter().map(|id| shape_centre(&engine, id)).collect();
+    assert_eq!(back, before, "undo restores the unit");
+
+    // a list: its items move with the list box
+    let mut listed = Engine::new();
+    listed.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let i1 = listed.draw(0, 0, 1.0, 5.0, 2.0, 5.5).unwrap();
+    let i2 = listed.draw(0, 0, 1.2, 4.0, 2.2, 4.5).unwrap();
+    let list = listed.list_create(0, &[i1.clone(), i2.clone()], 0).unwrap();
+    let out = listed.draw(0, 0, 8.0, 1.0, 9.0, 1.5).unwrap();
+    listed.add_connector(0, &i1, None, &out, None).unwrap();
+    let before: Vec<(f64, f64)> = [&list, &i1, &i2, &out].iter().map(|id| shape_centre(&listed, id)).collect();
+    let moved = listed.layout_apply(0, &[], true, 1).unwrap();
+    assert!(moved >= 1);
+    let after: Vec<(f64, f64)> = [&list, &i1, &i2, &out].iter().map(|id| shape_centre(&listed, id)).collect();
+    let delta = |i: usize| (after[i].0 - before[i].0, after[i].1 - before[i].1);
+    assert!(delta(0).0.abs() > 1.0 || delta(0).1.abs() > 1.0, "the list unit moved");
+    for item in [1, 2] {
+        assert!((delta(item).0 - delta(0).0).abs() < 1e-6 && (delta(item).1 - delta(0).1).abs() < 1e-6, "item {item} moved with its list: unit {:?} item {:?}", delta(0), delta(item));
+    }
+}

@@ -10,7 +10,7 @@
 //! Locked shapes (position locked) and shapes inside a group stay where they are and are left out of the layers. `layout_plan` only computes the
 //! moves (the preview); `layout_apply` makes them, ONE undo step. Inches, y up.
 use crate::Engine;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How far apart the shapes are put: the gap between neighbours in a layer, in inches; the gap between layers is one and a half times it.
 pub const SPACING_PRESETS: [(&str, f64); 3] = [("Tight", 0.3), ("Normal", 0.5), ("Loose", 0.9)];
@@ -30,6 +30,23 @@ struct Node {
     cy: f64,
     w: f64,
     h: f64,
+}
+
+fn uf_find(parent: &mut BTreeMap<String, String>, id: &str) -> String {
+    let current = parent.get(id).cloned().unwrap_or_else(|| id.to_string());
+    if current == id {
+        return current;
+    }
+    let root = uf_find(parent, &current);
+    parent.insert(id.to_string(), root.clone());
+    root
+}
+
+fn uf_union(parent: &mut BTreeMap<String, String>, a: &str, b: &str) {
+    let (ra, rb) = (uf_find(parent, a), uf_find(parent, b));
+    if ra != rb {
+        parent.insert(ra, rb);
+    }
 }
 
 /// The moves that lay `nodes` out along `edges` (indices into `nodes`), `down` for layers from top to bottom, else from left to right.
@@ -325,7 +342,10 @@ impl Engine {
         let height = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.height.unwrap_or(11.0);
         let info: serde_json::Value = serde_json::from_str(&self.group_info_json(page)?).map_err(|e| e.to_string())?;
         let locked: Vec<String> = info.as_array().map_or_else(Vec::new, |list| list.iter().filter(|s| s["locked"] == true || s["editable"] == false).filter_map(|s| s["id"].as_str().map(str::to_string)).collect());
-        let mut nodes: Vec<Node> = Vec::new();
+        // the page-level shapes a layout may move, with their boxes in inches (y up): centre x, y and width, height
+        let all_shape_ids: Vec<String> = page_data.shapes.iter().filter_map(|shape| shape.visio_id.clone()).collect();
+        let mut boxes: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
+        let mut page_order: Vec<String> = Vec::new();
         for shape in &page_data.shapes {
             let Some(id) = shape.visio_id.as_deref() else { continue };
             if shape.group.is_some() || locked.iter().any(|l| l == id) || (!ids.is_empty() && !ids.iter().any(|wanted| wanted == id)) {
@@ -334,14 +354,103 @@ impl Engine {
             if matches!(shape.shape_type.as_str(), "line") {
                 continue;
             }
-            nodes.push(Node { id: id.to_string(), cx: (shape.x + shape.w / 2.0) / 96.0, cy: height - (shape.y + shape.h / 2.0) / 96.0, w: shape.w / 96.0, h: shape.h / 96.0 });
+            boxes.insert(id.to_string(), ((shape.x + shape.w / 2.0) / 96.0, height - (shape.y + shape.h / 2.0) / 96.0, shape.w / 96.0, shape.h / 96.0));
+            page_order.push(id.to_string());
         }
-        let index: BTreeMap<&str, usize> = nodes.iter().enumerate().map(|(i, node)| (node.id.as_str(), i)).collect();
+        // containers and lists move as one unit with what they hold; a unit with a shape that cannot move (locked, in a group,
+        // not in the selection) is left out, so no shape is moved alone out of its container or list
+        let mut parent: BTreeMap<String, String> = page_order.iter().map(|id| (id.clone(), id.clone())).collect();
+        let mut blocked: BTreeSet<String> = Default::default();
+        let mut held_by: BTreeMap<String, String> = Default::default();
+        for record in &page_data.containers {
+            let Some(root) = record["visioId"].as_str() else { continue };
+            let mut held: Vec<String> = Vec::new();
+            for key in ["members", "items"] {
+                for id in record[key].as_array().into_iter().flatten().filter_map(|value| value.as_str()) {
+                    if all_shape_ids.iter().any(|shape| shape == id) && !held.iter().any(|seen| seen == id) {
+                        held.push(id.to_string());
+                    }
+                }
+            }
+            if held.is_empty() {
+                continue;
+            }
+            let root_movable = boxes.contains_key(root);
+            let all_held_movable = held.iter().all(|id| boxes.contains_key(id));
+            if root_movable && all_held_movable {
+                for id in &held {
+                    uf_union(&mut parent, root, id);
+                    held_by.entry(id.clone()).or_insert_with(|| root.to_string());
+                }
+            } else {
+                let movable: Vec<String> = held.iter().filter(|id| boxes.contains_key(*id)).cloned().collect();
+                if root_movable {
+                    blocked.insert(root.to_string());
+                    for id in &movable {
+                        uf_union(&mut parent, root, id);
+                    }
+                }
+                for id in movable {
+                    blocked.insert(id);
+                }
+            }
+        }
+        let mut components: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut component_order: Vec<String> = Vec::new();
+        for id in &page_order {
+            let root = uf_find(&mut parent, id);
+            if !components.contains_key(&root) {
+                component_order.push(root.clone());
+                components.insert(root.clone(), Vec::new());
+            }
+            components.get_mut(&root).map(|members| members.push(id.clone()));
+        }
+        let mut nodes: Vec<Node> = Vec::new();
+        let mut shape_to_node: BTreeMap<String, usize> = BTreeMap::new();
+        for root in component_order {
+            let Some(members) = components.remove(&root) else { continue };
+            if members.iter().any(|id| blocked.contains(id)) || blocked.contains(&root) {
+                continue;
+            }
+            // the unit is named by its top-most container or list (a unit inside another has no place of its own), else by its first shape
+            let record_roots: Vec<&str> = page_data
+                .containers
+                .iter()
+                .filter_map(|record| record["visioId"].as_str())
+                .filter(|root| members.iter().any(|id| id == root))
+                .collect();
+            let representative = record_roots
+                .iter()
+                .find(|root| !held_by.contains_key(**root))
+                .or_else(|| record_roots.first())
+                .map(|root| (*root).to_string())
+                .unwrap_or_else(|| members[0].clone());
+            let (mut left, mut right, mut bottom, mut top) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+            for id in &members {
+                if let Some(&(cx, cy, w, h)) = boxes.get(id) {
+                    left = left.min(cx - w / 2.0);
+                    right = right.max(cx + w / 2.0);
+                    bottom = bottom.min(cy - h / 2.0);
+                    top = top.max(cy + h / 2.0);
+                }
+            }
+            let slot = nodes.len();
+            nodes.push(Node { id: representative, cx: (left + right) / 2.0, cy: (bottom + top) / 2.0, w: right - left, h: top - bottom });
+            for id in members {
+                shape_to_node.insert(id, slot);
+            }
+        }
         let mut edges = Vec::new();
         for connector in &page_data.connectors {
             let sheet = |id: &Option<String>| id.as_deref().map(|id| id.strip_prefix("shape:visio:").unwrap_or(id).to_string());
-            if let (Some(a), Some(b)) = (sheet(&connector.from.shape_id).and_then(|id| index.get(id.as_str())), sheet(&connector.to.shape_id).and_then(|id| index.get(id.as_str()))) {
-                edges.push((*a, *b));
+            let (from, to) = (
+                sheet(&connector.from.shape_id).and_then(|id| shape_to_node.get(&id).copied()),
+                sheet(&connector.to.shape_id).and_then(|id| shape_to_node.get(&id).copied()),
+            );
+            if let (Some(a), Some(b)) = (from, to) {
+                if a != b {
+                    edges.push((a, b));
+                }
             }
         }
         Ok((nodes, edges))

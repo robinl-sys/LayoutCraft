@@ -56,6 +56,9 @@ the GitHub releases page.
 - Automatic layout as a tree (org chart): the Lay out the page window has a Layout choice (Layers along connectors / Tree
   (org chart)) and a Root choice; each parent is centred above its children and a chosen root turns the tree through its
   connectors. Engine `layout_tree_plan` / `layout_tree_apply`; MCP `layout_page` takes `layout: "tree"` and `root` (#349).
+- Automatic layout keeps containers and lists together: a container or list and what it holds are one unit (its box is the union of
+  the unit, connectors of its members connect the unit) and move together in the layered and the tree layout; a unit with a locked,
+  grouped or unselected shape stays put (#349).
 
 ## 0.3.2 (20 December 2026)
 

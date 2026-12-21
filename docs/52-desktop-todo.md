@@ -356,9 +356,13 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   undo step and nothing happens (no undo step) when everything is in its place.
 - **Not Visio's Re-layout Page:** it was not compared with Visio yet (the layout of Visio's own command depends on the page's layout settings; a
   measurement through the automation interface is the next step). The rules above are ours.
+- **Containers and lists as units (2026-12-21):** a container or list and what it holds move as one unit in both the layered and the
+  tree layout: the layout sees one node whose box is the union of the unit, connector edges from or to any member connect the unit,
+  and the engine's move of the container/list takes its members/items along; a unit with a locked, grouped or unselected shape is
+  left out so no shape is moved alone out of its container or list. Test: engine `a_container_and_a_list_move_as_units_with_their_contents`.
 - **Not built:** a drawn preview of the new places on the page, radial or compact layouts, long arrows that skip layers (no dummy
-  points), aligning the layers' shapes on their connectors, containers and lists as units, a tree layout that keeps several parents of
-  one shape (a tree gives each shape one parent; the first connector into it).
+  points), aligning the layers' shapes on their connectors, a tree layout that keeps several parents of one shape (a tree gives each
+  shape one parent; the first connector into it).
 
 ### Automatic layout: the desktop command (T3-02 step 2)
 

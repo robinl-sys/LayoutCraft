@@ -22766,81 +22766,86 @@ impl eframe::App for LayoutCraftApp {
             }
             let mut next = self.page_setup_jump.clone();
             let mut factor_dragged = false;
-            egui::Window::new("Page setup").open(&mut open).collapsible(false).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("pagesetup.title")).open(&mut open).collapsible(false).show(&ctx, |ui| {
                 egui::Grid::new("page-setup").num_columns(2).show(ui, |ui| {
-                    ui.label("Width");
+                    ui.label(i18n::tr("pagesetup.width"));
                     ui.add(egui::DragValue::new(&mut self.page_setup_size.0).range(0.5..=200.0).speed(0.05).suffix(" in"));
                     ui.end_row();
-                    ui.label("Height");
+                    ui.label(i18n::tr("pagesetup.height"));
                     ui.add(egui::DragValue::new(&mut self.page_setup_size.1).range(0.5..=200.0).speed(0.05).suffix(" in"));
                     ui.end_row();
                     if let Some(info) = &info {
-                        let orientation = if info["print"]["orientation"].as_u64() == Some(2) { "Landscape" } else { "Portrait" };
-                        ui.label("Print orientation");
+                        let orientation = if info["print"]["orientation"].as_u64() == Some(2) { i18n::tr("pagesetup.landscape") } else { i18n::tr("pagesetup.portrait") };
+                        ui.label(i18n::tr("pagesetup.orientation"));
                         ui.label(orientation);
                         ui.end_row();
-                        ui.label("Units");
-                        ui.label(if info["metric"].as_bool() == Some(true) { "Metric" } else { "Inches" });
+                        ui.label(i18n::tr("pagesetup.units"));
+                        ui.label(if info["metric"].as_bool() == Some(true) { i18n::tr("pagesetup.metric") } else { i18n::tr("pagesetup.inches") });
                         ui.end_row();
                     }
-                    let label = ui.label("Background page");
+                    let label = ui.label(i18n::tr("pagesetup.background"));
                     let pages: Vec<(&str, &str)> = backgrounds["backgrounds"].as_array().map_or_else(Vec::new, |list| list.iter().filter_map(|page| Some((page["id"].as_str()?, page["name"].as_str()?))).collect());
                     if pages.is_empty() {
-                        ui.label("None in this drawing");
+                        ui.label(i18n::tr("pagesetup.background_none_in_drawing"));
                     } else {
-                        let shown = pages.iter().find(|page| page.0 == background).map_or("None", |page| page.1);
+                        let none = i18n::tr("pagesetup.none");
+                        let shown: String = pages.iter().find(|page| page.0 == background).map_or_else(|| none.clone(), |page| page.1.to_string());
                         egui::ComboBox::from_id_salt("page-background")
                             .selected_text(shown)
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut background, String::new(), "None");
+                                ui.selectable_value(&mut background, String::new(), none.clone());
                                 for (id, name) in &pages {
                                     ui.selectable_value(&mut background, id.to_string(), *name);
                                 }
                             })
                             .response
                             .labelled_by(label.id)
-                            .on_hover_text("Shown beneath this page; choosing applies at once");
+                            .on_hover_text(i18n::tr("pagesetup.background_hover"));
                     }
                     ui.end_row();
                     // line jumps: which lines hop, how the hop looks and its size (Page setup > Layout and Routing in Visio); chosen at once
-                    let label = ui.label("Line jumps");
-                    let codes = [(0, "Never"), (1, "Horizontal lines hop"), (2, "Vertical lines hop"), (3, "The last routed hops"), (5, "The first routed hops")];
+                    let label = ui.label(i18n::tr("pagesetup.line_jumps"));
+                    let codes = [(0, "pagesetup.jump_never"), (1, "pagesetup.jump_horizontal"), (2, "pagesetup.jump_vertical"), (3, "pagesetup.jump_last"), (5, "pagesetup.jump_first")];
+                    let jump_code_text = jump.code.to_string();
+                    let jump_selected = codes.iter().find(|(code, _)| *code == jump.code).map_or_else(|| i18n::trf("pagesetup.jump_setting", &[("code", &jump_code_text)]), |(_, key)| i18n::tr(key));
                     egui::ComboBox::from_id_salt("line-jump-code")
-                        .selected_text(codes.iter().find(|(code, _)| *code == jump.code).map_or_else(|| format!("Setting {}", jump.code), |(_, name)| (*name).to_string()))
+                        .selected_text(jump_selected)
                         .show_ui(ui, |ui| {
-                            for (code, name) in codes {
-                                ui.selectable_value(&mut next.code, code, name);
+                            for (code, key) in codes {
+                                ui.selectable_value(&mut next.code, code, i18n::tr(key));
                             }
                         })
                         .response
                         .labelled_by(label.id)
-                        .on_hover_text("Which crossing lines jump over the other; applies at once");
+                        .on_hover_text(i18n::tr("pagesetup.line_jumps_hover"));
                     ui.end_row();
-                    let label = ui.label("Line jump style");
-                    let styles = [(1, "Arc".to_string()), (2, "Gap".to_string()), (3, "Square".to_string()), (4, "Polygon, 2 sides".to_string()), (5, "Polygon, 3 sides".to_string()), (6, "Polygon, 4 sides".to_string()), (7, "Polygon, 5 sides".to_string()), (8, "Polygon, 6 sides".to_string())];
+                    let label = ui.label(i18n::tr("pagesetup.line_jump_style"));
+                    let styles = [(1, "pagesetup.style_arc"), (2, "pagesetup.style_gap"), (3, "pagesetup.style_square"), (4, "pagesetup.style_polygon_2"), (5, "pagesetup.style_polygon_3"), (6, "pagesetup.style_polygon_4"), (7, "pagesetup.style_polygon_5"), (8, "pagesetup.style_polygon_6")];
+                    let style_number = jump.style.to_string();
+                    let style_selected = styles.iter().find(|(style, _)| *style == jump.style).map_or_else(|| if jump.style == 0 { i18n::tr("pagesetup.style_arc") } else { i18n::trf("pagesetup.style_setting", &[("style", &style_number)]) }, |(_, key)| i18n::tr(key));
                     egui::ComboBox::from_id_salt("line-jump-style")
-                        .selected_text(styles.iter().find(|(style, _)| *style == jump.style).map_or_else(|| if jump.style == 0 { "Arc".to_string() } else { format!("Style {}", jump.style) }, |(_, name)| name.clone()))
+                        .selected_text(style_selected)
                         .show_ui(ui, |ui| {
-                            for (style, name) in &styles {
-                                ui.selectable_value(&mut next.style, *style, name);
+                            for (style, key) in styles {
+                                ui.selectable_value(&mut next.style, style, i18n::tr(key));
                             }
                         })
                         .response
                         .labelled_by(label.id)
-                        .on_hover_text("The shape of the jump; applies at once");
+                        .on_hover_text(i18n::tr("pagesetup.line_jump_style_hover"));
                     ui.end_row();
-                    let label = ui.label("Line jump width");
+                    let label = ui.label(i18n::tr("pagesetup.line_jump_width"));
                     let response = ui
                         .add(egui::DragValue::new(&mut next.factor_x).range(0.1..=10.0).speed(0.05).update_while_editing(false))
                         .labelled_by(label.id)
-                        .on_hover_text("How wide a jump is, as a factor of the standard width (0.1 to 10); applies at once");
+                        .on_hover_text(i18n::tr("pagesetup.line_jump_width_hover"));
                     factor_dragged |= response.dragged();
                     ui.end_row();
-                    let label = ui.label("Line jump height");
+                    let label = ui.label(i18n::tr("pagesetup.line_jump_height"));
                     let response = ui
                         .add(egui::DragValue::new(&mut next.factor_y).range(0.1..=10.0).speed(0.05).update_while_editing(false))
                         .labelled_by(label.id)
-                        .on_hover_text("How high a jump rises, as a factor of the standard height (0.1 to 10); applies at once");
+                        .on_hover_text(i18n::tr("pagesetup.line_jump_height_hover"));
                     factor_dragged |= response.dragged();
                     ui.end_row();
                 });
@@ -22850,12 +22855,12 @@ impl eframe::App for LayoutCraftApp {
                 }
                 for page in backgrounds["backgrounds"].as_array().into_iter().flatten() {
                     if let (Some(id), Some(name)) = (page["id"].as_str(), page["name"].as_str()) {
-                        if ui.button(format!("Make {name} an ordinary page")).on_hover_text("It gets a page tab again; pages that showed it no longer do").clicked() {
+                        if ui.button(i18n::trf("pagesetup.make_ordinary", &[("name", name)])).on_hover_text(i18n::tr("pagesetup.ordinary_hover")).clicked() {
                             ordinary = Some(id.to_string());
                         }
                     }
                 }
-                if ui.button("Apply").clicked() {
+                if ui.button(i18n::tr("common.apply")).clicked() {
                     apply = true;
                 }
             });

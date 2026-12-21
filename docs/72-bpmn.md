@@ -62,9 +62,11 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 
 ## What is not done yet
 
-Everything past the file layer: the notation stencils and masters, the mapping from a page to the model and back, a "check the diagram"
-validator, layout of BPMN pages, the MCP tools, import and export from the app. The coverage table lists, per element of the vocabulary,
-whether it is read, written, kept as written, drawn, validated and tested.
+The file layer and Phase 1 are built (below). Not built yet: a browser-shell BPMN entry, Save as `.bpmn` as the normal save, a picker for the
+reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, compensation
+and ad-hoc markers on every activity, data associations as such, and the Phase 2 items of the BPMN checklist (multi-file imports, XSD
+validation in CI, the MIWG result table, process documentation, sub-process drill-down, DI limits, localised labels). The coverage table
+lists, per element of the vocabulary, whether it is read, written, kept as written, drawn, validated and tested.
 
 ## Phase 1: pages (2026-12-17)
 
@@ -83,10 +85,16 @@ whether it is read, written, kept as written, drawn, validated and tested.
   call targets, loop details, documentation and extension content, the ids of processes and the collaboration, and the root elements the page has
   no notation for (messages, errors, item definitions, ...). Elements the diagram never showed are carried along; an element that was drawn and
   deleted by hand stays deleted. A drawing that did not come from a file is written with ids made from its shapes.
+- **Template (2026-12-21).** File > New from template (and MCP `new_from_template`) has a **BPMN diagram** built-in starter of our own: one pool
+  with two lanes (Sales and Warehouse), an order received, checked and approved at an exclusive gateway (conditional yes to packing, default no
+  to rejected), packed, shipped and ended, with six sequence flows. Its hand-written BPMN string (in `builtin_templates.rs`, written for this
+  template) goes through the same reader and BPMN stencil masters on the page the template made, so US Letter, A4 and metric units are kept and
+  the drawing carries Shape Data and exports as `.bpmn`. Test `the_bpmn_template_is_a_pool_with_two_lanes_that_exports_as_bpmn`.
 - **MCP.** `import_bpmn` (a `.bpmn` file below the root, drawn on a new page, returns the losses) and `export_bpmn` (writes a `.bpmn` file below the
   root, returns the notes); both refuse paths outside the roots the server started with (107 tools).
 - **Desktop app.** File > Open takes `.bpmn` (the drawing is not tied to the file, so Ctrl+S never writes a drawing over it; the status line says what
   was not drawn), and File > Export has "BPMN 2.0" for the current page. Not built: a browser-shell entry (wasm), Save as `.bpmn` as the normal save.
+  The BPMN diagram starter is described under Template below.
 - **Checks.** `layoutcraft-bpmn/src/check.rs` states the rules by element name, in our own words: start and end events present and used as such,
   nothing leading to or from a flow node without reason, boundary events with a host and a trigger, gateway ways out with a condition or a default,
   event-based gateway targets, sequence flows that stay inside their process, message flows between pools, default flows, unique ids. `Engine::check_bpmn`

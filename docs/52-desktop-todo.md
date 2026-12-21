@@ -351,12 +351,12 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 ## Built-in templates (todo T3-04 step 1)
 
 2026-12-17. File > New from template has a "Built in" row above the folder list: **Flowchart**, **Org chart**, **Timeline**, **Network**, **Floor plan**,
-**Cross-functional flowchart** and **Basic electrical**, and a check box "A4 paper (otherwise US Letter)". Code: `layoutcraft-engine/src/builtin_templates.rs`
+**Cross-functional flowchart**, **Basic electrical** and **BPMN diagram**, and a check box "A4 paper (otherwise US Letter)". Code: `layoutcraft-engine/src/builtin_templates.rs`
 (`BUILTIN_TEMPLATES`, `Engine::new_from_builtin(id, metric)`).
 
-- **Provenance:** every template is built at run time from our own plain shapes (rectangles, rounded boxes, a diamond, ellipses, text boxes, a line) and
-  glued connectors by the drawing functions of the engine. There is no stored template file, no stencil geometry and no artwork of anyone else, so no
-  provenance entry is needed beyond this one (`AGENTS.md` 16, 21).
+- **Provenance:** every template is built at run time from our own shapes and glued connectors by the drawing functions of the engine (the BPMN
+  starter from a hand-written BPMN string of our own, drawn with our own BPMN stencil masters through the same reader as an imported file). There is
+  no stored template file, no stencil geometry and no artwork of anyone else, so no provenance entry is needed beyond this one (`AGENTS.md` 16, 21).
 - The new drawing has no undo history and belongs to no file, like a drawing from a `.vstx` template.
 - Tests: engine `builtin_templates.rs` (shapes, texts, connectors, saved and read again, A4 and Letter, shapes inside the page) and the app frame test
   `a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen`.
@@ -365,6 +365,11 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - 2026-12-20: **Cross-functional flowchart** (Customer, Operations and Delivery lanes, with Request -> Check details -> Approve? -> Record order -> Ship
   connected across them) added; its lane bodies and headers are plain rectangles drawn by the template.
 - 2026-12-20: **Basic electrical** (Battery 12 V -> Switch -> Lamp -> Resistor -> Ammeter in one circuit loop) added; the todo's last built-in template.
+- 2026-12-21: **BPMN diagram** (one pool with Sales and Warehouse lanes: Order received -> Check order -> Approved? with a conditional yes to Pack
+  goods -> Ship goods -> Shipped and a default no to Rejected) added. Its hand-written BPMN model is read by the BPMN reader and drawn with the
+  BPMN stencil's masters on the blank page the template made (so US Letter, A4 and metric units are kept, the shapes carry their `BPMN_Id` and
+  `BPMN_Type` rows and the drawing passes the process checks and exports as `.bpmn`); test
+  `the_bpmn_template_is_a_pool_with_two_lanes_that_exports_as_bpmn`.
 - **MCP (2026-12-20):** `new_from_template` starts a drawing from any built-in template id with optional `metric` (A4) paper; test `new_from_template_builds_a_built_in_template_drawing` (tool list 106).
 - **Built-in stencils:** More shapes > Built-in stencils lists Basic shapes (16 masters), Flowchart (14), General (23), Network (14),
   UML (14) and BPMN (139), read-only and embedded like `Basic.vssx`; connection points come from the SVG sources ([62](62-open-stencils.md)).

@@ -9,6 +9,9 @@ the GitHub releases page.
 
 ## Not released yet
 
+- New from template: a built-in **BPMN diagram** starter of our own on US Letter or A4: one pool with Sales and Warehouse lanes, an order
+  received, checked, approved or rejected at a gateway, packed and shipped, drawn with the BPMN stencil's own masters so the page passes the
+  process checks and exports as `.bpmn` (#354).
 - GraphML export writes containers and lists as their node with a nested `<graph>` holding the shapes inside (nested ones
   flattened into the outer graph and noted); the GraphML reader already draws them flat (#354).
 - Graphviz DOT export writes containers and lists as `subgraph cluster_...` blocks with their shapes inside (the container or

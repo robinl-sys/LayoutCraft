@@ -756,6 +756,16 @@ impl Engine {
     /// A Bizagi `.bpm` file is recognised by its content (a ZIP with ModelInfo.xml and a `.diag` archive) and read with the read-only
     /// `.bpm` reader into the same model, so it is drawn and exported as `.bpmn` like any BPMN file; no `.bpm` is ever written.
     pub fn import_bpmn(&mut self, bytes: &[u8], name: &str) -> Result<BpmnImport, String> {
+        self.import_bpmn_with(bytes, name, None)
+    }
+
+    /// Draw our own BPMN starter (a built-in template) on the blank page 0 the template already made, with that page's own size and units:
+    /// the same reader, notation and Shape Data rows as `import_bpmn`, only the page is kept instead of being made to fit the file.
+    pub(crate) fn import_bpmn_template(&mut self, bytes: &[u8], name: &str, width: f64, height: f64) -> Result<BpmnImport, String> {
+        self.import_bpmn_with(bytes, name, Some((width, height)))
+    }
+
+    fn import_bpmn_with(&mut self, bytes: &[u8], name: &str, template_page: Option<(f64, f64)>) -> Result<BpmnImport, String> {
         let (defs, report) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
             layoutcraft_bpmn::bizagi::read_bpm(bytes).map_err(|e| e.to_string())?
         } else {
@@ -818,7 +828,7 @@ impl Engine {
             let page_name = if made_pages == 0 { page_name.clone() } else { self.unique_page_name(page_name) };
             let page_notes: Vec<String> = if multiple { plan.notes.iter().map(|note| format!("Page \"{page_name}\": {note}")).collect() } else { plan.notes.clone() };
             page_losses.extend(page_notes);
-            let (_, page_shapes, page_connectors) = self.draw_plan(plan, &page_name, &mut page_losses, made_pages == 0)?;
+            let (_, page_shapes, page_connectors) = self.draw_plan(plan, &page_name, &mut page_losses, made_pages == 0, if page_index == 0 { template_page } else { None })?;
             shapes += page_shapes;
             connectors += page_connectors;
             losses.extend(page_losses);
@@ -851,7 +861,7 @@ impl Engine {
         base.to_string()
     }
 
-    fn draw_plan(&mut self, plan: &Plan, name: &str, losses: &mut Vec<String>, first_page: bool) -> Result<(usize, usize, usize), String> {
+    fn draw_plan(&mut self, plan: &Plan, name: &str, losses: &mut Vec<String>, first_page: bool, template_page: Option<(f64, f64)>) -> Result<(usize, usize, usize), String> {
         let (mut right, mut bottom) = (0.0f64, 0.0f64);
         let (mut left, mut top) = (f64::MAX, f64::MAX);
         for item in &plan.items {
@@ -860,23 +870,28 @@ impl Engine {
             right = right.max(item.rect.0 + item.rect.2);
             bottom = bottom.max(item.rect.1 + item.rect.3 + if item.label_rect.is_some() { 0.0 } else { 24.0 });
         }
-        // the whole drawing moves so that its top left corner is a margin from the page's
-        let (shift_x, shift_y) = (MARGIN_IN * PX - left, MARGIN_IN * PX - top);
-        let page_w = ((right - left) / PX + 2.0 * MARGIN_IN).max(4.0);
-        let page_h = ((bottom - top) / PX + 2.0 * MARGIN_IN).max(3.0);
-        let (page_w, page_h) = ((page_w * 4.0).ceil() / 4.0, (page_h * 4.0).ceil() / 4.0);
-        let page = if first_page {
-            self.new_blank(page_w, page_h, false, name)?;
-            0
+        let fit_w = ((right - left) / PX + 2.0 * MARGIN_IN).max(4.0);
+        let fit_h = ((bottom - top) / PX + 2.0 * MARGIN_IN).max(3.0);
+        let (fit_w, fit_h) = ((fit_w * 4.0).ceil() / 4.0, (fit_h * 4.0).ceil() / 4.0);
+        // a file's drawing is placed a margin from the top left of a page made to fit it; our own template is centred on the page it starts,
+        // which keeps the page size and units (metric or US) the template chose
+        let (shift_x, shift_y, page, page_h) = if let Some((width, height)) = template_page {
+            ((width * PX - (right - left)) / 2.0 - left, (height * PX - (bottom - top)) / 2.0 - top, 0, height)
         } else {
-            let after = self.page_count().ok_or("no document")?.checked_sub(1).ok_or("no page to add one after")?;
-            let page: usize = self.page_op(1, after, 0, name)?.parse().map_err(|_| "the new page number is not a number".to_string())?;
-            let size: Value = self.page_size_json(page).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
-            let same_size = (size["w"].as_f64().unwrap_or(0.0) - page_w).abs() < 0.01 && (size["h"].as_f64().unwrap_or(0.0) - page_h).abs() < 0.01;
-            if !same_size {
-                self.page_op(6, page, 0, &format!("{page_w},{page_h}"))?;
-            }
-            page
+            let page = if first_page {
+                self.new_blank(fit_w, fit_h, false, name)?;
+                0
+            } else {
+                let after = self.page_count().ok_or("no document")?.checked_sub(1).ok_or("no page to add one after")?;
+                let page: usize = self.page_op(1, after, 0, name)?.parse().map_err(|_| "the new page number is not a number".to_string())?;
+                let size: Value = self.page_size_json(page).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
+                let same_size = (size["w"].as_f64().unwrap_or(0.0) - fit_w).abs() < 0.01 && (size["h"].as_f64().unwrap_or(0.0) - fit_h).abs() < 0.01;
+                if !same_size {
+                    self.page_op(6, page, 0, &format!("{fit_w},{fit_h}"))?;
+                }
+                page
+            };
+            (MARGIN_IN * PX - left, MARGIN_IN * PX - top, page, fit_h)
         };
         let stencil: Value = serde_json::from_str(&self.stencil_bundled("BPMN")?).map_err(|e| e.to_string())?;
         let stencil_index = stencil["index"].as_u64().ok_or("no stencil index")? as usize;

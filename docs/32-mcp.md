@@ -41,7 +41,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `validate_package` | check a Visio package below the root without opening it: ZIP, content types, relationships, XML; returns `{opens, errors, warnings, diagnostics}` in a fixed order ([53](53-package-check.md)) | Tool | What it does |
 |---|---|
 | `new_drawing` | empty drawing, `width`, `height` (inches), `metric`, `name` |
-| `new_from_template` | a new drawing from a built-in template of our own: `template` one of `flowchart`, `org-chart`, `timeline`, `network`, `floor-plan`, `cross-functional`, `basic-electrical`; `metric` true for A4 paper (otherwise US Letter) ([52](52-desktop-todo.md)) |
+| `new_from_template` | a new drawing from a built-in template of our own: `template` one of `flowchart`, `org-chart`, `timeline`, `network`, `floor-plan`, `cross-functional`, `basic-electrical`, `bpmn`; `metric` true for A4 paper (otherwise US Letter) ([52](52-desktop-todo.md)) |
 | `open` / `save` | `.vsdx`, `.drawio`, `.excalidraw`, `.dxf` (open; a `.dxf` becomes a new drawing and the answer says what was not imported) and `.vsdx` (save), below the root |
 | `export` | `svg`, `png`, `dxf`, `excalidraw`, `mermaid`, `dot` or `graphml` (one page), `drawio` (all pages), `pptx` (all pages as slides, needs a path), `share` (read-only HTML); with `path` it writes the file, without it returns the text (`png` and `pptx` need a path; for `png`, `scale` 0.1 to 8 or `dpi` 48 to 600 — 96 = screen size, not both — and `transparent` true leaves the paper colour out) |
 | `list_pages`, `list_shapes` | pages with sizes and shape counts; shapes with id, type, x, y, w, h, rotation, text, fill, line |

@@ -12,7 +12,112 @@ pub const BUILTIN_TEMPLATES: &[(&str, &str, &str)] = &[
     ("floor-plan", "Floor plan", "Three rooms around a hall, with a table in the hall"),
     ("cross-functional", "Cross-functional flowchart", "Three lanes with a request, a check, an approval, an order and a shipment"),
     ("basic-electrical", "Basic electrical", "A battery, a switch, a lamp, a resistor and an ammeter in one circuit"),
+    ("bpmn", "BPMN diagram", "One pool with two lanes: an order is received, checked, approved or rejected, packed and shipped"),
 ];
+
+/// Our own BPMN collaboration starter: hand-written for this template (nothing copied or taken from a file of another tool). It is read by
+/// the same BPMN reader as an imported file, so the shapes are the BPMN stencil's masters with their Shape Data rows and the page exports as
+/// a `.bpmn` file. Its bounds (900 x 620, with room for the labels under the events and gateway) fit inside both US Letter and A4.
+const STARTER_BPMN: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_Starter" name="BPMN diagram" targetNamespace="https://layoutcraft.invalid/builtin/bpmn-starter">
+  <bpmn:collaboration id="Collaboration_Starter" name="Order handling">
+    <bpmn:participant id="Participant_Starter" name="Order handling" processRef="Process_Starter"/>
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Starter" name="Order handling" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Starter">
+      <bpmn:lane id="Lane_Sales" name="Sales">
+        <bpmn:flowNodeRef>Start_Received</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Check</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Approved</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Rejected</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Warehouse" name="Warehouse">
+        <bpmn:flowNodeRef>Task_Pack</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Ship</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Shipped</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_Received" name="Order received">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Task_Check" name="Check order">
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_Approved" name="Approved?" default="Flow_No">
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_Yes</bpmn:outgoing>
+      <bpmn:outgoing>Flow_No</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="End_Rejected" name="Rejected">
+      <bpmn:incoming>Flow_No</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Task_Pack" name="Pack goods">
+      <bpmn:incoming>Flow_Yes</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:task id="Task_Ship" name="Ship goods">
+      <bpmn:incoming>Flow_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_4</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="End_Shipped" name="Shipped">
+      <bpmn:incoming>Flow_4</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_Received" targetRef="Task_Check"/>
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Task_Check" targetRef="Gateway_Approved"/>
+    <bpmn:sequenceFlow id="Flow_Yes" name="yes" sourceRef="Gateway_Approved" targetRef="Task_Pack">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="text/plain">approved</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_No" name="no" sourceRef="Gateway_Approved" targetRef="End_Rejected"/>
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="Task_Pack" targetRef="Task_Ship"/>
+    <bpmn:sequenceFlow id="Flow_4" sourceRef="Task_Ship" targetRef="End_Shipped"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_Starter" name="Order handling">
+    <bpmndi:BPMNPlane id="Plane_Starter" bpmnElement="Collaboration_Starter">
+      <bpmndi:BPMNShape id="Shape_Participant" bpmnElement="Participant_Starter" isHorizontal="true">
+        <dc:Bounds x="0" y="0" width="900" height="620"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Sales" bpmnElement="Lane_Sales" isHorizontal="true">
+        <dc:Bounds x="30" y="0" width="870" height="310"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Warehouse" bpmnElement="Lane_Warehouse" isHorizontal="true">
+        <dc:Bounds x="30" y="310" width="870" height="310"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Start_Received" bpmnElement="Start_Received">
+        <dc:Bounds x="80" y="137" width="36" height="36"/>
+        <bpmndi:BPMNLabel><dc:Bounds x="60" y="178" width="76" height="14"/></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Check" bpmnElement="Task_Check">
+        <dc:Bounds x="170" y="115" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Gateway_Approved" bpmnElement="Gateway_Approved" isMarkerVisible="true">
+        <dc:Bounds x="320" y="130" width="50" height="50"/>
+        <bpmndi:BPMNLabel><dc:Bounds x="322" y="186" width="46" height="14"/></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_Rejected" bpmnElement="End_Rejected">
+        <dc:Bounds x="520" y="137" width="36" height="36"/>
+        <bpmndi:BPMNLabel><dc:Bounds x="504" y="178" width="68" height="14"/></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Pack" bpmnElement="Task_Pack">
+        <dc:Bounds x="430" y="425" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_Ship" bpmnElement="Task_Ship">
+        <dc:Bounds x="600" y="425" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_Shipped" bpmnElement="End_Shipped">
+        <dc:Bounds x="790" y="447" width="36" height="36"/>
+        <bpmndi:BPMNLabel><dc:Bounds x="774" y="488" width="68" height="14"/></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_Flow_1" bpmnElement="Flow_1"><di:waypoint x="116" y="155"/><di:waypoint x="170" y="155"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_2" bpmnElement="Flow_2"><di:waypoint x="270" y="155"/><di:waypoint x="320" y="155"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_Yes" bpmnElement="Flow_Yes"><di:waypoint x="345" y="180"/><di:waypoint x="345" y="465"/><di:waypoint x="430" y="465"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_No" bpmnElement="Flow_No"><di:waypoint x="370" y="155"/><di:waypoint x="520" y="155"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_3" bpmnElement="Flow_3"><di:waypoint x="530" y="465"/><di:waypoint x="600" y="465"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_4" bpmnElement="Flow_4"><di:waypoint x="700" y="465"/><di:waypoint x="790" y="465"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
+"##;
 
 const ROUNDED: i32 = 1;
 const ELLIPSE: i32 = 2;
@@ -33,6 +138,7 @@ impl Engine {
             "floor-plan" => self.template_floor_plan(width, height)?,
             "cross-functional" => self.template_cross_functional(width, height)?,
             "basic-electrical" => self.template_electrical(width, height)?,
+            "bpmn" => self.template_bpmn(width, height, name)?,
             _ => self.template_timeline(width, height)?,
         }
         self.history.clear();
@@ -154,6 +260,12 @@ impl Engine {
         self.add_connector(0, &resistor, None, &ammeter, None)?;
         self.add_connector(0, &ammeter, None, &battery, None)?;
         Ok(())
+    }
+
+    /// The BPMN collaboration starter: the same reader and BPMN stencil masters as an imported `.bpmn` file, drawn on the blank page the
+    /// template already made, so its page size and units stay as chosen and the drawing exports back as `.bpmn`.
+    fn template_bpmn(&mut self, width: f64, height: f64, name: &str) -> Result<(), String> {
+        self.import_bpmn_template(STARTER_BPMN.as_bytes(), name, width, height).map(|_| ()).map_err(|e| format!("the BPMN template did not draw: {e}"))
     }
 
     fn template_floor_plan(&mut self, width: f64, height: f64) -> Result<(), String> {

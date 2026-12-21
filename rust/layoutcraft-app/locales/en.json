@@ -171,5 +171,13 @@
   "undo.undo_hint": "Undo, newest first. Pick a step to undo it and everything after it.",
   "undo.redo_hint": "Redo, next first. Pick a step to redo it and the steps before it.",
   "undo.change": "Change",
-  "undo.step": "{at}. {name}"
+  "undo.step": "{at}. {name}",
+  "recover.title": "Recovered drawings",
+  "recover.note": "LayoutCraft did not close normally last time. These copies of drawings with unsaved changes were kept. The files themselves were not changed.",
+  "recover.just_now": "just now",
+  "recover.minutes_ago": "{minutes} min ago",
+  "recover.kept": "{name} (kept {age})",
+  "recover.open": "Open",
+  "recover.open_hover": "Open the copy as a new unsaved drawing",
+  "recover.discard": "Discard"
 }

@@ -23469,16 +23469,17 @@ impl eframe::App for LayoutCraftApp {
         if !self.recovery_offer.is_empty() {
             let mut open = true;
             let (mut opened, mut dropped) = (None, None);
-            egui::Window::new("Recovered drawings").open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| {
-                ui.label("LayoutCraft did not close normally last time. These copies of drawings with unsaved changes were kept. The files themselves were not changed.");
+            egui::Window::new(i18n::tr("recover.title")).open(&mut open).collapsible(false).default_width(480.0).show(&ctx, |ui| {
+                ui.label(i18n::tr("recover.note"));
                 for (at, found) in self.recovery_offer.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        let age = found.saved.elapsed().map_or_else(|_| "just now".to_string(), |age| format!("{} min ago", age.as_secs() / 60));
-                        ui.label(format!("{} (kept {age})", found.name()));
-                        if ui.button("Open").on_hover_text("Open the copy as a new unsaved drawing").clicked() {
+                        let age = found.saved.elapsed().map_or_else(|_| i18n::tr("recover.just_now"), |age| { let minutes = (age.as_secs() / 60).to_string(); i18n::trf("recover.minutes_ago", &[("minutes", &minutes)]) });
+                        let name = found.name();
+                        ui.label(i18n::trf("recover.kept", &[("name", &name), ("age", &age)]));
+                        if ui.button(i18n::tr("recover.open")).on_hover_text(i18n::tr("recover.open_hover")).clicked() {
                             opened = Some(at);
                         }
-                        if ui.button("Discard").clicked() {
+                        if ui.button(i18n::tr("recover.discard")).clicked() {
                             dropped = Some(at);
                         }
                     });

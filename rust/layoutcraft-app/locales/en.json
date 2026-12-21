@@ -34,5 +34,16 @@
   "ruler.ruler_zero": "Ruler zero at",
   "ruler.ruler_zero_hint": "where the rulers count from",
   "ruler.note": "The grid origin and a different spacing up than across are kept in the file; the grid shown here uses the spacing across.",
-  "ruler.not_number": "{text} is not a number"
+  "ruler.not_number": "{text} is not a number",
+  "background.title": "Background page",
+  "background.note": "A background page has no tab of its own; Page Setup shows which page it lies beneath.",
+  "background.beneath": "Shown beneath this page",
+  "background.none": "None",
+  "background.no_backgrounds": "No background pages yet.",
+  "background.make": "Make this page a background page",
+  "background.make_hover": "It leaves the tabs; Page Setup makes it an ordinary page again",
+  "background.paper": "Paper colour...",
+  "paper.title": "Paper colour",
+  "paper.note": "Only the view: the drawing, its export and its print are not changed.",
+  "paper.white": "White"
 }

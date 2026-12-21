@@ -13887,13 +13887,14 @@ impl LayoutCraftApp {
         });
         let (mut open, mut chosen) = (true, assigned.clone());
         let mut make_background = false;
-        egui::Window::new("Background page").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.label("A background page has no tab of its own; Page Setup shows which page it lies beneath.");
+        egui::Window::new(i18n::tr("background.title")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(i18n::tr("background.note"));
             ui.horizontal(|ui| {
-                let label = ui.label("Shown beneath this page");
-                let shown = pages.iter().find(|(id, _)| *id == chosen).map_or("None", |(_, name)| name.as_str());
+                let label = ui.label(i18n::tr("background.beneath"));
+                let none = i18n::tr("background.none");
+                let shown = pages.iter().find(|(id, _)| *id == chosen).map_or(none.as_str(), |(_, name)| name.as_str());
                 egui::ComboBox::from_id_salt("background-page").selected_text(shown).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut chosen, String::new(), "None");
+                    ui.selectable_value(&mut chosen, String::new(), none.clone());
                     for (id, name) in &pages {
                         ui.selectable_value(&mut chosen, id.clone(), name);
                     }
@@ -13902,12 +13903,12 @@ impl LayoutCraftApp {
                 .labelled_by(label.id);
             });
             if pages.is_empty() {
-                ui.label(egui::RichText::new("No background pages yet.").small().weak());
+                ui.label(egui::RichText::new(i18n::tr("background.no_backgrounds")).small().weak());
             }
-            if ui.button("Make this page a background page").on_hover_text("It leaves the tabs; Page Setup makes it an ordinary page again").clicked() {
+            if ui.button(i18n::tr("background.make")).on_hover_text(i18n::tr("background.make_hover")).clicked() {
                 make_background = true;
             }
-            if ui.button("Paper colour...").clicked() {
+            if ui.button(i18n::tr("background.paper")).clicked() {
                 self.paper_draft = self.paper_colour;
                 self.paper_open = true;
             }
@@ -13931,17 +13932,17 @@ impl LayoutCraftApp {
             return;
         }
         let (mut open, mut apply, mut white, mut cancel) = (true, false, false, false);
-        egui::Window::new("Paper colour").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.label("Only the view: the drawing, its export and its print are not changed.");
+        egui::Window::new(i18n::tr("paper.title")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(i18n::tr("paper.note"));
             let [r, g, b] = self.paper_draft;
             let mut colour = [r, g, b];
             if colourpicker::picker(ui, &mut colour) {
                 self.paper_draft = colour;
             }
             ui.horizontal(|ui| {
-                white = ui.button("White").clicked();
-                apply = ui.button("Apply").clicked();
-                cancel = ui.button("Cancel").clicked();
+                white = ui.button(i18n::tr("paper.white")).clicked();
+                apply = ui.button(i18n::tr("common.apply")).clicked();
+                cancel = ui.button(i18n::tr("common.cancel")).clicked();
             });
         });
         if white {

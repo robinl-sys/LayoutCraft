@@ -19532,30 +19532,30 @@ impl LayoutCraftApp {
         }
         let page_name = self.page_names().get(page).cloned().unwrap_or_else(|| format!("Page {}", page + 1));
         let mut open = true;
-        egui::Window::new("Shape Formulas").open(&mut open).collapsible(true).default_width(460.0).show(ctx, |ui| {
+        egui::Window::new(i18n::tr("sheet.title")).open(&mut open).collapsible(true).default_width(460.0).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                for (scope, name) in [(SheetScope::Shape, "Shape"), (SheetScope::Page, "Page"), (SheetScope::Document, "Document")] {
-                    ui.radio_value(&mut pane.scope, scope, name);
+                for (scope, name) in [(SheetScope::Shape, "sheet.scope_shape"), (SheetScope::Page, "sheet.scope_page"), (SheetScope::Document, "sheet.scope_document")] {
+                    ui.radio_value(&mut pane.scope, scope, i18n::tr(name));
                 }
             });
             let Some((scope, _, shape, _)) = &pane.key else {
-                ui.label("Select one shape to see its formulas, or choose Page or Document.");
+                ui.label(i18n::tr("sheet.pick"));
                 return;
             };
             ui.label(match scope {
-                SheetScope::Shape => format!("Shape {shape} (read only)"),
-                SheetScope::Page => format!("Page {page_name} (read only)"),
-                SheetScope::Document => "The document (read only)".to_string(),
+                SheetScope::Shape => i18n::trf("sheet.shape_line", &[("shape", shape)]),
+                SheetScope::Page => i18n::trf("sheet.page_line", &[("name", &page_name)]),
+                SheetScope::Document => i18n::tr("sheet.document_line"),
             });
             if pane.groups.is_empty() {
-                ui.label("These cells cannot be read.");
+                ui.label(i18n::tr("sheet.unreadable"));
             }
             egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                 for (at, group) in pane.groups.iter().enumerate() {
                     egui::CollapsingHeader::new(&group.title).id_salt(("sheet", at)).default_open(at == 0).show(ui, |ui| {
                         egui::Grid::new(("sheet-grid", at)).num_columns(3).striped(true).show(ui, |ui| {
-                            for heading in ["Cell", "Value", "Formula"] {
-                                ui.strong(heading);
+                            for heading in ["sheet.cell", "sheet.value", "sheet.formula"] {
+                                ui.strong(i18n::tr(heading));
                             }
                             ui.end_row();
                             for (cell, value, formula) in &group.rows {
@@ -19589,12 +19589,12 @@ impl LayoutCraftApp {
         };
         let (mut open, mut apply, mut cancel) = (true, false, false);
         let title = match draft.key {
-            "fill" => "Fill colour",
-            "textColor" => "Text colour",
-            _ => "Line colour",
+            "fill" => i18n::tr("colour.fill"),
+            "textColor" => i18n::tr("colour.text"),
+            _ => i18n::tr("colour.line"),
         };
         egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            let label = ui.label("Colour code (#rrggbb)");
+            let label = ui.label(i18n::tr("colour.code"));
             let field = ui.add(egui::TextEdit::singleline(&mut draft.text).hint_text(hex(current)).desired_width(100.0)).labelled_by(label.id);
             if std::mem::take(&mut draft.focus) {
                 field.request_focus();
@@ -19606,11 +19606,11 @@ impl LayoutCraftApp {
                 draft.text = hex(picked);
             }
             if draft.refused {
-                ui.colored_label(appearance::chrome(ui.visuals().dark_mode).warning, "Type a colour as #rrggbb, or pick one.");
+                ui.colored_label(appearance::chrome(ui.visuals().dark_mode).warning, i18n::tr("colour.refused"));
             }
             ui.horizontal(|ui| {
-                apply |= ui.button("Apply").clicked();
-                cancel = ui.button("Cancel").clicked();
+                apply |= ui.button(i18n::tr("common.apply")).clicked();
+                cancel = ui.button(i18n::tr("common.cancel")).clicked();
             });
         });
         if apply {

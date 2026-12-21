@@ -110,5 +110,22 @@
   "borders.title": "Borders & Titles",
   "borders.style": "Style",
   "borders.title_field": "Title",
-  "borders.remove": "Remove"
+  "borders.remove": "Remove",
+  "sheet.title": "Shape Formulas",
+  "sheet.scope_shape": "Shape",
+  "sheet.scope_page": "Page",
+  "sheet.scope_document": "Document",
+  "sheet.pick": "Select one shape to see its formulas, or choose Page or Document.",
+  "sheet.shape_line": "Shape {shape} (read only)",
+  "sheet.page_line": "Page {name} (read only)",
+  "sheet.document_line": "The document (read only)",
+  "sheet.unreadable": "These cells cannot be read.",
+  "sheet.cell": "Cell",
+  "sheet.value": "Value",
+  "sheet.formula": "Formula",
+  "colour.fill": "Fill colour",
+  "colour.text": "Text colour",
+  "colour.line": "Line colour",
+  "colour.code": "Colour code (#rrggbb)",
+  "colour.refused": "Type a colour as #rrggbb, or pick one."
 }

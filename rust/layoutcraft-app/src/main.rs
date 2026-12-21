@@ -5537,6 +5537,33 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(last.center().y > 0.0 && last.center().y < 900.0, "the last row scrolled into the window: {last:?}");
     }
 
+    /// The Keyboard shortcuts window has a search box: rows whose keys or action hold the text (without case) stay, the rest go;
+    /// a group's name shows all its rows, and a search with no match says so.
+    #[test]
+    fn the_keyboard_shortcuts_window_filters_rows_by_search() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.help_shortcuts_open = true;
+        driver.frames(4);
+        assert!(!driver.texts("Search shortcuts").is_empty(), "the search box has a label");
+        assert!(!driver.texts("Undo").is_empty() && !driver.texts("Redo").is_empty(), "all rows show before a search");
+        driver.app.shortcut_search = "zoom".to_string();
+        driver.frames(3);
+        assert!(!driver.texts("Zoom in / out").is_empty() && !driver.texts("Zoom at the pointer").is_empty(), "actions holding zoom stay");
+        assert!(driver.texts("Undo").is_empty() && driver.texts("Move it").is_empty(), "other groups' rows are filtered out");
+        driver.app.shortcut_search = "ctrl+shift+w".to_string();
+        driver.frames(3);
+        assert!(!driver.texts("Fit the page to the window").is_empty() && driver.texts("Zoom in / out").is_empty(), "keys are searched without case");
+        driver.app.shortcut_search = "Editing".to_string();
+        driver.frames(3);
+        assert!(!driver.texts("Undo").is_empty() && !driver.texts("Redo").is_empty(), "a group's name shows its rows");
+        driver.app.shortcut_search = "nothingmatchesthis".to_string();
+        driver.frames(3);
+        assert!(!driver.texts("No shortcut matches \"nothingmatchesthis\".").is_empty(), "a search with no match says so");
+        driver.app.shortcut_search.clear();
+        driver.frames(3);
+        assert!(!driver.texts("Undo").is_empty() && !driver.texts("Redo").is_empty(), "clearing the search shows all rows again");
+    }
+
     #[test]
     fn the_file_page_shows_the_own_title_bar_and_its_window_buttons() {
         let (mut driver, _ids) = Driver::new();
@@ -11125,6 +11152,8 @@ struct LayoutCraftApp {
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
     repair_report: Option<(String, serde_json::Value)>,
     help_shortcuts_open: bool,
+    /// The text the Keyboard shortcuts window shows only matching rows for.
+    shortcut_search: String,
     /// The editable keyboard shortcuts (Tools, Arrange, Text, View): defaults changed by the person in Options (`shortcuts.txt`).
     key_bindings: shortcuts::ShortcutMap,
     /// The height of the ribbon's command area (File > Options, kept in `ribbon-size.txt`).
@@ -11515,6 +11544,7 @@ impl LayoutCraftApp {
             hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
             help_shortcuts_open: false,
+            shortcut_search: String::new(),
             key_bindings: shortcuts::ShortcutMap::default(),
             ribbon_size: ribbon::RibbonSize::default(),
             shortcut_capture: None,
@@ -21880,25 +21910,45 @@ impl eframe::App for LayoutCraftApp {
         if self.help_shortcuts_open {
             let mut open = true;
             egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).resizable(true).default_width(900.0).default_height(600.0).show(&ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Search shortcuts");
+                    ui.add(egui::TextEdit::singleline(&mut self.shortcut_search).desired_width(280.0).hint_text("Keys or action, e.g. zoom or Ctrl+")).labelled_by(label.id);
+                    let count: usize = help::SHORTCUTS.iter().map(|(_, rows)| rows.len()).sum();
+                    if self.shortcut_search.trim().is_empty() {
+                        ui.label(egui::RichText::new(format!("{count} shortcuts")).small().weak());
+                    }
+                });
+                ui.separator();
+                let query = self.shortcut_search.trim().to_lowercase();
                 // the list is longer than a 1080p screen: scroll inside the window; one table for every group keeps the
                 // keys and the actions in one pair of columns (each group's own grid would size its columns apart)
-                let max_height = (ctx.content_rect().height() - 140.0).clamp(180.0, 620.0);
+                let max_height = (ctx.content_rect().height() - 180.0).clamp(160.0, 600.0);
+                let mut shown = 0usize;
                 egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(max_height).show(ui, |ui| {
                     egui::Grid::new("shortcuts-table").num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
                         for (group, rows) in help::SHORTCUTS {
+                            let group_matches = query.is_empty() || group.to_lowercase().contains(&query);
+                            let matching: Vec<&(&str, &str)> = rows.iter().filter(|(keys, what)| group_matches || keys.to_lowercase().contains(&query) || what.to_lowercase().contains(&query)).collect();
+                            if matching.is_empty() {
+                                continue;
+                            }
                             ui.strong(*group);
                             ui.label("");
                             ui.end_row();
-                            for (keys, what) in *rows {
+                            for (keys, what) in matching {
                                 ui.monospace(*keys);
                                 ui.label(*what);
                                 ui.end_row();
+                                shown += 1;
                             }
                             ui.label("");
                             ui.label("");
                             ui.end_row();
                         }
                     });
+                    if shown == 0 {
+                        ui.label(format!("No shortcut matches \"{}\".", self.shortcut_search.trim()));
+                    }
                 });
             });
             self.help_shortcuts_open = open;

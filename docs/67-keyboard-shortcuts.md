@@ -8,6 +8,7 @@ The desktop app's keyboard commands. The table is the app's own list (Help > Key
 - **Ctrl on Windows and Linux is Cmd on a Mac** in the rows below that name Ctrl.
 - **While you edit text, typing is text.** Press F2 or Ctrl+Enter (or Esc, as in Visio) to return to the shape before using a command key.
 - **Command search** (Alt+Q) finds any ribbon command by name when you do not know its key, and tolerates a one-letter typo.
+- **The shortcut list** (F1, Help > Keyboard shortcuts) has a search box: rows whose keys or action hold the text stay (without case), a group's name shows all its rows, and a search with no match says so (2026-12-21).
 
 ## Editing
 

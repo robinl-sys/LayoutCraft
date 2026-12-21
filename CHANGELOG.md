@@ -51,6 +51,8 @@ the GitHub releases page.
 - Review changes: the Review window now shows the Before and After pictures of the shown page side by side, both framed to the
   whole page at the same scale so changes line up, and redraws them as the drawing changes (engine `review_before_rgba` /
   `review_after_rgba`) (#349).
+- Help > Keyboard shortcuts: a search box filters the rows by keys or action (without case); a group's name shows all its rows
+  and a search with no match says so (#349).
 
 ## 0.3.2 (20 December 2026)
 

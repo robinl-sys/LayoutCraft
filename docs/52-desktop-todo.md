@@ -177,7 +177,7 @@ Two notes for the people who change the hosts:
 
 - The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
   `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
-- The MCP server has 114 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
+- The MCP server has 115 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
   version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 

@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 114 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 115 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -45,6 +45,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `open` / `save` | `.vsdx`, `.drawio`, `.excalidraw`, `.dxf` (open; a `.dxf` becomes a new drawing and the answer says what was not imported) and `.vsdx` (save), below the root |
 | `export` | `svg`, `png`, `dxf`, `excalidraw`, `mermaid`, `dot` or `graphml` (one page), `drawio` (all pages), `pptx` (all pages as slides, needs a path), `share` (read-only HTML); with `path` it writes the file, without it returns the text (`png` and `pptx` need a path; for `png`, `scale` 0.1 to 8 or `dpi` 48 to 600 — 96 = screen size, not both — and `transparent` true leaves the paper colour out) |
 | `list_pages`, `list_shapes` | pages with sizes and shape counts; shapes with id, type, x, y, w, h, rotation, text, fill, line |
+| `document_revision` | the drawing’s current revision token as `{revision}` (16 hex digits of its saved state); every tool takes an optional `expectedRevision`, and a call whose value is not the current revision is refused before it runs and changes nothing |
 | `page_breaks` | where the printer cuts a page into sheets: `x` and `y` cut positions in inches from the lower left, `sheets` [across, down]; empty when one sheet holds it ([52](52-desktop-todo.md)) |
 | `draw_shape` | `kind` rectangle / rounded / ellipse / diamond / triangle / textbox / line, corners `x0 y0 x1 y1`, optional `text` and `style` |
 | `draw_path` | `kind` polyline / polygon / curve / arc through `points` (`bow` for an arc), optional `text` and `style` |
@@ -98,6 +99,10 @@ Errors (bad input, a path outside the root, an unknown shape) come back as a too
 `cargo test -p layoutcraft-mcp` (in `rust/`): the tool list is the checked-in `tests/oracle/tools-list.json` (edit it together with the tool it describes), every listed tool is implemented, drawing and listing work,
 and a path outside the root is refused. The maintainers' harness (private repository) also starts the built program as a child process and talks to it over stdio (107 checks: handshake, tool list, a drawing with a
 connector, styles, the exports, a save / open round trip for .vsdx and .drawio, themes, pages, undo / redo, resources, every refusal).
+
+## Revision checks
+
+`document_revision` returns a token of the drawing as it is now. Every tool also accepts an optional `expectedRevision` argument: when it is given and differs from the current token, the call is refused with an error naming both revisions and nothing is changed or added to the undo history. Edits, undo, redo, open and new drawings change the token; undoing an edit returns to the token before it. The token is the FNV-1a hash of the saved package bytes (`Engine::revision`), so two drawings with the same contents have the same token.
 
 ## Not yet
 

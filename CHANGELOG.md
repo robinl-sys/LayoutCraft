@@ -9,6 +9,9 @@ the GitHub releases page.
 
 ## Not released yet
 
+- MCP revision checks: the new `document_revision` tool returns a token of the drawing's current state (engine `Engine::revision`),
+  and every MCP tool accepts an optional `expectedRevision`; a call whose revision is stale is refused before it runs, names both
+  revisions and changes nothing. Edits, undo, redo, open and new drawings change the token; undo returns to the earlier one (#354).
 - Excel workbooks in tables: File > "Diagram from a table..." and File > "Link data to shapes..." (and the MCP tools `import_table`
   and `link_data`, with an optional `sheet`) now read `.xlsx`, `.xlsm`, `.xltx`, `.xltm` and `.xlsb` workbooks through the vendored
   `craft-xlsx` from craft-libs, besides CSV, TSV and text: the first visible worksheet (or the named one) becomes the table text, with

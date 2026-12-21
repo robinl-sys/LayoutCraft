@@ -489,6 +489,22 @@ impl Engine {
         }
     }
 
+    /// A token for the drawing's current state: 16 lowercase hex digits of a stable FNV-1a hash of the package bytes.
+    /// The same contents give the same token, so undoing an edit returns to the token before it, and every edit, redo,
+    /// open or new drawing gives a new one. `None` when no document is open. The MCP server hands this to assistants as
+    /// `document_revision` and checks it against `expectedRevision` (`docs/32-mcp.md`).
+    pub fn revision(&self) -> Option<String> {
+        if self.bytes.is_empty() {
+            return None;
+        }
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in &self.bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Some(format!("{hash:016x}"))
+    }
+
     pub fn document(&self) -> Option<&Document> {
         self.document.as_ref()
     }

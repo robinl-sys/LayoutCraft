@@ -348,6 +348,9 @@ impl Server {
                     Some(v) if !v.is_null() => v.clone(),
                     _ => json!({}),
                 };
+                if let Err(error) = self.check_expected_revision(&args) {
+                    return ok(text_result(Err(error)));
+                }
                 if name == "page_picture" {
                     return ok(self.page_picture(&args));
                 }
@@ -377,11 +380,26 @@ impl Server {
         }
     }
 
+    /// Refuse a call whose `expectedRevision` is not the drawing's current revision: nothing runs and nothing changes.
+    fn check_expected_revision(&self, a: &Value) -> Result<(), String> {
+        let Some(given) = a.get("expectedRevision").filter(|v| !v.is_null()) else { return Ok(()) };
+        let want = given.as_str().ok_or("expectedRevision must be the revision string document_revision returned")?;
+        let now = self.engine.revision().ok_or("no document is open, so expectedRevision cannot match")?;
+        if want != now {
+            return Err(format!("the drawing is at revision {now}, not {want}: it changed since it was read; nothing was changed. Call document_revision and try again"));
+        }
+        Ok(())
+    }
+
     fn call_tool(&mut self, name: &str, a: &Value) -> ToolResult {
         if self.engine.batch_active() && !matches!(name, "begin_batch" | "end_batch" | "cancel_batch" | "draw_shape" | "set_text" | "add_connector") {
             return Err("a batch is open: only draw_shape, set_text and add_connector work until end_batch or cancel_batch".into());
         }
         match name {
+            "document_revision" => {
+                let revision = self.engine.revision().ok_or("no document is open")?;
+                Ok(pretty(&json!({ "revision": revision })))
+            }
             "begin_batch" => {
                 let p = self.page(a)?;
                 self.engine.begin_batch(p)?;
@@ -1715,12 +1733,62 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 114);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 115);
+        for tool in want["tools"].as_array().unwrap() {
+            assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
+        }
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
         let r = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})).unwrap()["result"].clone();
         (r["isError"] == json!(true), r["content"][0]["text"].as_str().unwrap_or("").to_string())
+    }
+
+    fn revision(s: &mut Server) -> String {
+        let (err, text) = call(s, "document_revision", json!({}));
+        assert!(!err, "{text}");
+        serde_json::from_str::<Value>(&text).unwrap()["revision"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn the_revision_changes_with_edits_and_expected_revision_refuses_a_stale_call() {
+        let mut s = Server::new(std::env::temp_dir());
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        let opened = revision(&mut s);
+        assert_eq!(opened.len(), 16, "16 hex digits: {opened}");
+
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let (err, shape) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":3,"y1":2,"text":"A"}));
+        assert!(!err, "{shape}");
+        let shape = id(&shape);
+        let drawn = revision(&mut s);
+        assert_ne!(drawn, opened, "an edit changes the revision");
+
+        // a stale expectedRevision refuses the call before it runs and changes nothing
+        let (err, text) = call(&mut s, "set_text", json!({"id": shape, "text": "B", "expectedRevision": opened}));
+        assert!(err && text.contains(&drawn) && text.contains("nothing was changed"), "{text}");
+        assert!(call(&mut s, "list_shapes", json!({})).1.contains("\"text\": \"A\""), "the refused call changed nothing");
+        assert_eq!(revision(&mut s), drawn, "a refused call changes no revision");
+        let (err, text) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":4,"y0":1,"x1":5,"y1":2,"expectedRevision": "not-a-revision"}));
+        assert!(err && text.contains("changed since it was read"), "{text}");
+        assert!(call(&mut s, "set_text", json!({"id": shape, "text": "B", "expectedRevision": 7})).0, "expectedRevision must be a string");
+        let (err, text) = call(&mut s, "page_picture", json!({"scale":0.5,"expectedRevision": opened}));
+        assert!(err && text.contains("changed since it was read"), "page_picture checks expectedRevision too: {text}");
+
+        // the current revision lets the call run, and the call changes it
+        let (err, text) = call(&mut s, "set_text", json!({"id": shape, "text": "B", "expectedRevision": drawn}));
+        assert!(!err, "{text}");
+        let edited = revision(&mut s);
+        assert_ne!(edited, drawn, "the accepted edit changed the revision");
+        assert!(call(&mut s, "list_shapes", json!({})).1.contains("\"text\": \"B\""));
+
+        // undo returns to the earlier revision; redo returns to the later one
+        let (err, text) = call(&mut s, "undo", json!({"expectedRevision": edited}));
+        assert!(!err, "{text}");
+        assert_eq!(revision(&mut s), drawn, "undo returns to the revision before the edit");
+        let (err, text) = call(&mut s, "redo", json!({}));
+        assert!(!err, "{text}");
+        assert_eq!(revision(&mut s), edited, "redo returns to the edited revision");
     }
 
     #[test]

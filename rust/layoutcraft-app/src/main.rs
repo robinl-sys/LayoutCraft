@@ -21991,10 +21991,12 @@ impl eframe::App for LayoutCraftApp {
         if self.table_window.is_some() {
             let mut open = true;
             let mut draw = false;
+            let table_page = self.page_index;
+            let table_engine = &self.engine;
             if let Some(window) = self.table_window.as_mut() {
                 egui::Window::new("Diagram from a table").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
                     ui.set_max_width(520.0);
-                    ui.label("Paste CSV text, or load a file. One box per row; a parent column joins each row to its parent. Up to 200 rows.");
+                    ui.label("Paste CSV text, or load a file. One box per row; a parent column joins each row to its parent (several parents separated by ; or |). Extra columns become Shape Data; a parent that is not a row can name a shape already on the page. Up to 200 rows.");
                     ui.horizontal(|ui| {
                         let label = ui.label("File");
                         ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv file")).labelled_by(label.id);
@@ -22023,7 +22025,7 @@ impl eframe::App for LayoutCraftApp {
                     if window.text.trim().is_empty() {
                         ui.label(if window.note.is_empty() { "Nothing to preview yet." } else { window.note.as_str() });
                     } else {
-                        match layoutcraft_engine::table_import::preview(&window.text, &window.spec()) {
+                        match table_engine.table_preview_on_page(table_page, &window.text, &window.spec()) {
                             Ok(preview) => {
                                 ui.label(format!("{} row(s): {} box(es), {} connector(s). Columns: {}", preview.rows, preview.boxes, preview.connectors, preview.columns.join(" | ")));
                                 for row in &preview.sample {

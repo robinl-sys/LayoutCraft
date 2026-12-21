@@ -29,6 +29,10 @@ the GitHub releases page.
   ellipse, diamond, triangle or text box) puts a new shape halfway along its route and splits the connector into two;
   glued ends stay glued, loose ends stay put, and the halves keep the connector's route style and arrowheads, in one undo
   step. Engine `insert_shape_on_connector` and MCP `insert_shape_on_connector` (109 tools) (#349).
+- Diagram from a table: a parent cell may list several parent ids separated by `;` or `|` (a connector from each), every
+  column other than label and parent becomes a Shape Data row named after the column, and a parent that is not a row can
+  name a shape already on the page (by its text or Shape Data `id`), so a second table adds to an existing tree: those
+  boxes are placed to the right of the existing drawing and the preview counts their connectors (#349).
 
 ## 0.3.2 (20 December 2026)
 

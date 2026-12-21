@@ -1044,10 +1044,10 @@ impl Server {
                 let spec = layoutcraft_engine::table_import::TableSpec::from_json(&json!({
                     "idColumn": a.get("idColumn"), "labelColumn": a.get("labelColumn"), "parentColumn": a.get("parentColumn"), "hasHeader": a.get("hasHeader"), "delimiter": a.get("delimiter"),
                 }).to_string())?;
+                let p = if self.engine.page_count().is_some() { self.page(a)? } else { 0 };
                 if a.get("preview").is_some_and(truthy) {
-                    return Ok(pretty(&layoutcraft_engine::table_import::preview(&text, &spec)?.to_json()));
+                    return Ok(pretty(&self.engine.table_preview_on_page(p, &text, &spec)?.to_json()));
                 }
-                let p = self.page(a)?;
                 Ok(pretty(&self.engine.import_table(p, &text, &spec)?.to_json()))
             }
             "link_data" => {

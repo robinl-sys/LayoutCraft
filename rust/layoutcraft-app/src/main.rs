@@ -23473,8 +23473,9 @@ impl eframe::App for LayoutCraftApp {
                     let selected = self.selected.clone();
                     match self.engine.link_data(self.page_index, &rows, &key, field, window.overwrite, &[]) {
                         Ok(report) => {
+                            let refreshed = if report.refreshed > 0 { format!(" ({} from an older table value)", report.refreshed) } else { String::new() };
                             let verb = format!(
-                                "Linked {} shape(s), wrote {} field(s), kept {} typed by hand; {} shape(s) and {} table row(s) found no partner",
+                                "Linked {} shape(s), wrote {} field(s){refreshed}, kept {} typed by hand; {} shape(s) and {} table row(s) found no partner",
                                 report.linked, report.written, report.kept, report.unmatched_shapes.len(), report.unmatched_rows.len()
                             );
                             self.finish_edit(&ctx, Ok(()), &verb, selected);

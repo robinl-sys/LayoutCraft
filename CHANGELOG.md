@@ -9,6 +9,9 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Linking data remembers the values its table wrote (a `User` row `LCDataLink` on the shape): linking the same table again updates an older
+  table value (new `refreshed` count in the engine report, MCP `link_data` and the app status) instead of treating it as typed by hand; a
+  value changed by hand is still kept unless `overwrite` is on (#354).
 - Add an item to an existing list at an index: engine `Engine::list_add_item` and MCP `add_list_item` (index 0 = first, default
   the end) move the items into their places in the list's direction, grow the list and name the new item in it, as one undo step;
   Visio's measured list relationships are updated (craft-vsdx `list_info` / `set_list_items`). The tool list is 116 tools (#354).

@@ -1842,6 +1842,60 @@ pub(crate) fn replace_connect_rows(
     write_package(package, extras)
 }
 
+/// The value of the `User` row `row_name` of shape `shape_id` on page `page_index` (XML text decoded), if the shape has
+/// one. A User row is ignored by Visio's drawing model and kept with the package; the data link stores which values came
+/// from its table in one (docs/48-features.md).
+pub fn user_value(package: &Package, page_index: usize, shape_id: &str, row_name: &str) -> Result<Option<String>> {
+    let pages = package.pages()?;
+    let page = pages.get(page_index).ok_or_else(|| Error(format!("page {page_index} is out of range")))?;
+    let tree = package.xml(&page.part)?;
+    let Some(shape) = tree.descendants().find(|node| node.tag_name().name() == "Shape" && node.attribute("ID") == Some(shape_id)) else {
+        return Ok(None);
+    };
+    let value = shape
+        .children()
+        .filter(|child| child.tag_name().name() == "Section" && child.attribute("N") == Some("User"))
+        .flat_map(|section| section.children())
+        .find(|row| row.tag_name().name() == "Row" && row.attribute("N") == Some(row_name))
+        .and_then(|row| row.children().find(|cell| cell.tag_name().name() == "Cell" && cell.attribute("N") == Some("Value")))
+        .and_then(|cell| cell.attribute("V").map(str::to_string));
+    Ok(value)
+}
+
+/// Set the `User` row `row_name` of shape `shape_id` on page `page_index` to `value` (a text cell), creating the row and
+/// its `User` section when absent, and return the package bytes. One package write; the caller adopts it into its undo step.
+pub fn set_user_value(package: &Package, page_index: usize, shape_id: &str, row_name: &str, value: &str) -> Result<Vec<u8>> {
+    let pages = package.pages()?;
+    let page = pages.get(page_index).ok_or_else(|| Error(format!("page {page_index} is out of range")))?;
+    let mut xml = package.text(&page.part)?.to_string();
+    let (start, end) = find_shape_range(&xml, shape_id).ok_or_else(|| Error(format!("shape {shape_id} not found")))?;
+    let shape = xml[start..end].to_string();
+    let row = format!("<Row N='{}'><Cell N='Value' V='{}' U='STR'/></Row>", escape_attr(row_name), escape_attr(value));
+    let updated = if let Some((section_start, section_end)) = find_section_range(&shape, "User", "") {
+        match find_row_range(&shape, section_start, section_end, row_name) {
+            Some((row_start, row_end)) => {
+                let row_text = &shape[row_start..row_end];
+                if row_text.contains("N='Value'") || row_text.contains("N=\"Value\"") {
+                    patch_cell_in_range(&shape, row_start, row_end, "Value", value, "V")
+                } else {
+                    let close = shape[row_start..row_end].rfind("</Row>").map_or(row_end, |at| row_start + at);
+                    format!("{}<Cell N='Value' V='{}' U='STR'/>{}", &shape[..close], escape_attr(value), &shape[close..])
+                }
+            }
+            None => {
+                let at = section_end - "</Section>".len();
+                format!("{}{}{}", &shape[..at], row, &shape[at..])
+            }
+        }
+    } else {
+        replace_or_insert_section(&shape, "User", &format!("<Section N='User'>{row}</Section>"))
+    };
+    xml.replace_range(start..end, &updated);
+    let mut extras = BTreeMap::new();
+    extras.insert(page.part.clone(), xml.into_bytes());
+    write_package(package, extras)
+}
+
 /// One item kept from the edited drawing in a partial review merge (see [`merge_review_edits`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewEdit {

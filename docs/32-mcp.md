@@ -125,7 +125,7 @@ PDF export, a long-lived multi-document mode.
 
 `layout_page` (ids optional, direction down or right, spacing tight, normal or loose, `layout` layers or tree, `root` shape id for a tree, preview): automatic layout in layers along the connectors, or as a tree (org chart: each parent centred over its children, a chosen root turns the tree); containers and lists and what they hold are laid out as one unit; preview returns the moves, otherwise one undo step.
 
-`link_data` (csv or path, keyColumn, matchField, overwrite, ids, sheet for an Excel workbook path): put the columns of a table into the Shape Data of the shapes whose text is the key; hand-typed values are kept unless overwrite; one undo step.
+`link_data` (csv or path, keyColumn, matchField, overwrite, ids, sheet for an Excel workbook path): put the columns of a table into the Shape Data of the shapes whose text is the key; the shape records what the table wrote (`User.LCDataLink`) so a refresh updates an older table value (counted in `refreshed`) and keeps a value changed by hand (`keptHandTyped`) unless `overwrite`; one undo step.
 
 `import_dot` (text or path, name): draw a Graphviz DOT graph on a new page, one undo step; what is not drawn is in `losses`.
 

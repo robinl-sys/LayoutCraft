@@ -436,12 +436,14 @@ through Visio, so it is NOT started. This step is the second one: link a table t
 - The first row of the table names the columns; one column is the key. A shape matches when its text, or its Shape Data field `matchField`, equals
   the key of a row (no case, no surrounding space). Every other column becomes a Shape Data row of that name (the file keeps Visio's Shape Data, so
   Visio shows it in its Shape Data window).
-- **Refresh keeps hand-typed values:** a field that already holds another, non-empty value is left alone and counted (`keptHandTyped`) unless
-  `overwrite` is on. The report also lists shapes that found no row and rows no shape asked for.
+- **Refresh keeps hand-typed values (and recognises its own):** each linked shape records what the table wrote last time in a `User` row
+  `LCDataLink` (a JSON object of field name to value; Visio ignores the row and keeps it with the package; it is not in the model JSON).
+  Since 2026-12-21 a refresh (or linking again) updates a field that still holds its recorded table value and counts it in `refreshed`
+  (also in `written`); a field changed by hand, or with no record, is kept as `keptHandTyped` unless `overwrite` is on, and an overwrite
+  records the new table value. The report also lists shapes that found no row and rows no shape asked for.
 - ONE undo step; nothing is written (no undo step) when everything is current. Tests: `layoutcraft-engine/tests/data_link.rs`, MCP test.
-- **Not built:** the data window of the desktop app, remembering which fields came from the table (so a refresh can tell "typed by hand" from
-  "an older table value" - today a changed value always counts as hand-typed unless `overwrite`), live links to a file or workbook, data graphics
-  (text callout, data bar, icon set, colour) and a legend, native Visio data graphics.
+- **Not built:** the data window of the desktop app, live links to a file or workbook, data graphics (text callout, data bar, icon set, colour)
+  and a legend, native Visio data graphics.
 
 ### Linking data: the desktop window (T3-03 step 2b)
 

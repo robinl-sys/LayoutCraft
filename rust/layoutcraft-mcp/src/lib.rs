@@ -1160,7 +1160,7 @@ impl Server {
                 let ids = if a.get("ids").is_some() { ids_of(a)? } else { Vec::new() };
                 let p = self.page(a)?;
                 let report = self.engine.link_data(p, &table, key, field, a.get("overwrite").is_some_and(truthy), &ids)?;
-                Ok(pretty(&json!({ "linked": report.linked, "written": report.written, "keptHandTyped": report.kept, "unmatchedShapes": report.unmatched_shapes, "unmatchedRows": report.unmatched_rows })))
+                Ok(pretty(&json!({ "linked": report.linked, "written": report.written, "refreshed": report.refreshed, "keptHandTyped": report.kept, "unmatchedShapes": report.unmatched_shapes, "unmatchedRows": report.unmatched_rows })))
             }
             "validate_package" => {
                 let bytes = std::fs::read(self.inside(a.get("path"))?).map_err(|e| e.to_string())?;
@@ -1982,9 +1982,12 @@ mod tests {
         let out: Value = serde_json::from_str(&out).unwrap();
         assert_eq!((out["linked"].as_u64(), out["written"].as_u64()), (Some(1), Some(1)));
         assert_eq!(out["unmatchedRows"], json!(["Db"]));
+        // refreshing the table replaces the value the table wrote before (counted as refreshed)
+        let out: Value = serde_json::from_str(&call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Name"})).1).unwrap();
+        assert_eq!((out["written"].as_u64(), out["refreshed"].as_u64(), out["keptHandTyped"].as_u64()), (Some(1), Some(1), Some(0)), "{out}");
         assert!(!call(&mut s, "set_shape_data", json!({"id":a.clone(),"name":"Owner","value":"Zed"})).0);
         let out: Value = serde_json::from_str(&call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Name"})).1).unwrap();
-        assert_eq!(out["keptHandTyped"], 1);
+        assert_eq!((out["refreshed"].as_u64(), out["keptHandTyped"].as_u64()), (Some(0), Some(1)), "{out}");
         assert!(call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Nope"})).0);
         assert!(call(&mut s, "link_data", json!({"path":"../outside.csv","keyColumn":"Name"})).0, "outside the root is refused");
     }

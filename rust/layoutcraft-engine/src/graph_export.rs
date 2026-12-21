@@ -122,14 +122,73 @@ impl Engine {
         if nodes.is_empty() {
             return Err("the page has no shapes that can be written as DOT nodes".to_string());
         }
+        // containers and lists become DOT clusters: their shape is the cluster's label, not a node, and the shapes they
+        // hold (through nested ones too) are written inside the subgraph
+        let records: &[Value] = page_value["containers"].as_array().map_or(&[][..], Vec::as_slice);
+        let mut held: std::collections::HashMap<String, Vec<String>> = Default::default();
+        let mut is_root: std::collections::HashSet<String> = Default::default();
+        for record in records {
+            let Some(root) = record["visioId"].as_str() else { continue };
+            is_root.insert(root.to_string());
+            let list = held.entry(root.to_string()).or_default();
+            for key in ["members", "items"] {
+                for id in record[key].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    if !list.iter().any(|known| known == id) {
+                        list.push(id.to_string());
+                    }
+                }
+            }
+        }
+        let node_at: std::collections::HashMap<String, usize> = nodes.iter().enumerate().map(|(at, node)| (node.shape_id.clone(), at)).collect();
+        let mut skip_roots: std::collections::HashSet<usize> = Default::default();
+        let mut clusters: Vec<(String, String, Vec<usize>)> = Vec::new();
+        let mut nested = false;
+        for record in records {
+            let Some(root) = record["visioId"].as_str() else { continue };
+            if is_root.iter().any(|other| other != root && held.get(other).is_some_and(|list| list.iter().any(|id| id == root))) {
+                continue;
+            }
+            let mut members: Vec<usize> = Vec::new();
+            let mut seen: Vec<String> = vec![root.to_string()];
+            let mut queue: Vec<String> = held.get(root).cloned().unwrap_or_default();
+            while let Some(id) = queue.pop() {
+                if seen.contains(&id) {
+                    continue;
+                }
+                seen.push(id.clone());
+                if held.contains_key(&id) {
+                    nested = true;
+                    queue.extend(held.get(&id).cloned().unwrap_or_default());
+                } else if let Some(&at) = node_at.get(&id) {
+                    members.push(at);
+                }
+            }
+            members.sort_unstable();
+            members.dedup();
+            if members.is_empty() {
+                continue;
+            }
+            if let Some(&root_at) = node_at.get(root) {
+                skip_roots.insert(root_at);
+            }
+            let label = node_at.get(root).map_or_else(String::new, |at| nodes[*at].label.trim().to_string());
+            clusters.push((root.to_string(), label, members));
+        }
+        let mut clustered: std::collections::HashSet<usize> = Default::default();
+        for (_, _, members) in &clusters {
+            clustered.extend(members.iter().copied());
+        }
         let mut by_shape: std::collections::HashMap<String, usize> = Default::default();
         for (at, node) in nodes.iter().enumerate() {
-            by_shape.insert(node.shape_id.clone(), at);
+            if !skip_roots.contains(&at) {
+                by_shape.insert(node.shape_id.clone(), at);
+            }
         }
         let mut text = String::from("digraph G {\n");
         text.push_str(&format!("  rankdir={};\n", if direction(&nodes) { "LR" } else { "TB" }));
         let mut unwritten = false;
-        for (at, node) in nodes.iter().enumerate() {
+        let node_line = |at: usize, unwritten: &mut bool| -> String {
+            let node = &nodes[at];
             let shape = node.shape;
             let mut attrs: Vec<String> = vec![format!("label=\"{}\"", dot_text(&node.label))];
             let shape_name = match node.kind {
@@ -168,8 +227,27 @@ impl Engine {
                 // the model keeps text sizes in pixels; Graphviz counts points (72 per inch against 96 pixels)
                 attrs.push(format!("fontsize={:.1}", size * 0.75));
             }
-            unwritten |= has_unwritten_style(shape);
-            text.push_str(&format!("  n{} [{}];\n", at + 1, attrs.join(", ")));
+            *unwritten |= has_unwritten_style(shape);
+            format!("n{} [{}];\n", at + 1, attrs.join(", "))
+        };
+        let cluster_id = |root: &str| root.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>();
+        for (root, label, members) in &clusters {
+            text.push_str(&format!("  subgraph cluster_{} {{\n", cluster_id(root)));
+            if !label.is_empty() {
+                text.push_str(&format!("    label=\"{}\";\n", dot_text(label)));
+            }
+            for &at in members {
+                text.push_str("    ");
+                text.push_str(&node_line(at, &mut unwritten));
+            }
+            text.push_str("  }\n");
+        }
+        for at in 0..nodes.len() {
+            if clustered.contains(&at) || skip_roots.contains(&at) {
+                continue;
+            }
+            text.push_str("  ");
+            text.push_str(&node_line(at, &mut unwritten));
         }
         let mut edges = 0usize;
         let mut loose = 0usize;
@@ -217,8 +295,11 @@ impl Engine {
         if unwritten {
             note(&mut notes, "bold, italic, underline, font family, opacity, gradients and patterns are not written".to_string());
         }
+        if nested {
+            note(&mut notes, "nested containers or lists are written inside their outer cluster".to_string());
+        }
         note(&mut notes, "positions are not written: Graphviz stores no layout".to_string());
-        Ok(GraphExport { text, nodes: nodes.len(), edges, notes })
+        Ok(GraphExport { text, nodes: nodes.len() - skip_roots.len(), edges, notes })
     }
 
     /// Page `page` as GraphML text: nodes with their label and shape (`box`, `rounded`, `ellipse`, `diamond`), glued
@@ -300,6 +381,35 @@ mod tests {
         assert!(made.text.contains("n1 -> n2 [label=\"yes\""), "{}", made.text);
         let said = made.notes.join(" | ");
         assert!(said.contains("not a plain box") && said.contains("without two glued shape ends") && said.contains("positions"), "{said}");
+    }
+
+    #[test]
+    fn dot_writes_containers_and_lists_as_cluster_subgraphs() {
+        let mut engine = Engine::default();
+        engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+        let a = engine.draw(0, 0, 1.0, 5.0, 2.5, 5.8).unwrap();
+        engine.edit(0, 8, &format!("{a}\nA"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let b = engine.draw(0, 0, 1.0, 3.0, 2.5, 3.8).unwrap();
+        engine.edit(0, 8, &format!("{b}\nB"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let list = engine.list_create(0, &[a.clone(), b.clone()], 2).unwrap();
+        engine.edit(0, 8, &format!("{list}\nGroup"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let c = engine.draw(0, 0, 7.0, 4.0, 8.5, 4.8).unwrap();
+        engine.edit(0, 8, &format!("{c}\nC"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        engine.add_connector(0, &a, None, &c, None).unwrap();
+        let made = engine.export_dot(0).unwrap();
+        assert_eq!((made.nodes, made.edges), (3, 1), "the list is a cluster label, not a node: {}", made.text);
+        let open = made.text.find("subgraph cluster_").expect("a cluster subgraph");
+        let close = made.text[open..].find("  }\n").expect("the cluster closes") + open;
+        let cluster = &made.text[open..close];
+        assert!(cluster.contains("label=\"Group\""), "{cluster}");
+        assert!(cluster.contains("label=\"A\"") && cluster.contains("label=\"B\""), "{cluster}");
+        assert!(!cluster.contains("label=\"C\""), "outside shapes are not in the cluster");
+        assert!(!made.text.lines().any(|line| line.trim_start().starts_with('n') && line.contains("label=\"Group\"")), "the list shape has no node line of its own: {}", made.text);
+        // the DOT reader draws the nodes inside the cluster (the cluster frame itself is reported as not drawn)
+        let mut again = Engine::default();
+        again.new_blank(8.0, 6.0, false, "P").unwrap();
+        let imported = again.import_dot(&made.text, "Back").unwrap();
+        assert_eq!((imported.nodes, imported.connectors), (3, 1), "{:?}", imported.losses);
     }
 
     #[test]

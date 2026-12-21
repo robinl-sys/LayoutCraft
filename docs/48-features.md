@@ -193,7 +193,10 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
   (points), and glued connectors as edges with their label, `dir=both/none/back` for non-default arrowheads and line colour/width/dash;
   `notes` name skipped shapes, loose connectors, bold/italic/font family/opacity/gradients/patterns and missing positions. The text
   reads back through the DOT reader.
-- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model), subgraph clusters on export, HTML-like labels,
+- **Clusters (2026-12-21):** containers and lists on the page become `subgraph cluster_<id> { label="..."; ... }` blocks (the
+  container's or list's own text labels the cluster; its shape is not a node), with the shapes they hold written inside; nested
+  containers or lists are written inside their outer cluster (noted). Test `dot_writes_containers_and_lists_as_cluster_subgraphs`.
+- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model), HTML-like labels,
   `record` field shapes, edge ports.
 
 ## GraphML reader (todo T4-07, engine and MCP)

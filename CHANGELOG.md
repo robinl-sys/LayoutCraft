@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Graphviz DOT export writes containers and lists as `subgraph cluster_...` blocks with their shapes inside (the container or
+  list text is the cluster label; nested ones go inside the outer cluster) (#354).
 - Quick access toolbar: the Undo and Redo buttons have small arrows (Undo steps / Redo steps) that list the steps; picking one
   undoes or redoes through it (#354).
 - Automatic layout gives a connector that spans several layers dummy points in the layers it crosses: it takes its place in the

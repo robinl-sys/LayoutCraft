@@ -23307,28 +23307,28 @@ impl eframe::App for LayoutCraftApp {
             let mut insert = false;
             let mut cancel = false;
             if let Some(window) = self.table_make.as_mut() {
-                egui::Window::new("Insert table").open(&mut open).collapsible(false).resizable(false).default_width(320.0).show(&ctx, |ui| {
+                egui::Window::new(i18n::tr("tablemake.title")).open(&mut open).collapsible(false).resizable(false).default_width(320.0).show(&ctx, |ui| {
                     egui::Grid::new("table-make-grid").num_columns(2).show(ui, |ui| {
-                        let label = ui.label("Rows");
+                        let label = ui.label(i18n::tr("tablemake.rows"));
                         ui.add(egui::DragValue::new(&mut window.rows).range(1..=20)).labelled_by(label.id);
                         ui.end_row();
-                        let label = ui.label("Columns");
+                        let label = ui.label(i18n::tr("tablemake.columns"));
                         ui.add(egui::DragValue::new(&mut window.columns).range(1..=20)).labelled_by(label.id);
                         ui.end_row();
-                        let label = ui.label("Cell width (inches)");
+                        let label = ui.label(i18n::tr("tablemake.cell_width"));
                         ui.add(egui::DragValue::new(&mut window.cell_width).range(0.2..=5.0).speed(0.05).fixed_decimals(2)).labelled_by(label.id);
                         ui.end_row();
-                        let label = ui.label("Cell height (inches)");
+                        let label = ui.label(i18n::tr("tablemake.cell_height"));
                         ui.add(egui::DragValue::new(&mut window.cell_height).range(0.15..=5.0).speed(0.05).fixed_decimals(2)).labelled_by(label.id);
                         ui.end_row();
                     });
-                    ui.checkbox(&mut window.header, "Header row (pale fill and bold text)");
+                    ui.checkbox(&mut window.header, i18n::tr("tablemake.header"));
                     if window.rows * window.columns > 400 {
-                        ui.label("A table has 1 to 400 cells.");
+                        ui.label(i18n::tr("tablemake.too_big"));
                     }
                     ui.horizontal(|ui| {
-                        insert = ui.add_enabled(window.rows * window.columns <= 400, egui::Button::new("Create table")).on_hover_text("A group of rectangles; one undo step").clicked();
-                        cancel = ui.button("Cancel").clicked();
+                        insert = ui.add_enabled(window.rows * window.columns <= 400, egui::Button::new(i18n::tr("tablemake.create"))).on_hover_text(i18n::tr("tablemake.create_hover")).clicked();
+                        cancel = ui.button(i18n::tr("common.cancel")).clicked();
                     });
                 });
             }

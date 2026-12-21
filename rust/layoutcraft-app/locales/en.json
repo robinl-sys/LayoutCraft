@@ -289,5 +289,14 @@
   "layout.preview_note": "Outlined shapes on the page show where they will go.",
   "layout.cannot": "Cannot lay out: {error}",
   "layout.apply": "Lay out",
-  "layout.apply_hover": "One undo step"
+  "layout.apply_hover": "One undo step",
+  "tablemake.title": "Insert table",
+  "tablemake.rows": "Rows",
+  "tablemake.columns": "Columns",
+  "tablemake.cell_width": "Cell width (inches)",
+  "tablemake.cell_height": "Cell height (inches)",
+  "tablemake.header": "Header row (pale fill and bold text)",
+  "tablemake.too_big": "A table has 1 to 400 cells.",
+  "tablemake.create": "Create table",
+  "tablemake.create_hover": "A group of rectangles; one undo step"
 }

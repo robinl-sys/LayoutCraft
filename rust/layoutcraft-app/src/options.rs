@@ -351,7 +351,25 @@ impl LayoutCraftApp {
             });
             ui.separator();
 
-            ui.heading("This drawing");
+            ui.horizontal(|ui| {
+                ui.heading("This drawing");
+                ui.add_enabled_ui(has_drawing, |ui| {
+                    let label = ui.label("New connectors:");
+                    let current = match route_style {
+                        layoutcraft_engine::ConnectorRouteStyle::RightAngle => "Right-angle elbows",
+                        layoutcraft_engine::ConnectorRouteStyle::Straight => "Straight lines",
+                    };
+                    egui::ComboBox::from_id_salt("connector-route-style")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::RightAngle, "Right-angle elbows");
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::Straight, "Straight lines");
+                        })
+                        .response
+                        .labelled_by(label.id)
+                        .on_hover_text("The route style connectors made from now on get, until the drawing is closed; not saved with the drawing");
+                });
+            });
             ui.add_enabled_ui(has_drawing, |ui| {
                 use layoutcraft_engine::gluesettings as bits;
                 let mut on = glue & bits::GLUE_OFF == 0;
@@ -368,22 +386,6 @@ impl LayoutCraftApp {
                     }
                 });
                 ui.checkbox(&mut avoid, "Route connectors around other shapes").on_hover_text("Off by default: a connector routed again after a glued shape moves may pass through other shapes. On: it keeps clear of them (worked out when a shape moves; until the drawing is closed)");
-                ui.horizontal(|ui| {
-                    let label = ui.label("New connectors:");
-                    let current = match route_style {
-                        layoutcraft_engine::ConnectorRouteStyle::RightAngle => "Right-angle elbows",
-                        layoutcraft_engine::ConnectorRouteStyle::Straight => "Straight lines",
-                    };
-                    egui::ComboBox::from_id_salt("connector-route-style")
-                        .selected_text(current)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::RightAngle, "Right-angle elbows");
-                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::Straight, "Straight lines");
-                        })
-                        .response
-                        .labelled_by(label.id)
-                        .on_hover_text("The route style connectors made from now on get, until the drawing is closed; not saved with the drawing");
-                });
             });
             if !has_drawing {
                 ui.label("No drawing is open.");

@@ -527,6 +527,8 @@ pub enum Native {
     HelpAbout,
     /// Show the notes of this build (Help > What's New).
     WhatsNew,
+    /// Show the welcome and first-steps guide (Help > First steps).
+    FirstSteps,
     HelpMcp,
     TextBox,
     PageSetup,
@@ -678,6 +680,7 @@ pub fn native(id: &str) -> Option<Native> {
         "helpShortcuts" => Native::HelpShortcuts,
         "helpAbout" => Native::HelpAbout,
         "whatsNew" => Native::WhatsNew,
+        "firstSteps" => Native::FirstSteps,
         "mcpInfo" => Native::HelpMcp,
         "insertTextBox" => Native::TextBox,
         "pageSetup" => Native::PageSetup,
@@ -723,6 +726,7 @@ pub fn label(id: &str) -> String {
         "helpShortcuts" => "Keyboard shortcuts",
         "helpAbout" => "About",
         "whatsNew" => "What's New",
+        "firstSteps" => "First steps",
         "mcpInfo" => "AI assistant (MCP)",
         "insertTextBox" => "Text Box",
         "pageSetup" => "Page Setup",
@@ -994,7 +998,7 @@ mod tests {
         web_ids.extend(["save", "undo", "redo"].map(String::from));
         let expected = [
             "undo", "redo", "save", "copy", "cut", "paste", "dup", "del", "grp", "ungrp", "zFront", "zBack", "zFwd", "zBwd", "rotR", "rotL", "flipH", "flipV", "sameW", "sameH", "sameWH", "opUnion", "opCombine", "opFragment", "opIntersect", "opSubtract", "opJoin", "opTrim", "arrL", "arrCx", "arrRt", "arrT",
-            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "paneOutline", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove",
+            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "firstSteps", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "paneOutline", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove",
         ];
         for id in expected {
             assert!(web_ids.contains(id), "{id} is a command id of the web ribbon");

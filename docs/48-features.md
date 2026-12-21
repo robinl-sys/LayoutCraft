@@ -43,7 +43,9 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
   cut/copy/paste, undo/redo, snapping to grid, shapes and guides, pan and zoom. The Select menu selects all, shapes,
   connectors, containers, shapes by layer or by master, and by type (pictures, groups, shapes with text). An empty page shows a short hint over the
   paper ("This page is empty": drop a shape from the Shapes panel or pick one on the Draw tab, connect with the Connector
-  tool, save with Ctrl+S); it goes as soon as the page has a shape.
+  tool, save with Ctrl+S); it goes as soon as the page has a shape. On first start a Welcome to LayoutCraft window walks
+  through the first steps (draw, connect, style, lay out the page, save and export, help); Start drawing closes it and it
+  stays closed for the next start (`welcome-seen.txt`), and Help > First steps opens it again.
 - Check the spelling of the page's texts with Review > Spelling or F7 (tick Check every page for the whole drawing): each word not in the built-in English dictionary is listed with suggestions to change it (one undo step each), Ignore, Ignore all or Add to dictionary (kept in the settings folder).
 - Connectors that stay glued to shapes, and text editing on shapes. Draw them with the connector tool (Ctrl+3) between
   shapes or the empty page, or from the arrows shown around the shape under the pointer (View > Add and Connect Arrows):
@@ -86,7 +88,7 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - Command search (T3-11, 2026-12-20): the box in the tab row (Alt+Q) shows the last five commands run when opened empty — clicking one runs it, Esc closes the list without reopening — and remembers them in `recent-commands.txt`. Commands are remembered when run from the ribbon, the search results, the recent list or a key tip letter. Typo tolerance of one letter was already there. Test: `command_search_lists_recent_commands_when_empty_and_a_recent_one_runs`.
 - Tests: `options_gathers_the_scattered_settings_and_changes_them` (every section and label, UI color mode changes the theme and says its new name, glue change one undo step, template paper, clear recent, language and SVG choices shown); the control-name test opens Options and finds every control named; `options_customise_the_quick_toolbar_and_the_ribbon` still passes.
 
-- Keyboard shortcuts are listed under Help > Keyboard shortcuts; Help > What's New shows the notes of this build from the changelog (the pending entries, or the newest release after a release).
+- Keyboard shortcuts are listed under Help > Keyboard shortcuts; Help > What's New shows the notes of this build from the changelog (the pending entries, or the newest release after a release); Help > First steps opens the welcome guide again.
 
 ## Browser version
 

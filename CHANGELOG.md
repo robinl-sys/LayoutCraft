@@ -63,6 +63,9 @@ the GitHub releases page.
   container or list with its contents), and they follow the chosen layout, direction, spacing and root (#349).
 - Outline window: View > Show > Outline opens a window listing every page and, under each, its shapes (group members nested)
   and connectors; click a page to go to it or a shape/connector to select it (engine `outline_json`) (#349).
+- First-run welcome guide: on a new installation a Welcome to LayoutCraft window lists six first steps (draw, connect, style,
+  lay out the page, save and export, help) with a Start drawing button that marks the guide as seen (`welcome-seen.txt`);
+  Help > First steps opens it again at any time (#349).
 
 ## 0.3.2 (20 December 2026)
 

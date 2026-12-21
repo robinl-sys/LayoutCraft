@@ -530,6 +530,9 @@
       },
       {
        "id": "whatsNew"
+      },
+      {
+       "id": "firstSteps"
       }
      ]
     },
@@ -630,6 +633,7 @@
   "helpAbout": "about",
   "mcpInfo": "mcp",
   "spellCheck": "spelling",
-  "whatsNew": "whats-new"
+  "whatsNew": "whats-new",
+  "firstSteps": "whats-new"
  }
 }

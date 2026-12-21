@@ -3015,6 +3015,7 @@ mod app_frame_tests {
             let ctx = egui::Context::default();
             let mut app = LayoutCraftApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
             app.stencil_autoopen_done = true;
+            app.welcome_open = false;
             app.engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
             let ids: Vec<String> = [1.0, 6.0].iter().map(|x| app.engine.draw(0, 0, *x, 3.0, x + 2.0, 5.0).unwrap()).collect();
             for id in &ids {
@@ -8844,6 +8845,34 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!notes.is_empty() && !driver.texts(&format!("\u{2022} {}", notes[0])).is_empty(), "the first note is drawn: {:?}", notes.first());
     }
 
+    /// The welcome guide opens on first start, closes with Start drawing and stays closed; Help > First steps opens it again.
+    #[test]
+    fn the_welcome_guide_shows_first_and_reopens_from_help() {
+        let (mut driver, _) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        driver.app.welcome_open = true;
+        driver.frames(3);
+        assert!(!driver.texts("Welcome to LayoutCraft").is_empty(), "the guide is drawn: {}", driver.app.status);
+        let start = driver.named("Start drawing");
+        assert!(!start.is_empty(), "the start button is named: {:?}", driver.named.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>());
+        driver.click(start[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.welcome_open, "the Start drawing button closes the guide");
+        assert!(driver.texts("Welcome to LayoutCraft").is_empty());
+        assert!(crate::settings::read_text("welcome-seen.txt").is_some(), "the guide is marked as seen for the next start");
+        let help_tab = *driver.texts("Help").first().expect("the Help tab");
+        driver.click(help_tab.center(), Modifiers::NONE);
+        driver.frames(3);
+        let button = driver.named("First steps");
+        assert!(!button.is_empty(), "the Help tab has a First steps button: {:?}", driver.named.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>());
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.welcome_open, "{}", driver.app.status);
+        assert!(!driver.texts("Welcome to LayoutCraft").is_empty());
+        let _ = ctx;
+    }
+
     #[test]
     fn a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen() {
         let (mut driver, _ids) = Driver::new();
@@ -11542,6 +11571,8 @@ struct LayoutCraftApp {
     help_about_open: bool,
     /// Help > What's New is shown: the notes of this build from the changelog.
     whats_new_open: bool,
+    /// The welcome and first-steps guide is shown: on first start, and again from Help > First steps.
+    welcome_open: bool,
     about_logo: help::Logo,
     mcp_open: bool,
     mcp_server: String,
@@ -11836,6 +11867,7 @@ impl LayoutCraftApp {
             comment_edit: None,
             help_about_open: false,
             whats_new_open: false,
+            welcome_open: initial.is_none() && settings::read_text("welcome-seen.txt").is_none(),
             about_logo: Default::default(),
             mcp_open: false,
             mcp_server: mcpinfo::server_placeholder().to_string(),
@@ -16566,6 +16598,7 @@ impl LayoutCraftApp {
             N::Find => Action::Find,
             N::HelpAbout => Action::HelpAbout,
             N::WhatsNew => Action::WhatsNew,
+            N::FirstSteps => Action::FirstSteps,
             N::HelpMcp => Action::HelpMcp,
             N::PageSetup => Action::PageSetup,
             N::Comments => Action::Comments,
@@ -22152,6 +22185,38 @@ impl eframe::App for LayoutCraftApp {
                 self.about_logo = Default::default();
             }
         }
+        if self.welcome_open {
+            let mut open = true;
+            let mut start = false;
+            egui::Window::new("Welcome to LayoutCraft").open(&mut open).collapsible(false).resizable(false).default_width(540.0).show(&ctx, |ui| {
+                ui.heading("Welcome to LayoutCraft");
+                ui.add(egui::Label::new("LayoutCraft is a diagram editor that opens, draws and saves Visio drawings (.vsdx).").wrap());
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("First steps").strong());
+                for step in [
+                    "1. Draw: choose a shape in the Shapes panel, or pick one on the Draw tab and drag on the page. Double-click a shape (or press F2) to type its text.",
+                    "2. Connect: pick the Connector tool on the Home tab, hover a shape to see its connection points and drag to the second shape.",
+                    "3. Style: select shapes and use the Font, Shape Styles and Arrange groups on the Home tab for fill, line, text, align and group.",
+                    "4. Arrange a diagram: right-click the page and choose \"Lay out the page...\" to lay out connected shapes automatically.",
+                    "5. Save and share: Ctrl+S saves the drawing; the Export tab writes PNG, SVG, PDF or diagram text (Mermaid, DOT, GraphML).",
+                    "6. Help: F1 lists the keyboard shortcuts; the Help tab has this guide again (First steps) and What's New.",
+                ] {
+                    ui.add(egui::Label::new(step).wrap());
+                    ui.add_space(3.0);
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Start drawing").clicked() {
+                        start = true;
+                    }
+                    ui.label(egui::RichText::new("Open an existing drawing with Ctrl+O or File > Open.").small());
+                });
+            });
+            if start || !open {
+                self.welcome_open = false;
+                let _ = settings::write_text("welcome-seen.txt", "1\n");
+            }
+        }
         if self.whats_new_open {
             let mut open = true;
             egui::Window::new("What's New").open(&mut open).collapsible(false).resizable(true).default_width(560.0).show(&ctx, |ui| {
@@ -23076,6 +23141,7 @@ impl LayoutCraftApp {
             Some(Action::SpellCheck) => self.run_spellcheck(&ctx),
             Some(Action::HelpAbout) => self.help_about_open = true,
             Some(Action::WhatsNew) => self.whats_new_open = true,
+            Some(Action::FirstSteps) => self.welcome_open = true,
             Some(Action::HelpMcp) => self.mcp_open = true,
             Some(Action::PageSetup) => {
                 let size = self.engine.page_size_json(self.page_index).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
@@ -23416,6 +23482,8 @@ enum Action {
     HelpAbout,
     /// Help > What's New: the notes of this build.
     WhatsNew,
+    /// Help > First steps: the welcome guide.
+    FirstSteps,
     HelpMcp,
     PageSetup,
     Comments,

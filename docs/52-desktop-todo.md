@@ -461,10 +461,13 @@ Not built: a Shape Data window to look at the result next to it (the existing Sh
 ## Undo history (todo T4-02)
 
 2026-12-17. File > "Undo history..." opens a window that lists the undo steps, newest first, as "N. name"; picking one undoes it and every step after it.
-The names come from the command that made the step (`finish_edit`); a step made by another path (a drag, a nudge) shows as "Change". The list lives
-in the app (the engine keeps only the saved states), so the names are lost when a drawing is opened again, which also empties the steps. Test:
-`the_undo_history_names_the_steps_and_undoes_back_through_the_one_picked`. Not built: a drop-down arrow on the Undo button of the quick access bar,
-the same list for Redo, names for steps made by dragging.
+The names come from the command that made the step (`finish_edit`); drags name their steps through `finish_edit` too ("Moved", "Resized", "Rotated",
+"Moved the segment", "Moved the point", "Moved the text block", "Resized the page to ..."), and a step made by another path shows as "Change". The list
+lives in the app (the engine keeps only the saved states), so the names are lost when a drawing is opened again, which also empties the steps. Since
+2026-12-21 the window lists the undone steps for **Redo** too (next first, as the same "N. name" numbers they get when redone; `redo_labels` follows
+the engine's redo stack and per-tab parking): picking one redoes it and the steps before it, and a new edit drops the redo list. Test:
+`the_undo_history_names_the_steps_and_undoes_back_through_the_one_picked` (undo to a step, redo two, a new edit clears the redo list).
+Not built: a drop-down arrow on the Undo and Redo buttons of the quick access bar.
 
 ## Version history (todo T4-05)
 

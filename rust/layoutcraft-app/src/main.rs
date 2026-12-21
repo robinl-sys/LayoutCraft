@@ -9471,6 +9471,19 @@ Flow"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.click(second[0].0.center(), Modifiers::NONE);
         driver.frames(3);
         assert_eq!(driver.app.engine.undo_depth(), start + 1, "steps two and three are undone: {}", driver.app.status);
+        // the undone steps are listed for Redo and can be redone up to the one picked
+        let third = driver.named(&format!("{}. Text Three", start + 3));
+        assert_eq!(third.len(), 1, "the redo list names the undone steps: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(third[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), start + 3, "steps two and three are redone: {}", driver.app.status);
+        assert!(driver.app.redo_labels.is_empty(), "nothing is left to redo");
+        // a new edit drops the redo list
+        driver.app.undo(&ctx);
+        assert_eq!(driver.app.redo_labels.len(), 1, "one step is undone and listed for redo");
+        let result = driver.app.engine.edit(0, 8, &format!("{}\nOther", ids[0]), 0.0, 0.0, 0.0, 0.0, 0);
+        driver.app.finish_edit(&ctx, result, "Changed the text", Some(ids[0].clone()));
+        assert!(driver.app.redo_labels.is_empty() && driver.app.engine.redo_depth() == 0, "a new edit drops the redo steps");
     }
 
     #[test]
@@ -11569,6 +11582,7 @@ struct ParkedDocument {
     baseline: Option<Document>,
     dirty: bool,
     undo_labels: std::collections::BTreeMap<usize, String>,
+    redo_labels: Vec<String>,
     page_index: usize,
     selected: Option<String>,
     extra_selected: Vec<String>,
@@ -11587,6 +11601,7 @@ impl ParkedDocument {
             baseline: None,
             dirty: false,
             undo_labels: std::collections::BTreeMap::new(),
+            redo_labels: Vec::new(),
             page_index: 0,
             selected: None,
             extra_selected: Vec::new(),
@@ -11752,6 +11767,8 @@ struct LayoutCraftApp {
     versions_open: bool,
     /// What each undo step was, by the undo depth after it (steps made without a name show as "Change").
     undo_labels: std::collections::BTreeMap<usize, String>,
+    /// What each undone step was, in the order the engine's redo stack holds them (last: the next to redo).
+    redo_labels: Vec<String>,
     /// The hover tip last read: (page, undo depth, shape, tip), so the page is not parsed on every frame.
     hover_tip: std::cell::RefCell<Option<(usize, usize, String, String)>>,
     /// The result of File > Open and Repair: the file's name and what was fixed, lost and is still wrong, shown in a window.
@@ -12158,6 +12175,7 @@ impl LayoutCraftApp {
             versions_dir: versions::folder(),
             versions_open: false,
             undo_labels: std::collections::BTreeMap::new(),
+            redo_labels: Vec::new(),
             hover_tip: std::cell::RefCell::new(None),
             repair_report: None,
             help_shortcuts_open: false,
@@ -12716,6 +12734,7 @@ impl LayoutCraftApp {
         slot.dirty = self.dirty;
         self.dirty = false;
         slot.undo_labels = std::mem::take(&mut self.undo_labels);
+        slot.redo_labels = std::mem::take(&mut self.redo_labels);
         slot.page_index = self.page_index;
         self.page_index = 0;
         slot.selected = self.selected.take();
@@ -12736,6 +12755,7 @@ impl LayoutCraftApp {
         self.dirty = slot.dirty;
         slot.dirty = false;
         self.undo_labels = std::mem::take(&mut slot.undo_labels);
+        self.redo_labels = std::mem::take(&mut slot.redo_labels);
         self.page_index = slot.page_index;
         self.selected = slot.selected.take();
         self.extra_selected = std::mem::take(&mut slot.extra_selected);
@@ -13116,6 +13136,7 @@ impl LayoutCraftApp {
         self.spellcheck_open = false;
         self.spellcheck_issues.clear();
         self.undo_labels.clear();
+        self.redo_labels.clear();
         self.size_pos.key = None;
         self.text_editor = None;
         if self.style_pick.is_some() {
@@ -15273,8 +15294,11 @@ impl LayoutCraftApp {
     }
 
     fn undo(&mut self, ctx: &egui::Context) {
+        let before = self.engine.undo_depth();
         match self.engine.undo() {
             Ok(true) => {
+                let label = self.undo_labels.remove(&before).unwrap_or_else(|| "Change".to_string());
+                self.redo_labels.push(label);
                 self.reimport(ctx);
                 self.dirty = self.has_changes();
                 self.status = "Undo".to_string();
@@ -15287,11 +15311,14 @@ impl LayoutCraftApp {
     fn redo(&mut self, ctx: &egui::Context) {
         match self.engine.redo() {
             Ok(true) => {
+                let depth = self.engine.undo_depth();
+                let label = self.redo_labels.pop().unwrap_or_else(|| "Change".to_string());
+                self.undo_labels.insert(depth, label);
                 self.reimport(ctx);
                 self.dirty = self.has_changes();
                 self.status = "Redo".to_string();
             }
-            Ok(false) => {}
+            Ok(false) => self.redo_labels.clear(),
             Err(error) => self.status = format!("Could not redo: {error}"),
         }
     }
@@ -20146,6 +20173,7 @@ impl LayoutCraftApp {
         let depth = self.engine.undo_depth();
         self.undo_labels.retain(|at, _| *at < depth);
         self.undo_labels.insert(depth, verb.to_string());
+        self.redo_labels.clear();
         self.status = format!("{verb}; save as to keep it.");
     }
 }
@@ -23430,12 +23458,18 @@ impl eframe::App for LayoutCraftApp {
         if self.undo_history_open {
             let mut open = true;
             let mut back = 0usize;
+            let mut forward = 0usize;
             let depth = self.engine.undo_depth();
+            let redo_depth = self.engine.redo_depth();
+            while self.redo_labels.len() < redo_depth {
+                self.redo_labels.push("Change".to_string());
+            }
+            self.redo_labels.truncate(redo_depth);
             egui::Window::new("Undo history").open(&mut open).collapsible(false).default_width(360.0).show(&ctx, |ui| {
-                if depth == 0 {
-                    ui.label("Nothing to undo yet.");
-                } else {
-                    ui.label("Newest first. Pick a step to undo it and everything after it.");
+                if depth == 0 && redo_depth == 0 {
+                    ui.label("Nothing to undo or redo yet.");
+                } else if depth > 0 {
+                    ui.label("Undo, newest first. Pick a step to undo it and everything after it.");
                 }
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                     for at in (1..=depth).rev() {
@@ -23444,13 +23478,28 @@ impl eframe::App for LayoutCraftApp {
                             back = depth - at + 1;
                         }
                     }
+                    if redo_depth > 0 {
+                        ui.separator();
+                        ui.label("Redo, next first. Pick a step to redo it and the steps before it.");
+                        for (k, name) in self.redo_labels.iter().rev().enumerate() {
+                            let at = depth + k + 1;
+                            if ui.button(format!("{at}. {name}")).clicked() {
+                                forward = k + 1;
+                            }
+                        }
+                    }
                 });
             });
             for _ in 0..back {
                 self.undo(&ctx);
             }
+            for _ in 0..forward {
+                self.redo(&ctx);
+            }
             if back > 0 {
                 self.status = format!("Undid {back} step(s)");
+            } else if forward > 0 {
+                self.status = format!("Redid {forward} step(s)");
             }
             if !open {
                 self.undo_history_open = false;

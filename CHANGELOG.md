@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Undo history lists the undone steps for Redo as well: pick one to redo it and the steps before it; the names follow the engine's redo
+  stack and per-tab parking, and a new edit drops the redo list (#354).
 - Lay out the page from the ribbon: the Insert tab's Layout group has an **Auto Layout** button (with a hand-drawn layout icon) that
   opens the same window as right-clicking the page, with layers or tree layout; Ctrl+Shift+M does the same (editable in Options >
   Keyboard shortcuts) (#354).

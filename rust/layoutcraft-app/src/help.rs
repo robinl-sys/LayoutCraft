@@ -142,6 +142,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Shift+F / Ctrl+Shift+B", "Bring to front / send to back"),
             ("Ctrl+L / Ctrl+R", "Turn left / right"),
             ("Ctrl+H / Ctrl+J", "Flip horizontally / vertically"),
+            ("Ctrl+Shift+M", "Lay out the page (opens the Lay out the page window)"),
         ],
     ),
     (

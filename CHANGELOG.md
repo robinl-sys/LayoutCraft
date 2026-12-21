@@ -10,7 +10,8 @@ the GitHub releases page.
 ## Not released yet
 
 - Lay out the page from the ribbon: the Insert tab's Layout group has an **Auto Layout** button (with a hand-drawn layout icon) that
-  opens the same window as right-clicking the page, with layers or tree layout (#354).
+  opens the same window as right-clicking the page, with layers or tree layout; Ctrl+Shift+M does the same (editable in Options >
+  Keyboard shortcuts) (#354).
 - Link data to shapes: after linking, the window stays open and lists the shapes with no row and the table rows with no shape (and
   says when all found their partner), with a Close button; a failed link says why in the window (#354).
 - Linking data remembers the values its table wrote (a `User` row `LCDataLink` on the shape): linking the same table again updates an older

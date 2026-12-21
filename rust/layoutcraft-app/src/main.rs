@@ -478,6 +478,8 @@ enum ViewKey {
     SpellCheck,
     ZoomIn,
     ZoomOut,
+    /// Open the Lay out the page window (auto layout).
+    AutoLayout,
 }
 
 /// Tool and view shortcuts for features the app has, with their editable ids (`shortcuts.rs`): Visio's documented keys
@@ -508,6 +510,7 @@ const VIEW_KEY_ROWS: &[(&str, ViewKey)] = &[
     ("view.shortcuts", ViewKey::Help),
     ("view.zoomIn", ViewKey::ZoomIn),
     ("view.zoomOut", ViewKey::ZoomOut),
+    ("arrange.autoLayout", ViewKey::AutoLayout),
 ];
 
 /// The rows of `rows` with their current bindings, the more specific bindings first (egui's `consume_key` ignores an extra
@@ -593,6 +596,8 @@ mod view_key_tests {
         // F1 is help; Ctrl+F1 belongs to the ribbon
         assert!(press(Key::F1, false, false) == Some(ViewKey::Help) && press(Key::F1, true, false).is_none());
         assert!(press(Key::F7, false, false) == Some(ViewKey::SpellCheck), "F7 checks the spelling");
+        assert!(press(Key::M, true, true) == Some(ViewKey::AutoLayout), "Ctrl+Shift+M opens auto layout");
+        assert!(press(Key::M, true, false).is_none(), "Ctrl+M alone is not auto layout");
     }
 
     #[test]
@@ -7623,6 +7628,11 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(driver.app.layout_window.is_some(), "the Auto Layout button opened the window: {}", driver.app.status);
         assert!(!driver.texts("Lay out the page").is_empty(), "{}", driver.app.status);
+        driver.app.layout_window = None;
+        driver.frames(2);
+        driver.key(egui::Key::M, Modifiers { ctrl: true, shift: true, ..Modifiers::NONE });
+        driver.frames(3);
+        assert!(driver.app.layout_window.is_some(), "Ctrl+Shift+M opens the layout window too: {}", driver.app.status);
         driver.app.layout_window = None;
     }
 
@@ -20373,6 +20383,7 @@ impl eframe::App for LayoutCraftApp {
                 Some(ViewKey::SpellCheck) => action = Some(Action::SpellCheck),
                 Some(ViewKey::ZoomIn) => action = Some(Action::ZoomIn),
                 Some(ViewKey::ZoomOut) => action = Some(Action::ZoomOut),
+                Some(ViewKey::AutoLayout) => action = Some(Action::AutoLayout),
                 None => {}
             }
             if !self.focus_at_frame_start && !self.file_page_open() && !self.page_history.is_empty() && ctx.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft)) {

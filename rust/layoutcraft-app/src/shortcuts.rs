@@ -108,6 +108,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { id: "arrange.rotateRight", group: "Arrange", label: "Rotate right", default: Binding::new(true, false, false, egui::Key::R) },
     Shortcut { id: "arrange.flipH", group: "Arrange", label: "Flip horizontally", default: Binding::new(true, false, false, egui::Key::H) },
     Shortcut { id: "arrange.flipV", group: "Arrange", label: "Flip vertically", default: Binding::new(true, false, false, egui::Key::J) },
+    Shortcut { id: "arrange.autoLayout", group: "Arrange", label: "Auto layout of the page", default: Binding::new(true, true, false, egui::Key::M) },
     Shortcut { id: "text.bold", group: "Text", label: "Bold", default: Binding::new(true, false, false, egui::Key::B) },
     Shortcut { id: "text.italic", group: "Text", label: "Italic", default: Binding::new(true, false, false, egui::Key::I) },
     Shortcut { id: "text.underline", group: "Text", label: "Underline", default: Binding::new(true, false, false, egui::Key::U) },

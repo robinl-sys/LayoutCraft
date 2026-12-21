@@ -1,8 +1,19 @@
 # 43 UI parity with Visio
 
-> **Status:** planning document, written 2026-11-25. Nothing here is implemented by this change. All hour figures are **estimates**
-> (one developer, including a manual check in the app), not measurements. The desktop column of section 3 and the totals were
-> checked again against `ribbon.rs` on 2026-12-12; the Visio side and the browser column were not.
+> **Status:** planning document, written 2026-11-25, with rows and totals last recounted on 2026-12-18. All hour figures are **estimates**
+> (one developer, including a manual check in the app), not measurements. The Visio side was not re-checked after 2026-11-25.
+>
+> **Status refresh 2026-12-21 (against `main` at `518fd28`, v0.3.2):** since 0.3.0 the browser is the same egui app compiled to
+> WebAssembly; the JavaScript shell (`web/`) and the `layoutcraft-wasm` crate are gone ([71](71-browser-host.md)). The
+> **Browser column and the browser totals below describe that removed shell and are kept as history**: a command the app has
+> is in the browser too unless `host.rs`/file dialogs disable it (no printer, no file-folder dialogs, no Insert Picture or
+> SVG drops; see `docs/48` "Browser version"). Work since 2026-12-12 also closed or reduced several rows marked missing or
+> partial below: templates and New from template, the Options consolidation, Simplified ribbon and ribbon sizes, key tips,
+> command search with typo tolerance and recents, Find and replace, comments with replies, spell check, callouts and lists
+> in the engine and MCP (no UI), layered automatic layout, CSV link data, multiple document tabs, page links with Back,
+> Page Overview resize, Copy Format, Tidy Spacing, keyboard-only create and connect, and the browser host. The rows marked
+> "same app" in the Browser column were refreshed; the others are the 2026-12-18 record. The living feature lists are
+> [48](48-features.md) and [52](52-desktop-todo.md); this note tracks Visio parity only.
 
 LayoutCraft opens and saves `.vsdx` files. People who know Visio should find the same layout, the same order of things and the same
 keys when they open LayoutCraft. This document compares the two user interfaces and ranks the work needed to follow Visio's layout
@@ -26,8 +37,8 @@ Names shown to users in LayoutCraft follow the proposals in section 6, each mark
 The Visio side of every row comes from the public pages listed below, read through a web fetch tool on 2026-11-25. Visio was not
 run and nothing from an installation was read. Where a fact is not in a cited page it is marked **unverified**. Help text is
 summarised in our own words. The LayoutCraft side comes from reading the code at `origin/main` (commands in
-`rust/layoutcraft-app/src/ribbon.rs` `native()`, the layout in `rust/layoutcraft-app/src/main.rs`, the browser shell in
-`web/shell.js`, `web/ribbon.js`, `web/keyboard.js`, `web/contextmenu.js`). This statement describes how this document was produced;
+`rust/layoutcraft-app/src/ribbon.rs` `native()`, the layout in `rust/layoutcraft-app/src/main.rs`; the browser is the same app
+compiled to wasm since 0.3.0, so its rows come from the same code). This statement describes how this document was produced;
 it makes no claim about how the rest of the project was built (`PROVENANCE.md`).
 
 ### 1.3 Sources (all accessed 2026-11-25)
@@ -84,40 +95,41 @@ nice to have. Effort is an estimate in hours.
 
 | Area | Visio (source) | LayoutCraft today | Gap | Prio | Est. h |
 |---|---|---|---|---|---|
-| Title bar and Quick Access Toolbar | Upper-left toolbar with Undo, Redo, Save by default, extendable via a drop-down and More Commands (S16, S4). | Desktop draws its own title bar (`titlebar.rs`, issue #104): app icon, save / undo / redo, the drawing's name and the window buttons in one row above the tabs, the window moved by dragging the row, its window menu on a right-click of the row (the system's on Windows, the app's own elsewhere), resized from its edges (only the outer 2 px where a control sits at the border), and on Windows the maximise button answers the hit test as one so that Windows 11 offers its snap layouts; `LAYOUTCRAFT_SYSTEM_TITLE_BAR=1` (and macOS) keep the system's title bar with the strip below it. Browser has `web/qat.js`. | Desktop: File > Options adds, removes and reorders up to ten commands (2026-12-12). Browser customisation unverified in this pass. | P2 | 8-12 |
-| Ribbon tabs | Home, Insert, Design, Data, Process, Review, View, Developer (hidden until enabled), Help; the page tab order in S4 lists Home through View; Draw tab unverified (S4, S14, S27). | `ribbon-web.json`: File, Home, Insert, Draw, Design, Data, Process, Review, View, Help. Process carries a "not built" note; Draw holds the drawing tools (since 2026-12-13, moved there from Home > Tools > Shapes; ink is not built). No Developer tab. | Developer tab missing; Process is a stub, Draw has no ink tools; tab can be collapsed (Ctrl+F1 on desktop). | P1 | 6-10 |
+| Title bar and Quick Access Toolbar | Upper-left toolbar with Undo, Redo, Save by default, extendable via a drop-down and More Commands (S16, S4). | Desktop draws its own title bar (`titlebar.rs`, issue #104): app icon, save / undo / redo, the drawing's name and the window buttons in one row above the tabs, the window moved by dragging the row, its window menu on a right-click of the row (the system's on Windows, the app's own elsewhere), resized from its edges (only the outer 2 px where a control sits at the border), and on Windows the maximise button answers the hit test as one so that Windows 11 offers its snap layouts; `LAYOUTCRAFT_SYSTEM_TITLE_BAR=1` (and macOS) keep the system's title bar with the strip below it. Same in the browser. | File > Options adds, removes and reorders up to ten commands (2026-12-12); kept in local storage in the browser. | P2 | 8-12 |
+| Ribbon tabs | Home, Insert, Design, Data, Process, Review, View, Developer (hidden until enabled), Help; the page tab order in S4 lists Home through View; Draw tab unverified (S4, S14, S27). | `ribbon-web.json`: File, Home, Insert, Draw, Design, Data, Process, Review, View, Help. Process has Check Process (BPMN 2.0, 2026-12-18); Draw holds the drawing tools (since 2026-12-13; ink is not built). No Developer tab. | Developer tab missing; Draw has no ink tools; tab can be collapsed (Ctrl+F1) and an opt-in Simplified ribbon keeps 23 everyday commands (2026-12-20). | P1 | 6-10 |
 | Contextual tabs | A tab appears for a selected container (Container Format; S20) and for some templates (a Plan tab with the office-layout template; S5). Picture, connector and other contextual tabs: unverified. | None. Options for the selection live in the right-hand inspector (desktop) or panel (browser). | Contextual-tab mechanism absent in both hosts. | P2 | 16-24 |
-| Ribbon layout | Groups with a launcher (dialog box) at the group corner (S10, S21 mention group launchers); ribbon can collapse and be customised through File > Options > Customize Ribbon (S16). | Groups lay out in two rows (`grid_cell`), compact mode below 1750 px, collapse with Ctrl+F1, tab drag not supported; no launchers; no customise. | Launchers. Desktop customisation is hiding commands (File > Options, 2026-12-12); no new groups or tabs. | P2 | 10-20 |
-| File / Backstage | File opens a full-page view; New shows a template gallery with categories and search (S5); Options holds Customize Ribbon and Advanced (S16, S11). | Browser: `web/backstage.js` (New, Open, Export, Info). Desktop: File opens a full page with the file commands at the side, blank pages (Letter and A4, both ways), a path to open and the recent drawings with their folders and change dates. | No template gallery; the desktop Options page has the quick access toolbar and ribbon commands only (no Advanced). | P1 | 14-24 |
-| Shapes window | Stencils stacked, one open at a time, title bars; More Shapes menu; Search at the top; minimise to a thin column; any stencil can be opened in any diagram (S2). Quick Shapes area at the top of each stencil plus a generated Quick Shapes stencil (S3). | Desktop left panel: heading, search box, a "More shapes" menu (open a stencil file, add the basic shapes), minimise to a narrow column, one line per open stencil with the shapes of the chosen one below in two columns, picture beside name (a search shows all matches), the last six placed shapes under Recently used; click-then-click or drag onto page; context menu Place / Replace; remembers opened stencils. Browser: `web/shell.js` palette with favourites. | More Shapes category menu, a hand-picked quick area per stencil, drag shape out of the Quick area to edit it, Shapes window dock/float. | P0 | 16-28 |
-| Drawing canvas | Page with horizontal and vertical rulers (S26), optional grid (S21) fixed or variable, guides dragged from rulers (S26 snippet), page breaks (unverified), workspace beyond the page. | Desktop: page raster with grid lines (`show_grid`), snapping to grid / shapes / guides read from the page; rulers (no drawing scale), guides dragged from them. Browser: rulers, guides (`shell.js` ruler guides), grid, page breaks. | Drawing scale on the desktop rulers; keyboard creation and moving of guides. | P0 | 12-20 |
-| Page tabs | Tabs at the lower edge of the drawing: Page-1 and background pages such as VBackground-1 (S5); right-click a page tab for page properties (S1 snippet context, S27). | Browser: `#pageBar` with context menu (`contextmenu.js`). Desktop: a tab strip under the drawing with a right-click menu, drag to reorder and an add button; page buttons also in the status bar. | Background pages in the desktop strip; page properties from the menu; keyboard reordering other than the ribbon commands. | P0 | 8-14 |
-| Status bar | Left: items that act as shortcuts, e.g. clicking the width item opens Size & Position (S4); right: zoom controls, Full Screen, window switching (S4); zoom slider and Fit Page to Window at the lower right, and a button to open Pan & Zoom (S11). Page number and language: unverified. | Desktop bottom panel: previous / next page, "page n / m", status message, zoom slider, "zoom nn%", Fit and Full Screen buttons, "modified", and the selected shape's width, height and angle (a click goes to Size and Position). Browser: `#statusbar`. | Pan button; window switching; language item unverified. | P0 | 8-12 |
-| Zoom and pan | Zoom slider, Fit Page to Window, Pan & Zoom button (S11); Ctrl+wheel zooms, plain wheel scrolls, Ctrl+Shift magnifier (click zoom in, right-click out, drag a rectangle) (S11). | Desktop: Ctrl+wheel zooms at the pointer, the wheel scrolls (Shift: sideways), middle button / Space / Pan tool move; Ctrl+= / Ctrl+-; zoom slider and menu; Ctrl+Shift magnifier (click zooms in, right click out, a dragged box fills the view, right drag pans); a Mouse wheel zooms option in the Zoom menu. Browser: wheel option (`wheelZoom`), Pan & Zoom pane. | Pan & Zoom pane. | P1 | 8-14 |
-| Task pane: Size & Position | View > Show > Task Panes > Size & Position: Width, Height, X, Y (pin position), Pin Pos, Angle; units typed in text; formulas (S12). | Desktop inspector: editable pin X and Y, width, height and angle (shapes of the page, not locked), in the page unit (in or mm). Browser: `paneSizePos`. | Choice of the reference point; typed units; formulas (P3); a dockable window. | P0 | 8-14 |
-| Task pane: Shape Data | Data entered per shape and shown in a window (View > Task Panes, Data > Show/Hide; S5). | Browser: Data panel (`dataBtn`). Desktop: a window for one selected shape (values, add, remove); a field's type (text, number, date, yes or no, list) and prompt can be set and changed, a field renamed (its label; the row name formulas use stays) and moved up or down (its `SortKey`, `Engine::move_data_row`), and a field hidden or shown. | Free list, duration and currency as types to choose (files with them keep them); several shapes at once; docking. | P1 | 10-16 |
-| Task pane: Pan & Zoom | Thumbnail of the page with a blue frame; drag the frame to pan, resize to zoom, has a slider (S11). | Browser `panePanZoom` (frame drag, wheel). Desktop since 2026-12-13: Page Overview window from View > Show (click or drag moves the view there, wheel and slider zoom); since 2026-12-20 dragging the frame's border resizes the frame to zoom around its centre. | — | P3 | 2-4 |
-| Task pane: Layers | Layer Properties dialog with Visible, Print, Active, Lock, Snap, Glue, Color columns; Assign to Layer (S22). | Desktop inspector and Layers window: per layer Visible / Prints / Locked / Active / Snap / Glue checkboxes (A, S, G since 2026-12-13), colour, shape-on-layer checkbox, add and delete layer. Browser: layers panel. | Assign to Layer command in the Editing group. | P2 | 2-4 |
-| Task pane: Format Shape | Opened from the right-click menu or F3; tabs Fill & Line and Effects (Shadow, Reflection, Glow, 3-D Rotation) (S9, S1). | Desktop inspector "Style": fill, line colour, weight, pattern. Browser: Home > Shape Styles drop-down (fill, line, shadow). | Docked pane with tabs; text options; F3. | P1 | 14-22 |
-| Task pane: ShapeSheet | Developer > Shape Design > Show ShapeSheet for a shape, page or document (S14). | Browser `paneSheet` (read-only table from `shape_sheet_json`). Desktop: a read-only Shape Formulas window for one shape, the page or the document (since 2026-12-13). | See naming: we call it a formula table; read-only first. | P3 | 10-16 |
-| Task pane behaviour | Panes can float or dock and be resized, opened from View > Show > Task Panes (S12, S16); F6 moves between panes (S1). | Desktop: two fixed side panels, resizable; no float; F6 not bound. Browser: F6 cycles regions (`keyboard.js`). | Dock / float; F6 on desktop. | P2 | 10-16 |
-| Context (right-click) menus | Shape menu has special commands for the shape; Format Shape from it (S5, S9). Page-tab menu exists (S1, S27). Canvas menu: unverified. | Desktop: shape menu (Cut, Copy, Paste, Duplicate, Delete, Group, Ungroup, order, rotate, flip, Edit text, Style settings, Shape Fields) and empty-page menu (Paste, Page setup, Fit, snap toggles). Browser: `contextmenu.js`. | A Format Shape pane; Container submenu; Shift+F10 key (S1). | P1 | 6-10 |
-| Mini toolbars | AutoConnect mini toolbar of up to four Quick Shapes over the arrow (S3, S5, S6). Selection mini toolbar for text: unverified. | Browser: AutoConnect-style arrows (`autoConnectToggle`). Desktop: connect arrows without a picker. | The picker at the arrows; selection mini toolbar. | P0 | 12-20 |
+| Ribbon layout | Groups with a launcher (dialog box) at the group corner (S10, S21 mention group launchers); ribbon can collapse and be customised through File > Options > Customize Ribbon (S16). | Groups lay out in two rows (`grid_cell`), compact mode below 1750 px, collapse with Ctrl+F1, tab drag not supported; no launchers. | Launchers; no new groups or tabs. File > Options customises the quick access toolbar and hidden commands (2026-12-12), Simplified ribbon and Ribbon size (2026-12-20). | P2 | 10-20 |
+| File / Backstage | File opens a full-page view; New shows a template gallery with categories and search (S5); Options holds Customize Ribbon and Advanced (S16, S11). | Desktop (same in the browser): File opens a full page with the file commands at the side, blank pages (Letter and A4), New from template (7 built-in templates, 2026-12-17–20, and a `.vstx` folder list with a search box, 2026-12-16), a path to open, recent drawings, and Options, Print, Document Properties and Export as panes of the page (2026-12-20). | No category gallery with previews; Options has no Advanced tab (sections: Ribbon and toolbar, Appearance and language, Files and folders, SVG files, This drawing, AutoRecover, Keyboard shortcuts). | P1 | 14-24 |
+| Shapes window | Stencils stacked, one open at a time, title bars; More Shapes menu; Search at the top; minimise to a thin column; any stencil can be opened in any diagram (S2). Quick Shapes area at the top of each stencil plus a generated Quick Shapes stencil (S3). | Desktop left panel: heading, search box, a "More shapes" menu (open a stencil file, add the basic shapes), minimise to a narrow column, one line per open stencil with the shapes of the chosen one below in two columns, picture beside name (a search shows all matches), a Quick Shapes area of the most placed shapes (2026-12-16), click-then-click or drag onto page; context menu Place / Replace; remembers opened stencils; built-in Basic shapes and BPMN stencils; metric/US pair choice. Same panel in the browser. | More Shapes category menu, a hand-picked quick area per stencil, drag shape out of the Quick area to edit it, Shapes window dock/float, more built-in stencils (flowchart, arrow, annotation). | P0 | 16-28 |
+| Drawing canvas | Page with horizontal and vertical rulers (S26), optional grid (S21) fixed or variable, guides dragged from rulers (S26 snippet), page breaks (unverified), workspace beyond the page. | Desktop (same in the browser): page raster with grid lines (`show_grid`), snapping to grid / shapes / guides read from the page; rulers that count in the drawing's unit on a scaled page (2026-12-13); guides dragged from the rulers or added and moved by keyboard (2026-12-13); Page Breaks; Page Overview. | — (drawing scale and keyboard guides since 2026-12-13) | P0 | 12-20 |
+| Page tabs | Tabs at the lower edge of the drawing: Page-1 and background pages such as VBackground-1 (S5); right-click a page tab for page properties (S1 snippet context, S27). | Desktop (same in the browser): a tab strip under the drawing with a right-click menu (move or copy the selection here), drag to reorder, an add button, page links with a Back button (Alt+Left) and Ctrl+drag on the right/bottom edge to resize the page (2026-12-19); page buttons also in the status bar. | Page properties from the menu; keyboard reordering other than the ribbon commands. | P0 | 8-14 |
+| Status bar | Left: items that act as shortcuts, e.g. clicking the width item opens Size & Position (S4); right: zoom controls, Full Screen, window switching (S4); zoom slider and Fit Page to Window at the lower right, and a button to open Pan & Zoom (S11). Page number and language: unverified. | Desktop (same in the browser): bottom panel with previous / next page, "page n / m", status message, zoom slider, "zoom nn%", Fit and Full Screen buttons, "modified", and the selected shape's width, height and angle (a click goes to Size and Position). | Pan button; window switching; language item unverified. | P0 | 8-12 |
+| Zoom and pan | Zoom slider, Fit Page to Window, Pan & Zoom button (S11); Ctrl+wheel zooms, plain wheel scrolls, Ctrl+Shift magnifier (click zoom in, right-click out, drag a rectangle) (S11). | Desktop: Ctrl+wheel zooms at the pointer, the wheel scrolls (Shift: sideways), middle button / Space / Pan tool move; Ctrl+= / Ctrl+-; zoom slider and menu; Ctrl+Shift magnifier (click zooms in, right click out, a dragged box fills the view, right drag pans); a Mouse wheel zooms option in the Zoom menu. Same in the browser. Since 2026-12-20 the Page Overview frame also resizes at its border. | — (Page Overview since 2026-12-13) | P1 | 8-14 |
+| Task pane: Size & Position | View > Show > Task Panes > Size & Position: Width, Height, X, Y (pin position), Pin Pos, Angle; units typed in text; formulas (S12). | Desktop inspector (same in the browser): editable pin X and Y, width, height and angle (shapes of the page, not locked), in the page unit (in or mm). | Choice of the reference point; typed units; formulas (P3); a dockable window. | P0 | 8-14 |
+| Task pane: Shape Data | Data entered per shape and shown in a window (View > Task Panes, Data > Show/Hide; S5). | Desktop (same in the browser): a window for one selected shape (values, add, remove); a field's type (text, number, date, yes or no, list) and prompt can be set and changed, a field renamed (its label; the row name formulas use stays) and moved up or down (its `SortKey`, `Engine::move_data_row`), and a field hidden or shown; since 2026-12-20 the Inspector lists the selected shape's visible fields in sort order with a Shape Fields button. | Free list, duration and currency as types to choose (files with them keep them); several shapes at once; docking. | P1 | 10-16 |
+| Task pane: Pan & Zoom | Thumbnail of the page with a blue frame; drag the frame to pan, resize to zoom, has a slider (S11). | Desktop and browser, Page Overview window from View > Show since 2026-12-13 (click or drag moves the view there, wheel and slider zoom); since 2026-12-20 dragging the frame's border resizes the frame to zoom around its centre. | — | P3 | 2-4 |
+| Task pane: Layers | Layer Properties dialog with Visible, Print, Active, Lock, Snap, Glue, Color columns; Assign to Layer (S22). | Desktop inspector and Layers window: per layer Visible / Prints / Locked / Active / Snap / Glue checkboxes (A, S, G since 2026-12-13), colour, shape-on-layer checkbox, add and delete layer. Same in the browser. | Assign to Layer command in the Editing group. | P2 | 2-4 |
+| Task pane: Format Shape | Opened from the right-click menu or F3; tabs Fill & Line and Effects (Shadow, Reflection, Glow, 3-D Rotation) (S9, S1). | Desktop inspector "Style": fill, line colour, weight, pattern, and Home > Shape Styles drop-down (fill, line, shadow); same in the browser. | Docked pane with tabs; text options; F3. | P1 | 14-22 |
+| Task pane: ShapeSheet | Developer > Shape Design > Show ShapeSheet for a shape, page or document (S14). | Desktop (same in the browser): a read-only Shape Formulas window for one shape, the page or the document (since 2026-12-13). | See naming: we call it a formula table; read-only first. | P3 | 10-16 |
+| Task pane behaviour | Panes can float or dock and be resized, opened from View > Show > Task Panes (S12, S16); F6 moves between panes (S1). | Desktop: two fixed side panels, resizable; no float; F6 not bound. The browser is the same app. | Dock / float; F6. | P2 | 10-16 |
+| Context (right-click) menus | Shape menu has special commands for the shape; Format Shape from it (S5, S9). Page-tab menu exists (S1, S27). Canvas menu: unverified. | Desktop: shape menu (Cut, Copy, Paste, Duplicate, Delete, Group, Ungroup, order, rotate, flip, Edit text, Style settings, Shape Fields, Link to page) and empty-page menu (Paste, Lay out the page..., Page setup, Fit, snap toggles); the browser is the same app. | A Format Shape pane; Container submenu; Shift+F10 key (S1). | P1 | 6-10 |
+| Mini toolbars | AutoConnect mini toolbar of up to four Quick Shapes over the arrow (S3, S5, S6). Selection mini toolbar for text: unverified. | Desktop (same in the browser): connect arrows that place a picked stencil shape or a copy; hovering an arrow lists up to four shapes of the open stencil by name; no thumbnail picker. | The picker at the arrows; selection mini toolbar. | P0 | 12-20 |
 
 ## 3. Ribbon parity
 
 Desktop: the ribbon leaves out the commands of the web ribbon that the app does not have, instead of showing them greyed
-(`is_built` in `rust/layoutcraft-app/src/ribbon.rs`). On 2026-12-13 these web commands were not built: the Arrange menu button
-(its commands are), the picture file picker (Insert > Picture is built), a second "Compare File", View > Print (File > Print
-is built), fixed page, the separate wheel zoom button (it is in the zoom menu), refit, tip delay and new
-window. The test `the_native_commands_are_commands_of_the_web_ribbon` lists the built ones; when it changes, change this list.
+(`is_built` in `rust/layoutcraft-app/src/ribbon.rs`). On 2026-12-21 these ribbon ids were still not built: the Arrange menu
+button (`arrange`; its commands are), the picture file picker (`pictureFile`; Insert > Picture is built), a second
+"Compare File" (`compareFile`), View > Print (`print`; File > Print is built), fixed page, the separate wheel zoom button
+(`wheelZoom`; it is in the zoom menu), refit, tip delay and new window. The test
+`the_native_commands_are_commands_of_the_web_ribbon` lists the built ones; when it changes, change this list.
 
 Reading the table:
 
 - **Desktop** and **Browser** status are `present`, `partial` or `missing`. Desktop status comes from `native()` in `ribbon.rs` plus
-  features drawn outside the ribbon in `main.rs` (a feature that exists only in a side panel is `partial`). Browser status means the
-  command is listed in `ribbon-web.json` and its id is referenced by `web/shell.js`; I did not run each handler, so a `present`
-  there means "wired in code", not "checked by hand".
+  features drawn outside the ribbon in `main.rs` (a feature that exists only in a side panel is `partial`). Browser status is the
+  old JavaScript shell's (`web/shell.js`, removed in 0.3.0) and is kept as history; the browser is now the same app compiled to
+  wasm, so a `present` desktop command is in the browser too unless a host limit says otherwise (`docs/48` "Browser version").
 - **LC id** is the command id in `ribbon-web.json` (a `p:` prefix is a property control). A dash means LayoutCraft has no command.
 - A Visio command carries the source in the Src column; "unverified" means no cited page names it.
 - Prio is the parity priority from section 2. Rows that LayoutCraft has but Visio does not (Compare, AI assistant) are in 3.14.
@@ -126,22 +138,23 @@ Reading the table:
 27 missing (recounted 2026-12-18; 2026-11-25: 48, 26, 51 of 125). Browser: 81 present, 14 partial, 31 missing; the browser column was checked again only for the new-stencil row.
 A row can bundle several related commands (for example six drawing tools), so these are row counts, not a count of every Visio
 button. `present` means the command is there, not that it behaves as in Visio: the notes say what a row leaves out, and
-[52](52-desktop-todo.md) lists the partial rows that are being worked on.
+[52](52-desktop-todo.md) lists the partial rows that are being worked on. These totals are the 2026-12-18 snapshot and were not
+recounted after the 2026-12-16–20 work (see the status refresh at the top).
 
 ### 3.1 File / Backstage
 
 | Visio command | Src | LC id | Desktop | Browser | Notes | Prio |
 |---|---|---|---|---|---|---|
-| New (template gallery, categories, search) | S5 | newBtn | partial | partial | New blank only; no gallery | P1 |
+| New (template gallery, categories, search) | S5 | newBtn | partial | same app | Blank pages, 7 built-in templates (2026-12-17–20) and a `.vstx` folder list with a search box (2026-12-16); no category gallery or previews | P1 |
 | Open | S1 | file | present | present | | P0 |
 | Save | S16 | save | present | present | Desktop: Ctrl+S, the Save button and File > Save write over the opened `.vsdx` / `.vsdm` / `.vstx` / `.vstm` through a staging file; a new, repaired, imported or converted drawing goes through Save as. File > Save a copy stays | P0 |
 | Save As | unverified | save | present | present | | P1 |
 | Export | unverified | exportBtn | present | present | | P2 |
 | Copy as picture | unverified | copyImgBtn | present | present | Desktop since 2026-12-13 as the browser: the selection's box with a 4 px margin when something is selected (shapes inside that box are in it too), else the whole page | P3 |
-| Print | S1 (Ctrl+P is a web shortcut) | print; desktop: File > Print | present | present | Browser prints through the page | P1 |
+| Print | S1 (Ctrl+P is a web shortcut) | print; desktop: File > Print | present | no printer (says so) | Desktop: spooler on Windows, CUPS `lp` on Linux/macOS, "Open as PDF"; never tried on a real printer; browser exports a PDF | P1 |
 | Info / document properties | unverified | docPropsBtn | present | present | | P2 |
-| Options (Customize Ribbon, Advanced) | S16, S11 | - | partial | missing | Desktop: File > Options; quick access toolbar and hiding ribbon commands; no Advanced tab | P2 |
-| Close / recent files | unverified | - | partial | missing | Desktop: recent drawings on the File page; no Close | P2 |
+| Options (Customize Ribbon, Advanced) | S16, S11 | - | partial | same app | File > Options is one scrollable pane: ribbon and toolbar (QAT, hidden commands, Simplified ribbon, ribbon size), appearance and language, files and folders, SVG choice, this drawing, AutoRecover, keyboard shortcuts; no Advanced tab | P2 |
+| Close / recent files | unverified | - | partial | same app | Recent drawings on the File page; several documents in tabs since 2026-12-19 (Ctrl+T, Open in new tab, close a clean tab) but no second window or Close all | P2 |
 
 ### 3.2 Quick Access Toolbar
 
@@ -150,7 +163,7 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Undo | S16 | undo | present | present | | P0 |
 | Redo | S16 | redo | present | present | | P0 |
 | Save | S16 | save | present | present | see 3.1 | P0 |
-| Customise the toolbar (More Commands) | S16 | - | present | partial | Desktop: File > Options; up to ten commands, add, remove and reorder | P2 |
+| Customise the toolbar (More Commands) | S16 | - | present | same app | File > Options; up to ten commands, add, remove and reorder; kept in local storage in the browser | P2 |
 
 ### 3.3 Home
 
@@ -169,17 +182,17 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Paragraph: indent, line spacing | unverified | p:indLeft, p:lineSp | present | present | Desktop: fixed choices of left indent and line spacing, whole text | P3 |
 | Tools: Pointer Tool (Ctrl+1) | S5, S1 | - (default tool) | present | partial | Desktop: the Select button in Home > Tools, and Ctrl+1 | P1 |
 | Tools: Text (Ctrl+2) | S9, S1 | insertTextBox | present | present | | P1 |
-| Tools: Text Block (Ctrl+Shift+4) | S5, S1 | Desktop: Home > Tools > Text Block, then drag inside a shape | partial | missing | Moves the text block inside a shape; Ctrl+Shift+4 picks the tool on the desktop since 2026-12-13 | P2 |
+| Tools: Text Block (Ctrl+Shift+4) | S5, S1 | Desktop: Home > Tools > Text Block, then drag inside a shape | partial | same app | Moves the text block inside a shape (keeps its size); Ctrl+Shift+4 picks the tool (2026-12-13) | P2 |
 | Tools: Connector (Ctrl+3) | S6, S1 | connectTool | present | present | Drag shape to shape; glue to connection point or whole shape | P0 |
 | Tools: Connection Point (Ctrl+Shift+1) | S1 | connPointTool | partial | present | Desktop: a click adds a point, a click on one chooses it and Delete removes it, a drag moves it; also on turned or flipped shapes and members of turned groups (since 2026-12-13, the engine's `shape_fraction`) | P1 |
-| Tools: Rectangle (Ctrl+8), Ellipse (Ctrl+9), Line (Ctrl+6), Arc (Ctrl+7), Freeform (Ctrl+5), Pencil (Ctrl+4) | S1 | drawTools | present | present | Desktop (2026-12-13): all six, plus rounded rectangle, diamond, triangle and text box. Pencil: clicks set the corners, double-click or Enter ends the line, a click on the first corner closes a polygon, Esc cancels. Freeform: the dragged stroke is thinned by the engine (`draw_stroke`) into one curve. Arc: a drag gives the chord of a quarter circle (`QUARTER_ARC_BOW`). The browser shell still thins its stroke in its own JavaScript | P0 |
+| Tools: Rectangle (Ctrl+8), Ellipse (Ctrl+9), Line (Ctrl+6), Arc (Ctrl+7), Freeform (Ctrl+5), Pencil (Ctrl+4) | S1 | drawTools | present | present | Desktop (2026-12-13): all six, plus rounded rectangle, diamond, triangle and text box. Pencil: clicks set the corners, double-click or Enter ends the line, a click on the first corner closes a polygon, Esc cancels. Freeform: the dragged stroke is thinned by the engine (`draw_stroke`) into one curve. Arc: a drag gives the chord of a quarter circle (`QUARTER_ARC_BOW`). Same in the browser. | P0 |
 | Tools: Crop (Ctrl+Shift+2) | S1 | - | missing | missing | Picture crop | P3 |
 | Tools: Pan (hand) | none in S11 | handTool | present | present | LayoutCraft addition; Visio's pan is wheel, Ctrl+Shift drag, Pan & Zoom (S11) | P3 |
 | Tools: Edit points / Fit curve | unverified | editPointsBtn, fitCurveBtn (desktop: Home > Tools > Points) | present | present | Desktop (2026-12-13): move and delete a point, click a line to add a point (op 28), drag a line to bend it into an arc, drag an arc's middle handle to change it, Delete on the chosen arc straightens it (op 34), fit an open polyline. A shape of several geometry sections (Combine) shows the points of every outline; a point is added and a segment bent only within one outline | P2 |
 | Shape Styles: quick style gallery | S9 | p:fillColor (menu); desktop: a quick styles gallery leads the Shape Styles menu | present | partial | The desktop's seven styles are LayoutCraft's own look, not Visio's gallery | P1 |
 | Shape Styles: Fill (colour, no fill, more colours) | S9 | p:fillColor | present | present | Desktop: swatches, none and More colours (a typed code or a picker) on the ribbon, and the inspector's Style panel | P0 |
 | Shape Styles: Line (colour, weight, dashes, arrows) | S9 | p:lineColor | present | present | Desktop: colour swatches and the Line ends menu (arrowheads and sizes) on the ribbon; weight and dash pattern in the inspector | P0 |
-| Connector line ends chosen before drawing (new connectors take them) | unverified | desktop: Line ends menu with the Connector tool in hand or nothing selected | present | missing | Engine `set_connector_ends`; the Connector tool, connect arrows and a shape dropped on an arrow take them. Not yet checked in Visio; Copy Format does not copy line ends | P1 |
+| Connector line ends chosen before drawing (new connectors take them) | unverified | desktop: Line ends menu with the Connector tool in hand or nothing selected | present | same app | Engine `set_connector_ends`; the Connector tool, connect arrows and a shape dropped on an arrow take them; Copy Format copies line ends since 2026-12-13. Not yet checked in Visio | P1 |
 | Shape Styles: Effects (shadow, reflection, glow, soft edges, bevel, 3-D rotation) | S9 | p:shadow | partial | partial | Shadow, glow, soft edges and reflection on / off (one preset each; no settings) | P2 |
 | Arrange: Align Left / Center / Right / Top / Middle / Bottom | S13 | arrL arrCx arrRt arrT arrM arrB | present | present | Aligns to the shape selected first, which is Visio's primary shape: S13 says to select the primary shape first and Shift+select the others. Taking it out of the selection makes the next one primary (LayoutCraft's rule; S13 does not say) | P0 |
 | Arrange: Auto Align | S13 | - | missing | missing | Straightens connector lines | P3 |
@@ -207,11 +220,11 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Visio command | Src | LC id | Desktop | Browser | Notes | Prio |
 |---|---|---|---|---|---|---|
 | Pages: new / duplicate / rename / delete / reorder (Reorder Pages dialog Ctrl+Alt+P; Page dialog Shift+F4) | S1 | pageTools, pageAdd pageDup pageRename pageDel pageLeft pageRight | present | present | Desktop ribbon items exist; no Reorder dialog | P0 |
-| Pages: background page | S5 | - | partial | partial | Desktop: a page tab's menu makes a background page; Page setup chooses which one shows beneath a page and makes one ordinary again. A background page itself cannot be shown for editing | P2 |
+| Pages: background page | S5 | - | partial | same app | Desktop: a page tab's menu makes a background page; Page setup chooses which one shows beneath a page and makes one ordinary again. A background page itself cannot be shown for editing | P2 |
 | Illustrations: Pictures | S25 snippet | insertPicture, pictureFile; desktop: Insert > Picture, or drop a PNG / JPEG / GIF / BMP file on the page | present | present | | P1 |
 | Illustrations: Icons | S25 snippet (Visio 2016 book) | - | missing | missing | Needs our own icon set | P3 |
-| Diagram Parts: Container | S20 | Desktop: Insert > Container round the selected shapes, one plain style | partial | missing | No style gallery; Visio treats the written container as one (hand check, docs/45) | P2 |
-| Diagram Parts: Callout | S25 | - | missing | missing | | P2 |
+| Diagram Parts: Container | S20 | Desktop: Insert > Container round the selected shapes, one plain style | partial | same app | No style gallery; one plain look; Visio treats the written container as one (hand check, docs/45) | P2 |
+| Diagram Parts: Callout | S25 | - | missing | same app | Engine and MCP: `add_callout`, `attach_callout`, `detach_callout`, `list_callouts` (relationship and tail, 2026-12-16); no desktop or ribbon command | P2 |
 | Diagram Parts: Connector | S25 snippet | connectTool | present | present | Same tool as Home | P2 |
 | Links: Hyperlink | S25 snippet (Links group) | insertHyperlink | present | present | Desktop: Hyperlinks window (address, sub-address, description) | P1 |
 | Text: Text Box | S25 snippet (Text group) | insertTextBox | present | present | | P1 |
@@ -234,36 +247,36 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Variants | S8 | variantGallery | present | present | | P2 |
 | Backgrounds | S8 | paperColor; desktop: Design > Backgrounds > Background page and Paper colour | present | partial | Desktop: background-page assignment and a view-only paper colour; no gallery of Visio backgrounds | P2 |
 | Borders & Titles | S8 | borderStyle borderTitle borderApply borderRemove | present | present | | P2 |
-| Layout: Re-Layout Page (gallery: flowchart, compact tree, radial, circular, more options) | S23 | - | missing | missing | New engine work; see 5, batch 7 | P2 |
-| Layout: Connectors style | S4 | - | missing | missing | | P2 |
+| Layout: Re-Layout Page (gallery: flowchart, compact tree, radial, circular, more options) | S23 | - (desktop: right-click the empty page > Lay out the page...) | partial | same app | Layered layout since 2026-12-17: top-down or left-right, Tight/Normal/Loose, locked shapes stay, page or selection, one undo, MCP `layout_page`; no gallery, no tree/root choice, radial or circular, no drawn preview; not compared with Visio | P2 |
+| Layout: Connectors style | S4 | - | missing | same app | No route-style choice (straight / right-angle / curved); obstacle avoidance is a session switch in Options (off by default, 2026-12-19); pinned routes keep a manual route | P2 |
 
 ### 3.7 Data
 
 | Visio command | Src | LC id | Desktop | Browser | Notes | Prio |
 |---|---|---|---|---|---|---|
 | Show/Hide: Shape Data window | S5 | dataBtn | partial | present | Desktop: window for one shape: values, add and remove fields, set and change a field's type (text, number, date, yes or no, list) and prompt, rename a field (its label), move it up or down (2026-12-13); hide or show a field. Not yet: several shapes at once, free list / duration / currency to choose | P1 |
-| External Data: Link Data to Shapes | S24 | - | missing | missing | Needs an import path | P3 |
-| Refresh All / AutoLink | S24 | - | missing | missing | | P3 |
-| Display Data: Data Graphics | S4, S5 | - | missing | missing | | P3 |
-| Display Data: Insert Legend | S24 | - | missing | missing | | P3 |
+| External Data: Link Data to Shapes | S24 | - (desktop: File > Link data to shapes...) | present | same app | CSV text or file, key column, optional key field; columns become Shape Data; one undo; MCP `link_data` (2026-12-17). No workbook or live source | P3 |
+| Refresh All / AutoLink | S24 | - | partial | same app | Running the link again refreshes and keeps different hand-typed values unless "Overwrite values that differ" is on; no automatic AutoLink or timed refresh | P3 |
+| Display Data: Data Graphics | S4, S5 | - | missing | same app | No authoring of data bars, icon sets or colour by value; Visio-made data graphics import, draw and are tagged | P3 |
+| Display Data: Insert Legend | S24 | - | missing | same app | Not built | P3 |
 
 ### 3.8 Process
 
 | Visio command | Src | LC id | Desktop | Browser | Notes | Prio |
 |---|---|---|---|---|---|---|
-| Create sub-process | S4 | - | missing | missing | | P3 |
+| Create sub-process | S4 | - | missing | same app | BPMN 2.0 sub-processes exist in the BPMN stencil and `.bpmn` import/export; no Visio Process command | P3 |
 | Check Diagram (validation against rules) | S4 (validation named generally) | checkDiagram | present | present | | P2 |
-| Import / export workflow | S4 | - | missing | missing | | P3 |
+| Import / export workflow | S4 | - | partial | same app | BPMN 2.0 `.bpmn` open/export and MCP `import_bpmn`/`export_bpmn` (2026-12-18); no Visio workflow import/export | P3 |
 
 ### 3.9 Review
 
 | Visio command | Src | LC id | Desktop | Browser | Notes | Prio |
 |---|---|---|---|---|---|---|
 | Comments: New Comment | S15 | newComment | present | present | Desktop: the Comments window adds a comment to the page or the selected shape | P1 |
-| Comments: Comments Pane | S15 | showComments | partial | present | Desktop: a window that lists, changes and deletes comments; no replies, not docked | P1 |
-| Markup: Track Markup | S15 (not on the tab by default) | - | missing | missing | | P3 |
-| Proofing: spelling | S4 | - | Review > Spelling or F7 opens the Spell Check window (suggestions, Ignore, Ignore all, Add to dictionary, Check every page) | same app; use the Review > Spelling button where the browser keeps F7 | English dictionary built in; docs/52 | P3 |
-| Language | S4 | - | missing | missing | | P3 |
+| Comments: Comments Pane | S15 | showComments | partial | same app | Comments window lists, changes and deletes comments, with threads and replies since 2026-12-16; floating window, not docked; no resolve | P1 |
+| Markup: Track Markup | S15 (not on the tab by default) | - | missing | same app | | P3 |
+| Proofing: spelling | S4 | - | partial | same app | Review > Spelling or F7: Spell Check window (suggestions, Ignore, Ignore all, Add to dictionary, Check every page); built-in English word list; no second language | P3 |
+| Language | S4 | - | missing | same app | Message table, English fallback and a key test exist; only English is built in, one pilot window | P3 |
 | Reports | unverified | reportBtn | present | present | LayoutCraft inventory report | P3 |
 
 ### 3.10 View
@@ -271,12 +284,12 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Visio command | Src | LC id | Desktop | Browser | Notes | Prio |
 |---|---|---|---|---|---|---|
 | Views: Full Screen (F5, Esc exits) | S1, S4 | fullScreen | present | present | Desktop keeps the status bar | P1 |
-| Views: Normal / slide-show style views | unverified | fixedPage | missing | present | | P3 |
-| Views: print preview | unverified | print; desktop: File > Print Preview | present | present | Desktop: one printed page at a time from the engine print scene; the Print dialog links to it | P2 |
+| Views: Normal / slide-show style views | unverified | fixedPage | missing | same app | | P3 |
+| Views: print preview | unverified | print; desktop: File > Print Preview | present | same app | Desktop: one printed page at a time from the engine print scene; the Print dialog links to it; headers and footers are not drawn in the preview | P2 |
 | Show: Ruler | S26 | showRulers | present | present | Desktop counts in inches or millimetres; since 2026-12-13 a page drawn to a scale counts in its drawing unit (feet, yards, miles, cm, m, km; inches or mm for another unit), the unit named in the corner | P0 |
 | Show: Grid | S21 | showGrid | present | present | Desktop since 2026-12-13: a Ruler and Grid window (from Snap and Attach) keeps the page's grid spacing, grid origin and ruler zero in the drawing; a fixed spacing is the grid and snap step and the rulers count from the zero. Not yet: the grid origin, a different spacing up than across (both kept in the file), grid density for a variable grid | P1 |
 | Show: Guides | S26 snippet | showGuides | present | present | Desktop: drag from a ruler, move, drop on a ruler or press Delete. By keyboard since 2026-12-13: Snap and Attach (Alt+F9) adds a vertical or horizontal guide through the middle of the view or chooses the next guide; the arrow keys move a chosen guide across itself (Shift for larger steps). No turned guides | P0 |
-| Show: Page Breaks | unverified | showBreaks | present | present | Desktop: View > Show > Page Breaks, same measured rule as the web shell | P2 |
+| Show: Page Breaks | unverified | showBreaks | present | same app | Desktop: View > Show > Page Breaks, the engine's measured rule | P2 |
 | Show: Task Panes menu | S12, S11 | paneShapes paneSizePos paneSheet panePanZoom | partial | present | Desktop: Shapes pane, Size and Position (goes to the inspector's fields), Shape Formulas, Page Overview and an Inspector switch from the ribbon (the inspector is closed until asked for, also by F3 and F8); not grouped in one menu | P0 |
 | Zoom: Zoom (dialog) | S11 | zl | present | present | Desktop: the Zoom menu (fixed levels, fit, page width) and a Custom zoom window for a typed percentage | P1 |
 | Zoom: Fit Page to Window (Ctrl+Shift+W) | S11, S1 | fit | present | present | | P0 |
@@ -285,8 +298,8 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Visual Aids: Snap & Glue (dialog Alt+F9) | S1 | snapGrid snapShapes snapGuides gridStep | partial | present | Desktop: window (Alt+F9) for what is snapped to, the snap strength and the grid; glue settings since 2026-12-13: glue on or off and to connection points (else to the whole shape) are used; guides, handles, vertices and outlines are kept in the file (`GlueSettings`, bits from the public `VisGlueSettings` reference) but not glued to | P1 |
 | Visual Aids: Dynamic Grid (alignment, spacing, resizing guides; snap strength) | S10 | snapShapes | partial | partial | Desktop snaps to shapes and to equal spacing between two neighbours, drawing a guide through the centre and, while shapes are moved, a mark across each of two equal gaps; no repeated-spacing marks, no resize guides; one snap strength, in the Snap and Attach window | P0 |
 | Visual Aids: AutoConnect | S6, S4 | autoConnectToggle | partial | present | Desktop: arrows add the picked shape or a copy and connect it; hovering an arrow lists up to four shapes of the open stencil by name | P0 |
-| Window: New Window | unverified | newWindow | missing | present | | P3 |
-| Window: Tile, Cascade, Switch Windows (Shift+F7, Ctrl+Shift+F7) | S1 | - | missing | missing | Single-document app | P3 |
+| Window: New Window | unverified | newWindow | partial | same app | Several drawings in tabs since 2026-12-19 (Ctrl+T, Open in new tab, Ctrl+Tab/Ctrl+F6); no second window | P3 |
+| Window: Tile, Cascade, Switch Windows (Shift+F7, Ctrl+Shift+F7) | S1 | - | partial | same app | Switch windows works through document tabs (Ctrl+Tab, Ctrl+F6, Ctrl+Shift+Tab, 2026-12-19); no tiling, cascade or second window | P3 |
 | Macros | S19, S14 | - | missing | missing | Out of scope | P3 |
 | Palette selection, tooltip delay | none | paletteSel tipDelay | partial | present | LayoutCraft additions. Desktop: View > UI color mode (dark, light, system) and File > Options; no tooltip delay | P3 |
 
@@ -295,11 +308,11 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 | Visio command | Src | LC id | Desktop | Browser | Notes | Prio |
 |---|---|---|---|---|---|---|
 | Shape Design: Show ShapeSheet (shape, page, document) | S14 | paneSheet | partial | partial | Read only (operator decision 2026-11-13); desktop: shape, page and document since 2026-12-13, browser: shapes only; sits in View, not Developer | P2 |
-| Shape Design: Geometry (Freeform, Arc, Pencil) | S14 | drawTools | missing | present | | P3 |
+| Shape Design: Geometry (Freeform, Arc, Pencil) | S14 | drawTools | present | same app | On the Draw tab; not on a Developer tab | P3 |
 | Shape Design: Shape Name | S14 | - | present | present | Desktop: the Name field of the inspector | P3 |
 | Shape Design: Behavior, Protection | S14 | - | missing | missing | | P3 |
 | Shape Design: Operations (Trim and the other operations) | S18 | opUnion ... opTrim | partial | present | Desktop has them in Home > Arrange; there is no Developer tab | P2 |
-| Stencil: new stencil | S14 | - (desktop: Shapes panel, New stencil and Save to stencil; browser: `newStencil` in `web/shell.js`) | present | present | Both: a new stencil, masters saved into it, renamed, deleted, duplicated and reordered ([57](57-stencil-writing.md), [60](60-stencil-management.md)); desktop also edits a master ([61](61-stencil-master-editing.md)) | P3 |
+| Stencil: new stencil | S14 | - (desktop: Shapes panel, New stencil and Save to stencil) | present | same app | A new stencil, masters saved into it, renamed, deleted, duplicated and reordered ([57](57-stencil-writing.md), [60](60-stencil-management.md)); a master can be edited as a one-page drawing ([61](61-stencil-master-editing.md)) | P3 |
 | Show/Hide: Document Stencil, Drawing Explorer, Master Explorer | S14 | - | missing | missing | | P3 |
 | Code & Controls: Macros, Visual Basic | S14 | - | missing | missing | Not planned | P3 |
 
@@ -307,15 +320,15 @@ button. `present` means the command is there, not that it behaves as in Visio: t
 
 | Visio command | Src | LC id | Desktop | Browser | Notes | Prio |
 |---|---|---|---|---|---|---|
-| Help pane (F1) | S1 | helpShortcuts | partial | partial | Ctrl+F1 is collapse in LC; desktop F1 opens the shortcut list (no help pane) | P1 |
+| Help pane (F1) | S1 | helpShortcuts | partial | same app | Ctrl+F1 is collapse in LC; F1 opens the shortcut list (no help pane) | P1 |
 | About | unverified | helpAbout | present | present | | P2 |
-| Tell me / search box for commands | S27 (a search bar is new in 2024) | - (desktop: a box in the tab row, Alt+Q) | present | missing | Desktop: lists the matching built commands to use; Enter runs the first match when it is one enabled button (else the status bar says to use the list). Proposed name: Command Search | P2 |
+| Tell me / search box for commands | S27 (a search bar is new in 2024) | box in the tab row (Alt+Q) | present | same app | Lists matching built commands, tolerates a one-letter typo (2026-12-17) and shows the last five commands when opened empty (2026-12-20); Enter runs the first match; proposed name: Command Search | P2 |
 
 ### 3.13 Contextual tabs
 
 | Visio command | Src | LC id | Desktop | Browser | Notes | Prio |
 |---|---|---|---|---|---|---|
-| Container Format tab (margins, resize, select contents, lock, disband) | S20 | Desktop: right-click menu of a container: select contents, fit to contents, container settings (margin, grow as needed, styles) and disband, lock / unlock membership | partial | missing | No tab; one plain container look | P2 |
+| Container Format tab (margins, resize, select contents, lock, disband) | S20 | Desktop: right-click menu of a container: select contents, fit to contents, container settings (margin, grow as needed, styles) and disband, lock / unlock membership | partial | same app | No tab; one plain container look | P2 |
 | Plan tab (office layout template) | S5 | - | missing | missing | Template specific | P3 |
 | Picture, connector, text contextual tabs | unverified | - | missing | missing | | P3 |
 
@@ -326,31 +339,31 @@ Compare File (`compareBtn`: present on both), AI assistant info (`mcpInfo`: pres
 
 ## 4. Interaction conventions
 
-| Convention | Visio (source) | LayoutCraft desktop | LayoutCraft browser | Gap / prio |
+| Convention | Visio (source) | LayoutCraft desktop | LayoutCraft browser (same app since 0.3.0; old-shell notes kept where they differ) | Gap / prio |
 |---|---|---|---|---|
-| Selection by click, Shift/Ctrl add, Shift-click deselects, Esc or blank click clears | S19 | Click; Shift- or Ctrl-click adds or removes; Shift / Ctrl band adds; Tab through shapes; Esc clears | Same, plus Tab through shapes (`tabThroughShapes`) | Desktop matches |
-| Area select and lasso, optional "select shapes partially within area" | S19 | Rectangle drag only, fully inside | Rectangle drag | Lasso; partial-in-area option: P2 |
+| Selection by click, Shift/Ctrl add, Shift-click deselects, Esc or blank click clears | S19 | Click; Shift- or Ctrl-click adds or removes; Shift / Ctrl band adds; Tab through shapes; Esc clears | Same | Desktop matches |
+| Area select and lasso, optional "select shapes partially within area" | S19 | Rectangle drag and lasso (shapes wholly inside); no partial-in-area option | Same | Partial-in-area option: P2 |
 | Handles: blue corner handles resize proportionally, side handles change one dimension, rotation handle round above shape, yellow control handles, 1-D endpoints | S5, S19 | Corner and side resize handles, rotate handle above top edge (`ROTATE_HANDLE`), Shift snaps rotation to 15 degrees; connector end handles; no control handles; rotated shapes cannot be resized ("move only") | Same plus Edit Points | Control handles; resize of rotated shapes: P1 |
 | Rotate around the pin; finer steps farther from the selection | S19 | Rotates about pin in engine; no distance-based fine step | Same | P3 |
-| Move by drag, Shift constrains to an axis, drag to another page tab moves the shape | S19 | Drag; Shift pressed during the drag keeps it to one axis; no page-tab drop | Drag | Page-tab drop P3 |
+| Move by drag, Shift constrains to an axis, drag to another page tab moves the shape | S19 | Drag; Shift pressed during the drag keeps it to one axis; drag onto another page tab moves (Ctrl copies) since 2026-12-19 | Same | Page-tab drop done (2026-12-19) |
 | Nudge: arrows move to the next snap position, Shift+arrow one pixel | S19, S1 | 0.05 in step, Shift 0.5 in (`nudge_delta`) | Same | Reverse the Shift meaning: P1 |
-| Glue: connectors glue to shape or a connection point; connection points drawn on hover | S6 (caption mentions a point connection at each end) | Release on a shape glues to the whole shape or to a connection point within reach; end handles can be dragged | Same plus Connection Point tool | Glue indicators; per-layer Glue switch: P1 |
-| Dynamic Grid: guides while moving near other shapes or page/container margins; spacing guides; snap strength in Visual Aids dialog | S10 | Snap to grid / shapes / guides and to equal spacing between neighbours, with a drawn guide line; desktop also marks the two equal gaps | Same | Repeated spacing and resize guides; snap strength in the browser; margin guides: P0 |
+| Glue: connectors glue to shape or a connection point; connection points drawn on hover | S6 (caption mentions a point connection at each end) | Release on a shape glues to the whole shape or to a connection point within reach; end handles can be dragged; pulling a connector marks the connection point it will land on (2026-12-18) | Same plus Connection Point tool | Connection point not shown on plain hover; glue indicators; per-layer Glue switch: P1 |
+| Dynamic Grid: guides while moving near other shapes or page/container margins; spacing guides; snap strength in Visual Aids dialog | S10 | Snap to grid / shapes / guides and to equal spacing between neighbours, with a drawn guide line; also marks the two equal gaps | Same | Repeated spacing and resize guides; margin guides: P0 |
 | Snap & Glue dialog (what snaps, what glues) | S1 | Toggles in View and the empty-page menu, and a window (Alt+F9) with the glue settings | Same | Glue to guides, handles, vertices and outlines: P2 |
-| AutoConnect: pointing at a shape shows four arrows; hovering an arrow shows a mini toolbar of up to four Quick Shapes; click adds and connects; dropping a Shapes-window item on an arrow also works; per-file setting, toggled in View | S3, S6, S7 | Arrows place the picked stencil shape or a copy of the shape and connect; hovering an arrow lists the first four shapes of the open stencil (pointer only); a shape dragged from the panel onto an arrow is placed and connected; toggled in View | Arrows place the picked stencil shape or a copy of the shape and connect | Desktop: keyboard use, thumbnails, per-file setting. Browser: the shape picker |
-| Drag from stencil: drag a master onto the page creates an instance; the master stays | S5, S2 | Drag from pane (ghost label), click-then-click placement, Esc cancels | Drag | Done, plus drop on a shape to glue/replace: P3 |
-| Right-click menus | S5, S9 | See section 2 | See section 2 | P1 |
-| Text editing: select a shape and type starts editing; Esc or a click outside ends; F2 toggles text edit and selection; Ctrl+A in text selects all text | S5, S1 | F2, Ctrl+E or typing on one selected shape open a text window (typed characters are added after the text); Ctrl+Enter or F2 applies, Esc discards; its "Selected characters" row makes the chosen characters bold, italic, underlined, or gives them a size, colour or font (one undo step each) | F2, type-to-edit unverified | Type-to-edit: P0 |
-| Text Block tool moves the text block independently | S5 | none | none | P2 |
-| Zoom: Ctrl+wheel; plain wheel scrolls | S11 | Ctrl+wheel zooms, wheel scrolls | wheel scrolls; `wheelZoom` option | Desktop matches |
-| Pan: Pan & Zoom window; scroll; Ctrl+Shift right-drag | S11 | middle button, Space-drag, Pan tool, Ctrl+Shift right-drag, Page Overview window | same plus pane | P3 |
-| Tab / Shift+Tab cycle focus through shapes; Enter selects the focused shape | S1 | Tab / Shift+Tab select the next / previous shape once a shape is selected on the canvas | `tabThroughShapes` | Desktop: no keyboard way in without a selection (Ctrl+A first) |
-| Page change: Page Up / Page Down in full screen; Ctrl+Page Down next page | S1 | both | none | Desktop matches |
+| AutoConnect: pointing at a shape shows four arrows; hovering an arrow shows a mini toolbar of up to four Quick Shapes; click adds and connects; dropping a Shapes-window item on an arrow also works; per-file setting, toggled in View | S3, S6, S7 | Arrows place the picked stencil shape or a copy of the shape and connect; hovering an arrow lists the first four shapes of the open stencil (pointer only); a shape dragged from the panel onto an arrow is placed and connected; toggled in View | Same | Desktop: thumbnails, per-file setting |
+| Drag from stencil: drag a master onto the page creates an instance; the master stays | S5, S2 | Drag from pane (ghost label), click-then-click placement, Esc cancels | Same | Done, plus drop on a shape to glue/replace: P3 |
+| Right-click menus | S5, S9 | See section 2 | Same | P1 |
+| Text editing: select a shape and type starts editing; Esc or a click outside ends; F2 toggles text edit and selection; Ctrl+A in text selects all text | S5, S1 | F2, Ctrl+E or typing on one selected shape open a text window (typed characters are added after the text); Ctrl+Enter or F2 applies, Esc discards; its "Selected characters" row makes the chosen characters bold, italic, underlined, or gives them a size, colour or font (one undo step each) | Same (F2, Ctrl+E) | Type-to-edit: P0 |
+| Text Block tool moves the text block independently | S5 | Home > Tools > Text Block, then drag inside a shape (2026-12-12) | Same | — |
+| Zoom: Ctrl+wheel; plain wheel scrolls | S11 | Ctrl+wheel zooms, wheel scrolls | Same | Desktop matches |
+| Pan: Pan & Zoom window; scroll; Ctrl+Shift right-drag | S11 | middle button, Space-drag, Pan tool, Ctrl+Shift right-drag, Page Overview window | Same | P3 |
+| Tab / Shift+Tab cycle focus through shapes; Enter selects the focused shape | S1 | Tab / Shift+Tab select the next / previous shape; keyboard-only create and connect since 2026-12-18 (#327, #340) | Same | — |
+| Page change: Page Up / Page Down in full screen; Ctrl+Page Down next page | S1 | both | Same | Desktop matches |
 
 ### 4.1 Keyboard shortcuts: Visio desktop (S1) against LayoutCraft desktop (`main.rs`)
 
 Status: `same` the key does the same thing, `diff` LayoutCraft binds the key to something else or binds a different key to the
-same action, `none` not bound. Browser column from `web/shell.js` and `web/keyboard.js`.
+same action, `none` not bound. Browser column from the old JavaScript shell (`web/shell.js`, `web/keyboard.js`, removed in 0.3.0); the browser is now the same app and has the desktop keys.
 
 | Action | Visio desktop key (S1) | LayoutCraft desktop | LayoutCraft browser | Result |
 |---|---|---|---|---|
@@ -383,40 +396,37 @@ same action, `none` not bound. Browser column from `web/shell.js` and `web/keybo
 | Cut / copy / paste, undo | standard; Ctrl+Y redo in the web table | Ctrl+X/C/V, Ctrl+Z; redo Ctrl+Y or Ctrl+Shift+Z | same | same |
 | Page dialog / reorder pages | Shift+F4 / Ctrl+Alt+P | none | none | none |
 | Next / previous page | Ctrl+Page Down / Ctrl+Page Up | same | none | same on desktop |
-| Switch to next drawing | Ctrl+Tab or Ctrl+F6 | none | none | none |
+| Switch to next drawing | Ctrl+Tab or Ctrl+F6 | Ctrl+Tab / Ctrl+F6 / Ctrl+Shift+Tab (document tabs, 2026-12-19) | same | same (tab switch, not a second window) |
 | Move to a task pane | F6 | none | F6 cycles regions | none (desktop) |
 | Help pane | F1 | F1 opens the shortcut list (Ctrl+F1 collapses the ribbon) | none | partial |
-| Key tips | Alt, then letters (Alt+H is Home) | none on desktop | Alt shows tips | none (desktop) |
+| Key tips | Alt, then letters (Alt+H is Home) | Alt shows key tips (tabs, tab commands, QAT, File page; 2026-12-17–20) | same | same |
 | Open context menu from keyboard | Shift+F10 | none | none | none |
 | Bold / italic / underline | Ctrl+B / I / U | Ctrl+B / I / U (selected shapes) | Ctrl+B / I / U | same on desktop |
 | Text alignment | Ctrl+Shift+L / C / R / J (web table uses S for centre) | Ctrl+Shift+L / C / R / J | none | same on desktop |
 | Edit text stop | Esc | Esc | Esc / Ctrl+Enter | same |
 | Delete | Delete | Delete or Backspace | same | same |
-| Save | Ctrl+S (assumed standard, not in S1) | Ctrl+S (saves a copy) | Ctrl+S | partial |
+| Save | Ctrl+S (assumed standard, not in S1) | Ctrl+S writes over the opened drawing (a new, imported or converted drawing asks for a name) | Ctrl+S (downloads) | same |
 | Find | Ctrl+F (web `findBtn`) | Ctrl+F | Ctrl+F | same on desktop |
 | Hyperlink | Ctrl+K (unverified in S1) | Ctrl+K | Ctrl+K | same on desktop |
 
-Count of the 41 rows above: same 26, diff 1, partial 5, none 9. This counts table rows, not Microsoft's whole list.
+Count of the 41 rows above (after the 2026-12-21 refresh of switch-drawing, key tips and save): same 29, diff 1, partial 4, none 7. This counts table rows, not Microsoft's whole list.
 
 ### 4.2 Keyboard conflicts to resolve
 
-Four LayoutCraft keys collide with the Visio meaning of keys the same host may want later: `H` and `V` (plain letters flip a shape;
+Four LayoutCraft keys collided with the Visio meaning of keys the same host may want later: `H` and `V` (plain letters flip a shape;
 Visio uses them for nothing in S1 but uses Ctrl+H and Ctrl+J), `[` and `]` (rotate; Visio uses Ctrl+L and Ctrl+R) and Ctrl+Shift+G (Visio
-groups with it). On the desktop the Visio keys are the bindings; the earlier plain keys `H`, `V`, `[` and `]` were removed by the maintainer's decision, so that typing can edit text (Ctrl+Shift+G now groups);
-the browser shell is unchanged. The Visio keys should become the primary bindings and the current ones either removed or kept as secondary
-aliases for one release, announced in the shortcut dialog.
+groups with it). On the desktop the Visio keys are the bindings; the earlier plain keys `H`, `V`, `[` and `]` were removed by the maintainer's decision, so that typing can edit text (Ctrl+Shift+G now groups), and the browser is the same app since 0.3.0. The Tools, Arrange, Text and View keys can now be rebound in File > Options > Keyboard shortcuts (2026-12-20); inline editing keys (Ctrl+C/V/Z, F2) stay fixed ([67](67-keyboard-shortcuts.md)).
 
 ### 4.3 Key tips
 
-Alt then a letter per tab is documented only for Alt+H (S1). The key-tip letters in `web/keyboard.js` for the other tabs, and the
-comment in that file describing where they came from, rest on something other than a public page cited here. Before the desktop app
-copies them, re-derive them from a public source or choose our own letters and mark them as such.
+Alt then a letter per tab is documented only for Alt+H (S1). Key tips are built (2026-12-17–20, [52](52-desktop-todo.md)): Alt letters the ribbon tabs, a picked tab's commands, the quick access toolbar and the File page, and screen readers are told the letters. The tab letters follow what Visio uses (F, H, N, D, G, A, P, R, W, Y; Q is kept for command search), which rests on more than a public page cited here; treat them as ours until re-derived from a public source.
 
 ## 5. Roadmap
 
-Each batch is one reasonable pull request. Hour figures are estimates. Batches 1 to 3 start with commands the browser shell already
-has and the desktop lacks, where engine logic exists in Rust and the host only has to call and draw (`AGENTS.md` rule 8). Batch 0
-is small, protective work that the rest depends on.
+Each batch is one reasonable pull request. Hour figures are estimates. Batches 1 to 3 started with commands the (then) browser shell
+already had and the desktop lacked, where engine logic exists in Rust and the host only has to call and draw (`AGENTS.md` rule 8).
+Batch 0 is small, protective work that the rest depends on. **Most of batches 0–4 and parts of 5–9 are built (2026-12-13 to
+2026-12-20); batch 10 is done.** The live lists of what is left are [52](52-desktop-todo.md) and [07](07-known-gaps.md).
 
 | Batch | Contents | Why here | Est. h |
 |---|---|---|---|
@@ -430,7 +440,7 @@ is small, protective work that the rest depends on.
 | 7. Backstage and options | Full-page File view on desktop, template gallery, Options page, Customize Ribbon and Quick Access Toolbar customisation, Developer tab. | Mostly UI; the options store is new. | 40-60 |
 | 8. Contextual tabs, containers, callouts | Contextual-tab mechanism, Container Format tab, Containers and Callouts, Format Shape pane with tabs, selection mini toolbar. | Needs engine work (container membership). | 60-90 |
 | 9. Layout and data | Re-layout page, connector styles, Link Data to Shapes, data visuals, legend. | New engine features; later. | 80-140 |
-| 10. Retire the browser shell | After desktop parity of batches 1 to 4, move remaining browser-only features and delete `web/`. | Decision outside this document. | not estimated |
+| 10. Retire the browser shell | Move remaining browser-only features and delete `web/`. | **Done in 0.3.0** ([71](71-browser-host.md) stage 6): the browser is the same egui app on wasm. | done |
 
 Rough total for batches 0 to 9: 350 to 560 hours (estimate).
 
@@ -454,7 +464,7 @@ products that use a descriptive name. None has been run for this document.
 | Size & Position | S12 | Size and Position | needs naming check |
 | Pan & Zoom | S11 | Page Overview | needs naming check |
 | Format Shape pane | S9 | Shape Format panel | needs naming check |
-| Format Painter | S1 | Copy Format | needs naming check (LayoutCraft's ribbon labels it "Format Painter" today in `ribbon.rs`) |
+| Format Painter | S1 | Copy Format | needs naming check (ribbon labels it "Copy Format" since 2026-12-13 in `ribbon.rs`) |
 | Quick Access Toolbar | S16 | Favourite Commands Bar | needs naming check |
 | Backstage | not in a cited page | File page | needs naming check |
 | Key Tips | S1 | Key hints | needs naming check |
@@ -467,18 +477,18 @@ products that use a descriptive name. None has been run for this document.
 | Visual Aids | S10 | Guides and Aids | needs naming check |
 | Container, Callout, List | S20, S25 | keep (ordinary words) | needs naming check |
 | Layers, Group, Align, Distribute, Position, Pointer tool, Text Block | S1, S13, S22 | keep (ordinary words, as `naming.md` lists Layers) | needs naming check (low risk) |
-| Check Diagram | S4 (validation only; the exact label is not in S4) | Check Drawing | needs naming check (LayoutCraft ribbon label today: "Check Diagram") |
+| Check Diagram | S4 (validation only; the exact label is not in S4) | Check Drawing | needs naming check (the `ribbon.rs` label is "Check Drawing") |
 | Change Shape, Connection Point, Edit Points | unverified | Replace Shape, Glue Point, Edit Vertices | needs naming check (current LayoutCraft labels in `ribbon.rs` match Visio's wording as far as known) |
 | Developer tab | S14 | Developer | needs naming check (ordinary word) |
 | Process tab | S4 | Flow | needs naming check |
 
 ## 7. Open points and risks
 
-1. This is a planning document; hour totals are estimates and the browser shell status is based on code references, not hand
-   testing.
+1. This is a planning document; hour totals are estimates, rows were last recounted on 2026-12-18, and the browser column is
+   the removed JavaScript shell's (see the status refresh at the top).
 2. Parts of the Visio side rest on search snippets and 2009-era pages (S4, S14); verify the group lists against a public page that
    shows the current ribbon before building a group.
-3. Two existing LayoutCraft labels (`Format Painter`, `Check Diagram`) and a header comment in `web/keyboard.js` should be reviewed
-   under `naming.md` and the provenance rules (see 4.3 and section 6).
+3. Two LayoutCraft labels (`Copy Format`, `Check Drawing` in `ribbon.rs`) and the key-tip letters (see 4.3) should be reviewed
+   under `naming.md` and the provenance rules (section 6).
 4. Visio on the web lacks some desktop features (layers, grid snapping in the free tier, containers; S21, S22, S20). Parity targets
    the desktop edition unless a row says otherwise.

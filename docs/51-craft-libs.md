@@ -41,7 +41,9 @@ README said it did not. A `portable.txt` beside the program now keeps the state 
 Not from craft-libs: `craft-print` needs `craft-host`, which brings `craft-i18n` (ICU4X with its CLDR data, about 15 crates, most of them not
 in the offline cache), and on Windows two git forks of `winprint.rs`. `layoutcraft-app/src/print.rs` does the small part directly:
 File > Print (Ctrl+P) makes the PDF of File > Export and hands it to CUPS (`lp`, the printers from `lpstat`, a printer and the number of
-copies). Windows has no print path yet: the PDF opens in the system's viewer, and the dialog and the status line say so.
+copies) on Linux and macOS. Since 2026-12-16 Windows prints through the print spooler instead (each page as a picture up to 300 dpi,
+with copies and header/footer; "Open as PDF" keeps the PDF route). No print job has yet been sent to a real printer
+([48](48-features.md)).
 
 ### Hardened ZIP reading: `craft-zip` (2026-11-29, #98)
 

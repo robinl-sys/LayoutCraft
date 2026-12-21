@@ -21,17 +21,20 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - Save the drawing's model as `.layoutcraft.json` (desktop app, File > Save model JSON...; MCP `save` with that ending). The
   file is the model, not the package: picture bytes, master definitions and package-only parts are not in it, and the host
   says what it left behind.
-- Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, PNG, a
-  presentation (`.pptx`, one slide per page, each a picture of the page), BPMN 2.0 for the current page, and a single
-  HTML web page with a tab per page (or a read-only share file). Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
+- Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, PNG (the
+  current page at twice the screen size), a presentation (`.pptx`, one slide per page, each a picture of the page), BPMN 2.0
+  and Mermaid flowchart for the current page, and a single HTML web page with a tab per page (or a read-only share file).
+  Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
   relative positions, but not the page origin or size (the drawing is placed from its own box); a custom filled shape can come
   back as an SVG-picture shape (the documented fallback), and some connector and Excalidraw text-frame detail is not kept yet
-  (#298). The browser shell also exports PNG (and SVG/PNG per page in a ZIP) and can copy the
-  selection as an image. The exported SVG is made from the drawing, not from the view: fitting the page to the window
-  (Ctrl+Shift+W) or panning and zooming leaves the text positions in the export unchanged (test
+  (#298). The File page's Copy as Picture copies the selection as a picture. In the browser build the same commands are
+  there and the file is downloaded (see "Browser version" below). The exported SVG is made from the drawing, not from the view:
+  fitting the page to the window (Ctrl+Shift+W) or panning and zooming leaves the text positions in the export unchanged (test
   `fitting_the_page_does_not_move_svg_export_text`).
-- Print from the desktop app (File > Print, Ctrl+P): every page, as the PDF of File > Export, to a printer of the print queue
-  (CUPS `lp` on Linux and macOS, with the printer and the number of copies). On Windows the PDF opens in the system's viewer instead.
+- Print from the desktop app (File > Print, Ctrl+P): every page. On Windows Print sends each page as a picture (up to 300 dpi)
+  to a chosen printer through the print spooler, with copies and the header and footer; "Open as PDF" saves the vector PDF
+  instead. On Linux and macOS Print hands the PDF to the print queue (CUPS `lp`), with the printer and the number of copies.
+  No printing has yet been tried on a real printer, and the browser build says printing is not available yet (export a PDF).
 
 ## Editing (desktop app)
 
@@ -52,7 +55,9 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
   Shape Data), and comments.
 - Visio containers and swimlanes are imported and rendered. The desktop app puts a container round the selected shapes
   (Insert > Container); a container's right-click menu selects its contents, fits it to them, sets its margin and whether it
-  grows, locks its membership and disbands it. There is one plain container look, and no callouts or lists ([45](45-containers.md)).
+  grows, locks its membership and disbands it. There is one plain container look; CFF lanes are not editable.
+  Callouts (the callout relationship, its tail, attach and detach) and lists (`create_list`) exist in the engine and the MCP
+  server, with no desktop command to make or attach a callout or a list ([45](45-containers.md)).
 - View > UI color mode (also in File > Options): the window is dark, light or follows the operating system (light when the system does not say; on Linux the desktop portal or the GTK theme settings are read at start, so a later change needs a restart). The name avoids confusion with the drawing's Design > Themes. The drawing
   keeps its own colours; those are Design > Themes and Variants.
 ## Options (todo T3-06)
@@ -73,8 +78,14 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 
 ## Browser version
 
-A few commands are not in the desktop app yet. They appear greyed out in its ribbon with the hover text
-"not in the native app yet". PNG export and copy as image are in the browser shell.
+The browser build is the same egui app compiled to WebAssembly ([71](71-browser-host.md)); there is no separate browser
+shell and no separate ribbon. File > Open, a dropped drawing, File > New tab, Save as a download, the export formats as
+downloads and File > Open model JSON work; palette, quick access toolbar, Quick Shapes counts, the metric/US choice and
+language are kept in the browser's local storage. Not available yet: printing (it says to export a PDF), opening a second
+file (Open in new tab), Check a file, Open and Repair, Compare File, the template chooser (built-in templates work),
+Insert Picture and adding SVG files; those say "not available in the browser yet" in the status line. Folder-backed
+settings (recent list, opened stencils, My Shapes, template folder), AutoRecover and version history remember nothing there.
+Commands the app lacks are left out of the ribbon on both hosts (`ribbon::is_built`).
 
 ## AI assistant
 
@@ -113,7 +124,7 @@ Help > AI assistant (MCP) window shows the client configuration.
 - **Two apps at once.** Each running app touches a lock file beside its copy every 30 s; a copy whose lock is younger than two minutes belongs to a running app and is not offered to another one. A copy with no lock, or an old one, is offered. This does not use the process list, so a process number that is reused cannot hide a copy; the price is that a copy of an app that crashed less than two minutes ago is offered only at the start after that.
 - **Setting.** Options: a check box and the interval, kept in `autorecover.txt`. A test run neither reads nor writes the user's own files.
 - **Tests.** The setting; a copy written and the app "killed" (no discard) found by a later run, holding exactly what was written, with the original byte for byte unchanged; a running app's copy not offered; a clean save and a half-written file; the app writes a copy of an edited drawing, not of a clean one, respects the interval and removes the copy when switched off; a recovered copy opens unsaved with no path. **Not done:** a test that kills a real process (the kill is simulated by not cleaning up), and a manual check in the running app.
-- **Not covered:** only the one open drawing is copied (the app has one drawing window); the copy is a whole file each time (a very large drawing takes as long as a save, on the window's thread); the browser shell has no AutoRecover.
+- **Not covered:** only the shown drawing tab is copied (a parked tab has no copy until it is shown again); the copy is a whole file each time (a very large drawing takes as long as a save, on the window's thread); the browser build has no AutoRecover.
 
 ## Mermaid flowchart import (todo T2-03)
 

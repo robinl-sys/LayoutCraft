@@ -87,7 +87,8 @@ server for the repository root on 127.0.0.1 (see [42](42-javascript-removal.md))
 ## What is currently true
 
 - The editor is the Rust core (`rust/`) behind two hosts: the native egui desktop app and the same app compiled to WebAssembly for the browser (`web-host/`, [71](71-browser-host.md)).
-  The rest of this list was written for the JavaScript editor that has since been removed ([42](42-javascript-removal.md)); the Rust core carries the import and the save, but check the code before relying on a detail.
+  This list is a handover summary; the JavaScript editor it was partly written for has been removed ([42](42-javascript-removal.md)).
+  [48](48-features.md) describes the features as they are now.
 - `.vsdx`, `.vstx`, `.vsdm` and `.vstm` files are imported by reading the OPC
   package directly in the Rust core. `.vsd` (versions 5, 6 and 11) and `.vdx` are
   converted to a `.vsdx` package first ([47](47-legacy-formats.md)).
@@ -99,16 +100,19 @@ server for the repository root on 127.0.0.1 (see [42](42-javascript-removal.md))
   unit; `Ctrl+G`/`Ctrl+Shift+G` group editor objects. Containers/lists import
   their real `Relationships` membership and selection is container-aware.
   Rotated groups import with the composed transform and save a whole-group
-  move; horizontal/vertical swimlanes and CFFs can be authored with lanes,
-  phases and structured lane edits. Rich text/fields, Shape Data, autosize and
+  move; horizontal/vertical swimlanes and CFFs import and render (the built-in
+  Cross-functional template draws its lanes as plain shapes; there is no lane
+  editing in the app yet). Rich text/fields, Shape Data, autosize and
   hyperlinks import/edit/save, connector route style/fixed/walk/line-jump
   config is editable, and themes/quick styles plus document default colours
   are applied. A layered auto-layout re-arranges the selection or page
-  top-down/left-to-right (groups as units; containers, labels and backdrops
+  top-down/left-to-right (locked shapes, shapes inside groups and connectors
   stay), and the labelled Connect tool creates arrow connectors by clicking a
   source and target. Pictures import/render/crop/adjust/save, and can be
-  inserted, replaced or dropped in. Shape Data can drive text callouts and
-  numeric bars that follow their target and update live. Rotated resize and
+  inserted, replaced or dropped in. A callout attached to a shape follows it
+  and its tail is updated (callouts and lists are made through the MCP server);
+  LayoutCraft-authored data bars and icon sets are not built yet (data graphics
+  made by Visio import and draw). Rotated resize and
 - If no original package is available, or the document was created from JSON,
   a **complete new VSDX package** is generated.
 - Deleting a page while patching offers to rebuild a fresh package with the
@@ -118,9 +122,8 @@ server for the repository root on 127.0.0.1 (see [42](42-javascript-removal.md))
   outputs have now also been opened in Microsoft Visio LTSC Professional 2021
   without repair dialogs; see [Testing](06-testing.md) for the matrix and the
   connector-glue defect that run found and fixed.
-- The working copy was not a Git repository when this documentation was
-  written. `08-phase-history.md` reconstructs the development sequence from the
-  session; initialise Git on the Windows machine before further work.
+- This document was first written for a working copy that was not yet a Git
+  repository; the history now lives in Git (and the old phase log was removed).
 
 ## Most important handover caveat
 

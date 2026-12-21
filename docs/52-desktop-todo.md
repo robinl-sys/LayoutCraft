@@ -120,9 +120,11 @@ and nobody is working on them; they are listed here so that a feature gap is not
 lists above when it is picked.
 
 - Data: data graphics (data bars, icon sets, colour by value) and their legend (P3). Imported Visio data graphics are
-  tagged and drawn but not rebound or regenerated ([07](07-known-gaps.md) section 2). Linking a CSV table to shapes by key
-  (File > Link data to shapes..., MCP `link_data`, 2026-12-17) is built; there is no workbook or live source, no record of
-  which values came from the table, and no refresh command beyond running the link again.
+  tagged and drawn but not rebound or regenerated ([07](07-known-gaps.md) section 2). Linking a table to shapes by key
+  (File > Link data to shapes..., MCP `link_data`, 2026-12-17) is built, and since 2026-12-21 CSV text and Excel workbooks
+  (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`, first visible or named worksheet; `layoutcraft-engine/src/workbook.rs`)
+  are read for both the table import and the link; there is no live source, no record of which values came from the table,
+  and no refresh command beyond running the link again. Old `.xls` and `.ods` workbooks are not read yet.
 - Layout: connector route-style choice (P2): under "Waiting on a decision" above. Automatic layout (layers along
   connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); since 2026-12-21
   also tree (org-chart) layout with a root choice, ghost outline preview on the page, and containers/lists as units
@@ -424,7 +426,7 @@ through Visio, so it is NOT started. This step is the second one: link a table t
 
 ### Linking data: the desktop window (T3-03 step 2b)
 
-2026-12-17. File > "Link data to shapes..." opens a window like "Diagram from a table": paste CSV or load a file, choose the key column, optionally
+2026-12-17. File > "Link data to shapes..." opens a window like "Diagram from a table": paste CSV or load a file (a CSV/TSV/TXT file or an Excel workbook `.xlsx`/`.xlsm`/`.xltx`/`.xltm`/`.xlsb`, first worksheet, since 2026-12-21), choose the key column, optionally
 the Shape Data field that holds the key (empty: the shape's text), and "Overwrite values that differ". It shows the row count and columns, and
 "Link the data" runs `Engine::link_data` as ONE undo step; the status line reports linked, written, kept-by-hand and unmatched counts. Test:
 `the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step`. Not built: a Shape Data window to look at the result next to it

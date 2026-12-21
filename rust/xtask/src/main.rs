@@ -5,6 +5,7 @@
 //! and `serve` (server.mjs); see docs/42-javascript-removal.md.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod craft_libs;
 mod js_compat;
 mod notices;
 mod provenance;
@@ -27,6 +28,10 @@ commands:
   serve [port] [--host <address>]
                          static files of the repository for local development, e.g. /web-host/index.html
                          (default 127.0.0.1:8137, or the PORT environment variable)
+  craft-libs [--online] [--repo <path>] [--check]
+                         check the vendored craft-libs against rust/craft-libs.json and, with --online or a local
+                         craft-libs checkout (--repo or CRAFT_LIBS_DIR), show what changed upstream since the review;
+                         --check exits 1 when there is something to update
 ";
 
 /// What a command reports: success or failure of the check itself, or an error that stopped it.
@@ -39,6 +44,7 @@ fn main() -> ExitCode {
         Some("provenance") => no_arguments(&rest).and_then(|()| provenance::run(&repo_root())),
         Some("notices") => notices::run(&repo_root(), &rest),
         Some("serve") => serve::run(&repo_root(), &rest),
+        Some("craft-libs") => craft_libs::run(&repo_root(), &rest),
         Some("-h" | "--help" | "help") | None => {
             print!("{USAGE}");
             Ok(ExitCode::SUCCESS)

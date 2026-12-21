@@ -1,0 +1,23 @@
+# Vendored from craft-libs (https://github.com/storytold/craft-libs, crates/xlsx) at commit f3256fdffe03129819bd9356f5beb941d574d2d8,
+# unmodified except this manifest: the workspace-inherited fields are written out, the workspace lints are left to LayoutCraft's, and the
+# dev-dependencies (and the integration tests they serve) are left out. See PROVENANCE.md.
+[package]
+name = "craft-xlsx"
+description = "Excel workbooks (.xlsx, .xlsm, SpreadsheetML in an OPC package) and binary workbooks (.xlsb): the workbook part, shared strings, the styles tables and a worksheet's rows and cells as a stream, with every other part reachable for the caller."
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+repository = "https://github.com/storytold/craft-libs"
+publish = false
+
+[features]
+# Writers of small workbooks for the tests of this workspace (used by LayoutCraft's workbook test).
+test-support = []
+
+[dependencies]
+craft-drawingml = { path = "../craft-drawingml" }
+craft-opc = { path = "../craft-opc" }
+craft-sheet = { path = "../craft-sheet" }
+craft-xml = { path = "../craft-xml" }
+thiserror = "2"

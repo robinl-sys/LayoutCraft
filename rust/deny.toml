@@ -26,6 +26,9 @@ yanked = "deny"
 ignore = [
     # ttf-parser is unmaintained (no known vulnerability). It is used directly (text measurement, font metrics export) and through resvg / fontdb.
     { id = "RUSTSEC-2026-0192", reason = "unmaintained, no vulnerability; replace together with resvg/fontdb" },
+    # chrono is unmaintained (no known vulnerability). It is pulled in only by the vendored craft-drawingml (craft-xlsx number formats);
+    # remove this ignore when craft-libs drops chrono or the xlsx chain is updated (docs/51-craft-libs.md).
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, no vulnerability; only used by vendored craft-drawingml (craft-xlsx)" },
 ]
 
 [bans]

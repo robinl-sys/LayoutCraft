@@ -13,6 +13,9 @@ tells the truth. A person publishes a release (`AGENTS.md` rule 3); an agent may
 - Keep the highlights to the few that a user would notice: about three to six lines. Everything else goes under "Also".
 - Check the todo and gap lists: close what the release finished in `07-known-gaps.md` and `52-desktop-todo.md`, and tick the items
   in the issue list that the release answers.
+- Check craft-libs: `cargo xtask craft-libs --online` (from `rust/`) says whether storytold/craft-libs moved since the review in
+  `51-craft-libs.md` and which vendored crates have upstream changes; update what is wanted and record the review before the next
+  release.
 
 ## 2. Write the release notes
 

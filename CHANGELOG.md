@@ -9,6 +9,14 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Excel workbooks in tables: File > "Diagram from a table..." and File > "Link data to shapes..." (and the MCP tools `import_table`
+  and `link_data`, with an optional `sheet`) now read `.xlsx`, `.xlsm`, `.xltx`, `.xltm` and `.xlsb` workbooks through the vendored
+  `craft-xlsx` from craft-libs, besides CSV, TSV and text: the first visible worksheet (or the named one) becomes the table text, with
+  200 rows and 64 columns at most and saved values only (#350).
+- craft-libs upkeep: `rust/craft-libs.json` records the reviewed craft-libs commit and each vendored crate's source commit;
+  `cargo xtask craft-libs` checks that record, `--online` or `--repo <checkout>` lists what changed upstream since the review, and
+  a weekly workflow runs the check as a reminder. `docs/51-craft-libs.md` has the 2026-12-21 review of craft-libs (#350).
+
 - PNG export options: File > Export > PNG now takes a resolution (48 to 600 dpi; 96 dpi is screen size, 192 the default that
   was the old twice-screen size) and a "Transparent background (no paper colour)" checkbox. The engine
   (`Engine::png_with_options`) and the MCP `export` tool (`dpi` and `transparent` for `png`) do the same, and the

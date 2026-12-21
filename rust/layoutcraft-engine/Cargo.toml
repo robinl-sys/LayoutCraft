@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 craft-dxf = { path = "../vendor/craft-dxf" } # MIT OR Apache-2.0: the DXF reader of File > Open (vendored from craft-libs, see its PROVENANCE.md)
+craft-xlsx = { path = "../vendor/craft-xlsx" } # MIT OR Apache-2.0: Excel workbooks for table import and link data (vendored from craft-libs, see its PROVENANCE.md)
 kurbo = "0.13" # MIT OR Apache-2.0: the paths craft-dxf gives, flattened here (already in the lockfile)
 layoutcraft-bpmn = { path = "../layoutcraft-bpmn" }
 layoutcraft-model = { path = "../layoutcraft-model" }
@@ -19,4 +20,5 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 zip = { version = "~9.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # MIT: writes the .pptx package (already a dependency of layoutcraft-vsdx)
 
 [dev-dependencies]
+craft-xlsx = { path = "../vendor/craft-xlsx", features = ["test-support"] } # writes small workbooks for the workbook tests
 resvg = "0.51" # MIT OR Apache-2.0: tests draw the page to check what is seen

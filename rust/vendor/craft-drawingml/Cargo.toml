@@ -1,0 +1,22 @@
+# Vendored from craft-libs (https://github.com/storytold/craft-libs, crates/drawingml) at commit f3256fdffe03129819bd9356f5beb941d574d2d8,
+# unmodified except this manifest: the workspace-inherited fields are written out, the workspace lints are left to LayoutCraft's, and the
+# dev-dependencies (and the integration tests they serve) are left out. See PROVENANCE.md.
+[package]
+name = "craft-drawingml"
+description = "DrawingML (ECMA-376 part 1, chapter 20) pieces shared by PPTX, DOCX and XLSX: EMU units and shape transforms, colours and colour transforms, preset shape geometry, custom geometry and text warps."
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+repository = "https://github.com/storytold/craft-libs"
+publish = false
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+craft-xml = { path = "../craft-xml" }
+kurbo = "0.13"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

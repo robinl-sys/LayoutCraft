@@ -1,0 +1,70 @@
+{
+  "repository": "https://github.com/storytold/craft-libs",
+  "reviewed": "f3256fdffe03129819bd9356f5beb941d574d2d8",
+  "reviewedDate": "2026-12-21",
+  "crates": [
+    {
+      "name": "craft-atomic",
+      "path": "vendor/craft-atomic",
+      "upstream": "crates/atomic",
+      "commit": "09c3736e7bbeb91bee91a89eb893ae3850691f69",
+      "date": "2026-11-28"
+    },
+    {
+      "name": "craft-codepage",
+      "path": "vendor/craft-codepage",
+      "upstream": "crates/codepage",
+      "commit": "09c3736e7bbeb91bee91a89eb893ae3850691f69",
+      "date": "2026-11-28"
+    },
+    {
+      "name": "craft-drawingml",
+      "path": "vendor/craft-drawingml",
+      "upstream": "crates/drawingml",
+      "commit": "f3256fdffe03129819bd9356f5beb941d574d2d8",
+      "date": "2026-12-21"
+    },
+    {
+      "name": "craft-dxf",
+      "path": "vendor/craft-dxf",
+      "upstream": "crates/dxf",
+      "commit": "09c3736e7bbeb91bee91a89eb893ae3850691f69",
+      "date": "2026-11-28"
+    },
+    {
+      "name": "craft-opc",
+      "path": "vendor/craft-opc",
+      "upstream": "crates/opc",
+      "commit": "f3256fdffe03129819bd9356f5beb941d574d2d8",
+      "date": "2026-12-21"
+    },
+    {
+      "name": "craft-sheet",
+      "path": "vendor/craft-sheet",
+      "upstream": "crates/sheet",
+      "commit": "f3256fdffe03129819bd9356f5beb941d574d2d8",
+      "date": "2026-12-21"
+    },
+    {
+      "name": "craft-xlsx",
+      "path": "vendor/craft-xlsx",
+      "upstream": "crates/xlsx",
+      "commit": "f3256fdffe03129819bd9356f5beb941d574d2d8",
+      "date": "2026-12-21"
+    },
+    {
+      "name": "craft-xml",
+      "path": "vendor/craft-xml",
+      "upstream": "crates/xml",
+      "commit": "f3256fdffe03129819bd9356f5beb941d574d2d8",
+      "date": "2026-12-21"
+    },
+    {
+      "name": "craft-zip",
+      "path": "vendor/craft-zip",
+      "upstream": "crates/zip",
+      "commit": "09c3736e7bbeb91bee91a89eb893ae3850691f69",
+      "date": "2026-11-28"
+    }
+  ]
+}

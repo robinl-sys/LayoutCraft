@@ -35,6 +35,7 @@ pub mod spellcheck;
 pub mod dot;
 pub mod graphml;
 pub mod pptx;
+pub mod workbook;
 pub mod table_import;
 pub mod svgpdf;
 pub mod ttf;

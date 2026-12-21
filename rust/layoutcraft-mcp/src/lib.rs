@@ -174,6 +174,40 @@ impl Server {
         Ok(full)
     }
 
+    /// Text of a table given as `csv` text or as a `path` below the root. An Excel workbook path (`.xlsx`, `.xlsm`, `.xltx`,
+    /// `.xltm`, `.xlsb`) becomes its first visible worksheet, or the worksheet named by `sheet`, as CSV text for the table import
+    /// and link data (engine `table_text_from_workbook`).
+    fn table_text(&self, a: &Value) -> Result<String, String> {
+        let sheet = a
+            .get("sheet")
+            .filter(|value| !value.is_null())
+            .map(|value| value.as_str().ok_or("sheet must be a worksheet name"))
+            .transpose()?
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        match (a.get("csv").and_then(Value::as_str), a.get("path")) {
+            (Some(text), None) => {
+                if sheet.is_some() {
+                    return Err("sheet is only for an Excel workbook path (.xlsx, .xlsm, .xlsb)".into());
+                }
+                Ok(text.to_string())
+            }
+            (None, Some(path)) => {
+                let full = self.inside(Some(path))?;
+                let bytes = std::fs::read(&full).map_err(|e| format!("could not read the table: {e}"))?;
+                let extension = full.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+                if ["xlsx", "xlsm", "xltx", "xltm", "xlsb"].contains(&extension.as_str()) {
+                    self.engine.table_text_from_workbook(&bytes, sheet)
+                } else if sheet.is_some() {
+                    Err("sheet is only for an Excel workbook path (.xlsx, .xlsm, .xlsb)".into())
+                } else {
+                    String::from_utf8(bytes).map_err(|_| "could not read the table: the file is not UTF-8 text (use an Excel workbook or a UTF-8 CSV file)".to_string())
+                }
+            }
+            _ => Err("give the table as either `path` or `csv`".into()),
+        }
+    }
+
     /// The optional `text` and `style` of a tool that draws a shape.
     fn text_and_style(&mut self, a: &Value, page: usize, id: &str) -> Result<(), String> {
         if let Some(text) = a.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()) {
@@ -1090,11 +1124,7 @@ impl Server {
                 Ok(pretty(&self.engine.import_mermaid(&text, name)?.to_json()))
             }
             "import_table" => {
-                let text = match (a.get("csv").and_then(Value::as_str), a.get("path")) {
-                    (Some(text), None) => text.to_string(),
-                    (None, Some(path)) => std::fs::read_to_string(self.inside(Some(path))?).map_err(|e| format!("could not read the table: {e}"))?,
-                    _ => return Err("give the table as either `path` or `csv`".into()),
-                };
+                let text = self.table_text(a)?;
                 let spec = layoutcraft_engine::table_import::TableSpec::from_json(&json!({
                     "idColumn": a.get("idColumn"), "labelColumn": a.get("labelColumn"), "parentColumn": a.get("parentColumn"), "hasHeader": a.get("hasHeader"), "delimiter": a.get("delimiter"),
                 }).to_string())?;
@@ -1105,11 +1135,7 @@ impl Server {
                 Ok(pretty(&self.engine.import_table(p, &text, &spec)?.to_json()))
             }
             "link_data" => {
-                let text = match (a.get("csv").and_then(Value::as_str), a.get("path")) {
-                    (Some(text), None) => text.to_string(),
-                    (None, Some(path)) => std::fs::read_to_string(self.inside(Some(path))?).map_err(|e| format!("could not read the table: {e}"))?,
-                    _ => return Err("give the table as either `path` or `csv`".into()),
-                };
+                let text = self.table_text(a)?;
                 let table = layoutcraft_engine::table_import::parse_csv(&text, None)?;
                 let key = a.get("keyColumn").and_then(Value::as_str).ok_or("keyColumn is the name of the table column that holds the key")?;
                 let field = a.get("matchField").and_then(Value::as_str).filter(|f| !f.is_empty());
@@ -2676,6 +2702,25 @@ mod tests {
         assert!(call(&mut s, "import_table", json!({})).0, "a table is required");
         assert!(call(&mut s, "import_table", json!({"path":"org.csv","csv":"a"})).0, "not both");
         assert!(call(&mut s, "import_table", json!({"csv":"a,b\n1,2","idColumn":0})).0, "columns count from 1");
+        // an Excel workbook below the root serves the same table: its first visible worksheet, or the one named by sheet
+        let rows = r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row><row r="2"><c r="A2"><v>1</v></c><c r="B2" t="s"><v>3</v></c></row><row r="3"><c r="A3"><v>2</v></c><c r="B3" t="s"><v>4</v></c><c r="C3"><v>1</v></c></row>"#;
+        let other = r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2" t="s"><v>5</v></c></row>"#;
+        let bytes = craft_xlsx::testing::workbook(&[("Org", rows), ("Owners", other)], &["id", "name", "boss", "Ada", "Bo", "Ann"]).unwrap();
+        std::fs::write(dir.join("org.xlsx"), &bytes).unwrap();
+        let (bad, text) = call(&mut s, "import_table", json!({"path":"org.xlsx","idColumn":"id","labelColumn":"name","parentColumn":"boss","preview":true}));
+        assert!(!bad, "{text}");
+        let seen: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((seen["boxes"].as_u64(), seen["connectors"].as_u64()), (Some(2), Some(1)), "the workbook's Org sheet: {text}");
+        let (bad, text) = call(&mut s, "import_table", json!({"path":"org.xlsx","sheet":"owners","preview":true}));
+        assert!(!bad, "{text}");
+        let seen: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((seen["boxes"].as_u64(), seen["columns"].as_array().map(Vec::len)), (Some(1), Some(2)), "the named Owners sheet: {text}");
+        let (bad, text) = call(&mut s, "link_data", json!({"path":"org.xlsx","sheet":"Owners","keyColumn":"id"}));
+        assert!(!bad, "{text}");
+        assert!(call(&mut s, "import_table", json!({"path":"org.xlsx","sheet":"Missing","preview":true})).0, "an unknown sheet is refused");
+        assert!(call(&mut s, "import_table", json!({"path":"org.csv","sheet":"Org","preview":true})).0, "sheet is for a workbook only");
+        assert!(call(&mut s, "import_table", json!({"csv":"a,b\n1,2","sheet":"Org"})).0, "sheet is for a workbook only");
+        assert!(call(&mut s, "import_table", json!({"path":"../org.xlsx"})).0, "workbook outside the root is refused");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

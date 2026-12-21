@@ -37,3 +37,6 @@ web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlC
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] } # MIT: asks the desktop portal for dark or light (already used by eframe's accessibility)
+
+[dev-dependencies]
+craft-xlsx = { path = "../vendor/craft-xlsx", features = ["test-support"] } # writes small workbooks for the table window test

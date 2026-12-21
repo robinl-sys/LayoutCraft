@@ -121,9 +121,10 @@ lists above when it is picked.
   (File > Link data to shapes..., MCP `link_data`, 2026-12-17) is built; there is no workbook or live source, no record of
   which values came from the table, and no refresh command beyond running the link again.
 - Layout: connector route-style choice (P2): under "Waiting on a decision" above. Automatic layout (layers along
-  connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); not built: tree or
-  org-chart layout with a root choice, a drawn preview on the page, containers and lists as units, long edges skipping
-  layers. Auto Align of connector lines (P3).
+  connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); since 2026-12-21
+  also tree (org-chart) layout with a root choice, ghost outline preview on the page, and containers/lists as units
+  (2026-12-21). Not built: long edges skipping layers, more than one parent per shape, dummy points; Auto Align of
+  connector lines (P3).
 - Callouts and lists (P2): the relationship, tail, attach/detach and `create_list` exist in the engine and MCP; no desktop
   UI to make or attach one, and neither is on a ribbon.
 - Process: sub-processes, import and export of a workflow (P3).

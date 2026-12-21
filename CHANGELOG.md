@@ -76,6 +76,9 @@ the GitHub releases page.
 - `page_picture` can draw a selection: give `selection` as a list of shape or connector ids and only their box (with a
   small margin) is rendered, at the same bounded scale as the whole page (engine `picture_region` / `png_region`,
   renderer `render_region_png`); an unknown id or an empty list is refused with the reason (#349).
+- File picker for CSV tables: the "Diagram from a table" and "Link data to shapes" windows have a Choose file...
+  button that opens a file dialog for `.csv`, `.tsv` and `.txt` and loads the file, beside the typed path and Load
+  (the browser says choosing a table file is not available) (#349).
 
 ## 0.3.2 (20 December 2026)
 

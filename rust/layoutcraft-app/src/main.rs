@@ -4397,6 +4397,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
         driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: "id,name,boss\n1,Ada,\n2,Bo,1\n3,Cy,1".to_string(), id_column: 1, label_column: 2, parent_column: 3, has_header: true, note: String::new() });
         driver.frames(3);
+        assert_eq!(driver.texts("Choose file...").len(), 1, "the window offers a file picker beside the path");
         let draw = driver.texts("Draw the diagram");
         assert!(!draw.is_empty(), "the preview offers the button");
         driver.click(draw[0].center(), Modifiers::NONE);
@@ -10357,6 +10358,13 @@ mod file_dialog {
         run_csv(true, "Save list as", Some(default_name))
     }
 
+    pub fn open_csv() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        run_ext(false, "Open a table file", None, "CSV and text files", "csv;*.tsv;*.txt")
+    }
+
     pub fn open() -> Option<PathBuf> {
         if cfg!(test) {
             return None;
@@ -10402,6 +10410,7 @@ mod file_dialog {
     pub fn open_package() -> Option<PathBuf> { crate::host::unavailable("Choosing a package file (check, repair, template)"); None }
     pub fn open_svg_files() -> Vec<PathBuf> { crate::host::unavailable("Adding SVG files"); Vec::new() }
     pub fn open_picture() -> Option<PathBuf> { crate::host::unavailable("Inserting a picture"); None }
+    pub fn open_csv() -> Option<PathBuf> { crate::host::unavailable("Choosing a table file"); None }
 }
 
 #[cfg(not(any(windows, target_arch = "wasm32")))]
@@ -10446,6 +10455,12 @@ mod file_dialog {
     }
     pub fn save_csv(default_name: &str) -> Option<PathBuf> {
         FileDialog::new().set_title("Save list as").set_file_name(default_name).add_filter("CSV files", &["csv"]).save_file()
+    }
+    pub fn open_csv() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        FileDialog::new().set_title("Open a table file").add_filter("CSV and text files", &["csv", "tsv", "txt"]).pick_file()
     }
     pub fn save_ext(default_name: &str, label: &str, ext: &str) -> Option<PathBuf> {
         FileDialog::new().set_title("Export as").set_file_name(default_name).add_filter(label, &[ext]).save_file()
@@ -22709,7 +22724,14 @@ impl eframe::App for LayoutCraftApp {
                     ui.horizontal(|ui| {
                         let label = ui.label("File");
                         ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv file")).labelled_by(label.id);
-                        if ui.button("Load").clicked() {
+                        let mut load = ui.button("Load").clicked();
+                        if ui.button("Choose file...").on_hover_text("Pick a CSV or text file in a file dialog").clicked() {
+                            if let Some(path) = file_dialog::open_csv() {
+                                window.path = path.display().to_string();
+                                load = true;
+                            }
+                        }
+                        if load {
                             window.note = match std::fs::read_to_string(window.path.trim()) {
                                 Ok(text) => {
                                     window.text = text;
@@ -22863,7 +22885,14 @@ impl eframe::App for LayoutCraftApp {
                     ui.horizontal(|ui| {
                         let label = ui.label("File");
                         ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv file")).labelled_by(label.id);
-                        if ui.button("Load").clicked() {
+                        let mut load = ui.button("Load").clicked();
+                        if ui.button("Choose file...").on_hover_text("Pick a CSV or text file in a file dialog").clicked() {
+                            if let Some(path) = file_dialog::open_csv() {
+                                window.path = path.display().to_string();
+                                load = true;
+                            }
+                        }
+                        if load {
                             window.note = match std::fs::read_to_string(window.path.trim()) {
                                 Ok(text) => {
                                     window.text = text;

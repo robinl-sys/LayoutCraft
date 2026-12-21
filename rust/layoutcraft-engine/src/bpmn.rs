@@ -1046,6 +1046,14 @@ pub struct BpmnExport {
     pub notes: Vec<String>,
 }
 
+/// What a process documentation export made (docs/72-bpmn.md, BP-60 slice): a standalone HTML page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BpmnDocumentation {
+    pub html: String,
+    /// What the page cannot say as BPMN, carried over from the export.
+    pub notes: Vec<String>,
+}
+
 /// One finding of `check_bpmn`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BpmnIssue {
@@ -1562,6 +1570,136 @@ fn sub_process(kind: notation::SubKind, activity: Activity) -> SubProcess {
 }
 
 impl Engine {
+    /// Process documentation of `page` as a standalone HTML document: the processes and pools, the diagram as inline SVG, a table of
+    /// the flow nodes and sequence flows (name, type, pool/lane, documentation), the export's notes about what the page cannot say as
+    /// BPMN, and a small glossary. Built from `export_bpmn`, so it says what the page says and nothing invented.
+    pub fn bpmn_documentation(&self, page: usize) -> Result<BpmnDocumentation, String> {
+        let exported = self.export_bpmn(page)?;
+        let (defs, _report) = layoutcraft_bpmn::read(exported.text.as_bytes()).map_err(|e| e.to_string())?;
+        let title = self.document().and_then(|doc| doc.pages.get(page)).map(|p| p.name.clone()).unwrap_or_else(|| "Process".to_string());
+        let svg = match self.svg(page, false) {
+            Some(Ok(svg)) => {
+                let start = svg.find("<svg").unwrap_or(0);
+                svg[start..].to_string()
+            }
+            Some(Err(error)) => return Err(error),
+            None => return Err(format!("no page {page}")),
+        };
+        let mut html = String::new();
+        html.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>");
+        html.push_str(&escape_html(&title));
+        html.push_str(" - process documentation</title>\n<style>body{font-family:system-ui,sans-serif;line-height:1.45;max-width:70rem;margin:2rem auto;padding:0 1rem;color:#111;background:#fff}h1,h2{line-height:1.2}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:.35rem .5rem;text-align:left;vertical-align:top}th{background:#f2f2f2}.diagram{overflow:auto;border:1px solid #bbb;padding:.5rem}.note{color:#444}</style>\n</head>\n<body>\n");
+        html.push_str(&format!("<h1>{}</h1>\n<p class=\"note\">Process documentation made by LayoutCraft from the drawing, based on BPMN 2.0. It describes the diagram; it is not an executable process and not a conformance claim.</p>\n", escape_html(&title)));
+
+        let mut pool_of: HashMap<&str, &str> = HashMap::new();
+        for collaboration in defs.collaborations() {
+            for participant in &collaboration.participants {
+                if let Some(process_ref) = participant.process_ref.as_deref() {
+                    if let Some(name) = participant.name.as_deref().filter(|n| !n.trim().is_empty()) {
+                        pool_of.insert(process_ref, name);
+                    }
+                }
+            }
+        }
+        html.push_str("<h2>Processes</h2>\n<ul>\n");
+        for collaboration in defs.collaborations() {
+            let name = format_collaboration(collaboration);
+            html.push_str(&format!("<li><strong>{}</strong> (collaboration)", escape_html(&name)));
+            if let Some(doc) = documentation(&collaboration.common) {
+                html.push_str(&format!(" - {}", doc));
+            }
+            html.push_str("</li>\n");
+            for participant in &collaboration.participants {
+                let name = participant.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| participant.id.clone());
+                match participant.process_ref.as_deref() {
+                    Some(process_ref) => html.push_str(&format!("<li><strong>{}</strong> (pool) refers to process <code>{}</code>", escape_html(&name), escape_html(process_ref))),
+                    None => html.push_str(&format!("<li><strong>{}</strong> (pool, black box: no process shown)", escape_html(&name))),
+                }
+                if let Some(doc) = documentation(&participant.common) {
+                    html.push_str(&format!(" - {}", doc));
+                }
+                html.push_str("</li>\n");
+            }
+        }
+        if defs.processes().next().is_none() && defs.collaborations().next().is_none() {
+            html.push_str("<li>No process is shown on this page.</li>\n");
+        }
+        for process in defs.processes() {
+            let name = process.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| process.id.clone());
+            let pool = pool_of.get(process.id.as_str()).map(|p| format!(" in pool {}", escape_html(p))).unwrap_or_default();
+            html.push_str(&format!("<li><strong>{}</strong> (process{}, id <code>{}</code>)", escape_html(&name), pool, escape_html(&process.id)));
+            if let Some(doc) = documentation(&process.common) {
+                html.push_str(&format!(" - {}", doc));
+            }
+            html.push_str("</li>\n");
+        }
+        html.push_str("</ul>\n");
+
+        html.push_str("<h2>Diagram</h2>\n<div class=\"diagram\">\n");
+        html.push_str(&svg);
+        html.push_str("\n</div>\n");
+
+        html.push_str("<h2>Elements</h2>\n<table>\n<thead><tr><th>Name</th><th>Type</th><th>Pool / lane</th><th>Documentation</th></tr></thead>\n<tbody>\n");
+        let mut total = 0usize;
+        for process in defs.processes() {
+            let pool = pool_of.get(process.id.as_str()).copied();
+            let mut lanes = HashMap::new();
+            for set in &process.content.lane_sets {
+                collect_lanes(set, None, &mut lanes);
+            }
+            for item in &process.content.items {
+                match item {
+                    FlowItem::Node(node) => {
+                        let lane = lanes.get(&node.id).cloned();
+                        let place = place_name(pool, lane.as_deref());
+                        let docs = documentation(&node.common).unwrap_or_default();
+                        let name = node.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_default();
+                        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n", escape_html(&name), escape_html(type_label(&node_type(node))), escape_html(&place), docs));
+                        total += 1;
+                        if let NodeKind::SubProcess(sub) = &node.kind {
+                            collect_documented_nodes(&sub.content, pool, lane.as_deref(), &lanes, &mut html, &mut total);
+                        }
+                    }
+                    FlowItem::Flow(flow) => {
+                        total += 1;
+                        let docs = documentation(&flow.common).unwrap_or_default();
+                        let name = flow.name.clone().unwrap_or_default();
+                        html.push_str(&format!("<tr><td>{}</td><td>Sequence flow</td><td>{}</td><td>{}</td></tr>\n", escape_html(&name), escape_html(&place_name(pool, None)), docs));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if total == 0 {
+            html.push_str("<tr><td colspan=\"4\">No flow nodes or sequence flows are shown on this page.</td></tr>\n");
+        }
+        html.push_str("</tbody>\n</table>\n");
+
+        if !exported.notes.is_empty() {
+            html.push_str("<h2>Notes about this drawing</h2>\n<ul>\n");
+            for note in &exported.notes {
+                html.push_str(&format!("<li>{}</li>\n", escape_html(note)));
+            }
+            html.push_str("</ul>\n");
+        }
+
+        html.push_str("<h2>Glossary</h2>\n<dl>\n");
+        for (term, meaning) in [
+            ("Pool (participant)", "A participant of a collaboration: the container of a process; a black box pool has no process shown."),
+            ("Lane", "A division inside a pool grouping the work of one role or area."),
+            ("Event", "Something that happens during a process: start, intermediate, end or boundary."),
+            ("Activity", "Work a process does: a task, a sub-process or a call activity."),
+            ("Gateway", "A point where the path branches, merges or waits for an event."),
+            ("Sequence flow", "The order in which activities run inside one pool."),
+            ("Message flow", "A message sent between two pools."),
+            ("Data object, data store", "Information the process uses."),
+        ] {
+            html.push_str(&format!("<dt><strong>{}</strong></dt><dd>{}</dd>\n", escape_html(term), escape_html(meaning)));
+        }
+        html.push_str("</dl>\n</body>\n</html>\n");
+        Ok(BpmnDocumentation { html, notes: exported.notes })
+    }
+
     /// Check the process `page` shows (what `export_bpmn` would write) and say what is wrong, in words, with the shape each finding is about.
     pub fn check_bpmn(&self, page: usize) -> Result<Vec<BpmnIssue>, String> {
         let exported = self.export_bpmn(page)?;
@@ -1938,6 +2076,100 @@ impl Engine {
 }
 
 /// The reader's findings as plain sentences.
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
+}
+
+fn format_collaboration(collaboration: &layoutcraft_bpmn::model::Collaboration) -> String {
+    collaboration.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| collaboration.id.clone())
+}
+
+/// The documentation texts of an element, escaped for HTML and separated by line breaks; empty when it has none.
+fn documentation(common: &layoutcraft_bpmn::model::Common) -> Option<String> {
+    let parts: Vec<String> = common.documentation.iter().map(|d| d.text.trim()).filter(|t| !t.is_empty()).map(escape_html).collect();
+    if parts.is_empty() { None } else { Some(parts.join("<br>")) }
+}
+
+fn collect_lanes(set: &layoutcraft_bpmn::model::LaneSet, prefix: Option<&str>, map: &mut HashMap<String, String>) {
+    for lane in &set.lanes {
+        let own = lane.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| lane.id.clone());
+        let name = match prefix {
+            Some(parent) => format!("{parent} / {own}"),
+            None => own,
+        };
+        for node in &lane.flow_node_refs {
+            map.insert(node.clone(), name.clone());
+        }
+        if let Some(child) = &lane.child_lane_set {
+            collect_lanes(child, Some(&name), map);
+        }
+    }
+}
+
+fn place_name(pool: Option<&str>, lane: Option<&str>) -> String {
+    match (pool, lane) {
+        (Some(pool), Some(lane)) => format!("{pool} / {lane}"),
+        (Some(pool), None) => pool.to_string(),
+        (None, Some(lane)) => lane.to_string(),
+        (None, None) => String::new(),
+    }
+}
+
+/// The rows of the elements table for the nodes inside a sub-process, under the lane that holds the sub-process.
+fn collect_documented_nodes(content: &FlowContent, pool: Option<&str>, inherited: Option<&str>, lanes: &HashMap<String, String>, html: &mut String, total: &mut usize) {
+    for item in &content.items {
+        match item {
+            FlowItem::Node(node) => {
+                let lane = lanes.get(&node.id).map(String::as_str).or(inherited);
+                let place = place_name(pool, lane);
+                let docs = documentation(&node.common).unwrap_or_default();
+                let name = node.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_default();
+                html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n", escape_html(&name), escape_html(type_label(&node_type(node))), escape_html(&place), docs));
+                *total += 1;
+                if let NodeKind::SubProcess(sub) = &node.kind {
+                    collect_documented_nodes(&sub.content, pool, lane, lanes, html, total);
+                }
+            }
+            FlowItem::Flow(flow) => {
+                *total += 1;
+                let docs = documentation(&flow.common).unwrap_or_default();
+                let name = flow.name.clone().unwrap_or_default();
+                html.push_str(&format!("<tr><td>{}</td><td>Sequence flow</td><td>{}</td><td>{}</td></tr>\n", escape_html(&name), escape_html(&place_name(pool, inherited)), docs));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A type name in words for the documentation table.
+fn type_label(xml: &str) -> &'static str {
+    match xml {
+        "task" => "Task",
+        "userTask" => "User task",
+        "serviceTask" => "Service task",
+        "sendTask" => "Send task",
+        "receiveTask" => "Receive task",
+        "manualTask" => "Manual task",
+        "scriptTask" => "Script task",
+        "businessRuleTask" => "Business rule task",
+        "subProcess" => "Sub-process",
+        "adHocSubProcess" => "Ad-hoc sub-process",
+        "transaction" => "Transaction",
+        "callActivity" => "Call activity",
+        "startEvent" => "Start event",
+        "endEvent" => "End event",
+        "intermediateCatchEvent" => "Intermediate catch event",
+        "intermediateThrowEvent" => "Intermediate throw event",
+        "boundaryEvent" => "Boundary event",
+        "exclusiveGateway" => "Exclusive gateway",
+        "inclusiveGateway" => "Inclusive gateway",
+        "parallelGateway" => "Parallel gateway",
+        "eventBasedGateway" => "Event-based gateway",
+        "complexGateway" => "Complex gateway",
+        _ => "Flow node",
+    }
+}
+
 fn report_lines(report: &Report) -> Vec<String> {
     report
         .findings

@@ -289,3 +289,46 @@ fn a_sub_process_without_a_diagram_is_drawn_open_around_what_it_holds_and_writte
     assert_eq!(sub.content.nodes().count(), 4);
     assert_eq!(sub.content.flows().count(), 3);
 }
+
+#[test]
+fn process_documentation_lists_processes_elements_lanes_and_the_diagram() {
+    let mut engine = Engine::new();
+    engine.import_bpmn(&fixture("order-process.bpmn"), "Orders").expect("imports");
+    let doc = engine.bpmn_documentation(0).expect("documentation");
+    let html = &doc.html;
+    assert!(html.starts_with("<!doctype html>"), "a standalone HTML document");
+    assert!(html.contains("<svg"), "the diagram is drawn inline");
+    for wanted in [
+        "Order handling",
+        "Customer",
+        "Shop",
+        "Place order",
+        "Check order",
+        "User task",
+        "Exclusive gateway",
+        "Start event",
+        "End event",
+        "Sequence flow",
+        "Warehouse",
+        "Shop / Warehouse",
+        "Handles one order from the message to the shipment.",
+        "Glossary",
+    ] {
+        assert!(html.contains(wanted), "{wanted} is in the documentation");
+    }
+    // text from the model is escaped, and the documentation of a task is in its row
+    let xml = br#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="urn:t">
+  <process id="P" name="Escaped &amp; process">
+    <documentation>a &lt; b &amp; c</documentation>
+    <task id="T" name="Do &lt;work&gt;"><documentation>node &lt;doc&gt;</documentation></task>
+  </process>
+</definitions>"#;
+    let mut other = Engine::new();
+    other.import_bpmn(xml, "Escaped").expect("imports without a diagram");
+    let doc = other.bpmn_documentation(0).expect("documentation");
+    assert!(doc.html.contains("Escaped &amp; process"), "the process name is escaped");
+    assert!(doc.html.contains("a &lt; b &amp; c"), "process documentation is escaped");
+    assert!(doc.html.contains("Do &lt;work&gt;"), "the task name is escaped");
+    assert!(doc.html.contains("node &lt;doc&gt;"), "task documentation is escaped");
+    assert!(!doc.html.contains("<work>"), "no raw markup from a name");
+}

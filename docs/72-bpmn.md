@@ -67,7 +67,7 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 The file layer and Phase 1 are built (below). Not built yet: a browser-shell BPMN entry, Save as `.bpmn` as the normal save, a picker for the
 reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, compensation
 and ad-hoc markers on every activity, data associations as such, and the Phase 2 items of the BPMN checklist (multi-file imports, XSD
-validation in CI, process documentation, sub-process drill-down, DI limits, localised labels). The coverage table
+validation in CI, process documentation beyond the engine's HTML page, sub-process drill-down, DI limits, localised labels). The coverage table
 lists, per element of the vocabulary, whether it is read, written, kept as written, drawn, validated and tested.
 
 ## Phase 1: pages (2026-12-17)
@@ -92,6 +92,11 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
   to rejected), packed, shipped and ended, with six sequence flows. Its hand-written BPMN string (in `builtin_templates.rs`, written for this
   template) goes through the same reader and BPMN stencil masters on the page the template made, so US Letter, A4 and metric units are kept and
   the drawing carries Shape Data and exports as `.bpmn`. Test `the_bpmn_template_is_a_pool_with_two_lanes_that_exports_as_bpmn`.
+- **Process documentation, HTML (2026-12-21).** `Engine::bpmn_documentation(page)` returns a `BpmnDocumentation` (standalone HTML and the export's
+  notes) built from `export_bpmn`: the processes, pools and collaboration, the diagram as inline SVG, a table of flow nodes and sequence
+  flows (name, type in words, pool/lane, documentation), the export's notes about what the page cannot say as BPMN, and a small glossary;
+  all text from the model is HTML-escaped. Test `process_documentation_lists_processes_elements_lanes_and_the_diagram`. Not built yet: Word
+  and Excel exports, and a host button or MCP format for it.
 - **MCP.** `import_bpmn` (a `.bpmn` file below the root, drawn on a new page, returns the losses) and `export_bpmn` (writes a `.bpmn` file below the
   root, returns the notes); both refuse paths outside the roots the server started with (107 tools).
 - **Desktop app.** File > Open takes `.bpmn` (the drawing is not tied to the file, so Ctrl+S never writes a drawing over it; the status line says what

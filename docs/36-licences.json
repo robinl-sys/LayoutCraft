@@ -58,7 +58,7 @@
   },
   {
    "name": "arrayvec",
-   "version": "0.7.8",
+   "version": "0.7.9",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
@@ -274,43 +274,43 @@
   },
   {
    "name": "ecolor",
-   "version": "0.38.0",
+   "version": "0.38.1",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
   {
    "name": "eframe",
-   "version": "0.38.0",
+   "version": "0.38.1",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
   {
    "name": "egui",
-   "version": "0.38.0",
+   "version": "0.38.1",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
   {
    "name": "egui_glow",
-   "version": "0.38.0",
+   "version": "0.38.1",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
   {
    "name": "egui_system_font_provider",
-   "version": "0.38.0",
+   "version": "0.38.1",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
   {
    "name": "egui-wgpu",
-   "version": "0.38.0",
+   "version": "0.38.1",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
   {
    "name": "egui-winit",
-   "version": "0.38.0",
+   "version": "0.38.1",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
@@ -322,7 +322,7 @@
   },
   {
    "name": "emath",
-   "version": "0.38.0",
+   "version": "0.38.1",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
@@ -334,13 +334,13 @@
   },
   {
    "name": "epaint",
-   "version": "0.38.0",
+   "version": "0.38.1",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
   {
    "name": "epaint_default_fonts",
-   "version": "0.38.0",
+   "version": "0.38.1",
    "license": "(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0",
    "ok": true
   },
@@ -652,7 +652,7 @@
   },
   {
    "name": "kurbo",
-   "version": "0.13.1",
+   "version": "0.13.2",
    "license": "Apache-2.0 OR MIT",
    "ok": true
   },
@@ -934,7 +934,7 @@
   },
   {
    "name": "roxmltree",
-   "version": "0.21.2",
+   "version": "0.21.3",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },
@@ -1036,7 +1036,7 @@
   },
   {
    "name": "smallvec",
-   "version": "1.16.4",
+   "version": "1.16.7",
    "license": "MIT OR Apache-2.0",
    "ok": true
   },

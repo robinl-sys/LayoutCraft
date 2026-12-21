@@ -12,7 +12,8 @@ the GitHub releases page.
 - Review partial keep: `Engine::review_accept_partial` keeps only chosen differences of a review batch (the drawing goes back to
   Before with those applied; one undo brings the whole batch back; pages added/removed and pictures are refused and leave the review
   going), `layoutcraft_vsdx::merge_review_edits` merges shape/connector XML and glue rows, and MCP `review_accept` takes an optional
-  `keep` list of difference positions (#354). The Review window still keeps or rejects the whole batch.
+  `keep` list of difference positions (#354). The Review window ticks each difference and has Keep selected differences; a refused
+  partial keep says why in the window and leaves the review open.
 - MCP revision checks: the new `document_revision` tool returns a token of the drawing's current state (engine `Engine::revision`),
   and every MCP tool accepts an optional `expectedRevision`; a call whose revision is stale is refused before it runs, names both
   revisions and changes nothing. Edits, undo, redo, open and new drawings change the token; undo returns to the earlier one (#354).

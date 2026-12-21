@@ -5305,6 +5305,65 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.texts("Added").is_empty() && driver.texts("Changed").is_empty(), "the marks go with the review");
     }
 
+    /// The Review window ticks each difference; Keep selected differences keeps only the ticked ones (one undo brings the
+    /// whole batch back) and a refusal from the engine is shown in the window while the review stays open.
+    #[test]
+    fn the_review_window_keeps_only_the_ticked_differences() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let before = driver.app.engine.document().unwrap().pages[0].shapes.len();
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.app.engine.draw(0, 0, 3.0, 1.0, 4.0, 2.0).unwrap();
+        driver.frames(4);
+        let added_lines = |driver: &Driver| -> Vec<String> {
+            driver
+                .drawn
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(shown) if shown.galley.text().contains(": added ") => Some(shown.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let lines = added_lines(&driver);
+        assert_eq!(lines.len(), 2, "a tick box for each added shape: {lines:?}");
+        let first = driver.texts(&lines[0])[0];
+        driver.click(first.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.review_keep, vec![false, true], "the first difference is unticked");
+        let keep_selected = driver.texts("Keep selected differences")[0];
+        driver.click(keep_selected.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.engine.review_active() && !driver.app.review_open, "{}", driver.app.status);
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before + 1, "only the ticked difference is kept: {}", driver.app.status);
+        // one Undo brings the whole batch back, a second goes back to Before
+        assert!(driver.app.engine.undo().unwrap());
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before + 2);
+        assert!(driver.app.engine.undo().unwrap());
+        assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before);
+
+        // a partial keep the engine refuses (a page was added) keeps the window open and says why
+        driver.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        driver.app.engine.page_op(1, 0, 0, "Second").unwrap();
+        driver.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        driver.frames(4);
+        let lines = added_lines(&driver);
+        assert!(lines.len() >= 2, "a page and a shape are listed: {lines:?}");
+        let first = driver.texts(&lines[0])[0];
+        driver.click(first.center(), Modifiers::NONE);
+        driver.frames(2);
+        let keep_selected = driver.texts("Keep selected differences")[0];
+        driver.click(keep_selected.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.engine.review_active() && driver.app.review_open, "the refused partial keep leaves the review going");
+        assert!(!driver.app.review_error.is_empty(), "the window says why the partial keep was refused");
+        let reject = driver.texts("Reject the changes")[0];
+        driver.click(reject.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.engine.review_active() && !driver.app.review_open);
+    }
+
     #[test]
     fn a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_tab() {
         let (mut driver, _) = Driver::new();
@@ -11751,6 +11810,11 @@ struct LayoutCraftApp {
     review_pictures: Option<ReviewPictures>,
     /// The shapes and connectors of the review's differences, drawn framed on the canvas while the Review window is open.
     review_marks: Vec<ReviewMark>,
+    /// Which differences of the open review are ticked for a partial keep (positions in `review_changes`'s differences), reset
+    /// to all ticked when their count changes.
+    review_keep: Vec<bool>,
+    /// Why the last partial keep was refused; shown in the Review window until the next try or the end of the review.
+    review_error: String,
     /// The comment being answered and the reply typed so far.
     comment_reply: Option<(String, String)>,
     comment_text: String,
@@ -12053,6 +12117,8 @@ impl LayoutCraftApp {
             review_open: false,
             review_pictures: None,
             review_marks: Vec::new(),
+            review_keep: Vec::new(),
+            review_error: String::new(),
             comment_reply: None,
             comment_text: String::new(),
             comment_author: settings::read_text("comment-author.txt").map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).unwrap_or_else(|| "Me".to_string()),
@@ -22791,7 +22857,16 @@ impl eframe::App for LayoutCraftApp {
         if self.review_open {
             let mut open = true;
             let (mut keep, mut reject) = (false, false);
+            let mut keep_some: Option<Vec<usize>> = None;
             let changes = self.engine.review_changes();
+            match &changes {
+                Ok(changes) => {
+                    if self.review_keep.len() != changes.diffs.len() {
+                        self.review_keep = vec![true; changes.diffs.len()];
+                    }
+                }
+                Err(_) => self.review_keep.clear(),
+            }
             let review_page = self.page_index;
             let page_width = self.engine.page_size_json(review_page).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|size| size["w"].as_f64()).unwrap_or(8.5);
             let picture_scale = (320.0 / (page_width * 96.0)).clamp(0.05, 2.0);
@@ -22831,20 +22906,30 @@ impl eframe::App for LayoutCraftApp {
                     if !self.review_marks.is_empty() {
                         ui.add(egui::Label::new("Outlined on the drawing: green Added, amber Changed. Removed ones are in the list and the Before picture.").wrap());
                     }
+                    if !self.review_error.is_empty() {
+                        ui.colored_label(ui.visuals().error_fg_color, &self.review_error);
+                    }
+                    ui.add(egui::Label::new("Tick the differences to keep with Keep selected differences, or keep or reject the whole batch.").wrap());
                     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                         if changes.diffs.is_empty() {
                             ui.label("Nothing has changed yet.");
                         }
-                        for diff in changes.diffs.iter().take(200) {
+                        for (index, diff) in changes.diffs.iter().take(200).enumerate() {
                             let line = format!("{}: {} {} {}{}", diff.page_name, diff.kind, diff.what, diff.label, if diff.detail.is_empty() { String::new() } else { format!(" ({})", diff.detail) });
-                            ui.add(egui::Label::new(line).wrap());
+                            ui.checkbox(&mut self.review_keep[index], line);
                         }
                         if changes.diffs.len() > 200 {
-                            ui.label(format!("... and {} more", changes.diffs.len() - 200));
+                            ui.label(format!("... and {} more (only the first 200 can be ticked)", changes.diffs.len() - 200));
                         }
                     });
                     ui.horizontal(|ui| {
                         keep = ui.button("Keep the changes").on_hover_text("The changes stay, as one undo step").clicked();
+                        let chosen: Vec<usize> = self.review_keep.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
+                        let partial = !chosen.is_empty() && chosen.len() < changes.diffs.len();
+                        let partial_clicked = ui.add_enabled(partial, egui::Button::new("Keep selected differences")).on_hover_text("Keep only the ticked differences; one undo brings the whole batch back").clicked();
+                        if partial_clicked {
+                            keep_some = Some(chosen);
+                        }
                         reject = ui.button("Reject the changes").on_hover_text("Go back to Before. Undo brings the changes back").clicked();
                     });
                 }
@@ -22853,27 +22938,46 @@ impl eframe::App for LayoutCraftApp {
                 }
             });
             let selected = self.selected.clone();
-            if keep {
+            if let Some(chosen) = keep_some {
+                match self.engine.review_accept_partial(&chosen) {
+                    Ok(_) => {
+                        self.review_open = false;
+                        self.review_pictures = None;
+                        self.review_marks.clear();
+                        self.review_keep.clear();
+                        self.review_error.clear();
+                        self.finish_edit(&ctx, Ok(()), "Selected changes kept", selected);
+                    }
+                    Err(error) => self.review_error = error,
+                }
+            } else if keep {
                 let result = self.engine.review_accept().map(|_| ());
                 self.review_open = false;
                 self.review_pictures = None;
                 self.review_marks.clear();
+                self.review_keep.clear();
+                self.review_error.clear();
                 self.finish_edit(&ctx, result, "Changes kept", selected);
             } else if reject {
                 let result = self.engine.review_reject().map(|_| ());
                 self.review_open = false;
                 self.review_pictures = None;
                 self.review_marks.clear();
+                self.review_keep.clear();
+                self.review_error.clear();
                 self.finish_edit(&ctx, result, "Changes rejected", None);
             } else if changes.is_err() {
                 self.review_open = false;
                 self.review_pictures = None;
                 self.review_marks.clear();
+                self.review_keep.clear();
+                self.review_error.clear();
             }
             if !open {
                 // the window is only hidden: the review goes on until the changes are kept or rejected
                 self.review_open = false;
                 self.review_marks.clear();
+                self.review_error.clear();
             }
         }
         if !self.recovery_offer.is_empty() {
@@ -23361,6 +23465,8 @@ impl LayoutCraftApp {
                         match self.engine.review_begin() {
                             Ok(()) => {
                                 self.review_pictures = None;
+                                self.review_keep.clear();
+                                self.review_error.clear();
                                 self.status = "Review started: the drawing as it is now is Before. Make the changes, then keep or reject them in the Review window.".to_string();
                             }
                             Err(error) => self.status = format!("Could not start a review: {error}"),

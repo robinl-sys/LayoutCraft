@@ -8898,12 +8898,20 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(!driver.texts("Tree (org chart)").is_empty(), "the window offers the tree layout");
         assert!(!driver.texts("Root").is_empty(), "the window offers a root choice");
+        assert!(
+            driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == super::appearance::mark::SNAP)),
+            "ghost outlines show where the shapes will go while the layout window is open"
+        );
         let depth = driver.app.engine.undo_depth();
         let button = driver.named("Lay out");
         assert_eq!(button.len(), 1, "the window offers Lay out");
         driver.click(button[0].0.center(), Modifiers::NONE);
         driver.frames(3);
         assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step: {}", driver.app.status);
+        assert!(
+            !driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == super::appearance::mark::SNAP)),
+            "the ghost outlines go when the layout is applied"
+        );
         let centre = |id: &str| {
             let shape = driver.app.engine.document().unwrap().pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id)).unwrap();
             (shape.x + shape.w / 2.0, shape.y + shape.h / 2.0)
@@ -21231,6 +21239,32 @@ impl eframe::App for LayoutCraftApp {
                         }
                     }
                 }
+                // while the layout window is open, ghost outlines show where the layout moves would put the shapes
+                if let Some(window) = self.layout_window.as_ref() {
+                    let moves = if window.tree {
+                        self.engine.layout_tree_plan(self.page_index, &window.ids, window.down, window.spacing, window.root.as_deref())
+                    } else {
+                        self.engine.layout_plan(self.page_index, &window.ids, window.down, window.spacing)
+                    };
+                    if let Ok(moves) = moves {
+                        let colour = appearance::mark::SNAP;
+                        let outline = egui::Stroke::new(1.8, colour);
+                        let fill = egui::Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), 28);
+                        for one in &moves {
+                            let ids = self.engine.with_contents(self.page_index, std::slice::from_ref(&one.id));
+                            for id in ids {
+                                if let Some(scene) = self.scene_shape(&id) {
+                                    let rect = Self::shape_scene_rect(scene);
+                                    let delta = egui::vec2((one.dx * 96.0) as f32, (-one.dy * 96.0) as f32);
+                                    let moved = egui::Rect::from_min_max(rect.min + delta, rect.max + delta);
+                                    let screen = self.scene_rect_to_screen(moved, image_rect);
+                                    painter.rect_filled(screen, 2.0, fill);
+                                    painter.rect_stroke(screen, 2.0, outline, egui::StrokeKind::Middle);
+                                }
+                            }
+                        }
+                    }
+                }
                 self.show_connect_arrows(&response, &painter, image_rect);
                 self.show_connection_points(&response, &painter, image_rect);
                 self.show_stencil_handles(&response, &painter, image_rect);
@@ -22257,6 +22291,7 @@ impl eframe::App for LayoutCraftApp {
                         }
                         Ok(moves) => {
                             ui.label(format!("{} shape(s) would move. Locked shapes and shapes in groups stay.", moves.len()));
+                            ui.label(egui::RichText::new("Outlined shapes on the page show where they will go.").small().weak());
                         }
                         Err(error) => {
                             ui.label(format!("Cannot lay out: {error}"));

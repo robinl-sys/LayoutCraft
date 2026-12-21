@@ -360,16 +360,19 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   tree layout: the layout sees one node whose box is the union of the unit, connector edges from or to any member connect the unit,
   and the engine's move of the container/list takes its members/items along; a unit with a locked, grouped or unselected shape is
   left out so no shape is moved alone out of its container or list. Test: engine `a_container_and_a_list_move_as_units_with_their_contents`.
-- **Not built:** a drawn preview of the new places on the page, radial or compact layouts, long arrows that skip layers (no dummy
-  points), aligning the layers' shapes on their connectors, a tree layout that keeps several parents of one shape (a tree gives each
-  shape one parent; the first connector into it).
+- **Drawn preview (2026-12-21):** while the Lay out the page window is open, ghost outlines (transparent blue rectangles) on the page
+  show where the moves would put the shapes; a container or list is shown with its contents (engine `with_contents`), in both the
+  layered and the tree layout, and the outlines follow every choice in the window and go when it closes or the layout is applied.
+  Test: the layout app tests.
+- **Not built:** radial or compact layouts, long arrows that skip layers (no dummy points), aligning the layers' shapes on their
+  connectors, a tree layout that keeps several parents of one shape (a tree gives each shape one parent; the first connector into it).
 
 ### Automatic layout: the desktop command (T3-02 step 2)
 
 2026-12-17. Right-click on the empty page > "Lay out the page..." opens a small window: direction (top to bottom, left to right), spacing (Tight,
 Normal, Loose) and a live count of the shapes that would move ("Everything is in its place already" disables the button). With two or more shapes
 selected the layout is limited to them. "Lay out" is ONE undo step. The window only calls `layout_plan` and `layout_apply` of the engine (AGENTS.md 8).
-Test: `the_page_menu_lays_the_page_out_and_one_undo_puts_it_back`. Not built: a drawn preview of the new places on the page, a ribbon button (the
+Test: `the_page_menu_lays_the_page_out_and_one_undo_puts_it_back`. Not built: a ribbon button (the
 Arrange group is for the Visio parity layout of the ribbon), keyboard shortcut.
 
 ### Tree (org chart) layout with a root choice (T3-02, 2026-12-21)

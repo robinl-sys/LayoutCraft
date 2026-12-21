@@ -59,6 +59,8 @@ the GitHub releases page.
 - Automatic layout keeps containers and lists together: a container or list and what it holds are one unit (its box is the union of
   the unit, connectors of its members connect the unit) and move together in the layered and the tree layout; a unit with a locked,
   grouped or unselected shape stays put (#349).
+- Lay out the page shows where the shapes will go: while the window is open, ghost outlines on the page mark the new places (a
+  container or list with its contents), and they follow the chosen layout, direction, spacing and root (#349).
 
 ## 0.3.2 (20 December 2026)
 

@@ -4,6 +4,10 @@
 //! names are read here; the template is read when it is used and is never written.
 use std::path::{Path, PathBuf};
 
+use eframe::egui;
+use layoutcraft_engine::Engine;
+use layoutcraft_render::{render_rgba, scene_from_document};
+
 /// How deep below a folder templates are looked for, and how many are listed at most (a folder with a whole disk in it stays usable).
 const DEPTH: usize = 3;
 const LIMIT: usize = 500;
@@ -51,6 +55,25 @@ pub(crate) fn remember_builtin_paper_a4(a4: bool) {
         return;
     }
     let _ = crate::settings::write_text("template-a4.txt", if a4 { "a4" } else { "letter" });
+}
+
+/// The logical size of a built-in template's picture in the New from template window.
+pub(crate) const PREVIEW: egui::Vec2 = egui::vec2(120.0, 92.0);
+
+/// A small picture of the built-in template `id` on US Letter or A4 (`metric`), drawn by the engine and our own renderer at twice the
+/// logical size so that it stays sharp on a scaled screen. None when the template cannot be drawn.
+pub(crate) fn builtin_preview(ctx: &egui::Context, id: &str, metric: bool) -> Option<egui::TextureHandle> {
+    let mut engine = Engine::new();
+    engine.new_from_builtin(id, metric).ok()?;
+    let document = engine.document()?;
+    let scene = scene_from_document(document, 0).ok()?;
+    let scale = 2.0 * f64::from(PREVIEW.x) / scene.width.max(1.0);
+    let (width, height, rgba) = render_rgba(&scene, scale).ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba);
+    Some(ctx.load_texture(format!("template-preview-{id}-{metric}"), image, egui::TextureOptions::LINEAR))
 }
 
 fn is_template(path: &Path) -> bool {

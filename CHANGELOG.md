@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- File > New from template shows a preview picture of every built-in template above its button, drawn by the engine and our own renderer
+  on US Letter or A4 (redrawn when the A4 choice changes); the `.vstx` folder list stays names only (#354).
 - BPMN process documentation (engine): `Engine::bpmn_documentation(page)` makes a standalone HTML page from the drawing's BPMN
   export with its processes and pools, the diagram as inline SVG, a table of elements (name, type, pool/lane, documentation), the export's
   notes and a glossary, with all model text escaped; MCP `export` format `bpmn-doc` returns it or writes it below the root, and desktop

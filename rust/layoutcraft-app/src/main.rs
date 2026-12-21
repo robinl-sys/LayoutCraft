@@ -4377,7 +4377,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         look(&mut driver, "inspector");
         driver.app.data_pane = Some(DataPane::default());
         look(&mut driver, "shape fields");
-        driver.app.template_window = Some(crate::TemplateWindow { folder: String::new(), query: String::new(), found: Vec::new() });
+        driver.app.template_window = Some(crate::TemplateWindow { folder: String::new(), query: String::new(), found: Vec::new(), pictures: Default::default() });
         look(&mut driver, "templates");
         driver.app.template_window = None;
         let ctx = driver.ctx.clone();
@@ -9273,6 +9273,25 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// The New from template window draws a picture of every built-in template when it opens.
+    #[test]
+    fn the_template_window_draws_a_picture_for_every_built_in_template() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::NewFromTemplate));
+        driver.frames(3);
+        let window = driver.app.template_window.as_ref().expect("the template window opens");
+        assert_eq!(window.pictures.len(), layoutcraft_engine::BUILTIN_TEMPLATES.len(), "every built-in template has a picture entry");
+        for (id, name, _) in layoutcraft_engine::BUILTIN_TEMPLATES {
+            let picture = window.pictures.get(*id).unwrap_or_else(|| panic!("no picture entry for {id}"));
+            let texture = picture.as_ref().unwrap_or_else(|| panic!("{name} is drawn"));
+            let size = texture.size_vec2();
+            assert!(size.x > 0.0 && size.y > 0.0, "{name} has a picture of a size: {size:?}");
+        }
+        let ids: std::collections::BTreeSet<_> = window.pictures.values().filter_map(|p| p.as_ref().map(|t| t.id())).collect();
+        assert_eq!(ids.len(), layoutcraft_engine::BUILTIN_TEMPLATES.len(), "each template has its own picture");
+    }
+
     /// A new empty page says what to do first; the hint goes once the page has a shape.
     #[test]
     fn an_empty_page_shows_a_hint_until_a_shape_is_placed() {
@@ -11361,6 +11380,8 @@ struct TemplateWindow {
     folder: String,
     query: String,
     found: Vec<templates::TemplateEntry>,
+    /// The picture of each built-in template, by template id (`None` = it could not be drawn); drawn when the window first opens.
+    pictures: std::collections::BTreeMap<String, Option<egui::TextureHandle>>,
 }
 
 impl TemplateWindow {
@@ -23067,13 +23088,31 @@ impl eframe::App for LayoutCraftApp {
                     ui.label(egui::RichText::new("Built in").strong());
                     ui.horizontal_wrapped(|ui| {
                         for (id, name, what) in layoutcraft_engine::BUILTIN_TEMPLATES {
-                            if ui.button(*name).on_hover_text(*what).clicked() {
-                                chosen = Some(format!("{BUILTIN_PREFIX}{id}"));
+                            if !window.pictures.contains_key(*id) {
+                                let picture = templates::builtin_preview(&ctx, id, self.template_a4);
+                                window.pictures.insert((*id).to_string(), picture);
                             }
+                            let picture = window.pictures.get(*id).cloned().flatten();
+                            ui.allocate_ui_with_layout(egui::vec2(152.0, templates::PREVIEW.y + 30.0), egui::Layout::top_down(egui::Align::Center), |ui| {
+                                match picture {
+                                    Some(texture) => {
+                                        let size = texture.size_vec2() / 2.0;
+                                        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                        ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                                    }
+                                    None => {
+                                        ui.add_space(templates::PREVIEW.y);
+                                    }
+                                }
+                                if ui.button(*name).on_hover_text(*what).clicked() {
+                                    chosen = Some(format!("{BUILTIN_PREFIX}{id}"));
+                                }
+                            });
                         }
                     });
                     if ui.checkbox(&mut self.template_a4, "A4 paper (otherwise US Letter)").changed() {
                         templates::remember_builtin_paper_a4(self.template_a4);
+                        window.pictures.clear();
                     }
                     ui.separator();
                     if window.found.is_empty() {
@@ -23979,7 +24018,7 @@ impl LayoutCraftApp {
             Some(Action::NewFromTemplate) => {
                 if !self.master_view_blocks() {
                     let folder = templates::remembered_folder().unwrap_or_default();
-                    let mut window = TemplateWindow { folder, query: String::new(), found: Vec::new() };
+                    let mut window = TemplateWindow { folder, query: String::new(), found: Vec::new(), pictures: Default::default() };
                     window.refresh();
                     self.template_window = Some(window);
                 }

@@ -145,7 +145,7 @@ recounted after the 2026-12-16–20 work (see the status refresh at the top).
 
 | Visio command | Src | LC id | Desktop | Browser | Notes | Prio |
 |---|---|---|---|---|---|---|
-| New (template gallery, categories, search) | S5 | newBtn | partial | same app | Blank pages, 8 built-in templates (2026-12-17–21) and a `.vstx` folder list with a search box (2026-12-16); no category gallery or previews | P1 |
+| New (template gallery, categories, search) | S5 | newBtn | partial | same app | Blank pages, 8 built-in templates (2026-12-17–21) and a `.vstx` folder list with a search box (2026-12-16); no category gallery; built-in templates show preview pictures (the `.vstx` folder list is names only) | P1 |
 | Open | S1 | file | present | present | | P0 |
 | Save | S16 | save | present | present | Desktop: Ctrl+S, the Save button and File > Save write over the opened `.vsdx` / `.vsdm` / `.vstx` / `.vstm` through a staging file; a new, repaired, imported or converted drawing goes through Save as. File > Save a copy stays | P0 |
 | Save As | unverified | save | present | present | | P1 |

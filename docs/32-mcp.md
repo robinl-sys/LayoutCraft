@@ -101,7 +101,7 @@ connector, styles, the exports, a save / open round trip for .vsdx and .drawio, 
 
 ## Not yet
 
-Connector routing options, PDF export, a long-lived multi-document mode.
+PDF export, a long-lived multi-document mode.
 
 ## Connecting a client from the application
 

@@ -37,8 +37,10 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
 
 ## Waiting on a decision
 
-- Layout: connector route-style choice (straight / right-angle / curved) is still not built. Automatic layout was approved
-  on 2026-12-16 and built on 2026-12-17 (engine, desktop command and MCP `layout_page`: see "Automatic layout" below).
+- Layout: curved connector routing is still not built; straight and right-angle are a session default since 2026-12-21
+  (Options > This drawing and Snap and Attach, MCP `set_connector_route_style`). Curved routing waits on a measured router
+  (docs/66: curved connectors are only drawn from imported geometry). Automatic layout was approved on 2026-12-16 and built
+  on 2026-12-17 (engine, desktop command and MCP `layout_page`: see "Automatic layout" below).
 
 ## Waiting on a Visio measurement
 
@@ -96,7 +98,7 @@ commands exist; a new button changes those lists, so say so in the pull request.
 ## Partly there (P0 and P1)
 
 - Dynamic grid and AutoConnect: simpler than described in 43.
-- Task panes menu, comments pane (replies since T3-12 step 1; not docked), Shape Data window (one shape at a time, not docked; the right-hand Inspector panel also lists the selected shape's visible fields in sort order, with a Shape Fields... button to edit them, since 2026-12-20: test `the_inspector_shows_the_selected_shape_data_in_order_and_hides_hidden_fields`), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
+- Task panes menu, comments pane (replies since T3-12 step 1, resolve/reopen and author editing since 2026-12-21, docked at the right side of the window since 2026-12-21), Shape Data window (one shape at a time, not docked; the right-hand Inspector panel also lists the selected shape's visible fields in sort order, with a Shape Fields... button to edit them, since 2026-12-20: test `the_inspector_shows_the_selected_shape_data_in_order_and_hides_hidden_fields`), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
   pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
   are kept in the file but not glued to).
 - Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
@@ -125,7 +127,8 @@ lists above when it is picked.
   (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`, first visible or named worksheet; `layoutcraft-engine/src/workbook.rs`)
   are read for both the table import and the link; there is no live source, no record of which values came from the table,
   and no refresh command beyond running the link again. Old `.xls` and `.ods` workbooks are not read yet.
-- Layout: connector route-style choice (P2): under "Waiting on a decision" above. Automatic layout (layers along
+- Layout: connector route-style choice (P2): straight/right-angle built 2026-12-21 (session default); curved waits on a measured
+  router under "Waiting on a decision" above. Automatic layout (layers along
   connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); since 2026-12-21
   also tree (org-chart) layout with a root choice, ghost outline preview on the page, and containers/lists as units
   (2026-12-21). Not built: long edges skipping layers, more than one parent per shape, dummy points; Auto Align of
@@ -183,7 +186,10 @@ Two notes for the people who change the hosts:
 The automated tests cover these, but nobody has used them in the running app: theme and variant pictures, the File page,
 the Shapes panel layout, command search, text raised / lowered / small capitals, glow / soft edges / reflection, vertical
 text alignment, lasso and Select menu, picture drop and Insert > Picture, Copy Format, Tidy Spacing, the container
-commands.
+commands. Added through 2026-12-21 and likewise not yet tried by hand: the Welcome guide, Outline window, Lay out the page
+ghost outlines (layers and tree), Review window Before/After pictures and marks on the drawing, Spell Check, key tips,
+Page Overview, document tabs, Select > By type, hover connection points, the connector route-style choice, Add/Detach
+callout and Make list, insert shape on connector, page link and Back, PNG export options, and the docked Comments pane.
 
 ## Working notes
 

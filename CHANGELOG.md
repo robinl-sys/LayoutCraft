@@ -14,8 +14,8 @@ the GitHub releases page.
 - Languages: the New from template, Zoom and Ruler and Grid windows' texts moved to the message table (`template.*`, `zoom.*`, `ruler.*`
   and `common.apply` / `common.cancel` keys, plus `background.*`, `paper.*`, `container.*` and `snap.*` for the Background page, Paper
   colour, Container, Snap and Attach, Link to page, Page Overview, Outline, Hyperlinks, Borders & Titles, Shape Formulas, Page setup, Undo
-  history, Recovered drawings, Version history and the colour window in `locales/en.json`), after the file-changed window; the key check
-  test covers them (#354).
+  history, Recovered drawings, Version history, Diagram from a table and the colour window in `locales/en.json`), after the file-changed
+  window; the key check test covers them (#354).
 - File > New from template shows a preview picture of every built-in template above its button, drawn by the engine and our own renderer
   on US Letter or A4 (redrawn when the A4 choice changes); the `.vstx` folder list stays names only (#354).
 - BPMN process documentation (engine): `Engine::bpmn_documentation(page)` makes a standalone HTML page from the drawing's BPMN

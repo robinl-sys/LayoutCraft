@@ -344,10 +344,10 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - Pilots: the "The file changed on disk" window (`disk.*` keys), and since 2026-12-21 the New from template window (`template.*` keys: window title,
   Folder and Search labels and hints, Built in, the A4 choice, the empty list message, Choose a template file... and Blank drawing), and the
   Zoom, Ruler and Grid, Background page, Paper colour, Container, Snap and Attach, Link to page, Page Overview, Outline, Hyperlinks,
-  Borders & Titles, Shape Formulas, Page setup, Undo history, Recovered drawings, Version history and the colour window (`zoom.*`,
-  `ruler.*`, `background.*`, `paper.*`, `container.*`, `snap.*`, `pagelink.*`, `overview.*`, `outline.*`, `hyperlink.*`, `borders.*`,
-  `sheet.*`, `pagesetup.*`, `undo.*`, `recover.*`, `version.*`, `colour.*` and the shared `common.apply` / `common.cancel` /
-  `common.ok`).
+  Borders & Titles, Shape Formulas, Page setup, Undo history, Recovered drawings, Version history, Diagram from a table and the colour
+  window (`zoom.*`, `ruler.*`, `background.*`, `paper.*`, `container.*`, `snap.*`, `pagelink.*`, `overview.*`, `outline.*`,
+  `hyperlink.*`, `borders.*`, `sheet.*`, `pagesetup.*`, `undo.*`, `recover.*`, `version.*`, `table.*`, `colour.*` and the shared
+  `common.apply` / `common.cancel` / `common.ok`).
 - **Not done:** the other texts of the app (several thousand strings in `main.rs`, the ribbon names in `ribbon-web.json`, the help, the MCP
   descriptions), plural forms and number or date formats (`craft-i18n` would bring ICU4X, `docs/51`), right-to-left layout, a
   language choice in Options, and any second language. The first languages named in the todo are German, French, Spanish, Simplified Chinese and

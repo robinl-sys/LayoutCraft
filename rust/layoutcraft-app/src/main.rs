@@ -23507,14 +23507,14 @@ impl eframe::App for LayoutCraftApp {
             let table_page = self.page_index;
             let table_engine = &self.engine;
             if let Some(window) = self.table_window.as_mut() {
-                egui::Window::new("Diagram from a table").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
+                egui::Window::new(i18n::tr("table.title")).open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
                     ui.set_max_width(520.0);
-                    ui.label("Paste CSV text, or load a CSV, TSV or TXT file or an Excel workbook (.xlsx, .xlsm, .xlsb: first worksheet). One box per row; a parent column joins each row to its parent (several parents separated by ; or |). Extra columns become Shape Data; a parent that is not a row can name a shape already on the page. Up to 200 rows.");
+                    ui.label(i18n::tr("table.intro"));
                     ui.horizontal(|ui| {
-                        let label = ui.label("File");
-                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text("Path of a .csv, .txt or .xlsx file")).labelled_by(label.id);
-                        let mut load = ui.button("Load").clicked();
-                        if ui.button("Choose file...").on_hover_text("Pick a CSV, text or Excel workbook file in a file dialog").clicked() {
+                        let label = ui.label(i18n::tr("table.file"));
+                        ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text(i18n::tr("table.file_hint"))).labelled_by(label.id);
+                        let mut load = ui.button(i18n::tr("table.load")).clicked();
+                        if ui.button(i18n::tr("table.choose_file")).on_hover_text(i18n::tr("table.choose_hover")).clicked() {
                             if let Some(path) = file_dialog::open_csv() {
                                 window.path = path.display().to_string();
                                 load = true;
@@ -23530,37 +23530,43 @@ impl eframe::App for LayoutCraftApp {
                             };
                         }
                     });
-                    let label = ui.label("Table text");
+                    let label = ui.label(i18n::tr("table.text"));
                     egui::ScrollArea::vertical().max_height(120.0).id_salt("table-text").show(ui, |ui| {
                         ui.add(egui::TextEdit::multiline(&mut window.text).desired_width(f32::INFINITY).desired_rows(5).font(egui::TextStyle::Monospace)).labelled_by(label.id);
                     });
                     let columns = layoutcraft_engine::table_import::column_names(&window.text, window.has_header, None);
+                    let (id_column, label_column, parent_column) = (i18n::tr("table.id_column"), i18n::tr("table.label_column"), i18n::tr("table.parent_column"));
                     ui.horizontal_wrapped(|ui| {
-                        table_column_choice(ui, "table-id-column", "Id column", &mut window.id_column, &columns, false);
-                        table_column_choice(ui, "table-label-column", "Label column", &mut window.label_column, &columns, false);
-                        table_column_choice(ui, "table-parent-column", "Parent column", &mut window.parent_column, &columns, true);
-                        ui.checkbox(&mut window.has_header, "First row is a header");
+                        table_column_choice(ui, "table-id-column", &id_column, &mut window.id_column, &columns, false);
+                        table_column_choice(ui, "table-label-column", &label_column, &mut window.label_column, &columns, false);
+                        table_column_choice(ui, "table-parent-column", &parent_column, &mut window.parent_column, &columns, true);
+                        ui.checkbox(&mut window.has_header, i18n::tr("table.header"));
                     });
                     ui.separator();
                     if window.text.trim().is_empty() {
-                        ui.label(if window.note.is_empty() { "Nothing to preview yet." } else { window.note.as_str() });
+                        ui.label(if window.note.is_empty() { i18n::tr("table.nothing") } else { window.note.clone() });
                     } else {
                         match table_engine.table_preview_on_page(table_page, &window.text, &window.spec()) {
                             Ok(preview) => {
-                                ui.label(format!("{} row(s): {} box(es), {} connector(s). Columns: {}", preview.rows, preview.boxes, preview.connectors, preview.columns.join(" | ")));
+                                let rows = preview.rows.to_string();
+                                let boxes = preview.boxes.to_string();
+                                let connectors = preview.connectors.to_string();
+                                ui.label(i18n::trf("table.rows_preview", &[("rows", &rows), ("boxes", &boxes), ("connectors", &connectors), ("columns", &preview.columns.join(" | "))]));
                                 for row in &preview.sample {
                                     ui.label(row.join(" | "));
                                 }
                                 for warning in preview.warnings.iter().take(6) {
-                                    ui.label(format!("Note: {warning}"));
+                                    ui.label(i18n::trf("table.note", &[("warning", warning)]));
                                 }
                                 if preview.warnings.len() > 6 {
-                                    ui.label(format!("... and {} more notes", preview.warnings.len() - 6));
+                                    let more = (preview.warnings.len() - 6).to_string();
+                                    ui.label(i18n::trf("table.more_notes", &[("more", &more)]));
                                 }
-                                draw = ui.button("Draw the diagram").clicked();
+                                draw = ui.button(i18n::tr("table.draw")).clicked();
                             }
                             Err(error) => {
-                                ui.label(format!("Cannot draw this table: {error}"));
+                                let error = error.to_string();
+                                ui.label(i18n::trf("table.error", &[("error", &error)]));
                             }
                         }
                     }

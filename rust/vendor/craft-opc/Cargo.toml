@@ -16,3 +16,6 @@ craft-xml = { path = "../craft-xml" }
 log = "0.4"
 thiserror = "2"
 craft-zip = { path = "../craft-zip" }
+
+[dev-dependencies]
+craft-zip = { path = "../craft-zip", features = ["test-support"] } # the entry-count sample used by the unit tests

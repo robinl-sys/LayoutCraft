@@ -754,7 +754,7 @@ mod tests {
     #[test]
     fn normalize_caps_a_sparse_grid_at_max_cells() {
         // At a cap 100 times smaller; nightly also at MAX_CELLS.
-        let full = craft_testkit::hostile::divisor() == 1;
+        let full = std::env::var("CRAFT_HOSTILE_DIVISOR").ok().and_then(|v| v.parse::<usize>().ok()).is_none_or(|d| d == 1);
         for max in [MAX_CELLS / 100].into_iter().chain(full.then_some(MAX_CELLS)) {
             let cols = max / 100;
             let mut t = Table { cols: vec![10.0; cols], rows: vec![Row::default(); 1000], ..Default::default() };

@@ -6,8 +6,10 @@
   Copyright (c) 2026 ArtCraft Team and the craft-libs contributors.
 - Licence: MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE` copied from the craft-libs root), the same as LayoutCraft.
 - Origin as stated by craft-libs: from DeckCraft; takes `craft-xml` trees, packages stay with each format.
-- Changes: none to `src/` or `README.md`. `Cargo.toml` is rewritten: workspace-inherited fields written out, workspace lints not carried over,
-  dev-dependencies and integration tests left out; `craft-xml` points at the vendored copy beside it and `kurbo` is the crates.io release.
+- Changes: one test line in `src/table.rs` reads `CRAFT_HOSTILE_DIVISOR` directly instead of through `craft_testkit::hostile::divisor()` (craft-testkit is not vendored);
+  otherwise `src/` and `README.md` are unchanged. `Cargo.toml` is rewritten: workspace-inherited fields written out, workspace lints not carried over,
+  integration tests left out, the dev-dependency `serde_json` kept for the unit tests, `craft-xml` points at the vendored copy beside it and `kurbo`
+  is the crates.io release.
 - Why vendored: `craft-xlsx` depends on it for drawings and charts; LayoutCraft needs `craft-xlsx` to read Excel workbooks (offline build,
   AGENTS.md).
 - Updating: same steps as `craft-xlsx` (copy `crates/drawingml/src` and `README.md`, update the commit, run `cargo xtask notices`).

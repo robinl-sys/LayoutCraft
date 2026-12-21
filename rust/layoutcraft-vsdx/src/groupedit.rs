@@ -341,10 +341,16 @@ const MIN_LOOSE_LENGTH: f64 = 0.05;
 /// ([`move_connector_end`]): literal coordinates, no trigger and no `Connect` row. The stored route turns at right angles between
 /// two shapes; with a loose end it is the straight line between the ends, which the scene routes at right angles when it draws it.
 pub fn add_connector_between(package: &Package, page_index: usize, from: &EndTarget, to: &EndTarget) -> Result<(Vec<u8>, String)> {
+    add_connector_between_styled(package, page_index, from, to, false)
+}
+
+/// [`add_connector_between`] with a choice of route style: `straight` true writes a straight connector (`ShapeRouteStyle` 2, a
+/// straight geometry between the ends, drawn straight by the scene); false writes the default right-angle connector (`ShapeRouteStyle` 1).
+pub fn add_connector_between_styled(package: &Package, page_index: usize, from: &EndTarget, to: &EndTarget, straight: bool) -> Result<(Vec<u8>, String)> {
     let editor = GroupEditor::open(package, page_index)?;
     let id = crate::writer::next_shape_id(package, page_index)?.to_string();
     let catalog = MasterCatalog::load(package)?;
-    let (xml, rows, master) = connector_between_parts(&editor, package, page_index, from, to, &id, &catalog)?;
+    let (xml, rows, master) = connector_between_parts(&editor, package, page_index, from, to, &id, &catalog, straight)?;
     let bytes = crate::writer::append_shape_with_connects(package, page_index, &xml, &rows)?;
     // The page must relate to the connector master too (see `writer::page_master_relationship`).
     let bytes = match &master {
@@ -372,6 +378,7 @@ pub(crate) fn connector_between_parts(
     to: &EndTarget,
     id: &str,
     catalog: &MasterCatalog,
+    straight: bool,
 ) -> Result<(String, String, Option<String>)> {
     let _ = page_index;
     let glue = |end: &EndTarget| match end {
@@ -379,7 +386,10 @@ pub(crate) fn connector_between_parts(
         EndTarget::Free(..) => None,
     };
     let (from_glue, to_glue) = (glue(from), glue(to));
-    let plan = editor.plan_between(from, to)?;
+    let mut plan = editor.plan_between(from, to)?;
+    if straight {
+        plan.route = vec![plan.begin, plan.end];
+    }
     let master = catalog
         .masters
         .values()
@@ -424,7 +434,7 @@ pub(crate) fn connector_between_parts(
             xml.push_str(&format!("<Cell N='{name}' V='2' F='{}'/>", escape_xml_attr(&trigger(shape))));
         }
     }
-    xml.push_str("<Cell N='ShapeRouteStyle' V='1'/>");
+    xml.push_str(&format!("<Cell N='ShapeRouteStyle' V='{}'/>", if straight { 2 } else { 1 }));
     if master.is_none() {
         xml.push_str("<Cell N='WalkPreference' V='0'/>");
         xml.push_str("<Cell N='ObjType' V='2'/><Cell N='ConFixedCode' V='6'/><Cell N='EndArrow' V='4'/>");
@@ -1750,6 +1760,9 @@ impl GroupEditor {
             let ((from_sites, a), (to_sites, b)) = settle_ends(from_end, to_end);
             let others = self.obstacle_boxes(from_id, to_id, a, b);
             let Some((begin, end, route, nearest)) = route_ends(&from_sites, a, &to_sites, b, &others) else { continue };
+            // A straight connector (ShapeRouteStyle 2) stays straight between the same ends the router chose.
+            let straight = num(node, "ShapeRouteStyle").map(|v| v.round() as i32) == Some(2);
+            let route = if straight { vec![begin.point, end.point] } else { route };
             // The side router had no answer (members of a turned group) and the nearest sites were taken: that is a guess, so it is only
             // made when an end has really left its shape (a member moved). A connector whose ends still sit on connection points of
             // its shapes - what Visio's own ungroup of a turned group leaves - is kept as it is.

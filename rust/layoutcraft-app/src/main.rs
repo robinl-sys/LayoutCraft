@@ -6747,6 +6747,26 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     /// T3-06 Options consolidation: the scattered settings sit in one window in sections and edit the same state.
+    /// Options > This drawing chooses the route style of new connectors (a session setting, not a drawing edit).
+    #[test]
+    fn options_choose_the_route_style_of_new_connectors() {
+        let (mut driver, _ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Options));
+        driver.frames(3);
+        assert!(!driver.texts("New connectors:").is_empty(), "Options has the route style choice");
+        let depth = driver.app.engine.undo_depth();
+        let current = *driver.texts("Right-angle elbows").first().expect("the current route style");
+        driver.click(current.center(), Modifiers::NONE);
+        driver.frames(3);
+        let straight = *driver.texts("Straight lines").first().expect("the straight line choice");
+        driver.click(straight.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.connector_route_style(), layoutcraft_engine::ConnectorRouteStyle::Straight, "{}", driver.app.status);
+        assert!(driver.app.status.contains("straight lines"), "{}", driver.app.status);
+        assert_eq!(driver.app.engine.undo_depth(), depth, "the route style is not a drawing edit");
+    }
+
     #[test]
     fn options_gathers_the_scattered_settings_and_changes_them() {
         let (mut driver, _ids) = Driver::new();
@@ -18708,6 +18728,8 @@ impl LayoutCraftApp {
         let mut glue = before;
         let before_avoid = self.engine.avoid_shapes();
         let mut avoid = before_avoid;
+        let before_route = self.engine.connector_route_style();
+        let mut route_style = before_route;
         let has_drawing = self.engine.package.is_some();
         egui::Window::new("Snap and Attach").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.label("Dragged and drawn shapes snap to:");
@@ -18764,6 +18786,22 @@ impl LayoutCraftApp {
                     }
                 });
                 ui.checkbox(&mut avoid, "Route connectors around other shapes").on_hover_text("Off by default: a connector routed again after a glued shape moves may pass through other shapes. On: it keeps clear of them (worked out when a shape moves; until the drawing is closed)");
+                ui.horizontal(|ui| {
+                    let label = ui.label("New connectors:");
+                    let current = match route_style {
+                        layoutcraft_engine::ConnectorRouteStyle::RightAngle => "Right-angle elbows",
+                        layoutcraft_engine::ConnectorRouteStyle::Straight => "Straight lines",
+                    };
+                    egui::ComboBox::from_id_salt("connector-route-style")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::RightAngle, "Right-angle elbows");
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::Straight, "Straight lines");
+                        })
+                        .response
+                        .labelled_by(label.id)
+                        .on_hover_text("The route style connectors made from now on get, until the drawing is closed; not saved with the drawing");
+                });
             });
         });
         if let Some(command) = guide_command {
@@ -18786,6 +18824,13 @@ impl LayoutCraftApp {
         if avoid != before_avoid {
             self.engine.set_avoid_shapes(avoid);
             self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
+        }
+        if route_style != before_route {
+            self.engine.set_connector_route_style(route_style);
+            self.status = match route_style {
+                layoutcraft_engine::ConnectorRouteStyle::RightAngle => "New connectors: right-angle elbows (until the drawing is closed).".to_string(),
+                layoutcraft_engine::ConnectorRouteStyle::Straight => "New connectors: straight lines (until the drawing is closed).".to_string(),
+            };
         }
         self.snap_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
     }

@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 107 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 108 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -58,6 +58,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `apply_quick_style` | give shapes one quick style of the Shape Styles gallery (`Plain`, `Soft fill`, `Blue accent`, `Green accent`, `Orange accent`, `Shadow`, `Dark`): fill, line, text colour and shadow together, one undo step |
 | `set_connector_ends` | the line ends connectors made from now on get, for the session: `beginArrow` / `endArrow` 0-45, `beginSize` / `endSize` 0-6; not an edit; answers the ends in use |
 | `set_avoid_shapes` | route connectors round the other shapes of the page when a move or resize routes them again: `avoid` true or false for the session (off by default; not an edit); without it, answers `{avoidShapes}` |
+| `set_connector_route_style` | the route style connectors made from now on get, for the session: `style` `right-angle` (elbows, the default) or `straight` (a straight line that stays straight when a shape moves); not an edit; without it, answers `{routeStyle}` |
 | `reverse_connector` | begin and end of a connector trade places, glue included; the line ends stay at their end of the line |
 | `page_picture` | a picture of a page as an MCP image (base64 PNG) with its size in pixels, so an assistant can look at the result of an edit; `scale` 0.1-4 pixels per 96th of an inch (default 1); more than 3000 pixels on a side or 3 MB is refused with the reason. No crop box or selection yet |
 | `shape_parts` | the painted parts of one stencil or master shape (a server symbol: body, front, lights), each with the id of the page-level shape that holds its paint, its fill and line colour, and whether it can be recoloured. Pass that id to `style_shapes` to recolour the part alone; the other parts and the other instances stay as they are. Parts without such a shape, and tint parts, are listed but not editable. The desktop app shows the same list in the inspector (Parts) |

@@ -2,7 +2,7 @@
 //! it is edited here, together with the tool it describes, and served as is. The retired Node server (last in commit c9aa852) had the same list.
 use std::path::{Component, Path, PathBuf};
 
-use layoutcraft_engine::{EndTarget, Engine};
+use layoutcraft_engine::{ConnectorRouteStyle, EndTarget, Engine};
 use serde_json::{json, Value};
 
 const TOOLS_LIST: &str = include_str!("../tests/oracle/tools-list.json");
@@ -1186,6 +1186,21 @@ impl Server {
                 }
                 Ok(pretty(&json!({ "avoidShapes": self.engine.avoid_shapes() })))
             }
+            "set_connector_route_style" => {
+                if let Some(given) = a.get("style").filter(|v| !v.is_null()) {
+                    let style = match given.as_str() {
+                        Some("right-angle") => ConnectorRouteStyle::RightAngle,
+                        Some("straight") => ConnectorRouteStyle::Straight,
+                        _ => return Err("style must be right-angle or straight".into()),
+                    };
+                    self.engine.set_connector_route_style(style);
+                }
+                let route_style = match self.engine.connector_route_style() {
+                    ConnectorRouteStyle::RightAngle => "right-angle",
+                    ConnectorRouteStyle::Straight => "straight",
+                };
+                Ok(pretty(&json!({ "routeStyle": route_style })))
+            }
             "reverse_connector" => {
                 let p = self.page(a)?;
                 let id = a.get("id").map(id_text).ok_or("id is required")?;
@@ -1597,7 +1612,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 107);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 108);
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
@@ -2179,6 +2194,20 @@ mod tests {
         assert!(s.engine.avoid_shapes());
         assert!(call(&mut s, "set_avoid_shapes", json!({"avoid":"yes"})).0, "only true or false is accepted");
         assert!(call(&mut s, "set_avoid_shapes", json!({"avoid":false})).0 == false && !s.engine.avoid_shapes());
+        // route style of new connectors: right-angle unless asked, straight is written with ShapeRouteStyle 2
+        let (err, text) = call(&mut s, "set_connector_route_style", json!({}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["routeStyle"] == "right-angle", "{text}");
+        let (err, text) = call(&mut s, "set_connector_route_style", json!({"style":"straight"}));
+        assert!(!err && serde_json::from_str::<Value>(&text).unwrap()["routeStyle"] == "straight", "{text}");
+        assert!(s.engine.connector_route_style() == ConnectorRouteStyle::Straight);
+        assert!(call(&mut s, "set_connector_route_style", json!({"style":"wavy"})).0, "only right-angle or straight is accepted");
+        let (err, text) = call(&mut s, "add_connector", json!({"from":{"id":a.clone()},"to":{"id":b.clone()},"page":0}));
+        assert!(!err, "{text}");
+        let made = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        let straight = s.engine.document().unwrap().pages[0].connectors.iter().any(|c| c.visio_id.as_deref() == Some(made.as_str()) && c.route_style == Some(2));
+        assert!(straight, "the connector made under the straight style has ShapeRouteStyle 2");
+        let (err, _) = call(&mut s, "set_connector_route_style", json!({"style":"right-angle"}));
+        assert!(!err && s.engine.connector_route_style() == ConnectorRouteStyle::RightAngle);
         // reversing: the glued begin goes to the other shape
         let begin_x = |s: &mut Server| -> f64 {
             let all: Value = serde_json::from_str(&s.engine.connectors_json(0).unwrap()).unwrap();

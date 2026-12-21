@@ -94,6 +94,16 @@ impl Default for ConnectorEnds {
     }
 }
 
+/// The route style connectors made from now on get (`set_connector_route_style`): right-angle elbows (the default) or a straight
+/// line. The session keeps the choice; it is not part of the drawing. A straight connector is written with `ShapeRouteStyle` 2 and
+/// stays straight when its shapes move.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ConnectorRouteStyle {
+    #[default]
+    RightAngle,
+    Straight,
+}
+
 /// A quick style: a name and the look it gives a shape, in the words of `Engine::edit` op 10. The colours and names are
 /// LayoutCraft's own (docs/52, "Shape Styles: quick style gallery").
 pub struct QuickStyle {
@@ -194,6 +204,8 @@ pub struct Engine {
     pub preview: Option<(usize, u64, GroupEditor, Vec<layoutcraft_vsdx::Connect>)>,
     /// The line ends new connectors get (see `set_connector_ends`); the session keeps it, the drawing does not.
     connector_ends: ConnectorEnds,
+    /// The route style new connectors get (see `set_connector_route_style`); the session keeps it, the drawing does not.
+    connector_route_style: ConnectorRouteStyle,
     /// Set when the open drawing was converted from an old Visio format (`.vsd`, `.vdx`, ...): what the user has to know.
     /// The drawing is a new `.vsdx` package from then on; the old file is never written.
     pub conversion: Option<Conversion>,
@@ -1661,10 +1673,11 @@ impl Engine {
         self.ensure_preview(page)?;
         let editor = &self.preview.as_ref().ok_or("no preview")?.2;
         let plan = editor.plan_between(from, to).map_err(|e| e.to_string())?;
+        let route = if self.connector_route_style == ConnectorRouteStyle::Straight { vec![plan.begin, plan.end] } else { plan.route };
         Ok(serde_json::json!({
             "begin": { "x": plan.begin.0, "y": plan.begin.1, "n": plan.begin_site },
             "end": { "x": plan.end.0, "y": plan.end.1, "n": plan.end_site },
-            "route": plan.route.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(),
+            "route": route.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(),
         })
         .to_string())
     }
@@ -2534,6 +2547,17 @@ impl Engine {
         self.connector_ends = ends;
     }
 
+    /// The route style connectors made now get: right-angle elbows (the default) or a straight line. The choice is the session's,
+    /// stays until it is changed, and is not an edit: setting it adds no undo step.
+    pub fn connector_route_style(&self) -> ConnectorRouteStyle {
+        self.connector_route_style
+    }
+
+    /// Choose the route style that connectors made from now on get (see `connector_route_style`).
+    pub fn set_connector_route_style(&mut self, style: ConnectorRouteStyle) {
+        self.connector_route_style = style;
+    }
+
     /// Put the chosen line ends on the connector just written, before it is committed, so making the connector is one
     /// undo step rather than two.
     fn with_connector_ends(&self, page: usize, bytes: Vec<u8>, id: &str) -> Result<Vec<u8>, String> {
@@ -2553,7 +2577,10 @@ impl Engine {
             return self.add_connector_between(page, &EndTarget::Glue(from.to_string(), from_site), &EndTarget::Glue(to.to_string(), to_site));
         }
         let package = self.package_ref()?;
-        let (bytes, id) = layoutcraft_vsdx::groupedit::add_connector(package, page, (from, from_site), (to, to_site)).map_err(|e| e.to_string())?;
+        let straight = self.connector_route_style == ConnectorRouteStyle::Straight;
+        let from_end = EndTarget::Glue(from.to_string(), from_site);
+        let to_end = EndTarget::Glue(to.to_string(), to_site);
+        let (bytes, id) = layoutcraft_vsdx::groupedit::add_connector_between_styled(package, page, &from_end, &to_end, straight).map_err(|e| e.to_string())?;
         let bytes = self.with_connector_ends(page, bytes, &id)?;
         self.commit(bytes)?;
         Ok(id)
@@ -2567,9 +2594,10 @@ impl Engine {
                 return Err(format!("a batch is open on page {batch_page}: end or cancel it first"));
             }
             let ends = self.connector_ends;
+            let straight = self.connector_route_style == ConnectorRouteStyle::Straight;
             let package = self.package.as_ref().ok_or("no document")?;
             let batch = self.batch.as_mut().expect("batch checked");
-            let id = batch.builder.add_connector(package, from, to).map_err(|error| error.to_string())?;
+            let id = batch.builder.add_connector_styled(package, from, to, straight).map_err(|error| error.to_string())?;
             let cells = vec![
                 ("BeginArrow".to_string(), ends.begin.to_string()),
                 ("EndArrow".to_string(), ends.end.to_string()),
@@ -2580,7 +2608,8 @@ impl Engine {
             return Ok(id);
         }
         let package = self.package_ref()?;
-        let (bytes, id) = layoutcraft_vsdx::groupedit::add_connector_between(package, page, from, to).map_err(|e| e.to_string())?;
+        let straight = self.connector_route_style == ConnectorRouteStyle::Straight;
+        let (bytes, id) = layoutcraft_vsdx::groupedit::add_connector_between_styled(package, page, from, to, straight).map_err(|e| e.to_string())?;
         let bytes = self.with_connector_ends(page, bytes, &id)?;
         self.commit(bytes)?;
         Ok(id)

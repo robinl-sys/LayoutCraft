@@ -17,6 +17,11 @@ the GitHub releases page.
   text on the shown page, with their counts in the menu; engine `shapes_by_type` and `page_shape_types_json` (#349).
 - Connection points on hover: resting the pointer on a shape (without dragging or using a connector tool) draws the X
   marks of its connection points, so where a connector will attach is visible before one is started (#349).
+- Connector route style: Options > This drawing and Snap and Attach choose what new connectors are drawn as —
+  right-angle elbows (the default) or straight lines — as a session setting; straight connectors are written with
+  `ShapeRouteStyle` 2 and stay straight when their shapes move. The engine has `ConnectorRouteStyle` with
+  `connector_route_style`/`set_connector_route_style`, and the MCP tool `set_connector_route_style` (108 tools) does the
+  same for AI assistants (#349).
 
 ## 0.3.2 (20 December 2026)
 

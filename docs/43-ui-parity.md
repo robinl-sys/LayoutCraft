@@ -248,7 +248,7 @@ recounted after the 2026-12-16–20 work (see the status refresh at the top).
 | Backgrounds | S8 | paperColor; desktop: Design > Backgrounds > Background page and Paper colour | present | partial | Desktop: background-page assignment and a view-only paper colour; no gallery of Visio backgrounds | P2 |
 | Borders & Titles | S8 | borderStyle borderTitle borderApply borderRemove | present | present | | P2 |
 | Layout: Re-Layout Page (gallery: flowchart, compact tree, radial, circular, more options) | S23 | - (desktop: right-click the empty page > Lay out the page...) | partial | same app | Layered layout since 2026-12-17: top-down or left-right, Tight/Normal/Loose, locked shapes stay, page or selection, one undo, MCP `layout_page`; no gallery, no tree/root choice, radial or circular, no drawn preview; not compared with Visio | P2 |
-| Layout: Connectors style | S4 | - | missing | same app | No route-style choice (straight / right-angle / curved); obstacle avoidance is a session switch in Options (off by default, 2026-12-19); pinned routes keep a manual route | P2 |
+| Layout: Connectors style | S4 | Options > This drawing and Snap and Attach: "New connectors" right-angle elbows or straight lines (session setting, 2026-12-21) | partial | same app | Right-angle (default) and straight are choices for new connectors; no curved route choice, and no per-connector style change. Obstacle avoidance is a session switch in Options (off by default, 2026-12-19); pinned routes keep a manual route | P2 |
 
 ### 3.7 Data
 

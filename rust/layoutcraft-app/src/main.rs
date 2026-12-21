@@ -1382,6 +1382,8 @@ enum Kind {
     Layer(u32),
     /// The shapes made from the master with this id.
     Master(String),
+    /// The shapes of a kind ("picture", "group" or "text") for Select > By type.
+    Type(String),
 }
 
 /// A ribbon command with its icon over its name, as high as a group.
@@ -4574,6 +4576,28 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(picked, wanted, "{}", driver.app.status);
         // a drawing without masters offers no master to pick
         assert!(driver.app.engine.page_masters_json(0).unwrap() == "[]");
+    }
+
+    #[test]
+    fn the_select_menu_picks_shapes_by_type_groups_and_shapes_with_text() {
+        let (mut driver, ids) = Driver::new();
+        let plain = driver.app.engine.draw(0, 0, 5.0, 0.5, 6.0, 1.5).unwrap();
+        driver.app.engine.group_op(0, 0, &format!("{}\n{plain}", ids[0])).unwrap();
+        driver.app.build_page(&driver.ctx.clone(), false);
+        driver.frames(3);
+        let choose = |driver: &mut Driver, path: &[&str]| {
+            for label in path {
+                let found = driver.texts(label).into_iter().filter(|text| text.left() >= 0.0).min_by(|a, b| a.top().total_cmp(&b.top()));
+                let at = found.unwrap_or_else(|| panic!("nothing says {label:?}"));
+                driver.click(at.center(), Modifiers::NONE);
+                driver.frames(3);
+            }
+        };
+        choose(&mut driver, &["Select \u{25be}", "By type", "Groups (1)"]);
+        assert_eq!(driver.app.all_selected().len(), 1, "one group selected: {}", driver.app.status);
+        assert_ne!(driver.app.all_selected()[0], ids[1], "the ungrouped shape is not selected");
+        choose(&mut driver, &["Select \u{25be}", "By type", "Shapes with text (1)"]);
+        assert_eq!(driver.app.all_selected(), vec![ids[1].clone()], "only the ungrouped shape with text");
     }
 
     #[test]
@@ -14884,6 +14908,12 @@ impl LayoutCraftApp {
         let ids: Vec<String> = match &kind {
             Kind::Layer(layer) => by(None, Some(*layer)),
             Kind::Master(master) => by(Some(master), None),
+            Kind::Type(kind) => {
+                let wanted = self.engine.shapes_by_type(self.page_index, kind).unwrap_or_default();
+                let mut picked: Vec<String> = shapes.iter().zip(&groups).filter(|(_, owner)| wanted.contains(owner)).map(|(id, _)| id.clone()).collect();
+                picked.extend(connectors.iter().filter(|id| wanted.contains(id)).cloned());
+                picked
+            }
             Kind::All => shapes.into_iter().chain(connectors).collect(),
             Kind::Shapes => shapes,
             Kind::Connectors => connectors,
@@ -15380,6 +15410,29 @@ impl LayoutCraftApp {
                         })
                         .response
                         .on_disabled_hover_text("No shape on this page is made from a master");
+                    });
+                    let types: Vec<(String, String, u64)> = self
+                        .engine
+                        .page_shape_types_json(self.page_index)
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                        .and_then(|value| value.as_array().cloned())
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|entry| Some((entry["id"].as_str()?.to_string(), entry["name"].as_str()?.to_string(), entry["count"].as_u64()?)))
+                        .collect();
+                    let any_type = types.iter().any(|(_, _, count)| *count > 0);
+                    ui.add_enabled_ui(any_type, |ui| {
+                        ui.menu_button("By type", |ui| {
+                            for (id, name, count) in &types {
+                                if ui.add_enabled(*count > 0, egui::Button::new(format!("{name} ({count})"))).on_hover_text(format!("Select the {name} on this page")).clicked() {
+                                    *action = Some(Action::SelectKind(Kind::Type(id.clone())));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_disabled_hover_text("No picture, group or shape with text on this page");
                     });
                     ui.separator();
                     if ui.add(egui::Button::new("Lasso select").selected(self.tool == Tool::Lasso)).clicked() {

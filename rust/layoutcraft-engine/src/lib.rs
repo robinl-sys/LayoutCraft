@@ -2870,6 +2870,57 @@ impl Engine {
             .collect())
     }
 
+    /// The page-level shapes (a group as one, through its root id) of a kind, in file order: `picture` (a shape or a group
+    /// holding a picture), `group` (a group that is not a container) or `text` (a shape that is not a group and whose text is
+    /// not empty). The ids are the ones [`Engine::shapes_by`] returns. For Select > By type.
+    pub fn shapes_by_type(&self, page: usize, kind: &str) -> Result<Vec<String>, String> {
+        if !matches!(kind, "picture" | "group" | "text") {
+            return Err(format!("unknown shape type {kind}: expected picture, group or text"));
+        }
+        let package = self.package_ref()?;
+        let editor = GroupEditor::open(package, page).map_err(|e| e.to_string())?;
+        let roots: Vec<String> = editor.page_shapes_by_master_and_layer().into_iter().map(|(id, ..)| id).collect();
+        let Some(model_page) = self.document.as_ref().and_then(|document| document.pages.get(page)) else {
+            return Ok(Vec::new());
+        };
+        let is_group = |root: &str| {
+            model_page
+                .groups
+                .iter()
+                .any(|group| group.get("rootId").and_then(serde_json::Value::as_str) == Some(root) && group.get("kind").and_then(serde_json::Value::as_str) == Some("group"))
+        };
+        let mut out = Vec::new();
+        for root in roots {
+            let members: Vec<&layoutcraft_model::Shape> = model_page
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    let in_group = shape.group.as_ref().and_then(|group| group.get("rootId")).and_then(serde_json::Value::as_str) == Some(root.as_str());
+                    shape.visio_id.as_deref() == Some(root.as_str()) || in_group
+                })
+                .collect();
+            let matched = match kind {
+                "picture" => members.iter().any(|shape| shape.image.is_some() || shape.shape_type == "image"),
+                "group" => is_group(&root),
+                _ => !is_group(&root) && members.iter().any(|shape| !shape.label.trim().is_empty()),
+            };
+            if matched {
+                out.push(root);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The counts for Select > By type as JSON `[{id, name, count}]`: pictures, groups, shapes with text.
+    pub fn page_shape_types_json(&self, page: usize) -> Result<String, String> {
+        let item = |id: &str, name: &str, kind: &str| -> Result<serde_json::Value, String> {
+            let count = self.shapes_by_type(page, kind)?.len();
+            Ok(serde_json::json!({ "id": id, "name": name, "count": count }))
+        };
+        let list = vec![item("picture", "Pictures", "picture")?, item("group", "Groups", "group")?, item("text", "Shapes with text", "text")?];
+        Ok(serde_json::Value::Array(list).to_string())
+    }
+
     /// The masters of the open document as JSON `[{id, name (the name Visio shows), w, h}]` (size in inches of the master's top shape; 0 when unknown), in document order of their ids.
     pub fn masters_json(&self) -> Result<String, String> {
         let package = self.package_ref()?;

@@ -40,7 +40,8 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 ## Editing (desktop app)
 
 - Draw and move shapes, resize, rotate, flip, group/ungroup, change z-order, align and distribute, duplicate,
-  cut/copy/paste, undo/redo, snapping to grid, shapes and guides, pan and zoom. An empty page shows a short hint over the
+  cut/copy/paste, undo/redo, snapping to grid, shapes and guides, pan and zoom. The Select menu selects all, shapes,
+  connectors, containers, shapes by layer or by master, and by type (pictures, groups, shapes with text). An empty page shows a short hint over the
   paper ("This page is empty": drop a shape from the Shapes panel or pick one on the Draw tab, connect with the Connector
   tool, save with Ctrl+S); it goes as soon as the page has a shape.
 - Check the spelling of the page's texts with Review > Spelling or F7 (tick Check every page for the whole drawing): each word not in the built-in English dictionary is listed with suggestions to change it (one undo step each), Ignore, Ignore all or Add to dictionary (kept in the settings folder).

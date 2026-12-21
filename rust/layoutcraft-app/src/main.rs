@@ -7612,6 +7612,38 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.document().unwrap().pages[0].shapes.len(), before, "one undo takes the table back");
     }
 
+    /// The quick access toolbar's Undo and Redo arrows open the list of steps; picking one undoes or redoes through it.
+    #[test]
+    fn the_quick_access_undo_and_redo_arrows_list_the_steps() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let ctx = driver.ctx.clone();
+        let start = driver.app.engine.undo_depth();
+        for text in ["One", "Two"] {
+            let result = driver.app.engine.edit(0, 8, &format!("{}\n{text}", ids[0]), 0.0, 0.0, 0.0, 0.0, 0);
+            driver.app.finish_edit(&ctx, result, &format!("Text {text}"), Some(ids[0].clone()));
+        }
+        driver.frames(3);
+        let undo = driver.named("Undo steps");
+        assert_eq!(undo.len(), 1, "the Undo arrow is named: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(undo[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        let one = driver.named(&format!("{}. Text One", start + 1));
+        assert_eq!(one.len(), 1, "the Undo menu lists the named steps: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(one[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), start, "picking the first step undoes both: {}", driver.app.status);
+        let redo = driver.named("Redo steps");
+        assert_eq!(redo.len(), 1);
+        driver.click(redo[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        let two = driver.named(&format!("{}. Text Two", start + 2));
+        assert_eq!(two.len(), 1, "the Redo menu lists the undone steps: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
+        driver.click(two[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), start + 2, "picking the last step redoes both: {}", driver.app.status);
+    }
+
     /// The Insert tab's Layout group has an Auto Layout button that opens the Lay out the page window (layers or tree).
     #[test]
     fn the_insert_ribbon_layout_button_opens_the_layout_window() {
@@ -15881,8 +15913,56 @@ impl LayoutCraftApp {
                 titlebar::app_icon(ui, ui.spacing().interact_size.y + 4.0);
             }
             let compact = std::mem::replace(&mut self.ribbon_compact, true);
+            let redo_depth = self.engine.redo_depth();
+            while self.redo_labels.len() < redo_depth {
+                self.redo_labels.push("Change".to_string());
+            }
+            self.redo_labels.truncate(redo_depth);
             for id in self.qat_commands.clone() {
                 self.ribbon_button(ui, ctx, &id, action);
+                if id == "undo" || id == "redo" {
+                    let mut steps: Option<usize> = None;
+                    let label = if id == "undo" { "Undo steps" } else { "Redo steps" };
+                    let (response, _) = ribbon_menu_button(ui, "\u{25be}", 0.0, |ui| {
+                        if id == "undo" {
+                            let depth = self.engine.undo_depth();
+                            if depth == 0 {
+                                ui.label("Nothing to undo.");
+                            }
+                            for at in (1..=depth).rev() {
+                                let name = self.undo_labels.get(&at).map_or("Change", String::as_str);
+                                if ui.button(format!("{at}. {name}")).clicked() {
+                                    steps = Some(depth - at + 1);
+                                    ui.close();
+                                }
+                            }
+                        } else {
+                            let depth = self.engine.undo_depth();
+                            let redo = self.engine.redo_depth();
+                            if redo == 0 {
+                                ui.label("Nothing to redo.");
+                            }
+                            for (k, name) in self.redo_labels.iter().rev().take(redo).enumerate() {
+                                let at = depth + k + 1;
+                                if ui.button(format!("{at}. {name}")).clicked() {
+                                    steps = Some(k + 1);
+                                    ui.close();
+                                }
+                            }
+                        }
+                    });
+                    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(label));
+                    if let Some(count) = steps {
+                        for _ in 0..count {
+                            if id == "undo" {
+                                self.undo(ctx);
+                            } else {
+                                self.redo(ctx);
+                            }
+                        }
+                        self.status = if id == "undo" { format!("Undid {count} step(s)") } else { format!("Redid {count} step(s)") };
+                    }
+                }
             }
             self.ribbon_compact = compact;
             if own {

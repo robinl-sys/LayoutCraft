@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Quick access toolbar: the Undo and Redo buttons have small arrows (Undo steps / Redo steps) that list the steps; picking one
+  undoes or redoes through it (#354).
 - Automatic layout gives a connector that spans several layers dummy points in the layers it crosses: it takes its place in the
   ordering and leaves a gap for itself in the layers it skips (#354).
 - Colour picker recent colours: up to 12 recently chosen colours appear in a Recent row of swatches; a click picks one, a drag

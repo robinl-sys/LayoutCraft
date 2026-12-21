@@ -471,7 +471,9 @@ lives in the app (the engine keeps only the saved states), so the names are lost
 2026-12-21 the window lists the undone steps for **Redo** too (next first, as the same "N. name" numbers they get when redone; `redo_labels` follows
 the engine's redo stack and per-tab parking): picking one redoes it and the steps before it, and a new edit drops the redo list. Test:
 `the_undo_history_names_the_steps_and_undoes_back_through_the_one_picked` (undo to a step, redo two, a new edit clears the redo list).
-Not built: a drop-down arrow on the Undo and Redo buttons of the quick access bar.
+Since 2026-12-21 the quick access toolbar's Undo and Redo buttons each have a small arrow (**Undo steps** / **Redo steps**) that opens
+the same list as a menu: picking a step undoes or redoes through it (status "Undid N step(s)" / "Redid N step(s)"). Test:
+`the_quick_access_undo_and_redo_arrows_list_the_steps`.
 
 ## Version history (todo T4-05)
 

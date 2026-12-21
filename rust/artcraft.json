@@ -1,0 +1,20 @@
+{
+  "repository": "https://github.com/storytold/artcraft",
+  "reviewed": "0fa1ff705541b2f0b7b0e321cee18609b40ddaf7",
+  "reviewedDate": "2026-12-21",
+  "paths": [
+    { "path": "AGENTS.md", "what": "agent rules and repository brief" },
+    { "path": "CLAUDE.md", "what": "agent tool import of AGENTS.md" },
+    { "path": ".github/workflows", "what": "CI and repository automation" },
+    { "path": ".github/dependabot.yml", "what": "dependency update automation" },
+    { "path": ".claude/rules", "what": "testing and style rules" },
+    { "path": "docs/performance.md", "what": "measured performance experiments" },
+    { "path": "docs/performance", "what": "raw performance results" },
+    { "path": "docs/desktop-session-regression.md", "what": "regression write-up format" },
+    { "path": "Cranky.toml", "what": "lint deny configuration" },
+    { "path": "ROADMAP.md", "what": "public roadmap" },
+    { "path": "NOTICE", "what": "attribution file" },
+    { "path": "packaging", "what": "packaging metadata and lint inputs" },
+    { "path": "licenses", "what": "third-party licence texts" }
+  ]
+}

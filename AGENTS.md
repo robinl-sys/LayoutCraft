@@ -61,7 +61,9 @@ MUST, MUST NOT, SHOULD and SHOULD NOT are used as in RFC 2119. When you depart f
 
 22. A test SHOULD guard a behaviour that a plausible change could break and no other test catches. Tests SHOULD assert relations ("inside",
     "wider than", "changed") and SHOULD NOT assert exact values we merely chose, or timings.
-23. A bug fix SHOULD add a test that fails without it, unless the fixed code is a few lines you can check by reading.
+23. A bug fix SHOULD add a test that fails without it, unless the fixed code is a few lines you can check by reading. A crash fix
+    SHOULD also add the input that crashed to the hostile-input sweep of the crate that reads that kind of file
+    (`layoutcraft-vsdx/tests/it/hostile.rs`, `layoutcraft-vsdx/tests/it/hostile_zip.rs`, `layoutcraft-engine/tests/it/sweep.rs`).
 24. You MUST NOT delete, weaken, `#[ignore]` or skip a test to make a check pass. Tests that need the private corpus are compiled only when
     `test/corpus` exists (`cfg(private_fixtures)`); do not widen that gate to hide a failure.
 25. Golden models (`test/golden`) are never regenerated to make a test pass. Refresh them only for a deliberate, explained change of the model,
@@ -85,10 +87,41 @@ Layout (all under `rust/` unless noted):
   import, the writer, group and connector editing. `layoutcraft-render`: scene, SVG and PNG rendering. `layoutcraft-engine`: the session,
   edits, undo, stencils, export; the one API both hosts call. `layoutcraft-app`: the egui app (desktop, and compiled to
   wasm for the browser). `layoutcraft-mcp`: the MCP server (stdio). `layoutcraft-conformance`: compares the core against recorded Visio results.
-  `xtask`: the repository tools, run as `cargo xtask <command>` from `rust/` (`provenance`, `notices`, `serve`).
+  `xtask`: the repository tools, run as `cargo xtask <command>` from `rust/` (`provenance`, `notices`, `serve`, `craft-libs`, `artcraft`).
 - `web-host/` (the page of the browser build; its loader and wasm are build output), `fonts/` (open-licence fonts for tests and the metrics
   table), `schema/`, `docs/` (numbered notes, see `docs/README.md`), `tools/` (build and packaging scripts). `private/`, `test/` and `examples/` are
   filled in from a separate private repository and are git-ignored here (`docs/38-private-fixtures.md`).
+- `ROADMAP.md`: the public list of what comes next and the yardstick for it; `docs/75-artcraft-practices.md`: the practices taken
+  from ArtCraft and the regular check for changes upstream.
+
+Nested `AGENTS.md` files hold local rules for one crate; the **nearest** `AGENTS.md` applies to its directory, and the project rules
+here still apply everywhere. There are nested files in `rust/layoutcraft-app`, `rust/layoutcraft-engine`, `rust/layoutcraft-vsdx`
+and `rust/layoutcraft-mcp`. `CLAUDE.md` only imports this file, so every agent tool reads one set of rules.
+
+Where the shared Craft standards meet this repository:
+
+- `AGENTS.md` is maintained here and has no managed block from another repository, so the house-rules workflow that protects such a
+  block does not apply. Do not overwrite these rules with another application's copy.
+- The product has no database and calls no external service; the tests run offline. Rules about stubbed providers or guarded
+  database tests have nothing to guard here. The only network access is in the optional repository checks (`cargo xtask craft-libs`
+  and `cargo xtask artcraft`), which run in their weekly workflows, never in the product and never on a pull request.
+- The UI is Rust with egui on both desktop and wasm, not Tauri with a TypeScript frontend, so rules about a Tauri bridge, IPC
+  names or a JavaScript build do not apply. `web-host/` holds no hand-written script (rule 10).
+- Packaging uses the scripts in `tools/packaging` and `tools/installer` (portable zip, MSI, tar.gz, deb, rpm, AppImage). There is no
+  Flatpak or AppStream metadata yet, so packaging rules for those do not apply.
+- There are no append-only progress-log fragment files: `CHANGELOG.md` is one file and notes in `docs/` are edited in place. Two
+  changes in flight at the same time merge their `CHANGELOG.md` lines.
+
+CI runs, and what it does not run:
+
+- `ci.yml` on push to `main` and on pull requests: `cargo test --workspace` on Windows, Linux and macOS (macOS does not block the
+  run), the public fixture conformance run, a release build on `main`, the public wasm build, `cargo xtask provenance`,
+  `cargo xtask notices --check` and `cargo deny check`.
+- `docs-check.yml` runs `cargo xtask provenance` for Markdown and licence changes; `release.yml` dry-runs the packaging for
+  changes to the workflow, packaging files or `web-host` page; `codeql.yml` scans the Rust code; `craft-libs.yml` and
+  `artcraft.yml` run their upstream checks weekly as reminders, never on a pull request.
+- CI does not run the private-corpus gate (`test/corpus`), the Visio COM probes, the private MCP oracle tests, a real printer, a
+  real screen reader or the manual check of the app. A maintainer runs the full gate for engine, vsdx, render and wasm changes.
 
 Checks:
 
@@ -100,6 +133,7 @@ tools/build-web-host.sh public                 # the browser build that may be p
 cargo xtask provenance                         # public wording, private paths and fixture provenance (CI runs this too)
 cargo xtask notices --check                    # THIRD-PARTY-NOTICES.txt is current (CI runs this too; `cargo xtask notices` rewrites it)
 cargo xtask serve                              # the browser build at http://127.0.0.1:8137/web-host/index.html (after the build above)
+cargo xtask artcraft --online                  # did the ArtCraft practice files in rust/artcraft.json change since the review? (weekly in CI)
 ```
 
 The full gate (cargo tests, conformance, MCP checks, oracle scripts) needs the private corpus and Visio; a maintainer runs it for
@@ -118,6 +152,11 @@ Conventions:
   compiles faster. Never commit or copy `rust/target`.
 - `cargo xtask notices` lists the crates of the Windows build (`LC_TARGET`, default `x86_64-pc-windows-gnu`) and runs `cargo +stable-x86_64-pc-windows-gnu`, the
   maintainers' Windows setup, unless `CARGO_TOOLCHAIN` says otherwise: set `CARGO_TOOLCHAIN=` (empty) to use the default toolchain, as CI does.
-- Notes for each larger change go into `docs/` (the numbered files); keep the existing numbering.
+- `unsafe` code is allowed only for the Win32 FFI calls: `layoutcraft-app/src/main.rs` (file dialogs), `layoutcraft-app/src/print.rs`
+  (print spooler), `layoutcraft-app/src/titlebar.rs` (window subclassing) and `layoutcraft-engine/examples/large_drawing_bench.rs`
+  (peak memory counter). Say why each block is safe in a comment. Other crates and crates with `#![forbid(unsafe_code)]` stay safe.
+- Notes for each larger change go into `docs/` (the numbered files); keep the existing numbering. Docs are frontmatter-free and state
+  their scope, date and limits first; write dates in full (2026-12-21). Non-obvious regressions get a dated entry in
+  `docs/76-regressions.md`.
 
 Docs to read first: `docs/README.md`, `docs/03-architecture.md`, `docs/14-v1-scope-provenance.md`, and `docs/38-private-fixtures.md`.

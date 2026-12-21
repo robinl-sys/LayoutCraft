@@ -67,6 +67,8 @@ is intended to be read before changing the importer or writer.
 - [66 Connector rerouting](66-connector-reroute.md) — what Visio's reroute settings do (measured), and a way to keep a user's route: automatic or pinned
 - [67 Keyboard shortcuts](67-keyboard-shortcuts.md) — the desktop keys by group, how plain letters are treated, and the plan for changing keys
 - [68 Release checklist](68-release-checklist.md) — collecting highlights, release notes, updating the front page, version and checks
+- [75 ArtCraft practices](75-artcraft-practices.md) â what LayoutCraft adopted from ArtCraft, what was left out, and `cargo xtask artcraft` with its weekly check
+- [76 Regression write-ups](76-regressions.md) â one dated note per non-obvious regression, with the check that would catch it; first entry: obstacle avoidance off by default
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start
@@ -82,7 +84,7 @@ cargo xtask serve                             # the browser build: http://127.0.
 
 The browser build needs `web-host/layoutcraft-app_bg.wasm` and `web-host/layoutcraft-app.js`, which are not committed: build them once with `CARGO_TOOLCHAIN= sh tools/build-web-host.sh public` (from the repository root, with the `wasm-bindgen` tool installed, see [49](49-building.md);
 leave `CARGO_TOOLCHAIN=` out on the maintainers' Windows machine, which pins the GNU toolchain). `cargo xtask serve [port] [--host <address>]` is a small static file
-server for the repository root on 127.0.0.1 (see [42](42-javascript-removal.md)); `cargo xtask provenance` and `cargo xtask notices [--check]` are the other repository tools.
+server for the repository root on 127.0.0.1 (see [42](42-javascript-removal.md)); `cargo xtask provenance`, `cargo xtask notices [--check]`, `cargo xtask craft-libs` and `cargo xtask artcraft` are the other repository tools.
 
 ## What is currently true
 

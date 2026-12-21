@@ -16,6 +16,9 @@ tells the truth. A person publishes a release (`AGENTS.md` rule 3); an agent may
 - Check craft-libs: `cargo xtask craft-libs --online` (from `rust/`) says whether storytold/craft-libs moved since the review in
   `51-craft-libs.md` and which vendored crates have upstream changes; update what is wanted and record the review before the next
   release.
+- Check ArtCraft practices: `cargo xtask artcraft --online` (from `rust/`) says whether the tracked practice files in
+  storytold/artcraft changed since the review in `75-artcraft-practices.md`; read what changed, adopt what fits and record the
+  review before the next release.
 
 ## 2. Write the release notes
 

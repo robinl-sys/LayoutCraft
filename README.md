@@ -10,6 +10,7 @@ saves Visio-compatible `.vsdx`, and works with draw.io, Excalidraw and SVG.
 
 [**Download**](https://github.com/taron-sys/LayoutCraft/releases) ·
 [Features](docs/48-features.md) ·
+[Roadmap](ROADMAP.md) ·
 [Documentation](docs/README.md) ·
 [Report a problem](https://github.com/taron-sys/LayoutCraft/issues)
 

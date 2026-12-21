@@ -16,6 +16,11 @@ the GitHub releases page.
 - craft-libs upkeep: `rust/craft-libs.json` records the reviewed craft-libs commit and each vendored crate's source commit;
   `cargo xtask craft-libs` checks that record, `--online` or `--repo <checkout>` lists what changed upstream since the review, and
   a weekly workflow runs the check as a reminder. `docs/51-craft-libs.md` has the 2026-12-21 review of craft-libs (#350).
+- Repository practices from ArtCraft: `CLAUDE.md` imports `AGENTS.md`; `AGENTS.md` adds the rules that do not fit this
+  repository, what CI runs and does not run, the `unsafe` allow-list and nested `AGENTS.md` rules beside the app, engine, vsdx
+  and MCP crates; `ROADMAP.md`, `docs/75-artcraft-practices.md` and `docs/76-regressions.md` (first entry: obstacle avoidance off
+  by default); Dependabot pull requests carry `chore(deps)` / `ci(deps)` prefixes; and `cargo xtask artcraft` with the weekly
+  `.github/workflows/artcraft.yml` watches the tracked ArtCraft practice files for changes (`rust/artcraft.json`).
 
 - PNG export options: File > Export > PNG now takes a resolution (48 to 600 dpi; 96 dpi is screen size, 192 the default that
   was the old twice-screen size) and a "Transparent background (no paper colour)" checkbox. The engine

@@ -1,0 +1,25 @@
+# Weekly reminder that the ArtCraft practice files tracked in rust/artcraft.json have changed since the review recorded there
+# (docs/75-artcraft-practices.md). A failing run means: run `cargo xtask artcraft --online` locally, read what changed in the
+# tracked paths, adopt what fits LayoutCraft and record the review. It does not run on pull requests, so an upstream change never
+# fails a PR of its own accord.
+# Every action is pinned to a commit SHA (the tag is in the comment); keep them current with Dependabot (github-actions).
+name: artcraft
+
+on:
+  schedule:
+    - cron: '53 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upstream:
+    name: ArtCraft practices upstream check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, installs the current stable Rust
+      - name: Check ArtCraft practices upstream
+        working-directory: rust
+        run: cargo xtask artcraft --online --check

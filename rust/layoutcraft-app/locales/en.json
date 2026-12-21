@@ -211,5 +211,14 @@
   "checkdraw.save": "Save list…",
   "checkdraw.ok": "No problems found.",
   "checkdraw.problems": "{count} problem(s)",
-  "checkdraw.issue": "{kind}: {message} ({page})"
+  "checkdraw.issue": "{kind}: {message} ({page})",
+  "checkprocess.title": "Check Process",
+  "checkprocess.page": "Page: {name}",
+  "checkprocess.again": "Check again",
+  "checkprocess.save": "Save list…",
+  "checkprocess.ok": "No problems found.",
+  "checkprocess.count": "{findings} finding(s): {errors} error(s), {warnings} warning(s), {notes} note(s).",
+  "checkprocess.severity": "{severity} ({rule})",
+  "checkprocess.select": "Select shape {id}",
+  "checkprocess.select_hover": "Select this shape on the page"
 }

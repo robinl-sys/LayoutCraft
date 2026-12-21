@@ -22677,14 +22677,14 @@ impl eframe::App for LayoutCraftApp {
                 .and_then(|document| document.pages.get(self.page_index))
                 .map(|page| page.name.clone())
                 .unwrap_or_default();
-            egui::Window::new("Check Process").open(&mut open).collapsible(false).default_width(620.0).default_height(380.0).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("checkprocess.title")).open(&mut open).collapsible(false).default_width(620.0).default_height(380.0).show(&ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(format!("Page: {page_name}")).strong());
+                    ui.label(egui::RichText::new(i18n::trf("checkprocess.page", &[("name", &page_name)])).strong());
                     ui.separator();
-                    if ui.button("Check again").clicked() {
+                    if ui.button(i18n::tr("checkprocess.again")).clicked() {
                         recheck = true;
                     }
-                    if ui.add_enabled(!self.check_bpmn_issues.is_empty(), egui::Button::new("Save list…")).clicked() {
+                    if ui.add_enabled(!self.check_bpmn_issues.is_empty(), egui::Button::new(i18n::tr("checkprocess.save"))).clicked() {
                         save_csv = true;
                     }
                 });
@@ -22692,16 +22692,14 @@ impl eframe::App for LayoutCraftApp {
                 if let Some(error) = &self.check_bpmn_error {
                     ui.label(error);
                 } else if self.check_bpmn_issues.is_empty() {
-                    ui.label("No problems found.");
+                    ui.label(i18n::tr("checkprocess.ok"));
                 } else {
                     let count = |severity: &str| self.check_bpmn_issues.iter().filter(|issue| issue.severity == severity).count();
-                    ui.label(format!(
-                        "{} finding(s): {} error(s), {} warning(s), {} note(s).",
-                        self.check_bpmn_issues.len(),
-                        count("error"),
-                        count("warning"),
-                        count("note")
-                    ));
+                    let findings = self.check_bpmn_issues.len().to_string();
+                    let errors = count("error").to_string();
+                    let warnings = count("warning").to_string();
+                    let notes = count("note").to_string();
+                    ui.label(i18n::trf("checkprocess.count", &[("findings", &findings), ("errors", &errors), ("warnings", &warnings), ("notes", &notes)]));
                     ui.add_space(4.0);
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for (at, issue) in self.check_bpmn_issues.iter().enumerate() {
@@ -22709,9 +22707,9 @@ impl eframe::App for LayoutCraftApp {
                                 ui.add_space(6.0);
                             }
                             ui.horizontal(|ui| {
-                                ui.strong(format!("{} ({})", issue.severity, issue.rule));
+                                ui.strong(i18n::trf("checkprocess.severity", &[("severity", issue.severity), ("rule", issue.rule)]));
                                 if let Some(id) = &issue.shape {
-                                    if ui.link(format!("Select shape {id}")).on_hover_text("Select this shape on the page").clicked() {
+                                    if ui.link(i18n::trf("checkprocess.select", &[("id", id)])).on_hover_text(i18n::tr("checkprocess.select_hover")).clicked() {
                                         goto = Some(id.clone());
                                     }
                                 }

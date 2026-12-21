@@ -1,6 +1,6 @@
 //! Rasterize a scene through the shared SVG path using `resvg`.
 use crate::scene::Scene;
-use crate::svg::to_svg_scaled;
+use crate::svg::{to_svg_scaled, to_svg_scaled_with_options};
 use resvg::usvg::fontdb::{Database, ID};
 use resvg::usvg::{Font, FontData, FontKey, FontResolver, FontdbResolver};
 use std::collections::HashMap;
@@ -119,10 +119,15 @@ pub fn usvg_resolvers() -> resvg::usvg::Resolvers<'static> {
 
 /// Draw the whole page at `scale` into a premultiplied pixmap (the one place that parses the SVG and runs the rasterizer).
 fn render_pixmap(scene: &Scene, scale: f64) -> Result<resvg::tiny_skia::Pixmap, String> {
+    render_pixmap_with(scene, scale, true)
+}
+
+/// `background` false leaves the paper rectangle out, so the pixels outside shapes are transparent.
+fn render_pixmap_with(scene: &Scene, scale: f64, background: bool) -> Result<resvg::tiny_skia::Pixmap, String> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err("scale must be a positive finite number".to_string());
     }
-    let svg = to_svg_scaled(scene, scale);
+    let svg = if background { to_svg_scaled(scene, scale) } else { to_svg_scaled_with_options(scene, scale, false) };
     let tree = resvg::usvg::Tree::from_str(&svg, &Default::default(), &usvg_resolvers())
         .map_err(|error| format!("SVG parse failed: {error}"))?;
     let size = tree.size();
@@ -150,7 +155,12 @@ pub(crate) fn straight_rgba(pixmap: &resvg::tiny_skia::Pixmap) -> Vec<u8> {
 }
 
 pub fn render_png(scene: &Scene, scale: f64) -> Result<Vec<u8>, String> {
-    render_pixmap(scene, scale)?
+    render_png_with(scene, scale, false)
+}
+
+/// `render_png` with a choice of transparent background: `transparent` true leaves the paper rectangle out.
+pub fn render_png_with(scene: &Scene, scale: f64, transparent: bool) -> Result<Vec<u8>, String> {
+    render_pixmap_with(scene, scale, !transparent)?
         .encode_png()
         .map_err(|error| format!("PNG encode failed: {error}"))
 }
@@ -160,6 +170,12 @@ pub fn render_png(scene: &Scene, scale: f64) -> Result<Vec<u8>, String> {
 /// (the pixels are the same bytes), without the encode and decode.
 pub fn render_rgba(scene: &Scene, scale: f64) -> Result<(u32, u32, Vec<u8>), String> {
     let pixmap = render_pixmap(scene, scale)?;
+    Ok((pixmap.width(), pixmap.height(), straight_rgba(&pixmap)))
+}
+
+/// `render_rgba` with a choice of transparent background; the pixels match `render_png_with` decoded.
+pub fn render_rgba_with(scene: &Scene, scale: f64, transparent: bool) -> Result<(u32, u32, Vec<u8>), String> {
+    let pixmap = render_pixmap_with(scene, scale, !transparent)?;
     Ok((pixmap.width(), pixmap.height(), straight_rgba(&pixmap)))
 }
 

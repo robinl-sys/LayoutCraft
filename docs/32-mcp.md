@@ -43,7 +43,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `new_drawing` | empty drawing, `width`, `height` (inches), `metric`, `name` |
 | `new_from_template` | a new drawing from a built-in template of our own: `template` one of `flowchart`, `org-chart`, `timeline`, `network`, `floor-plan`, `cross-functional`, `basic-electrical`; `metric` true for A4 paper (otherwise US Letter) ([52](52-desktop-todo.md)) |
 | `open` / `save` | `.vsdx`, `.drawio`, `.excalidraw`, `.dxf` (open; a `.dxf` becomes a new drawing and the answer says what was not imported) and `.vsdx` (save), below the root |
-| `export` | `svg`, `png`, `dxf`, `excalidraw` or `mermaid` (one page), `drawio` (all pages), `pptx` (all pages as slides, needs a path), `share` (read-only HTML); with `path` it writes the file, without it returns the text (`png` and `pptx` need a path; `scale` 0.1 to 8) |
+| `export` | `svg`, `png`, `dxf`, `excalidraw` or `mermaid` (one page), `drawio` (all pages), `pptx` (all pages as slides, needs a path), `share` (read-only HTML); with `path` it writes the file, without it returns the text (`png` and `pptx` need a path; for `png`, `scale` 0.1 to 8 or `dpi` 48 to 600 — 96 = screen size, not both — and `transparent` true leaves the paper colour out) |
 | `list_pages`, `list_shapes` | pages with sizes and shape counts; shapes with id, type, x, y, w, h, rotation, text, fill, line |
 | `page_breaks` | where the printer cuts a page into sheets: `x` and `y` cut positions in inches from the lower left, `sheets` [across, down]; empty when one sheet holds it ([52](52-desktop-todo.md)) |
 | `draw_shape` | `kind` rectangle / rounded / ellipse / diamond / triangle / textbox / line, corners `x0 y0 x1 y1`, optional `text` and `style` |

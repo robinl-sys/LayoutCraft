@@ -51,7 +51,7 @@ use std::collections::BTreeMap;
 
 pub use layoutcraft_vsdx::groupedit::EndTarget;
 use layoutcraft_model::Document;
-use layoutcraft_render::{render_png, scene_from_document_with_options, to_svg, Scene, SceneOptions};
+use layoutcraft_render::{render_png, render_png_with, scene_from_document_with_options, to_svg, Scene, SceneOptions};
 use layoutcraft_vsdx::groupedit::GroupEditor;
 use layoutcraft_vsdx::{import_document, media_bytes, Package};
 
@@ -518,6 +518,12 @@ impl Engine {
     /// The page as a PNG, `scale` pixels for each of the 96 per inch of the page. `None` when no document is open.
     pub fn png(&self, page: usize, scale: f64) -> Option<Result<Vec<u8>, String>> {
         self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_png(&scene, scale)))
+    }
+
+    /// `png` with `transparent` true: the page's paper is left out, so areas outside the shapes are transparent instead of the
+    /// paper colour (an opaque background is the default of [`Engine::png`]).
+    pub fn png_with_options(&self, page: usize, scale: f64, transparent: bool) -> Option<Result<Vec<u8>, String>> {
+        self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_png_with(&scene, scale, transparent)))
     }
 
     fn page_scene(&self, page: usize, print: bool) -> Option<Result<Scene, String>> {

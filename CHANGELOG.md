@@ -9,7 +9,10 @@ the GitHub releases page.
 
 ## Not released yet
 
-Nothing yet.
+- PNG export options: File > Export > PNG now takes a resolution (48 to 600 dpi; 96 dpi is screen size, 192 the default that
+  was the old twice-screen size) and a "Transparent background (no paper colour)" checkbox. The engine
+  (`Engine::png_with_options`) and the MCP `export` tool (`dpi` and `transparent` for `png`) do the same, and the
+  renderer can leave the paper rectangle out of SVG and PNG rasters (#349).
 
 ## 0.3.2 (20 December 2026)
 

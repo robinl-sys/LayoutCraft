@@ -185,15 +185,30 @@ impl Server {
         Ok(())
     }
 
-    /// `export` with format png: binary, so it needs a path below the root.
+    /// `export` with format png: binary, so it needs a path below the root. `scale` (pixels per 96th of an inch, 0.1 to 8,
+    /// default 1) or `dpi` (48 to 600, 96 = screen size) sets the size; `transparent` true leaves the paper colour out. Giving
+    /// both `scale` and `dpi` is refused.
     fn export_png(&mut self, a: &Value, page: usize) -> ToolResult {
         let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("a png export needs a path")?;
         let full = self.inside(Some(&json!(shown)))?;
-        let scale = match a.get("scale") {
-            None | Some(Value::Null) => 1.0,
-            Some(value) => value.as_f64().filter(|scale| (0.1..=8.0).contains(scale)).ok_or("scale must be from 0.1 to 8")?,
+        let scale = match a.get("dpi") {
+            None | Some(Value::Null) => match a.get("scale") {
+                None | Some(Value::Null) => 1.0,
+                Some(value) => value.as_f64().filter(|scale| (0.1..=8.0).contains(scale)).ok_or("scale must be from 0.1 to 8")?,
+            },
+            Some(value) => {
+                if a.get("scale").is_some_and(|scale| !scale.is_null()) {
+                    return Err("give either scale or dpi, not both".to_string());
+                }
+                let dpi = value.as_f64().filter(|dpi| (48.0..=600.0).contains(dpi)).ok_or("dpi must be from 48 to 600")?;
+                dpi / 96.0
+            }
         };
-        let bytes = self.engine.png(page, scale).ok_or("no document")??;
+        let transparent = match a.get("transparent") {
+            None | Some(Value::Null) => false,
+            Some(value) => value.as_bool().ok_or("transparent must be true or false")?,
+        };
+        let bytes = self.engine.png_with_options(page, scale, transparent).ok_or("no document")??;
         if let Some(dir) = full.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
@@ -1997,6 +2012,12 @@ mod tests {
         assert!(std::fs::read(root.join("out/page.png")).unwrap().starts_with(b"\x89PNG"));
         assert!(call(&mut s, "export", json!({"format":"png"})).0, "a png needs a path");
         assert!(call(&mut s, "export", json!({"format":"png","path":"../escape.png"})).0, "outside the root");
+        let (err, text) = call(&mut s, "export", json!({"format":"png","path":"out/clear.png","dpi":96,"transparent":true}));
+        assert!(!err, "{text}");
+        assert!(std::fs::read(root.join("out/clear.png")).unwrap().starts_with(b"\x89PNG"));
+        assert!(call(&mut s, "export", json!({"format":"png","path":"out/x.png","scale":1,"dpi":96})).0, "scale and dpi together are refused");
+        assert!(call(&mut s, "export", json!({"format":"png","path":"out/x.png","dpi":1000})).0, "a dpi out of range is refused");
+        assert!(call(&mut s, "export", json!({"format":"png","path":"out/x.png","transparent":"yes"})).0, "transparent must be a flag");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

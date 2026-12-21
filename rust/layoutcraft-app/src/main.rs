@@ -7208,9 +7208,15 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         driver.frames(3);
         assert!(driver.app.file_page_open() && driver.app.export_open, "Export is a pane of the File page");
-        assert!(!driver.texts("PNG (the current page as a picture, twice the screen size)").is_empty(), "the Export pane lists PNG");
+        assert!(!driver.texts("PNG (the current page as a picture at the resolution chosen below)").is_empty(), "the Export pane lists PNG");
+        driver.app.export_format = 6;
+        driver.frames(2);
+        assert!(!driver.texts("Resolution").is_empty() && !driver.texts("Transparent background (no paper colour)").is_empty(), "PNG shows its resolution and transparent background choices");
         let png = driver.app.engine.png(0, 2.0).unwrap().unwrap();
         assert!(png.starts_with(b"\x89PNG"), "the engine makes a PNG");
+        let clear = crate::desktop_export(&mut driver.app.engine, 0, "png", false, 96.0 / 96.0, true).expect("a transparent PNG").0;
+        let opaque = crate::desktop_export(&mut driver.app.engine, 0, "png", false, 96.0 / 96.0, false).expect("an opaque PNG").0;
+        assert!(clear.starts_with(b"\x89PNG") && opaque.starts_with(b"\x89PNG") && clear != opaque, "transparent and opaque pictures differ");
     }
 
     /// The Export window offers a presentation (.pptx), and the desktop export path writes a presentation package, not the SVG fallback.
@@ -7222,7 +7228,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(driver.app.file_page_open() && driver.app.export_open);
         assert!(!driver.texts("Presentation (.pptx: every page as a slide picture, not editable shapes)").is_empty(), "the Export pane lists the presentation");
-        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pptx", false).expect("the page exports as a presentation");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pptx", false, 2.0, false).expect("the page exports as a presentation");
         assert!(bytes.starts_with(b"PK"), "the export path writes a presentation package, not the fallback SVG");
         assert!(what.contains("slide(s)"), "the status line says what was made: {what}");
     }
@@ -7234,7 +7240,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let id = driver.app.engine.draw(0, 0, 9.1, 0.12, 10.85, 0.85).unwrap();
         driver.app.engine.edit(0, 8, &format!("{id}\nEdge text"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let export = |driver: &mut Driver| {
-            let (bytes, _) = crate::desktop_export(&mut driver.app.engine, 0, "svg", false).expect("the page exports as SVG");
+            let (bytes, _) = crate::desktop_export(&mut driver.app.engine, 0, "svg", false, 2.0, false).expect("the page exports as SVG");
             String::from_utf8(bytes).unwrap()
         };
         let text_at = |svg: &str, span: &str| -> (String, String) {
@@ -7268,7 +7274,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(driver.app.file_page_open() && driver.app.export_open);
         assert!(!driver.texts("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)").is_empty(), "the Export pane lists Mermaid");
-        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "mmd", false).expect("the page exports as Mermaid text");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "mmd", false, 2.0, false).expect("the page exports as Mermaid text");
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.starts_with("flowchart "), "the export path writes Mermaid flowchart text: {text}");
         assert!(text.contains("label"), "the shape text is in it");
@@ -10668,7 +10674,7 @@ fn open_diagram_text(kind: &str, text: &str, name: &str) -> Result<(Engine, Stri
     Ok((engine, notice))
 }
 
-fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool) -> Result<(Vec<u8>, String), String> {
+fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool, png_scale: f64, png_transparent: bool) -> Result<(Vec<u8>, String), String> {
     if ext == "pdf" {
         engine.export_pdf(2.0).map(|p| {
             let what = format!("{} page(s), {} as vector pages{}", p.pages, p.vector_pages, if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) });
@@ -10702,8 +10708,12 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool)
             (made.text.into_bytes(), format!("{} node(s), {} link(s) in a Mermaid flowchart{notes}", made.nodes, made.links))
         })
     } else if ext == "png" {
-        match engine.png(page, 2.0) {
-            Some(Ok(bytes)) => Ok((bytes, "the page as a picture".to_string())),
+        match engine.png_with_options(page, png_scale, png_transparent) {
+            Some(Ok(bytes)) => {
+                let dpi = (png_scale * 96.0).round() as u32;
+                let background = if png_transparent { ", transparent background" } else { "" };
+                Ok((bytes, format!("the page as a picture at {dpi} dpi{background}")))
+            }
             Some(Err(error)) => Err(error),
             None => Err("no document".to_string()),
         }
@@ -11124,6 +11134,9 @@ struct LayoutCraftApp {
     /// The header and footer text of Print (kept for the session).
     print_marks: layoutcraft_engine::pdf::PageMarks,
     export_format: usize,
+    /// PNG export of the Export pane: resolution in dots per inch (96 = screen size) and whether the paper is left out.
+    export_png_dpi: f64,
+    export_png_transparent: bool,
     borders_open: bool,
     border_style: usize,
     border_title: String,
@@ -11421,6 +11434,8 @@ impl LayoutCraftApp {
             print_copies: 1,
             print_marks: layoutcraft_engine::pdf::PageMarks::default(),
             export_format: 0,
+            export_png_dpi: 192.0,
+            export_png_transparent: false,
             borders_open: false,
             border_style: 0,
             border_title: String::new(),
@@ -11582,7 +11597,7 @@ impl LayoutCraftApp {
         if !self.export_open {
             return;
         }
-        const FORMATS: [(&str, &str, &str); 11] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture, twice the screen size)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files")];
+        const FORMATS: [(&str, &str, &str); 11] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files")];
         let (mut go, mut cancel) = (false, false);
         ui.heading("Export");
         ui.label("Export the current page as:");
@@ -11590,6 +11605,14 @@ impl LayoutCraftApp {
             ui.set_max_width(760.0);
             for (i, (text, _, _)) in FORMATS.iter().enumerate() {
                 ui.radio_value(&mut self.export_format, i, *text);
+            }
+            if FORMATS[self.export_format].1 == "png" {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Resolution");
+                    ui.add(egui::DragValue::new(&mut self.export_png_dpi).range(48.0..=600.0).speed(4.0).suffix(" dpi")).labelled_by(label.id);
+                    ui.label("(96 dpi = screen size; 192 dpi is the old default)");
+                });
+                ui.checkbox(&mut self.export_png_transparent, "Transparent background (no paper colour)");
             }
             ui.horizontal(|ui| {
                 if ui.button("Export\u{2026}").clicked() {
@@ -11612,7 +11635,8 @@ impl LayoutCraftApp {
             let (_, ext, label) = FORMATS[self.export_format];
             let page = self.page_index;
             let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
-            let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7);
+            let png_scale = (self.export_png_dpi / 96.0).clamp(0.5, 6.25);
+            let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent);
             let message = match made {
                 Ok((text, what)) => {
                     if let Some(path) = file_dialog::save_ext(&format!("{stem}.{ext}"), label, ext) {

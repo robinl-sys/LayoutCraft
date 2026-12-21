@@ -33,6 +33,10 @@ the GitHub releases page.
   column other than label and parent becomes a Shape Data row named after the column, and a parent that is not a row can
   name a shape already on the page (by its text or Shape Data `id`), so a second table adds to an existing tree: those
   boxes are placed to the right of the existing drawing and the preview counts their connectors (#349).
+- Mermaid export: plain boxes with text drawn behind other shapes (and holding no connector) are written as nested
+  `subgraph ... end` frames instead of plain nodes; fills, line colours/widths/dash, text colours and font sizes become
+  `style` and `linkStyle` lines; two-way connectors use `<-->` and arrowless ones `---`; what Mermaid cannot hold (bold,
+  italic, font family, opacity, gradients, alignment, exotic arrowhead shapes) is named in the notes (#349).
 
 ## 0.3.2 (20 December 2026)
 

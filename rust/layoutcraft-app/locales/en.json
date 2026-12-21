@@ -8,5 +8,15 @@
   "disk.copy": "Save mine as a copy...",
   "disk.keep": "Keep mine (a Save writes over it)",
   "disk.keep_working": "Keep working",
-  "disk.the_file": "the file"
+  "disk.the_file": "the file",
+  "template.title": "New from template",
+  "template.folder": "Folder",
+  "template.folder_hint": "Type the path of a folder with .vstx templates",
+  "template.search": "Search",
+  "template.search_hint": "Part of a template name",
+  "template.builtin": "Built in",
+  "template.a4": "A4 paper (otherwise US Letter)",
+  "template.none": "No templates found. Choose a folder with .vstx files; the usual Office template folders are looked at too.",
+  "template.choose_file": "Choose a template file...",
+  "template.blank": "Blank drawing"
 }

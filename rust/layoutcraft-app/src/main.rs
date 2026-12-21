@@ -23069,23 +23069,23 @@ impl eframe::App for LayoutCraftApp {
             let mut chosen = None;
             let mut blank = false;
             if let Some(window) = self.template_window.as_mut() {
-                egui::Window::new("New from template").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
+                egui::Window::new(i18n::tr("template.title")).open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
                     ui.set_max_width(520.0);
                     let mut changed = false;
                     ui.horizontal(|ui| {
-                        let label = ui.label("Folder");
-                        changed |= ui.add(egui::TextEdit::singleline(&mut window.folder).desired_width(300.0).hint_text("Type the path of a folder with .vstx templates")).labelled_by(label.id).changed();
+                        let label = ui.label(i18n::tr("template.folder"));
+                        changed |= ui.add(egui::TextEdit::singleline(&mut window.folder).desired_width(300.0).hint_text(i18n::tr("template.folder_hint"))).labelled_by(label.id).changed();
                     });
                     ui.horizontal(|ui| {
-                        let label = ui.label("Search");
-                        changed |= ui.add(egui::TextEdit::singleline(&mut window.query).desired_width(300.0).hint_text("Part of a template name")).labelled_by(label.id).changed();
+                        let label = ui.label(i18n::tr("template.search"));
+                        changed |= ui.add(egui::TextEdit::singleline(&mut window.query).desired_width(300.0).hint_text(i18n::tr("template.search_hint"))).labelled_by(label.id).changed();
                     });
                     if changed {
                         templates::remember_folder(&window.folder);
                         window.refresh();
                     }
                     ui.separator();
-                    ui.label(egui::RichText::new("Built in").strong());
+                    ui.label(egui::RichText::new(i18n::tr("template.builtin")).strong());
                     ui.horizontal_wrapped(|ui| {
                         for (id, name, what) in layoutcraft_engine::BUILTIN_TEMPLATES {
                             if !window.pictures.contains_key(*id) {
@@ -23110,13 +23110,13 @@ impl eframe::App for LayoutCraftApp {
                             });
                         }
                     });
-                    if ui.checkbox(&mut self.template_a4, "A4 paper (otherwise US Letter)").changed() {
+                    if ui.checkbox(&mut self.template_a4, i18n::tr("template.a4")).changed() {
                         templates::remember_builtin_paper_a4(self.template_a4);
                         window.pictures.clear();
                     }
                     ui.separator();
                     if window.found.is_empty() {
-                        ui.label("No templates found. Choose a folder with .vstx files; the usual Office template folders are looked at too.");
+                        ui.label(i18n::tr("template.none"));
                     }
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for entry in &window.found {
@@ -23127,12 +23127,12 @@ impl eframe::App for LayoutCraftApp {
                     });
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button("Choose a template file...").clicked() {
+                        if ui.button(i18n::tr("template.choose_file")).clicked() {
                             if let Some(path) = file_dialog::open_package() {
                                 chosen = Some(path.display().to_string());
                             }
                         }
-                        if ui.button("Blank drawing").clicked() {
+                        if ui.button(i18n::tr("template.blank")).clicked() {
                             blank = true;
                         }
                     });

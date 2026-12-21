@@ -95,5 +95,8 @@
   "overview.title": "Page Overview",
   "overview.empty": "Open a drawing to see its page here.",
   "overview.hover": "Click or drag inside to move the view; drag the frame's border to zoom; turn the wheel to zoom",
-  "overview.zoom": "Zoom"
+  "overview.zoom": "Zoom",
+  "outline.title": "Outline",
+  "outline.empty": "No drawing is open.",
+  "outline.page": "Page: {name}"
 }

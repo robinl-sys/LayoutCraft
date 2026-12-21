@@ -19747,16 +19747,16 @@ impl LayoutCraftApp {
         let pages: Vec<serde_json::Value> = self.engine.outline_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|value| value.as_array().cloned()).unwrap_or_default();
         let mut goto_page: Option<usize> = None;
         let mut pick: Option<(usize, String)> = None;
-        egui::Window::new("Outline").open(&mut open).collapsible(false).resizable(true).default_width(300.0).show(ctx, |ui| {
+        egui::Window::new(i18n::tr("outline.title")).open(&mut open).collapsible(false).resizable(true).default_width(300.0).show(ctx, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(520.0).show(ui, |ui| {
                 if pages.is_empty() {
-                    ui.label("No drawing is open.");
+                    ui.label(i18n::tr("outline.empty"));
                 }
                 for page in &pages {
                     let index = page["index"].as_u64().unwrap_or(0) as usize;
                     let name = page["name"].as_str().unwrap_or("");
                     let current = index == self.page_index;
-                    if ui.selectable_label(current, format!("Page: {name}")).clicked() {
+                    if ui.selectable_label(current, i18n::trf("outline.page", &[("name", name)])).clicked() {
                         goto_page = Some(index);
                     }
                     let mut rows: Vec<(usize, String, String)> = Vec::new();

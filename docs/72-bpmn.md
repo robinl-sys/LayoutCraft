@@ -96,8 +96,9 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
   notes) built from `export_bpmn`: the processes, pools and collaboration, the diagram as inline SVG, a table of flow nodes and sequence
   flows (name, type in words, pool/lane, documentation), the export's notes about what the page cannot say as BPMN, and a small glossary;
   all text from the model is HTML-escaped. Test `process_documentation_lists_processes_elements_lanes_and_the_diagram`. MCP `export`
-  takes `format: "bpmn-doc"` (returns the HTML or writes a `.html` file below the root). Not built yet: Word and Excel exports, and a
-  desktop export button.
+  takes `format: "bpmn-doc"` (returns the HTML or writes a `.html` file below the root), and the desktop app's File > Export has
+  **Process documentation (HTML)** for the current page as `.html` (app test `the_export_pane_offers_bpmn_process_documentation`). Not built
+  yet: Word and Excel exports.
 - **MCP.** `import_bpmn` (a `.bpmn` file below the root, drawn on a new page, returns the losses) and `export_bpmn` (writes a `.bpmn` file below the
   root, returns the notes); both refuse paths outside the roots the server started with (107 tools).
 - **Desktop app.** File > Open takes `.bpmn` (the drawing is not tied to the file, so Ctrl+S never writes a drawing over it; the status line says what

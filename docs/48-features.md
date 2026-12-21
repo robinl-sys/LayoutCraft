@@ -24,7 +24,8 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, PNG (the
   current page, with a resolution of 48 to 600 dpi — 96 dpi is screen size, 192 the default — and a transparent background
   if wanted), a presentation (`.pptx`, one slide per page, each a picture of the page), BPMN 2.0,
-  Mermaid flowchart, Graphviz DOT and GraphML for the current page, and a single HTML web page with a tab per page (or a read-only share file).
+  Mermaid flowchart, Graphviz DOT, GraphML and BPMN process documentation (HTML) for the current page, and a single HTML web page with a
+  tab per page (or a read-only share file).
   Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
   relative positions, but not the page origin or size (the drawing is placed from its own box); a custom filled shape can come
   back as an SVG-picture shape (the documented fallback), and some connector and Excalidraw text-frame detail is not kept yet

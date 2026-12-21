@@ -7790,6 +7790,22 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(graphml.contains("<graphml") && graphml.contains("<node "), "{what}: {graphml}");
     }
 
+    /// File > Export lists BPMN process documentation, and the desktop export path writes the HTML page of the current page.
+    #[test]
+    fn the_export_pane_offers_bpmn_process_documentation() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.engine.new_from_builtin("bpmn", false).expect("the BPMN starter template");
+        driver.app.build_page(&driver.ctx.clone(), true);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(3);
+        assert!(!driver.texts("Process documentation (HTML: processes and pools, the diagram, an element table with lanes and documentation, notes and a glossary of the current page)").is_empty(), "the Export pane lists BPMN process documentation");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "html-doc", false, 2.0, false).expect("process documentation export");
+        let html = String::from_utf8(bytes).unwrap();
+        assert!(html.starts_with("<!doctype html>") && html.contains("<svg") && html.contains("Pack goods") && html.contains("Glossary"), "{what}: {html:.200}");
+        assert!(what.contains("process documentation"), "the status line says what was made: {what}");
+    }
+
     /// The Export window offers a presentation (.pptx), and the desktop export path writes a presentation package, not the SVG fallback.
     #[test]
     fn the_export_window_offers_a_presentation() {
@@ -11612,6 +11628,11 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
         engine.export_dot(page).map(|graph| (graph.text.into_bytes(), format!("the page as Graphviz DOT: {} node(s), {} edge(s)", graph.nodes, graph.edges)))
     } else if ext == "graphml" {
         engine.export_graphml(page).map(|graph| (graph.text.into_bytes(), format!("the page as GraphML: {} node(s), {} edge(s)", graph.nodes, graph.edges)))
+    } else if ext == "html-doc" {
+        engine.bpmn_documentation(page).map(|made| {
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            (made.html.into_bytes(), format!("the page as BPMN process documentation HTML{notes}"))
+        })
     } else if ext == "png" {
         match engine.png_with_options(page, png_scale, png_transparent) {
             Some(Ok(bytes)) => {
@@ -12554,7 +12575,7 @@ impl LayoutCraftApp {
         if !self.export_open {
             return;
         }
-        const FORMATS: [(&str, &str, &str); 13] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files"), ("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)", "dot", "DOT files"), ("GraphML (the current page: nodes with label and shape, glued connectors as edges)", "graphml", "GraphML files")];
+        const FORMATS: [(&str, &str, &str); 14] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files"), ("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)", "dot", "DOT files"), ("GraphML (the current page: nodes with label and shape, glued connectors as edges)", "graphml", "GraphML files"), ("Process documentation (HTML: processes and pools, the diagram, an element table with lanes and documentation, notes and a glossary of the current page)", "html-doc", "HTML files")];
         let (mut go, mut cancel) = (false, false);
         ui.heading("Export");
         ui.label("Export the current page as:");
@@ -12594,9 +12615,10 @@ impl LayoutCraftApp {
             let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
             let png_scale = (self.export_png_dpi / 96.0).clamp(0.5, 6.25);
             let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent);
+            let save_ext = if ext == "html-doc" { "html" } else { ext };
             let message = match made {
                 Ok((text, what)) => {
-                    if let Some(path) = file_dialog::save_ext(&format!("{stem}.{ext}"), label, ext) {
+                    if let Some(path) = file_dialog::save_ext(&format!("{stem}.{save_ext}"), label, save_ext) {
                         match host::write_file(&path, &text) {
                             Ok(()) => format!("Exported {what} to {}", path.display()),
                             Err(error) => format!("Could not save {}: {error}", path.display()),

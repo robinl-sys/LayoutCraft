@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Copy Format now copies the shadow's colour, offset, blur, transparency, kind, scale and angle and the bevel's size too
+  (when the source has them; a shape without a shadow stays without one) (#354).
 - Version history: each kept version has a Compare version with the drawing button that opens Compare Documents against that version
   (the open drawing is not changed) (#354).
 - Undo history lists the undone steps for Redo as well: pick one to redo it and the steps before it; the names follow the engine's redo

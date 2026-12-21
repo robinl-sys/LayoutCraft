@@ -105,7 +105,8 @@ commands exist; a new button changes those lists, so say so in the pull request.
   pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
   are kept in the file but not glued to).
 - Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
-  gives it), and not the shadow's colour and offset or the bevel's size.
+  gives it). Since 2026-12-21 it also copies the shadow's details (colour, offset, blur, transparency, kind, scale and angle; when
+  the shadow is on) and the bevel's size (`bevelPx`, from `BevelTopWidth`).
 - Shape effects are one preset each, without settings.
 - Container style: one plain look.
 - The text window formats selected characters but shows plain text: the format of the text appears on the canvas only.

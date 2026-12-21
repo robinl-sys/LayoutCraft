@@ -199,6 +199,20 @@ pub fn render_region_rgba(scene: &Scene, scale: f64, region: [f64; 4]) -> Result
     Ok((width, height, straight_rgba(&pixmap)))
 }
 
+/// Rasterize one window of the page at `scale` straight to PNG bytes: the same pixels as [`render_region_rgba`] (straight alpha).
+pub fn render_region_png(scene: &Scene, scale: f64, region: [f64; 4]) -> Result<Vec<u8>, String> {
+    let (width, height, rgba) = render_region_rgba(scene, scale, region)?;
+    let mut data = Vec::with_capacity(rgba.len());
+    for px in rgba.chunks_exact(4) {
+        let a = u32::from(px[3]);
+        let over = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
+        data.extend_from_slice(&[over(px[0]), over(px[1]), over(px[2]), px[3]]);
+    }
+    let size = resvg::tiny_skia::IntSize::from_wh(width, height).ok_or_else(|| "the window has no size".to_string())?;
+    let pixmap = resvg::tiny_skia::Pixmap::from_vec(data, size).ok_or_else(|| "could not allocate raster pixmap".to_string())?;
+    pixmap.encode_png().map_err(|error| format!("PNG encode failed: {error}"))
+}
+
 /// Rasterize a scene to 8 bit RGB rows (width, height, bytes) composited on the paper colour `paper` (the scene's own background is part of the picture).
 pub fn render_rgb(scene: &Scene, scale: f64, paper: [u8; 3]) -> Result<(u32, u32, Vec<u8>), String> {
     let pixmap = render_pixmap(scene, scale)?;

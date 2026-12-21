@@ -53,7 +53,7 @@ use std::collections::BTreeMap;
 
 pub use layoutcraft_vsdx::groupedit::EndTarget;
 use layoutcraft_model::Document;
-use layoutcraft_render::{render_png, render_png_with, scene_from_document_with_options, to_svg, Scene, SceneOptions};
+use layoutcraft_render::{render_png, render_png_with, render_region_png, scene_from_document_with_options, to_svg, Scene, SceneOptions};
 use layoutcraft_vsdx::groupedit::GroupEditor;
 use layoutcraft_vsdx::{import_document, media_bytes, Package};
 
@@ -538,6 +538,47 @@ impl Engine {
     /// paper colour (an opaque background is the default of [`Engine::png`]).
     pub fn png_with_options(&self, page: usize, scale: f64, transparent: bool) -> Option<Result<Vec<u8>, String>> {
         self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_png_with(&scene, scale, transparent)))
+    }
+
+    /// A PNG of one window `region` of page `page` (`[x, y, width, height]` in scene pixels from the page's top left corner, as
+    /// returned by [`Engine::picture_region`]) at `scale` device pixels for each scene pixel.
+    pub fn png_region(&self, page: usize, region: [f64; 4], scale: f64) -> Option<Result<Vec<u8>, String>> {
+        self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_region_png(&scene, scale, region)))
+    }
+
+    /// The box `[x, y, width, height]` (scene pixels from the page's top left corner, 4 px margin) around the shapes and
+    /// connectors `ids` of page `page`; `None` when none of them are on the page. Pairs with [`Engine::png_region`].
+    pub fn picture_region(&self, page: usize, ids: &[String]) -> Option<[f64; 4]> {
+        let scene = self.page_scene(page, false)?.ok()?;
+        let wanted = |id: &Option<String>| id.as_deref().is_some_and(|id| ids.iter().any(|want| want == id));
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let mut add = |x: f64, y: f64| {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        };
+        for item in &scene.items {
+            match item {
+                layoutcraft_render::SceneItem::Shape(shape) if wanted(&shape.visio_id) => {
+                    add(shape.x, shape.y);
+                    add(shape.x + shape.w, shape.y + shape.h);
+                }
+                layoutcraft_render::SceneItem::Connector(conn) if wanted(&conn.visio_id) => {
+                    add(conn.from.x, conn.from.y);
+                    add(conn.to.x, conn.to.y);
+                    for point in &conn.waypoints {
+                        add(point.x, point.y);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !min_x.is_finite() {
+            return None;
+        }
+        let margin = 4.0;
+        Some([min_x - margin - scene.min_x, min_y - margin - scene.min_y, (max_x - min_x) + 2.0 * margin, (max_y - min_y) + 2.0 * margin])
     }
 
     fn page_scene(&self, page: usize, print: bool) -> Option<Result<Scene, String>> {

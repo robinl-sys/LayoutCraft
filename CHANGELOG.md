@@ -73,6 +73,9 @@ the GitHub releases page.
   began are framed on the page and tagged Added (green) or Changed (amber), also by their wording and not by colour
   alone; the marks go when the changes are kept, rejected or the window is closed (removed shapes stay in the list and
   the Before picture) (#349).
+- `page_picture` can draw a selection: give `selection` as a list of shape or connector ids and only their box (with a
+  small margin) is rendered, at the same bounded scale as the whole page (engine `picture_region` / `png_region`,
+  renderer `render_region_png`); an unknown id or an empty list is refused with the reason (#349).
 
 ## 0.3.2 (20 December 2026)
 

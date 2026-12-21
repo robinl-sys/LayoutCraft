@@ -225,7 +225,23 @@ impl Server {
                 None | Some(Value::Null) => 1.0,
                 Some(value) => value.as_f64().filter(|scale| (0.1..=4.0).contains(scale)).ok_or("scale must be from 0.1 to 4")?,
             };
-            let bytes = self.engine.png(page, scale).ok_or("no document")??;
+            let selection: Vec<String> = match a.get("selection") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(value) => {
+                    let list = value.as_array().ok_or("selection must be an array of shape or connector ids")?;
+                    let ids = list.iter().map(|id| id.as_str().map(str::to_string).ok_or("selection must be an array of shape or connector ids")).collect::<Result<Vec<_>, _>>()?;
+                    if ids.is_empty() {
+                        return Err("selection must name at least one shape or connector".to_string());
+                    }
+                    ids
+                }
+            };
+            let bytes = if selection.is_empty() {
+                self.engine.png(page, scale).ok_or("no document")??
+            } else {
+                let region = self.engine.picture_region(page, &selection).ok_or("none of the shapes or connectors in selection are on that page")?;
+                self.engine.png_region(page, region, scale).ok_or("no document")??
+            };
             let side = |at: usize| bytes.get(at..at + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
             let (width, height) = (side(16), side(20));
             if width > PICTURE_MAX_SIDE || height > PICTURE_MAX_SIDE {
@@ -2309,6 +2325,24 @@ mod tests {
         assert!(err && text.contains("Use a smaller scale"), "a picture past the bound is refused: {text}");
         assert!(call(&mut s, "page_picture", json!({"scale":50})).0, "a scale out of range is refused");
         assert!(call(&mut s, "page_picture", json!({"page":9})).0, "no such page");
+        // a selection draws just its window, smaller than the page at the same scale
+        let small = serde_json::from_str::<Value>(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":2,"y0":6,"x1":3,"y1":7})).1).unwrap()["id"].as_str().unwrap().to_string();
+        let picture = |s: &mut Server, args: Value| s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"page_picture","arguments":args}})).unwrap()["result"].clone();
+        let size = |result: &Value| -> (u32, u32) {
+            let text = result["content"][0]["text"].as_str().unwrap();
+            let mut numbers = text.split_whitespace().filter_map(|word| word.parse::<u32>().ok());
+            (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0))
+        };
+        let full = picture(&mut s, json!({"scale":1}));
+        let cropped = picture(&mut s, json!({"scale":1,"selection":[small]}));
+        assert_ne!(cropped["isError"], json!(true), "{cropped}");
+        let ((full_w, full_h), (crop_w, crop_h)) = (size(&full), size(&cropped));
+        assert!(crop_w > 0 && crop_w < full_w && crop_h < full_h, "the selection window is smaller: {crop_w} x {crop_h} against {full_w} x {full_h}");
+        assert!(cropped["content"][1]["data"].as_str().unwrap().starts_with("iVBORw0KGgo"), "still a base64 PNG");
+        let (err, text) = call(&mut s, "page_picture", json!({"selection":["9999"]}));
+        assert!(err && text.contains("none of the shapes"), "a selection with nothing on the page is refused: {text}");
+        assert!(call(&mut s, "page_picture", json!({"selection":[]})).0, "an empty selection is refused");
+        assert!(call(&mut s, "page_picture", json!({"selection":"x"})).0, "a selection is a list of ids");
         assert_eq!(base64(b"Man"), "TWFu");
         assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64(b"M"), "TQ==");

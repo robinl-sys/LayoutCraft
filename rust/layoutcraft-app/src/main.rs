@@ -7300,6 +7300,23 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(clear.starts_with(b"\x89PNG") && opaque.starts_with(b"\x89PNG") && clear != opaque, "transparent and opaque pictures differ");
     }
 
+    /// File > Export lists Graphviz DOT and GraphML, and the desktop export path writes their text.
+    #[test]
+    fn the_export_pane_offers_dot_and_graphml() {
+        let (mut driver, _ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(3);
+        assert!(!driver.texts("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)").is_empty(), "the Export pane lists DOT");
+        assert!(!driver.texts("GraphML (the current page: nodes with label and shape, glued connectors as edges)").is_empty(), "the Export pane lists GraphML");
+        let (dot, what) = crate::desktop_export(&mut driver.app.engine, 0, "dot", false, 2.0, false).expect("dot export");
+        let dot = String::from_utf8(dot).unwrap();
+        assert!(dot.starts_with("digraph G {") && dot.contains("label="), "{what}: {dot}");
+        let (graphml, what) = crate::desktop_export(&mut driver.app.engine, 0, "graphml", false, 2.0, false).expect("graphml export");
+        let graphml = String::from_utf8(graphml).unwrap();
+        assert!(graphml.contains("<graphml") && graphml.contains("<node "), "{what}: {graphml}");
+    }
+
     /// The Export window offers a presentation (.pptx), and the desktop export path writes a presentation package, not the SVG fallback.
     #[test]
     fn the_export_window_offers_a_presentation() {
@@ -10827,6 +10844,10 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
             (made.text.into_bytes(), format!("{} node(s), {} link(s) in a Mermaid flowchart{notes}", made.nodes, made.links))
         })
+    } else if ext == "dot" {
+        engine.export_dot(page).map(|graph| (graph.text.into_bytes(), format!("the page as Graphviz DOT: {} node(s), {} edge(s)", graph.nodes, graph.edges)))
+    } else if ext == "graphml" {
+        engine.export_graphml(page).map(|graph| (graph.text.into_bytes(), format!("the page as GraphML: {} node(s), {} edge(s)", graph.nodes, graph.edges)))
     } else if ext == "png" {
         match engine.png_with_options(page, png_scale, png_transparent) {
             Some(Ok(bytes)) => {
@@ -11717,7 +11738,7 @@ impl LayoutCraftApp {
         if !self.export_open {
             return;
         }
-        const FORMATS: [(&str, &str, &str); 11] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files")];
+        const FORMATS: [(&str, &str, &str); 13] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files"), ("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)", "dot", "DOT files"), ("GraphML (the current page: nodes with label and shape, glued connectors as edges)", "graphml", "GraphML files")];
         let (mut go, mut cancel) = (false, false);
         ui.heading("Export");
         ui.label("Export the current page as:");

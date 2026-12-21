@@ -23,8 +23,8 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
   says what it left behind.
 - Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, PNG (the
   current page, with a resolution of 48 to 600 dpi — 96 dpi is screen size, 192 the default — and a transparent background
-  if wanted), a presentation (`.pptx`, one slide per page, each a picture of the page), BPMN 2.0
-  and Mermaid flowchart for the current page, and a single HTML web page with a tab per page (or a read-only share file).
+  if wanted), a presentation (`.pptx`, one slide per page, each a picture of the page), BPMN 2.0,
+  Mermaid flowchart, Graphviz DOT and GraphML for the current page, and a single HTML web page with a tab per page (or a read-only share file).
   Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
   relative positions, but not the page origin or size (the drawing is placed from its own box); a custom filled shape can come
   back as an SVG-picture shape (the documented fallback), and some connector and Excalidraw text-frame detail is not kept yet
@@ -173,7 +173,13 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
 - **Reported in `losses`, not drawn:** subgraph and cluster frames (their nodes are drawn), colours, fonts, sizes, line styles, arrow heads, `node [..]`
   and `edge [..]` defaults, ports, an undirected graph's missing arrows (drawn with arrows). Other text is refused with its line.
 - At most 200 nodes and 200 KB. Tests: `dot.rs` unit tests, `layoutcraft-engine/tests/dot_import.rs`, the MCP test.
-- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model), HTML-like labels,
+- **Export (2026-12-21):** `Engine::export_dot(page)` (MCP `export` with `format: "dot"`, File > Export > Graphviz DOT as `.dot`, and
+  MCP/desktop text paths) writes a `digraph G` with `rankdir` (LR/TB from the layout), nodes `n1..` with their label, shape (`box`,
+  `ellipse`, `diamond`; `style="filled,rounded"` for rounded boxes), fill/line colour and pen width, dash style, text colour and size
+  (points), and glued connectors as edges with their label, `dir=both/none/back` for non-default arrowheads and line colour/width/dash;
+  `notes` name skipped shapes, loose connectors, bold/italic/font family/opacity/gradients/patterns and missing positions. The text
+  reads back through the DOT reader.
+- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model), subgraph clusters on export, HTML-like labels,
   `record` field shapes, edge ports.
 
 ## GraphML reader (todo T4-07, engine and MCP)
@@ -195,6 +201,11 @@ refusing a DTD.
   refused in plain words.
 - Tests: `graphml.rs` unit tests, `layoutcraft-engine/tests/graphml_import.rs` (hand-written GraphML of our own), the MCP test and a tool-list
   entry.
+- **Export (2026-12-21):** `Engine::export_graphml(page)` (MCP `export` with `format: "graphml"` as `.graphml`, File > Export > GraphML, and
+  the MCP/desktop text paths) writes a GraphML `graph` (`edgedefault="directed"`) with node keys `label` and `shape` (`box`, `rounded`,
+  `ellipse`, `diamond`) and an edge key `label`, one `<node>` per plain shape and one `<edge>` per connector with two glued ends; `notes`
+  name skipped shapes, loose connectors and that positions, colours and styles are not written. The text reads back through the GraphML
+  reader.
 - **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), layout coordinates or colours/fonts/styles, GraphML ports, nested-graph frames,
   hyperedges.
 

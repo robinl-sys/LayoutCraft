@@ -37,6 +37,10 @@ the GitHub releases page.
   `subgraph ... end` frames instead of plain nodes; fills, line colours/widths/dash, text colours and font sizes become
   `style` and `linkStyle` lines; two-way connectors use `<-->` and arrowless ones `---`; what Mermaid cannot hold (bold,
   italic, font family, opacity, gradients, alignment, exotic arrowhead shapes) is named in the notes (#349).
+- Graphviz DOT and GraphML export: File > Export (and MCP `export` with `format: "dot"` or `"graphml"`) write the current
+  page as a DOT `digraph` (rank direction, node label/shape/fill/line/text look, edges with label, direction, colour, width
+  and dash) or as GraphML (node label and shape, directed edges with label); `Engine::export_dot` / `export_graphml`
+  return notes for what cannot be written (#349).
 
 ## 0.3.2 (20 December 2026)
 

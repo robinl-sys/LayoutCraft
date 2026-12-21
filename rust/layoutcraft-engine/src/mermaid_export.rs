@@ -23,11 +23,11 @@ impl MermaidExport {
     }
 }
 
-fn text_of<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text_of<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn id_string(v: &Value) -> String {
+pub(crate) fn id_string(v: &Value) -> String {
     match v.get("visioId") {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -39,7 +39,7 @@ fn id_string(v: &Value) -> String {
     }
 }
 
-fn end_id(e: Option<&Value>) -> String {
+pub(crate) fn end_id(e: Option<&Value>) -> String {
     let raw = match e.and_then(|e| e.get("shapeId")) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -53,7 +53,7 @@ fn node_text(label: &str) -> String {
     label.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "<br/>").replace('"', "#quot;").trim().to_string()
 }
 
-fn note(notes: &mut Vec<String>, text: String) {
+pub(crate) fn note(notes: &mut Vec<String>, text: String) {
     if !notes.contains(&text) {
         notes.push(text);
     }
@@ -64,7 +64,7 @@ fn num(value: f64) -> String {
 }
 
 /// The kind of a node, or None for a shape that is not a plain closed outline.
-fn node_kind(shape: &Value) -> Option<Kind> {
+pub(crate) fn node_kind(shape: &Value) -> Option<Kind> {
     match text_of(shape, "type") {
         "rect" => Some(Kind::Rectangle),
         "custom" => {

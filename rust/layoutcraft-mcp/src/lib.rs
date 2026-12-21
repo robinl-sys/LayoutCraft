@@ -455,7 +455,9 @@ impl Server {
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
                     "share" => self.engine.export_share_file()?.html,
                     "mermaid" => self.engine.export_mermaid(p)?.text,
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid or share".into()),
+                    "dot" => self.engine.export_dot(p)?.text,
+                    "graphml" => self.engine.export_graphml(p)?.text,
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, dot, graphml or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -1896,6 +1898,17 @@ mod tests {
         assert!(!err && out.starts_with("wrote flow.mmd"), "{out}");
         let text = std::fs::read_to_string(dir.join("flow.mmd")).unwrap();
         assert!(text.starts_with("flowchart TD") && text.contains("Start"), "{text}");
+        // DOT and GraphML write the same page: nodes with their labels and shapes, glued connectors as edges
+        let (err, dot) = call(&mut s, "export", json!({"format":"dot","page":1}));
+        assert!(!err && dot.starts_with("digraph G {") && dot.contains("Start") && dot.contains("->"), "{dot}");
+        let (err, out) = call(&mut s, "export", json!({"format":"dot","page":1,"path":"flow.dot"}));
+        assert!(!err && out.starts_with("wrote flow.dot"), "{out}");
+        assert!(std::fs::read_to_string(dir.join("flow.dot")).unwrap().starts_with("digraph G {"));
+        let (err, graphml) = call(&mut s, "export", json!({"format":"graphml","page":1}));
+        assert!(!err && graphml.contains("<graphml") && graphml.contains(">Start<") && graphml.contains("<edge "), "{graphml}");
+        let (err, out) = call(&mut s, "export", json!({"format":"graphml","page":1,"path":"flow.graphml"}));
+        assert!(!err && out.starts_with("wrote flow.graphml"), "{out}");
+        assert!(std::fs::read_to_string(dir.join("flow.graphml")).unwrap().contains("<graphml"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

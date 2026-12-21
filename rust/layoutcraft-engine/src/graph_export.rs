@@ -1,0 +1,329 @@
+//! A page written as Graphviz DOT or GraphML (the graph shapes the DOT and GraphML readers of `dot.rs` and `graphml.rs` draw):
+//! shapes as nodes (plain boxes, rounded boxes, ellipses and diamonds), glued connectors as directed edges with their text.
+//! Anything that cannot be written is in `notes`, never dropped silently.
+use serde_json::{json, Value};
+
+use crate::excalidraw_export::Kind;
+use crate::mermaid_export::{end_id, id_string, node_kind, note, text_of};
+use crate::Engine;
+
+/// The result of `Engine::export_dot` / `Engine::export_graphml`: the text and what it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphExport {
+    pub text: String,
+    pub nodes: usize,
+    pub edges: usize,
+    pub notes: Vec<String>,
+}
+
+impl GraphExport {
+    pub fn to_json(&self) -> Value {
+        json!({"text": self.text, "nodes": self.nodes, "edges": self.edges, "notes": self.notes})
+    }
+}
+
+struct Node<'a> {
+    shape_id: String,
+    shape: &'a Value,
+    kind: Kind,
+    rounded: bool,
+    label: String,
+    cx: f64,
+    cy: f64,
+}
+
+fn collect_nodes<'a>(shapes: &'a [Value], notes: &mut Vec<String>) -> Vec<Node<'a>> {
+    let mut nodes: Vec<Node<'a>> = Vec::new();
+    let mut skipped = 0usize;
+    let mut seen: Vec<String> = Vec::new();
+    for shape in shapes {
+        if shape.get("layerHidden").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(kind) = node_kind(shape) else {
+            skipped += 1;
+            continue;
+        };
+        let shape_id = id_string(shape);
+        if seen.contains(&shape_id) {
+            continue;
+        }
+        seen.push(shape_id.clone());
+        let (x, y, w, h) = (
+            shape.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+            shape.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+            shape.get("w").and_then(Value::as_f64).unwrap_or(0.0),
+            shape.get("h").and_then(Value::as_f64).unwrap_or(0.0),
+        );
+        nodes.push(Node {
+            shape_id,
+            shape,
+            kind,
+            rounded: shape.get("rounding").and_then(Value::as_f64).unwrap_or(0.0) > 0.0,
+            label: text_of(shape, "label").to_string(),
+            cx: x + w / 2.0,
+            cy: y + h / 2.0,
+        });
+    }
+    if skipped > 0 {
+        note(notes, format!("{skipped} shape(s) that are not a plain box, ellipse or diamond are not written"));
+    }
+    nodes
+}
+
+fn direction(nodes: &[Node]) -> bool {
+    let (min_x, max_x) = nodes.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), n| (a.min(n.cx), b.max(n.cx)));
+    let (min_y, max_y) = nodes.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), n| (a.min(n.cy), b.max(n.cy)));
+    (max_x - min_x) > (max_y - min_y) * 1.2
+}
+
+fn arrows(c: &Value) -> (bool, bool) {
+    let end = c.get("arrowEnd").and_then(Value::as_str).unwrap_or("filled");
+    let start = c.get("arrowStart").and_then(Value::as_str).unwrap_or("none");
+    (start != "none", end != "none")
+}
+
+/// The label escaped for a DOT double-quoted string.
+fn dot_text(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"").replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\\n")
+}
+
+/// The XML text of a value, escaping `&`, `<` and `>`.
+fn xml_text(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn has_unwritten_style(v: &Value) -> bool {
+    v.get("bold").and_then(Value::as_bool) == Some(true)
+        || v.get("italic").and_then(Value::as_bool) == Some(true)
+        || v.get("underline").and_then(Value::as_bool) == Some(true)
+        || v.get("fontFamily").and_then(Value::as_str).is_some_and(|family| !family.trim().is_empty())
+        || v.get("fillOpacity").and_then(Value::as_f64).is_some_and(|opacity| opacity < 0.999)
+        || v.get("strokeOpacity").and_then(Value::as_f64).is_some_and(|opacity| opacity < 0.999)
+        || v.get("fillGradient").is_some()
+        || v.get("fillPattern").is_some()
+}
+
+fn style_list(parts: &[&str]) -> String {
+    parts.iter().filter(|part| !part.is_empty()).cloned().collect::<Vec<_>>().join(",")
+}
+
+impl Engine {
+    /// Page `page` as Graphviz DOT text (`digraph` with `rankdir`, nodes with their label, shape and look, glued connectors as
+    /// directed edges with their label and line look). What is not written is in `notes`.
+    pub fn export_dot(&self, page: usize) -> Result<GraphExport, String> {
+        let document = self.document().ok_or("no document")?;
+        let model = serde_json::to_value(document).map_err(|e| e.to_string())?;
+        let page_value = model["pages"].get(page).ok_or("There is no such page to export")?;
+        let shapes: &[Value] = page_value["shapes"].as_array().map_or(&[], Vec::as_slice);
+        let connectors: &[Value] = page_value["connectors"].as_array().map_or(&[], Vec::as_slice);
+        let mut notes: Vec<String> = Vec::new();
+        let nodes = collect_nodes(shapes, &mut notes);
+        if nodes.is_empty() {
+            return Err("the page has no shapes that can be written as DOT nodes".to_string());
+        }
+        let mut by_shape: std::collections::HashMap<String, usize> = Default::default();
+        for (at, node) in nodes.iter().enumerate() {
+            by_shape.insert(node.shape_id.clone(), at);
+        }
+        let mut text = String::from("digraph G {\n");
+        text.push_str(&format!("  rankdir={};\n", if direction(&nodes) { "LR" } else { "TB" }));
+        let mut unwritten = false;
+        for (at, node) in nodes.iter().enumerate() {
+            let shape = node.shape;
+            let mut attrs: Vec<String> = vec![format!("label=\"{}\"", dot_text(&node.label))];
+            let shape_name = match node.kind {
+                Kind::Ellipse => "ellipse",
+                Kind::Diamond => "diamond",
+                _ => "box",
+            };
+            attrs.push(format!("shape={shape_name}"));
+            let fill = text_of(shape, "fill");
+            let stroke = text_of(shape, "stroke");
+            let dash = match text_of(shape, "strokeStyle") {
+                "dashed" => "dashed",
+                "dotted" => "dotted",
+                _ => "",
+            };
+            let filled = fill.starts_with('#');
+            let rounded_style = if node.rounded { "rounded" } else { "" };
+            let style = style_list(&[if filled { "filled" } else { "" }, rounded_style, dash]);
+            if !style.is_empty() {
+                attrs.push(format!("style=\"{style}\""));
+            }
+            if filled {
+                attrs.push(format!("fillcolor=\"{fill}\""));
+            }
+            if stroke.starts_with('#') {
+                attrs.push(format!("color=\"{stroke}\""));
+                if let Some(width) = shape.get("strokeWidth").and_then(Value::as_f64).filter(|width| *width > 0.0) {
+                    attrs.push(format!("penwidth={width}"));
+                }
+            }
+            let color = text_of(shape, "textColor");
+            if color.starts_with('#') {
+                attrs.push(format!("fontcolor=\"{color}\""));
+            }
+            if let Some(size) = shape.get("fontSize").and_then(Value::as_f64).filter(|size| *size > 0.0) {
+                // the model keeps text sizes in pixels; Graphviz counts points (72 per inch against 96 pixels)
+                attrs.push(format!("fontsize={:.1}", size * 0.75));
+            }
+            unwritten |= has_unwritten_style(shape);
+            text.push_str(&format!("  n{} [{}];\n", at + 1, attrs.join(", ")));
+        }
+        let mut edges = 0usize;
+        let mut loose = 0usize;
+        for c in connectors {
+            let (Some(&from), Some(&to)) = (by_shape.get(&end_id(c.get("from"))), by_shape.get(&end_id(c.get("to")))) else {
+                loose += 1;
+                continue;
+            };
+            let mut attrs: Vec<String> = Vec::new();
+            let label = text_of(c, "label").trim();
+            if !label.is_empty() {
+                attrs.push(format!("label=\"{}\"", dot_text(label)));
+            }
+            let (start_arrow, end_arrow) = arrows(c);
+            match (start_arrow, end_arrow) {
+                (true, true) => attrs.push("dir=both".to_string()),
+                (false, false) => attrs.push("dir=none".to_string()),
+                (true, false) => attrs.push("dir=back".to_string()),
+                (false, true) => {}
+            }
+            let stroke = text_of(c, "stroke");
+            if stroke.starts_with('#') {
+                attrs.push(format!("color=\"{stroke}\""));
+            }
+            if let Some(width) = c.get("strokeWidth").and_then(Value::as_f64).filter(|width| *width > 0.0) {
+                attrs.push(format!("penwidth={width}"));
+            }
+            match text_of(c, "strokeStyle") {
+                "dashed" => attrs.push("style=dashed".to_string()),
+                "dotted" => attrs.push("style=dotted".to_string()),
+                _ => {}
+            }
+            unwritten |= has_unwritten_style(c);
+            if attrs.is_empty() {
+                text.push_str(&format!("  n{} -> n{};\n", from + 1, to + 1));
+            } else {
+                text.push_str(&format!("  n{} -> n{} [{}];\n", from + 1, to + 1, attrs.join(", ")));
+            }
+            edges += 1;
+        }
+        text.push_str("}\n");
+        if loose > 0 {
+            note(&mut notes, format!("{loose} connector(s) without two glued shape ends are not written"));
+        }
+        if unwritten {
+            note(&mut notes, "bold, italic, underline, font family, opacity, gradients and patterns are not written".to_string());
+        }
+        note(&mut notes, "positions are not written: Graphviz stores no layout".to_string());
+        Ok(GraphExport { text, nodes: nodes.len(), edges, notes })
+    }
+
+    /// Page `page` as GraphML text: nodes with their label and shape (`box`, `rounded`, `ellipse`, `diamond`), glued
+    /// connectors as directed edges with their label. What is not written is in `notes`.
+    pub fn export_graphml(&self, page: usize) -> Result<GraphExport, String> {
+        let document = self.document().ok_or("no document")?;
+        let model = serde_json::to_value(document).map_err(|e| e.to_string())?;
+        let page_value = model["pages"].get(page).ok_or("There is no such page to export")?;
+        let shapes: &[Value] = page_value["shapes"].as_array().map_or(&[], Vec::as_slice);
+        let connectors: &[Value] = page_value["connectors"].as_array().map_or(&[], Vec::as_slice);
+        let mut notes: Vec<String> = Vec::new();
+        let nodes = collect_nodes(shapes, &mut notes);
+        if nodes.is_empty() {
+            return Err("the page has no shapes that can be written as GraphML nodes".to_string());
+        }
+        let mut by_shape: std::collections::HashMap<String, usize> = Default::default();
+        for (at, node) in nodes.iter().enumerate() {
+            by_shape.insert(node.shape_id.clone(), at);
+        }
+        let mut text = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<graphml xmlns=\"http://graphml.graphdrawing.org/xmlns\">\n  <key id=\"d0\" for=\"node\" attr.name=\"label\" attr.type=\"string\"/>\n  <key id=\"d1\" for=\"node\" attr.name=\"shape\" attr.type=\"string\"/>\n  <key id=\"d2\" for=\"edge\" attr.name=\"label\" attr.type=\"string\"/>\n  <graph id=\"G\" edgedefault=\"directed\">\n",
+        );
+        for (at, node) in nodes.iter().enumerate() {
+            let shape_name = match node.kind {
+                Kind::Ellipse => "ellipse",
+                Kind::Diamond => "diamond",
+                _ if node.rounded => "rounded",
+                _ => "box",
+            };
+            text.push_str(&format!("    <node id=\"n{}\">\n      <data key=\"d0\">{}</data>\n      <data key=\"d1\">{}</data>\n    </node>\n", at + 1, xml_text(&node.label), shape_name));
+        }
+        let mut edges = 0usize;
+        let mut loose = 0usize;
+        for c in connectors {
+            let (Some(&from), Some(&to)) = (by_shape.get(&end_id(c.get("from"))), by_shape.get(&end_id(c.get("to")))) else {
+                loose += 1;
+                continue;
+            };
+            let label = text_of(c, "label").trim();
+            if label.is_empty() {
+                text.push_str(&format!("    <edge id=\"e{}\" source=\"n{}\" target=\"n{}\"/>\n", edges + 1, from + 1, to + 1));
+            } else {
+                text.push_str(&format!("    <edge id=\"e{}\" source=\"n{}\" target=\"n{}\">\n      <data key=\"d2\">{}</data>\n    </edge>\n", edges + 1, from + 1, to + 1, xml_text(label)));
+            }
+            edges += 1;
+        }
+        text.push_str("  </graph>\n</graphml>\n");
+        if loose > 0 {
+            note(&mut notes, format!("{loose} connector(s) without two glued shape ends are not written"));
+        }
+        note(&mut notes, "positions, colours and styles are not written: GraphML stores them in tool-specific data".to_string());
+        Ok(GraphExport { text, nodes: nodes.len(), edges, notes })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Engine;
+
+    #[test]
+    fn dot_writes_nodes_edges_and_their_look_with_notes_for_what_it_cannot_say() {
+        let mut engine = Engine::default();
+        engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+        let rounded = engine.draw(0, 1, 1.0, 1.0, 3.0, 2.0).unwrap();
+        engine.edit(0, 8, &format!("{rounded}\nStart"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let diamond = engine.draw(0, 3, 5.0, 1.0, 7.0, 2.0).unwrap();
+        engine.edit(0, 8, &format!("{diamond}\nOk?"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let line = engine.add_connector(0, &rounded, None, &diamond, None).unwrap();
+        engine.edit(0, 8, &format!("{line}\nyes"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        engine.add_connector_between(0, &crate::EndTarget::Glue(rounded.clone(), None), &crate::EndTarget::Free(9.0, 7.0)).unwrap();
+        engine.draw(0, 4, 1.0, 5.0, 2.0, 6.0).unwrap(); // a triangle: not written
+        let made = engine.export_dot(0).unwrap();
+        assert_eq!((made.nodes, made.edges), (2, 1), "{}", made.text);
+        assert!(made.text.starts_with("digraph G {\n"), "{}", made.text);
+        assert!(made.text.contains("rankdir=LR;"), "{}", made.text);
+        assert!(made.text.contains("n1 [label=\"Start\", shape=box"), "{}", made.text);
+        assert!(made.text.contains("style=\"filled,rounded\""), "{}", made.text);
+        assert!(made.text.contains("n2 [label=\"Ok?\", shape=diamond"), "{}", made.text);
+        assert!(made.text.contains("n1 -> n2 [label=\"yes\""), "{}", made.text);
+        let said = made.notes.join(" | ");
+        assert!(said.contains("not a plain box") && said.contains("without two glued shape ends") && said.contains("positions"), "{said}");
+    }
+
+    #[test]
+    fn graphml_writes_nodes_shapes_and_edges_and_reads_back() {
+        let mut engine = Engine::default();
+        engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+        let a = engine.draw(0, 0, 1.0, 1.0, 3.0, 2.0).unwrap();
+        engine.edit(0, 8, &format!("{a}\nStart & <go>"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let b = engine.draw(0, 1, 5.0, 1.0, 7.0, 2.0).unwrap();
+        engine.edit(0, 8, &format!("{b}\nNext"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let c = engine.draw(0, 3, 3.0, 4.0, 5.0, 5.5).unwrap();
+        engine.edit(0, 8, &format!("{c}\nChoose"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let line = engine.add_connector(0, &a, None, &b, None).unwrap();
+        engine.edit(0, 8, &format!("{line}\nyes"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let made = engine.export_graphml(0).unwrap();
+        assert_eq!((made.nodes, made.edges), (3, 1));
+        assert!(made.text.contains("<data key=\"d0\">Start &amp; &lt;go&gt;</data>"), "{}", made.text);
+        assert!(made.text.contains("<data key=\"d1\">box</data>") && made.text.contains("<data key=\"d1\">rounded</data>") && made.text.contains("<data key=\"d1\">diamond</data>"), "{}", made.text);
+        assert!(made.text.contains("<data key=\"d2\">yes</data>"), "{}", made.text);
+        assert!(made.notes.iter().any(|note| note.contains("positions")), "{:?}", made.notes);
+        // reading it back gives the same nodes, shapes, labels and edges
+        let mut again = Engine::default();
+        again.new_blank(8.0, 6.0, false, "P").unwrap();
+        let imported = again.import_graphml(&made.text, "Back").unwrap();
+        assert_eq!((imported.nodes, imported.connectors), (3, 1), "{:?}", imported.losses);
+    }
+}

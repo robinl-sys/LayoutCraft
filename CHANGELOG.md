@@ -79,6 +79,9 @@ the GitHub releases page.
 - File picker for CSV tables: the "Diagram from a table" and "Link data to shapes" windows have a Choose file...
   button that opens a file dialog for `.csv`, `.tsv` and `.txt` and loads the file, beside the typed path and Load
   (the browser says choosing a table file is not available) (#349).
+- Presentation (.pptx) export writes the drawing's document properties (title, subject, creator, keywords, description,
+  category) into `docProps/core.xml`, with the content type and package relationship; with every property empty the
+  package has no core properties part, as before (#349).
 
 ## 0.3.2 (20 December 2026)
 

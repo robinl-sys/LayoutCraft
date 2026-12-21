@@ -225,5 +225,11 @@ same package (`desktop_export` in `layoutcraft-app/src/main.rs`); the status lin
 editable shapes. Test: `the_export_window_offers_a_presentation` (the window lists it and the desktop path writes a presentation package, not the
 SVG fallback).
 
+2026-12-21. **Document properties in the presentation:** when any of the drawing's properties are set (title, subject, creator,
+keywords, description, category — the fields of File > Document Properties), the package carries them in `docProps/core.xml`
+(`dc:title`, `dc:subject`, `dc:creator`, `cp:keywords`, `dc:description`, `cp:category`), with the content type and package
+relationship that part needs; with all of them empty there is no `docProps/core.xml` and the package is as before. Test:
+`document_properties_are_written_into_the_presentation`.
+
 Not built: speaker notes, editable shapes on the slides, a choice of pages, hyperlinks.
 

@@ -525,7 +525,8 @@ impl Server {
                     "mermaid" => self.engine.export_mermaid(p)?.text,
                     "dot" => self.engine.export_dot(p)?.text,
                     "graphml" => self.engine.export_graphml(p)?.text,
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, dot, graphml or share".into()),
+                    "bpmn-doc" => self.engine.bpmn_documentation(p)?.html,
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, dot, graphml, bpmn-doc or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -2013,6 +2014,14 @@ mod tests {
         assert!(call(&mut s, "export_bpmn", json!({"path":"../x.bpmn"})).0, "outside the root");
         assert!(call(&mut s, "import_bpmn", json!({"path":"../in.bpmn"})).0, "outside the root");
         assert!(call(&mut s, "import_bpmn", json!({"path":"out/back.txt"})).0, "wrong extension");
+        // one page as process documentation HTML, returned or written below the root
+        let (err, html) = call(&mut s, "export", json!({"format":"bpmn-doc","page":0}));
+        assert!(!err, "{html}");
+        assert!(html.starts_with("<!doctype html>") && html.contains("<svg") && html.contains("Check order") && html.contains("Glossary"), "the documentation is HTML with the diagram and its elements");
+        let (err, out) = call(&mut s, "export", json!({"format":"bpmn-doc","page":0,"path":"out/process.html"}));
+        assert!(!err, "{out}");
+        assert!(std::fs::read_to_string(dir.join("out/process.html")).unwrap().contains("Process_Shop"), "the written documentation is under the root");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-doc","path":"../process.html"})).0, "outside the root is refused");
         std::fs::remove_dir_all(&dir).ok();
     }
 

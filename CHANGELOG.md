@@ -11,7 +11,8 @@ the GitHub releases page.
 
 - BPMN process documentation (engine): `Engine::bpmn_documentation(page)` makes a standalone HTML page from the drawing's BPMN
   export with its processes and pools, the diagram as inline SVG, a table of elements (name, type, pool/lane, documentation), the export's
-  notes and a glossary, with all model text escaped; no Word/Excel or host button yet (#354).
+  notes and a glossary, with all model text escaped; MCP `export` format `bpmn-doc` returns it or writes it below the root. No Word/Excel
+  or desktop export button yet (#354).
 - `cargo xtask bpmn-miwg` draws, renders, checks and writes back every file of the local BPMN MIWG reference set and prints a pass,
   partial and fail table (saved in `docs/77-bpmn-miwg.md`; test ids and counts only, the reference files stay uncommitted) (#354).
 - New from template: a built-in **BPMN diagram** starter of our own on US Letter or A4: one pool with Sales and Warehouse lanes, an order

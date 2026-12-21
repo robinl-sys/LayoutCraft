@@ -45,5 +45,15 @@
   "background.paper": "Paper colour...",
   "paper.title": "Paper colour",
   "paper.note": "Only the view: the drawing, its export and its print are not changed.",
-  "paper.white": "White"
+  "paper.white": "White",
+  "container.title": "Container",
+  "container.note": "This container only; what it holds is not changed.",
+  "container.margin": "Margin",
+  "container.margin_label": "Container margin in inches",
+  "container.fit_note": "Fit to contents uses this margin.",
+  "container.grows": "Grow as needed when a shape joins",
+  "container.grows_hover": "Take the room the margin and heading need, and never shrink",
+  "container.styles": "Styles...",
+  "container.styles_hover": "Apply one of the drawing's styles to this container",
+  "container.look_note": "LayoutCraft has one container look; line, fill and text come from the drawing's styles."
 }

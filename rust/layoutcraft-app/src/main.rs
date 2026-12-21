@@ -13836,31 +13836,31 @@ impl LayoutCraftApp {
             return;
         }
         let (mut open, mut margin_changed, mut grows_changed) = (true, false, false);
-        egui::Window::new("Container").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.label("This container only; what it holds is not changed.");
+        egui::Window::new(i18n::tr("container.title")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(i18n::tr("container.note"));
             ui.horizontal(|ui| {
-                let label = ui.label("Margin");
+                let label = ui.label(i18n::tr("container.margin"));
                 let field = ui
                     .add(egui::DragValue::new(&mut draft.margin).range(0.0..=5.0).speed(0.01).suffix(" in").update_while_editing(false))
                     .labelled_by(label.id);
-                ui.ctx().accesskit_node_builder(field.id, |node| node.set_label("Container margin in inches"));
+                ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(i18n::tr("container.margin_label")));
                 if field.changed() {
                     margin_changed = true;
                 }
             });
-            ui.label(egui::RichText::new("Fit to contents uses this margin.").small().weak());
-            if ui.checkbox(&mut draft.grows, "Grow as needed when a shape joins").on_hover_text("Take the room the margin and heading need, and never shrink").changed() {
+            ui.label(egui::RichText::new(i18n::tr("container.fit_note")).small().weak());
+            if ui.checkbox(&mut draft.grows, i18n::tr("container.grows")).on_hover_text(i18n::tr("container.grows_hover")).changed() {
                 grows_changed = true;
             }
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.button("Styles...").on_hover_text("Apply one of the drawing's styles to this container").clicked() {
+                if ui.button(i18n::tr("container.styles")).on_hover_text(i18n::tr("container.styles_hover")).clicked() {
                     self.selected = Some(draft.id.clone());
                     self.extra_selected.clear();
                     self.style_pick = Some(styles::StylePick::default());
                 }
             });
-            ui.label(egui::RichText::new("LayoutCraft has one container look; line, fill and text come from the drawing's styles.").small().weak());
+            ui.label(egui::RichText::new(i18n::tr("container.look_note")).small().weak());
         });
         if margin_changed {
             let result = self.engine.set_container_margin(self.page_index, &draft.id, draft.margin);

@@ -255,5 +255,19 @@
   "link.rows_preview": "{rows} row(s). Columns: {columns}",
   "link.nothing": "Nothing to link yet: a header row and at least one row are needed.",
   "link.cannot_read": "Cannot read this table: {error}",
-  "link.link_button": "Link the data"
+  "link.link_button": "Link the data",
+  "checkfile.title": "Check a file",
+  "checkfile.can_open": "LayoutCraft can open this file.",
+  "checkfile.cannot_open": "LayoutCraft cannot open this file.",
+  "checkfile.count": "{errors} errors, {warnings} warnings. {verdict}",
+  "checkfile.nothing": "Nothing found.",
+  "checkfile.copy": "Copy the list",
+  "repair.title": "Open and Repair",
+  "repair.repaired": "repaired",
+  "repair.lost": "lost",
+  "repair.row": "{heading}:{place} {message}",
+  "repair.still_wrong": "still wrong, {severity}: {rule}{place}: {message}",
+  "repair.nothing": "Nothing needed repair.",
+  "repair.note": "This is a repaired copy: the file itself was not changed. Use Save as to keep the copy.",
+  "rename.title": "Rename page"
 }

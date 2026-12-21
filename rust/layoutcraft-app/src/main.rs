@@ -23853,12 +23853,14 @@ impl eframe::App for LayoutCraftApp {
             let mut open = true;
             let mut copy = None;
             if let Some((name, report)) = &self.package_report {
-                egui::Window::new("Check a file").open(&mut open).collapsible(false).default_width(560.0).show(&ctx, |ui| {
+                egui::Window::new(i18n::tr("checkfile.title")).open(&mut open).collapsible(false).default_width(560.0).show(&ctx, |ui| {
                     ui.set_max_width(560.0);
                     ui.strong(name);
                     let count = |key: &str| report[key].as_u64().unwrap_or(0);
-                    let verdict = if report["opens"].as_bool().unwrap_or(false) { "LayoutCraft can open this file." } else { "LayoutCraft cannot open this file." };
-                    ui.label(format!("{} errors, {} warnings. {verdict}", count("errors"), count("warnings")));
+                    let verdict = if report["opens"].as_bool().unwrap_or(false) { i18n::tr("checkfile.can_open") } else { i18n::tr("checkfile.cannot_open") };
+                    let errors = count("errors").to_string();
+                    let warnings = count("warnings").to_string();
+                    ui.label(i18n::trf("checkfile.count", &[("errors", &errors), ("warnings", &warnings), ("verdict", &verdict)]));
                     let rows = report["diagnostics"].as_array().cloned().unwrap_or_default();
                     let lines: Vec<String> = rows
                         .iter()
@@ -23869,14 +23871,14 @@ impl eframe::App for LayoutCraftApp {
                         })
                         .collect();
                     if lines.is_empty() {
-                        ui.label("Nothing found.");
+                        ui.label(i18n::tr("checkfile.nothing"));
                     }
                     egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                         for line in &lines {
                             ui.add(egui::Label::new(line.as_str()).wrap());
                         }
                     });
-                    if ui.button("Copy the list").clicked() {
+                    if ui.button(i18n::tr("checkfile.copy")).clicked() {
                         copy = Some(format!("{name}\n{}", lines.join("\n")));
                     }
                 });
@@ -23892,29 +23894,31 @@ impl eframe::App for LayoutCraftApp {
             let mut open = true;
             let mut copy = None;
             if let Some((name, report)) = &self.repair_report {
-                egui::Window::new("Open and Repair").open(&mut open).collapsible(false).default_width(560.0).show(&ctx, |ui| {
+                egui::Window::new(i18n::tr("repair.title")).open(&mut open).collapsible(false).default_width(560.0).show(&ctx, |ui| {
                     ui.set_max_width(560.0);
                     ui.strong(name);
                     let rows = |key: &str| report[key].as_array().cloned().unwrap_or_default();
                     let text = |row: &serde_json::Value, key: &str| row[key].as_str().unwrap_or("").to_string();
                     let mut lines: Vec<String> = Vec::new();
-                    for (heading, key) in [("repaired", "fixed"), ("lost", "dropped")] {
+                    for (heading, key) in [("repair.repaired", "fixed"), ("repair.lost", "dropped")] {
                         for row in rows(key) {
                             let place = if text(&row, "part").is_empty() { String::new() } else { format!(" [{}]", text(&row, "part")) };
-                            lines.push(format!("{heading}:{place} {}", text(&row, "message")));
+                            let message = text(&row, "message");
+                            lines.push(i18n::trf("repair.row", &[("heading", &i18n::tr(heading)), ("place", &place), ("message", &message)]));
                         }
                     }
                     for row in report["remaining"]["diagnostics"].as_array().cloned().unwrap_or_default() {
                         let place = if text(&row, "part").is_empty() { String::new() } else { format!(" [{}]", text(&row, "part")) };
-                        lines.push(format!("still wrong, {}: {}{place}: {}", text(&row, "severity"), text(&row, "rule"), text(&row, "message")));
+                        let (severity, rule, message) = (text(&row, "severity"), text(&row, "rule"), text(&row, "message"));
+                        lines.push(i18n::trf("repair.still_wrong", &[("severity", &severity), ("rule", &rule), ("place", &place), ("message", &message)]));
                     }
-                    ui.label(if lines.is_empty() { "Nothing needed repair." } else { "This is a repaired copy: the file itself was not changed. Use Save as to keep the copy." });
+                    ui.label(if lines.is_empty() { i18n::tr("repair.nothing") } else { i18n::tr("repair.note") });
                     egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                         for line in &lines {
                             ui.add(egui::Label::new(line.as_str()).wrap());
                         }
                     });
-                    if ui.button("Copy the list").clicked() {
+                    if ui.button(i18n::tr("checkfile.copy")).clicked() {
                         copy = Some(format!("{name}\n{}", lines.join("\n")));
                     }
                 });
@@ -23930,13 +23934,13 @@ impl eframe::App for LayoutCraftApp {
         let mut rename_apply = None;
         let mut rename_cancel = false;
         if let Some(name) = &mut self.page_rename {
-            egui::Window::new("Rename page").collapsible(false).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("rename.title")).collapsible(false).show(&ctx, |ui| {
                 let edit = ui.text_edit_singleline(name);
                 ui.horizontal(|ui| {
-                    if ui.button("OK").clicked() || (edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))) {
+                    if ui.button(i18n::tr("common.ok")).clicked() || (edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))) {
                         rename_apply = Some(name.clone());
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(i18n::tr("common.cancel")).clicked() {
                         rename_cancel = true;
                     }
                 });

@@ -179,5 +179,12 @@
   "recover.kept": "{name} (kept {age})",
   "recover.open": "Open",
   "recover.open_hover": "Open the copy as a new unsaved drawing",
-  "recover.discard": "Discard"
+  "recover.discard": "Discard",
+  "version.title": "Version history",
+  "version.only_files": "Versions are kept for a drawing that was saved to a file: each Save keeps what the file held before.",
+  "version.none": "No earlier version of this file is kept yet. The next Save keeps what the file holds now.",
+  "version.list": "Earlier contents of this file, newest first (the last {keep} are kept). Opening one makes a new, unsaved drawing; the file is not changed.",
+  "version.line": "{age}, {size} KB",
+  "version.open": "Open {text}",
+  "version.compare": "Compare version {number} with the drawing ({text})"
 }

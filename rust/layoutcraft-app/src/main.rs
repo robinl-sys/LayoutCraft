@@ -23595,23 +23595,27 @@ impl eframe::App for LayoutCraftApp {
                 (Some(root), Some(path)) => Some(versions::list(root, path)),
                 _ => None,
             };
-            egui::Window::new("Version history").open(&mut open).collapsible(false).default_width(420.0).show(&ctx, |ui| match &list {
+            egui::Window::new(i18n::tr("version.title")).open(&mut open).collapsible(false).default_width(420.0).show(&ctx, |ui| match &list {
                 None => {
-                    ui.label("Versions are kept for a drawing that was saved to a file: each Save keeps what the file held before.");
+                    ui.label(i18n::tr("version.only_files"));
                 }
                 Some(list) if list.is_empty() => {
-                    ui.label("No earlier version of this file is kept yet. The next Save keeps what the file holds now.");
+                    ui.label(i18n::tr("version.none"));
                 }
                 Some(list) => {
-                    ui.label(format!("Earlier contents of this file, newest first (the last {} are kept). Opening one makes a new, unsaved drawing; the file is not changed.", versions::KEEP));
+                    let keep = versions::KEEP.to_string();
+                    ui.label(i18n::trf("version.list", &[("keep", &keep)]));
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for (index, version) in list.iter().enumerate() {
-                            let text = format!("{}, {} KB", versions::age(version.saved, host::now()), version.size.div_ceil(1024));
+                            let age = versions::age(version.saved, host::now());
+                            let size = version.size.div_ceil(1024).to_string();
+                            let text = i18n::trf("version.line", &[("age", &age), ("size", &size)]);
+                            let number = (index + 1).to_string();
                             ui.horizontal(|ui| {
-                                if ui.button(format!("Open {text}")).clicked() {
+                                if ui.button(i18n::trf("version.open", &[("text", &text)])).clicked() {
                                     chosen = Some(version.path.clone());
                                 }
-                                if ui.button(format!("Compare version {} with the drawing ({text})", index + 1)).clicked() {
+                                if ui.button(i18n::trf("version.compare", &[("number", &number), ("text", &text)])).clicked() {
                                     compare_version = Some((version.path.clone(), text.clone()));
                                 }
                             });

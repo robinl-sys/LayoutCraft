@@ -34,7 +34,7 @@ the GitHub releases page.
   and Grid, Background page, Paper colour, Container, Snap and Attach, Link to page, Page Overview, Outline, Hyperlinks, Borders & Titles,
   Shape Formulas, Page setup, Undo history, Recovered drawings, Version history, Diagram from a table, Check Drawing, Check Process, Compare
   Documents, Inventory report, Link data to shapes, Check a file, Open and Repair, Rename page, Lay out the page, Insert table, Review
-  changes, About, Welcome, What's New, AI assistant (MCP), Spell Check, Find, Edit text, Layers, Shape Fields, Named styles, Print and Print Preview, the frame of Keyboard shortcuts, the unsaved-changes and quit questions, the right-click menu of the page and the colour window, with shared `common.apply` / `common.cancel` /
+  changes, About, Welcome, What's New, AI assistant (MCP), Spell Check, Find, Edit text, Layers, Shape Fields, Named styles, Print and Print Preview, the frame of Keyboard shortcuts, the unsaved-changes and quit questions, the right-click menus of the page, the page tabs and the stencils and the colour window, with shared `common.apply` / `common.cancel` /
   `common.ok`; the key check
   test covers every key (#354).
 - File > New from template shows a preview picture of every built-in template above its button, drawn by the engine and our own renderer

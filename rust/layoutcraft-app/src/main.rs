@@ -19453,17 +19453,17 @@ impl LayoutCraftApp {
                         // the selected shapes of the shown page go to this one (dragging them onto the tab does the same)
                         let elsewhere = at != self.page_index && !self.all_selected().is_empty();
                         for (name, enabled, command) in [
-                            ("Move the selection here", elsewhere, Action::SelectionToPage(at, false)),
-                            ("Copy the selection here", elsewhere, Action::SelectionToPage(at, true)),
-                            ("Add a page", true, Action::PageAdd),
-                            ("Duplicate the page", true, Action::PageDuplicate),
-                            ("Rename the page", true, Action::PageRename),
-                            ("Move left", at > 0, Action::PageMove(-1)),
-                            ("Move right", at + 1 < count, Action::PageMove(1)),
-                            ("Delete the page", count > 1, Action::PageDelete),
-                            ("Make a background page", count > 1, Action::PageToBackground),
+                            ("tabmenu.move_the_selection_here", elsewhere, Action::SelectionToPage(at, false)),
+                            ("tabmenu.copy_the_selection_here", elsewhere, Action::SelectionToPage(at, true)),
+                            ("tabmenu.add_a_page", true, Action::PageAdd),
+                            ("tabmenu.duplicate_the_page", true, Action::PageDuplicate),
+                            ("tabmenu.rename_the_page", true, Action::PageRename),
+                            ("tabmenu.move_left", at > 0, Action::PageMove(-1)),
+                            ("tabmenu.move_right", at + 1 < count, Action::PageMove(1)),
+                            ("tabmenu.delete_the_page", count > 1, Action::PageDelete),
+                            ("tabmenu.make_a_background_page", count > 1, Action::PageToBackground),
                         ] {
-                            if ui.add_enabled(enabled, egui::Button::new(name)).clicked() {
+                            if ui.add_enabled(enabled, egui::Button::new(i18n::tr(name))).clicked() {
                                 *action = Some(command);
                                 ui.close();
                             }
@@ -21313,16 +21313,16 @@ impl eframe::App for LayoutCraftApp {
                         }
                         row.context_menu(|ui| {
                             if self.engine.stencil_writable(index) {
-                                if ui.button("Save stencil").clicked() {
+                                if ui.button(i18n::tr("stencilmenu.save_stencil")).clicked() {
                                     self.save_stencil(index, false);
                                     ui.close();
                                 }
-                                if ui.button("Save stencil as&").clicked() {
+                                if ui.button(i18n::tr("stencilmenu.save_stencil_as")).clicked() {
                                     self.save_stencil(index, true);
                                     ui.close();
                                 }
                             }
-                            if index != layoutcraft_engine::DOCUMENT_STENCIL && ui.button("Close this stencil").clicked() {
+                            if index != layoutcraft_engine::DOCUMENT_STENCIL && ui.button(i18n::tr("stencilmenu.close_this_stencil")).clicked() {
                                 close = Some(index);
                                 ui.close();
                             }
@@ -21414,18 +21414,18 @@ impl eframe::App for LayoutCraftApp {
                                 }
                                 // the web's Change Shape: the selected shape becomes an instance of this master
                                 response.context_menu(|ui| {
-                                    if ui.button("Place on the page").clicked() {
+                                    if ui.button(i18n::tr("mastermenu.place_on_the_page")).clicked() {
                                         self.armed_master = Some((index, id.clone(), mname.clone()));
                                         ui.close();
                                     }
-                                    if ui.add_enabled(can_replace, egui::Button::new("Replace the selected shape")).clicked() {
+                                    if ui.add_enabled(can_replace, egui::Button::new(i18n::tr("mastermenu.replace_the_selected_shape"))).clicked() {
                                         replace = Some((index, id.clone(), mname.clone()));
                                         ui.close();
                                     }
                                     if writable {
                                         ui.separator();
-                                        for (label, op) in [("Edit shape", stencilsave::MasterOp::Edit), ("Rename\u{2026}", stencilsave::MasterOp::Rename), ("Duplicate", stencilsave::MasterOp::Duplicate), ("Delete from the stencil", stencilsave::MasterOp::Delete), ("Move earlier", stencilsave::MasterOp::Move(false)), ("Move later", stencilsave::MasterOp::Move(true))] {
-                                            if ui.button(label).clicked() {
+                                        for (label, op) in [("mastermenu.edit_shape", stencilsave::MasterOp::Edit), ("mastermenu.rename_more", stencilsave::MasterOp::Rename), ("mastermenu.duplicate", stencilsave::MasterOp::Duplicate), ("mastermenu.delete_from_the_stencil", stencilsave::MasterOp::Delete), ("mastermenu.move_earlier", stencilsave::MasterOp::Move(false)), ("mastermenu.move_later", stencilsave::MasterOp::Move(true))] {
+                                            if ui.button(i18n::tr(label)).clicked() {
                                                 manage = Some((index, id.clone(), op));
                                                 ui.close();
                                             }

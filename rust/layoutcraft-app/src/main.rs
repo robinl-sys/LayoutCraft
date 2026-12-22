@@ -21746,83 +21746,83 @@ impl eframe::App for LayoutCraftApp {
                                     ui.close();
                                 }
                             };
-                            pick(ui, "Cut", true, Action::Cut);
-                            pick(ui, "Copy", true, Action::Copy);
-                            pick(ui, "Paste", can_paste, Action::Paste);
-                            pick(ui, "Duplicate", true, Action::Duplicate);
-                            pick(ui, "Delete", true, Action::DeleteSelected);
-                            pick(ui, "Reset scale and rotation", true, Action::ResetToMaster);
+                            pick(ui, &i18n::tr("menu.cut"), true, Action::Cut);
+                            pick(ui, &i18n::tr("menu.copy"), true, Action::Copy);
+                            pick(ui, &i18n::tr("menu.paste"), can_paste, Action::Paste);
+                            pick(ui, &i18n::tr("menu.duplicate"), true, Action::Duplicate);
+                            pick(ui, &i18n::tr("menu.delete"), true, Action::DeleteSelected);
+                            pick(ui, &i18n::tr("menu.reset_scale_and_rotation"), true, Action::ResetToMaster);
                             if let Some(pinned) = route_pinned {
-                                pick(ui, if pinned { "Route automatically" } else { "Keep this route" }, true, Action::PinRoute(!pinned));
+                                pick(ui, &i18n::tr(if pinned { "menu.route_automatically" } else { "menu.keep_this_route" }), true, Action::PinRoute(!pinned));
                             }
                             if several {
-                                pick(ui, "Keep the routes of the selected connectors", true, Action::PinRoutes { all: false, pinned: true });
-                                pick(ui, "Route the selected connectors automatically", true, Action::PinRoutes { all: false, pinned: false });
+                                pick(ui, &i18n::tr("menu.keep_the_routes_of_the_selected_connectors"), true, Action::PinRoutes { all: false, pinned: true });
+                                pick(ui, &i18n::tr("menu.route_the_selected_connectors_automatically"), true, Action::PinRoutes { all: false, pinned: false });
                             }
                             if is_container {
                                 ui.separator();
-                                pick(ui, "Select contents", true, Action::SelectContents);
-                                pick(ui, "Fit to contents", true, Action::FitContainer);
-                                pick(ui, "Container settings...", true, Action::ContainerSettings);
-                                pick(ui, "Disband container", true, Action::DisbandContainer);
+                                pick(ui, &i18n::tr("menu.select_contents"), true, Action::SelectContents);
+                                pick(ui, &i18n::tr("menu.fit_to_contents"), true, Action::FitContainer);
+                                pick(ui, &i18n::tr("menu.container_settings"), true, Action::ContainerSettings);
+                                pick(ui, &i18n::tr("menu.disband_container"), true, Action::DisbandContainer);
                                 // a container with settings of its own can be locked; the entry says what it will do
                                 if let Some(locked) = lock {
-                                    pick(ui, if locked { "Unlock container membership" } else { "Lock container membership" }, true, Action::LockContainer(!locked));
+                                    pick(ui, &i18n::tr(if locked { "menu.unlock_container_membership" } else { "menu.lock_container_membership" }), true, Action::LockContainer(!locked));
                                 }
                             }
                             ui.separator();
-                            pick(ui, "Group", true, Action::Arrange(ArrangeCmd::Group));
-                            pick(ui, "Ungroup", true, Action::Arrange(ArrangeCmd::Ungroup));
+                            pick(ui, &i18n::tr("menu.group"), true, Action::Arrange(ArrangeCmd::Group));
+                            pick(ui, &i18n::tr("menu.ungroup"), true, Action::Arrange(ArrangeCmd::Ungroup));
                             ui.separator();
-                            pick(ui, "Bring to front", true, Action::Arrange(ArrangeCmd::Order(2)));
-                            pick(ui, "Bring forward", true, Action::Arrange(ArrangeCmd::Order(4)));
-                            pick(ui, "Send backward", true, Action::Arrange(ArrangeCmd::Order(5)));
-                            pick(ui, "Send to back", true, Action::Arrange(ArrangeCmd::Order(3)));
+                            pick(ui, &i18n::tr("menu.bring_to_front"), true, Action::Arrange(ArrangeCmd::Order(2)));
+                            pick(ui, &i18n::tr("menu.bring_forward"), true, Action::Arrange(ArrangeCmd::Order(4)));
+                            pick(ui, &i18n::tr("menu.send_backward"), true, Action::Arrange(ArrangeCmd::Order(5)));
+                            pick(ui, &i18n::tr("menu.send_to_back"), true, Action::Arrange(ArrangeCmd::Order(3)));
                             ui.separator();
-                            pick(ui, "Rotate left", true, Action::Arrange(ArrangeCmd::RotateLeft));
-                            pick(ui, "Rotate right", true, Action::Arrange(ArrangeCmd::RotateQuarter));
-                            pick(ui, "Flip horizontal", true, Action::Arrange(ArrangeCmd::Flip(false)));
-                            pick(ui, "Flip vertical", true, Action::Arrange(ArrangeCmd::Flip(true)));
+                            pick(ui, &i18n::tr("menu.rotate_left"), true, Action::Arrange(ArrangeCmd::RotateLeft));
+                            pick(ui, &i18n::tr("menu.rotate_right"), true, Action::Arrange(ArrangeCmd::RotateQuarter));
+                            pick(ui, &i18n::tr("menu.flip_horizontal"), true, Action::Arrange(ArrangeCmd::Flip(false)));
+                            pick(ui, &i18n::tr("menu.flip_vertical"), true, Action::Arrange(ArrangeCmd::Flip(true)));
                             ui.separator();
-                            pick(ui, "Edit text", true, Action::EditText);
+                            pick(ui, &i18n::tr("menu.edit_text"), true, Action::EditText);
                             if single_shape.is_some() && !connector_selected {
-                                pick(ui, "Add callout", true, Action::AddCallout);
-                                pick(ui, "Add box callout", true, Action::AddCalloutAs("box"));
-                                pick(ui, "Add oval callout", true, Action::AddCalloutAs("oval"));
+                                pick(ui, &i18n::tr("menu.add_callout"), true, Action::AddCallout);
+                                pick(ui, &i18n::tr("menu.add_box_callout"), true, Action::AddCalloutAs("box"));
+                                pick(ui, &i18n::tr("menu.add_oval_callout"), true, Action::AddCalloutAs("oval"));
                             }
                             if callout_selected {
-                                pick(ui, "Detach callout", true, Action::DetachCallout);
+                                pick(ui, &i18n::tr("menu.detach_callout"), true, Action::DetachCallout);
                             }
                             if single_shape.is_some() {
-                                pick(ui, "Link to page...", true, Action::LinkToPage);
+                                pick(ui, &i18n::tr("menu.link_to_page"), true, Action::LinkToPage);
                             }
                             if page_link.is_some() {
-                                pick(ui, "Go to the linked page", true, Action::GoToPageLink);
+                                pick(ui, &i18n::tr("menu.go_to_the_linked_page"), true, Action::GoToPageLink);
                             }
                             ui.separator();
-                            if ui.button("Add to stencil...").clicked() {
+                            if ui.button(i18n::tr("menu.add_to_stencil")).clicked() {
                                 self.begin_master();
                                 ui.close();
                             }
-                            pick(ui, "Style settings", true, Action::StyleSettings);
+                            pick(ui, &i18n::tr("menu.style_settings"), true, Action::StyleSettings);
                             if connector_selected {
-                                ui.menu_button("Insert shape on connector", |ui| {
-                                    for (kind, name) in [(0, "Rectangle"), (1, "Rounded rectangle"), (2, "Ellipse"), (3, "Diamond"), (4, "Triangle"), (5, "Text box")] {
-                                        if ui.button(name).clicked() {
+                                ui.menu_button(i18n::tr("menu.insert_shape_on_connector"), |ui| {
+                                    for (kind, name) in [(0, "menu.rectangle"), (1, "menu.rounded_rectangle"), (2, "menu.ellipse"), (3, "menu.diamond"), (4, "menu.triangle"), (5, "menu.text_box")] {
+                                        if ui.button(i18n::tr(name)).clicked() {
                                             action = Some(Action::InsertOnConnector(kind));
                                             ui.close();
                                         }
                                     }
                                 });
                             }
-                            if self.list_and_new_items().is_some() && ui.button("Add to list").clicked() {
+                            if self.list_and_new_items().is_some() && ui.button(i18n::tr("menu.add_to_list")).clicked() {
                                 action = Some(Action::AddToList);
                                 ui.close();
                             }
                             if !connector_selected {
-                                ui.menu_button("Make list", |ui| {
-                                    for (direction, name) in [(2, "Top to bottom"), (0, "Left to right"), (3, "Bottom to top"), (1, "Right to left")] {
-                                        if ui.button(name).clicked() {
+                                ui.menu_button(i18n::tr("menu.make_list"), |ui| {
+                                    for (direction, name) in [(2, "menu.top_to_bottom"), (0, "menu.left_to_right"), (3, "menu.bottom_to_top"), (1, "menu.right_to_left")] {
+                                        if ui.button(i18n::tr(name)).clicked() {
                                             action = Some(Action::MakeList(direction));
                                             ui.close();
                                         }
@@ -21830,7 +21830,7 @@ impl eframe::App for LayoutCraftApp {
                                 });
                             }
                             // opens the window; it stays as it is when it is open already
-                            if ui.button("Shape Fields").clicked() {
+                            if ui.button(i18n::tr("menu.shape_fields")).clicked() {
                                 if self.data_pane.is_none() {
                                     action = Some(Action::ShapeData);
                                 }
@@ -21843,25 +21843,25 @@ impl eframe::App for LayoutCraftApp {
                                     ui.close();
                                 }
                             };
-                            pick(ui, "Paste", can_paste, Action::Paste);
+                            pick(ui, &i18n::tr("menu.paste"), can_paste, Action::Paste);
                             ui.separator();
-                            pick(ui, "Insert table...", true, Action::InsertTable);
-                            pick(ui, "Lay out the page...", true, Action::AutoLayout);
-                            pick(ui, "Keep all routes", true, Action::PinRoutes { all: true, pinned: true });
-                            pick(ui, "Route all connectors automatically", true, Action::PinRoutes { all: true, pinned: false });
+                            pick(ui, &i18n::tr("menu.insert_table"), true, Action::InsertTable);
+                            pick(ui, &i18n::tr("menu.lay_out_the_page"), true, Action::AutoLayout);
+                            pick(ui, &i18n::tr("menu.keep_all_routes"), true, Action::PinRoutes { all: true, pinned: true });
+                            pick(ui, &i18n::tr("menu.route_all_connectors_automatically"), true, Action::PinRoutes { all: true, pinned: false });
                             ui.separator();
-                            pick(ui, "Page setup...", true, Action::PageSetup);
-                            pick(ui, "Fit page to window", true, Action::Fit);
+                            pick(ui, &i18n::tr("menu.page_setup"), true, Action::PageSetup);
+                            pick(ui, &i18n::tr("menu.fit_page_to_window"), true, Action::Fit);
                             ui.separator();
-                            ui.checkbox(&mut self.show_grid, "Grid");
-                            ui.checkbox(&mut self.snap_grid, "Snap to grid");
-                            ui.checkbox(&mut self.snap_shapes, "Snap to shapes");
-                            ui.checkbox(&mut self.snap_guides, "Snap to guides");
+                            ui.checkbox(&mut self.show_grid, i18n::tr("menu.grid"));
+                            ui.checkbox(&mut self.snap_grid, i18n::tr("menu.snap_to_grid"));
+                            ui.checkbox(&mut self.snap_shapes, i18n::tr("menu.snap_to_shapes"));
+                            ui.checkbox(&mut self.snap_guides, i18n::tr("menu.snap_to_guides"));
                             let mut keep = self.engine.pin_edited_routes();
-                            if ui.checkbox(&mut keep, "Keep a route I edit").changed() {
+                            if ui.checkbox(&mut keep, i18n::tr("menu.keep_a_route_i_edit")).changed() {
                                 self.engine.set_pin_edited_routes(keep);
                             }
-                            if ui.button("Snap and Attach...").clicked() {
+                            if ui.button(i18n::tr("menu.snap_and_attach")).clicked() {
                                 self.snap_open = true;
                                 ui.close();
                             }

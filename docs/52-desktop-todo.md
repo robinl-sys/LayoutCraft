@@ -517,7 +517,9 @@ The ring and the triangle are pointer-only; the sliders and the code field are t
 13). Tests: the colour maths and the triangle geometry (unit tests) and a frame test that the colour window shows the sliders and named swatches.
 Since 2026-12-21 the picker keeps up to 12 recently chosen colours in a **Recent** row of swatches (newest first, once each, named for
 assistive technology; a drag records the colour it ends on; kept for the session; the swatch pop-up records the colour it closes with).
-Under each of the six sliders a thin strip shows the colours along its travel (a picture only; the slider is the control). Not built: an eyedropper.
+Under each of the six sliders a thin strip shows the colours along its travel (a picture only; the slider is the control). The fill, line and text colour windows have **Pick from the page** (2026-12-22): the next click on the page takes the colour drawn
+there (over white paper) into the window, without changing the selection; Esc puts the eyedropper down. Test
+`the_eyedropper_takes_the_colour_of_the_clicked_spot`. Not built: picking from outside the page, or in the swatch pop-ups of other windows.
 
 
 ## Several documents open (todo T4-06)

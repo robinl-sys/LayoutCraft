@@ -128,6 +128,8 @@
   "colour.line": "Line colour",
   "colour.code": "Colour code (#rrggbb)",
   "colour.refused": "Type a colour as #rrggbb, or pick one.",
+  "colour.pick": "Pick from the page",
+  "colour.pick_hover": "The next click on the page takes the colour there",
   "pagesetup.title": "Page setup",
   "pagesetup.width": "Width",
   "pagesetup.height": "Height",

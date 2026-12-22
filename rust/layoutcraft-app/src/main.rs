@@ -2950,6 +2950,15 @@ mod equal_gap_tests {
     }
 }
 
+/// The colour the page shows at `at` (scene px from the top left corner of the page picture), over white paper.
+fn colour_at(scene: &Scene, at: egui::Vec2) -> Option<[u8; 3]> {
+    let region = [f64::from(at.x) - 0.5, f64::from(at.y) - 0.5, 1.0, 1.0];
+    let pixel = region_picture(scene, region).ok()?.pixels().first().copied()?;
+    // premultiplied: what the paper lets through is added
+    let paper = 255 - pixel.a();
+    Some([pixel.r().saturating_add(paper), pixel.g().saturating_add(paper), pixel.b().saturating_add(paper)])
+}
+
 /// The picture "Copy as Picture" puts on the clipboard: the page drawn at twice its size (less for a very large page).
 fn page_picture(scene: &Scene) -> Result<egui::ColorImage, String> {
     let (width, height) = scene.raster_size();
@@ -7603,6 +7612,26 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.named.iter().any(|(name, ..)| name.starts_with("Before: ")) && driver.named.iter().any(|(name, ..)| name.starts_with("Now: ")), "the swatches are named");
     }
 
+    /// "Pick from the page": the next click on the page puts the colour there into the colour window and changes nothing else.
+    #[test]
+    fn the_eyedropper_takes_the_colour_of_the_clicked_spot() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.engine.edit(0, 10, &format!("{}\n{}", ids[1], serde_json::json!({"fill": "#c02040"})), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        driver.click(driver.middle_of(&ids[0]), Modifiers::NONE);
+        driver.app.run_action(&ctx, None, Some(crate::Action::ColourDialog("fill")));
+        driver.app.eyedropper = true;
+        driver.frames(3);
+        let depth = driver.app.engine.undo_depth();
+        driver.click(driver.middle_of(&ids[1]), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.colour_draft.as_ref().expect("the window stays").text, "#c02040", "{}", driver.app.status);
+        assert_eq!(driver.app.selected.as_deref(), Some(ids[0].as_str()), "the selection stays");
+        assert!(!driver.app.eyedropper && driver.app.engine.undo_depth() == depth, "one pick, nothing drawn or changed");
+    }
+
     /// The page right-click menu's Insert table... opens the window; Insert table puts a 3 x 3 table on the page as one undo step.
     #[test]
     fn the_page_menu_inserts_a_table_as_one_undo_step() {
@@ -11967,6 +11996,8 @@ struct LayoutCraftApp {
     zoom_draft: Option<ZoomDraft>,
     /// The window for another fill or line colour, while it is open.
     colour_draft: Option<ColourDraft>,
+    /// The next click on the page takes the colour there into the colour window.
+    eyedropper: bool,
     /// The Container settings window is open, and what it shows.
     container_open: bool,
     container_draft: Option<ContainerDraft>,
@@ -12357,6 +12388,7 @@ impl LayoutCraftApp {
             wheel_zooms: false,
             zoom_draft: None,
             colour_draft: None,
+            eyedropper: false,
             container_open: false,
             container_draft: None,
             background_open: false,
@@ -19678,6 +19710,7 @@ impl LayoutCraftApp {
             if colourpicker::picker(ui, &mut picked) {
                 draft.text = hex(picked);
             }
+            ui.toggle_value(&mut self.eyedropper, i18n::tr("colour.pick")).on_hover_text(i18n::tr("colour.pick_hover"));
             if draft.refused {
                 ui.colored_label(appearance::chrome(ui.visuals().dark_mode).warning, i18n::tr("colour.refused"));
             }
@@ -19698,8 +19731,13 @@ impl LayoutCraftApp {
                 }
             }
         }
-        if cancel || !open || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        // Esc first puts the eyedropper down, then closes the window
+        if cancel || !open || (escape && !self.eyedropper) {
             self.colour_draft = None;
+            self.eyedropper = false;
+        } else if escape {
+            self.eyedropper = false;
         }
     }
 
@@ -21471,8 +21509,24 @@ impl eframe::App for LayoutCraftApp {
                     || self.guide_drag.is_some()
                     || (self.magnify_from.is_none() && (response.drag_stopped_by(primary) || (response.dragged_by(primary) && !response.drag_started_by(primary))));
                 let held = ctx.input(|input| input.modifiers.command && input.modifiers.shift);
-                let magnifier = self.magnify_from.is_some() || (held && !ordinary_drag);
-                if magnifier {
+                // the eyedropper takes the next click for itself, as the magnifier does its gestures
+                self.eyedropper &= self.colour_draft.is_some();
+                let picking = self.eyedropper;
+                if picking {
+                    ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+                    if let Some(pointer) = response.interact_pointer_pos().filter(|pointer| response.clicked() && image_rect.contains(*pointer)) {
+                        let at = self.screen_to_scene(pointer, image_rect) - self.scene_origin();
+                        let colour = self.scene.as_ref().and_then(|scene| colour_at(scene, at));
+                        if let (Some(colour), Some(draft)) = (colour, self.colour_draft.as_mut()) {
+                            draft.text = hex(colour);
+                            draft.refused = false;
+                            self.eyedropper = false;
+                            self.status = format!("Picked {} from the page.", hex(colour));
+                        }
+                    }
+                }
+                let magnifier = picking || self.magnify_from.is_some() || (held && !ordinary_drag);
+                if magnifier && !picking {
                     let from_middle = |at: egui::Pos2| (at - viewport.center()).to_pos2();
                     let factor = if response.clicked() { Some(MAGNIFY_STEP) } else if response.secondary_clicked() { Some(MAGNIFY_STEP.recip()) } else { None };
                     if let Some((factor, at)) = factor.zip(response.interact_pointer_pos()) {

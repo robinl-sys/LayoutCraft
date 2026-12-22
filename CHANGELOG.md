@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Desktop app: the fill, line and text colour windows have **Pick from the page**, an eyedropper (#354).
 - MCP: `new_from_template` now lists the `bpmn` template, which it could already draw (#354).
 - A new built-in stencil, **Org chart**: eight boxes of our own for people, teams and departments (#354).
 - Desktop app: the Edit text window shows bold, italic, underline, strike-through and colour of the characters (#354).

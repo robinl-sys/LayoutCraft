@@ -1576,7 +1576,7 @@ struct DataPane {
 }
 
 /// The types a new field can be given, with the numbers the file stores (`Prop.Type`).
-const NEW_FIELD_TYPES: [(u32, &str); 5] = [(0, "Text"), (2, "Number"), (5, "Date"), (3, "Yes or no"), (1, "List")];
+const NEW_FIELD_TYPES: [(u32, &str); 5] = [(0, "fields.kind_text"), (2, "fields.kind_number"), (5, "fields.kind_date"), (3, "fields.kind_yesno"), (1, "fields.kind_list")];
 
 /// Whether `value` is a date as a date field takes it (YYYY-MM-DD, maybe followed by a time, as the file stores it).
 fn is_date_value(value: &str) -> bool {
@@ -18653,33 +18653,33 @@ impl LayoutCraftApp {
         // a row to move one place up (-1) or down (1)
         let mut shift: Option<(String, i32)> = None;
         let count = pane.rows.len();
-        egui::Window::new("Shape Fields").open(&mut open).collapsible(true).default_width(360.0).show(ctx, |ui| {
+        egui::Window::new(i18n::tr("fields.title")).open(&mut open).collapsible(true).default_width(360.0).show(ctx, |ui| {
             if shape.is_none() {
-                ui.label("Select one shape to see its fields.");
+                ui.label(i18n::tr("fields.select"));
                 return;
             }
             ui.horizontal(|ui| {
-                let label = ui.label("Screen tip");
-                let field = ui.add(egui::TextEdit::singleline(&mut pane.tip).desired_width(240.0).hint_text("Shown when the pointer rests on the shape")).labelled_by(label.id);
+                let label = ui.label(i18n::tr("fields.tip"));
+                let field = ui.add(egui::TextEdit::singleline(&mut pane.tip).desired_width(240.0).hint_text(i18n::tr("fields.tip_hint"))).labelled_by(label.id);
                 if field.lost_focus() && pane.tip != pane.tip_saved {
                     tip_write = Some(pane.tip.clone());
                 }
             });
             if pane.rows.is_empty() {
-                ui.label("This shape has no fields.");
+                ui.label(i18n::tr("fields.none"));
             }
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 egui::Grid::new("shape-data").num_columns(6).show(ui, |ui| {
                     for (place, row) in pane.rows.iter_mut().enumerate() {
                         let title = if row.label.is_empty() { row.name.clone() } else { row.label.clone() };
-                        let shown = if row.invisible != 0 { format!("{title} (hidden)") } else { title.clone() };
+                        let shown = if row.invisible != 0 { i18n::trf("fields.hidden_title", &[("title", title.as_str())]) } else { title.clone() };
                         let label = ui.label(shown);
                         if !row.prompt.is_empty() {
                             label.clone().on_hover_text(&row.prompt);
                         }
                         if row.r#type == 3 {
                             let mut on = row.value == "1" || row.value.eq_ignore_ascii_case("true");
-                            if ui.checkbox(&mut on, "Yes").labelled_by(label.id).changed() {
+                            if ui.checkbox(&mut on, i18n::tr("fields.yes")).labelled_by(label.id).changed() {
                                 row.value = if on { "1" } else { "0" }.to_string();
                                 write = Some(row.clone());
                             }
@@ -18698,9 +18698,9 @@ impl LayoutCraftApp {
                         } else {
                             let mut field = ui.text_edit_singleline(&mut row.value).labelled_by(label.id);
                             if row.r#type == 5 {
-                                field = field.on_hover_text("A date: YYYY-MM-DD");
+                                field = field.on_hover_text(i18n::tr("fields.date_hover"));
                             } else if row.r#type == 2 {
-                                field = field.on_hover_text("A number");
+                                field = field.on_hover_text(i18n::tr("fields.number_hover"));
                             }
                             match field_left(ui, &field) {
                                 Some(Left::Apply) => write = Some(row.clone()),
@@ -18708,16 +18708,16 @@ impl LayoutCraftApp {
                                 None => {}
                             }
                         }
-                        if ui.button("Change").on_hover_text(format!("Change the type and prompt of the field {title}")).clicked() {
+                        if ui.button(i18n::tr("fields.change")).on_hover_text(i18n::trf("fields.change_hover", &[("title", title.as_str())])).clicked() {
                             change = Some(row.clone());
                         }
-                        if ui.button("Remove").on_hover_text(format!("Remove the field {title}")).clicked() {
+                        if ui.button(i18n::tr("fields.remove")).on_hover_text(i18n::trf("fields.remove_hover", &[("title", title.as_str())])).clicked() {
                             remove = Some(row.name.clone());
                         }
-                        if ui.add_enabled(place > 0, egui::Button::new("\u{2191}")).on_hover_text(format!("Move the field {title} up")).clicked() {
+                        if ui.add_enabled(place > 0, egui::Button::new("\u{2191}")).on_hover_text(i18n::trf("fields.up_hover", &[("title", title.as_str())])).clicked() {
                             shift = Some((row.name.clone(), -1));
                         }
-                        if ui.add_enabled(place + 1 < count, egui::Button::new("\u{2193}")).on_hover_text(format!("Move the field {title} down")).clicked() {
+                        if ui.add_enabled(place + 1 < count, egui::Button::new("\u{2193}")).on_hover_text(i18n::trf("fields.down_hover", &[("title", title.as_str())])).clicked() {
                             shift = Some((row.name.clone(), 1));
                         }
                         ui.end_row();
@@ -18727,13 +18727,13 @@ impl LayoutCraftApp {
             ui.separator();
             let changing = pane.changing.as_ref().and_then(|name| pane.rows.iter().find(|row| &row.name == name).cloned());
             if let Some(row) = &changing {
-                ui.label(format!("Change the field {}", if row.label.is_empty() { &row.name } else { &row.label }));
+                ui.label(i18n::trf("fields.changing", &[("title", if row.label.is_empty() { row.name.as_str() } else { row.label.as_str() })]));
             } else {
                 ui.horizontal(|ui| {
-                    let label = ui.label("New field");
+                    let label = ui.label(i18n::tr("fields.new"));
                     let edit = ui.text_edit_singleline(&mut pane.new_label).labelled_by(label.id);
                     let entered = edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                    if ui.button("Add").clicked() || entered {
+                    if ui.button(i18n::tr("fields.add")).clicked() || entered {
                         match new_data_row(&pane.new_label, &pane.rows).map(|row| typed_data_row(row, pane.new_type, &pane.new_choices, &pane.new_prompt)) {
                             Some(Ok(row)) => {
                                 write = Some(row);
@@ -18750,38 +18750,38 @@ impl LayoutCraftApp {
             ui.horizontal(|ui| {
                 // a field of a type that is not offered here (a free list, a duration, a currency) keeps it
                 if changing.as_ref().is_some_and(|row| NEW_FIELD_TYPES.iter().all(|kind| kind.0 != row.r#type)) {
-                    ui.label("Its type is kept.");
+                    ui.label(i18n::tr("fields.type_kept"));
                 } else {
-                    let label = ui.label("Type");
-                    let shown = NEW_FIELD_TYPES.iter().find(|kind| kind.0 == pane.new_type).map_or("", |kind| kind.1);
+                    let label = ui.label(i18n::tr("fields.type"));
+                    let shown = NEW_FIELD_TYPES.iter().find(|kind| kind.0 == pane.new_type).map_or_else(String::new, |kind| i18n::tr(kind.1));
                     egui::ComboBox::from_id_salt("data-new-type")
                         .selected_text(shown)
                         .show_ui(ui, |ui| {
                             for (kind, name) in NEW_FIELD_TYPES {
-                                ui.selectable_value(&mut pane.new_type, kind, name);
+                                ui.selectable_value(&mut pane.new_type, kind, i18n::tr(name));
                             }
                         })
                         .response
                         .labelled_by(label.id);
                 }
-                let label = ui.label("Prompt");
-                ui.add(egui::TextEdit::singleline(&mut pane.new_prompt).desired_width(140.0)).labelled_by(label.id).on_hover_text("Shown when the pointer rests on the field's name");
+                let label = ui.label(i18n::tr("fields.prompt"));
+                ui.add(egui::TextEdit::singleline(&mut pane.new_prompt).desired_width(140.0)).labelled_by(label.id).on_hover_text(i18n::tr("fields.prompt_hover"));
             });
             if pane.new_type == 1 {
                 ui.horizontal(|ui| {
-                    let label = ui.label("Choices, separated by ;");
+                    let label = ui.label(i18n::tr("fields.choices"));
                     ui.text_edit_singleline(&mut pane.new_choices).labelled_by(label.id);
                 });
             }
             if let Some(row) = changing {
                 ui.horizontal(|ui| {
-                    let label = ui.label("Name shown");
-                    ui.text_edit_singleline(&mut pane.new_title).labelled_by(label.id).on_hover_text("The field's label; the name formulas use stays");
+                    let label = ui.label(i18n::tr("fields.name_shown"));
+                    ui.text_edit_singleline(&mut pane.new_title).labelled_by(label.id).on_hover_text(i18n::tr("fields.label_hover"));
                 });
-                ui.checkbox(&mut pane.new_hidden, "Hidden").on_hover_text("A hidden field is marked in the file for programs not to show it; it stays listed here, marked as hidden");
+                ui.checkbox(&mut pane.new_hidden, i18n::tr("fields.hidden")).on_hover_text(i18n::tr("fields.hidden_hover"));
                 let mut done = false;
                 ui.horizontal(|ui| {
-                    if ui.button("Save field").clicked() {
+                    if ui.button(i18n::tr("fields.save")).clicked() {
                         match changed_data_row(&row, pane.new_type, &pane.new_choices, &pane.new_prompt) {
                             Ok(mut changed) => {
                                 // a file may say "hidden" with any number but 0: keep it while the choice stays
@@ -18798,7 +18798,7 @@ impl LayoutCraftApp {
                             Err(why) => refused = Some(why),
                         }
                     }
-                    done |= ui.button("Cancel").clicked();
+                    done |= ui.button(i18n::tr("common.cancel")).clicked();
                 });
                 if done {
                     pane.changing = None;

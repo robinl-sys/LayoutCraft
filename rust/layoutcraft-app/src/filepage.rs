@@ -1,5 +1,6 @@
 //! The File tab: a page over the whole window with the file commands at the side and, in the middle, a new drawing, a path
 //! to open and the drawings opened lately. Choosing something, Back or Esc return to the tab that was shown before.
+use super::i18n;
 use eframe::egui;
 
 use super::{iso_from_unix, name_control, read_recent, recent_file, ribbon, Action, LayoutCraftApp};
@@ -94,32 +95,32 @@ mod tests {
 }
 
 /// The command entries of the File page's left column: enabled, label and action.
-pub(crate) fn file_page_commands(open: bool, saved: bool) -> Vec<(bool, &'static str, Action)> {
+pub(crate) fn file_page_commands(open: bool, saved: bool) -> Vec<(bool, String, Action)> {
     vec![
-        (true, "New", Action::NewDrawing),
-        (true, "New tab", Action::NewTab),
-        (true, "New from template...", Action::NewFromTemplate),
-        (true, "Diagram from a table...", Action::DiagramFromTable),
-        (true, "Link data to shapes...", Action::LinkData),
-        (true, "Review changes...", Action::ReviewChanges),
-        (true, "Undo history...", Action::UndoHistory),
-        (true, "Version history...", Action::VersionHistory),
-        (true, "Open...", Action::OpenDialog),
-        (true, "Open in new tab...", Action::OpenInNewTab),
-        (true, "Open model JSON...", Action::OpenModelJson),
-        (true, "Check a file...", Action::CheckFile),
-        (true, "Open and Repair...", Action::OpenRepaired),
-        (saved, "Reload", Action::Reload),
-        (open, "Save", Action::Save),
-        (saved, "Save a copy", Action::SaveCopy),
-        (open, "Save as...", Action::SaveAs),
-        (open, "Save model JSON...", Action::SaveModelJson),
-        (open, "Export...", Action::Export),
-        (open, "Print...", Action::Print),
-        (open, "Print Preview...", Action::PrintPreview),
-        (open, "Copy as Picture", Action::CopyPicture),
-        (open, "Document Properties", Action::DocProps),
-        (true, "Options...", Action::Options),
+        (true, i18n::tr("file.new"), Action::NewDrawing),
+        (true, i18n::tr("file.new_tab"), Action::NewTab),
+        (true, i18n::tr("file.new_from_template_more"), Action::NewFromTemplate),
+        (true, i18n::tr("file.diagram_from_a_table_more"), Action::DiagramFromTable),
+        (true, i18n::tr("file.link_data_to_shapes_more"), Action::LinkData),
+        (true, i18n::tr("file.review_changes_more"), Action::ReviewChanges),
+        (true, i18n::tr("file.undo_history_more"), Action::UndoHistory),
+        (true, i18n::tr("file.version_history_more"), Action::VersionHistory),
+        (true, i18n::tr("file.open_more"), Action::OpenDialog),
+        (true, i18n::tr("file.open_in_new_tab_more"), Action::OpenInNewTab),
+        (true, i18n::tr("file.open_model_json_more"), Action::OpenModelJson),
+        (true, i18n::tr("file.check_a_file_more"), Action::CheckFile),
+        (true, i18n::tr("file.open_and_repair_more"), Action::OpenRepaired),
+        (saved, i18n::tr("file.reload"), Action::Reload),
+        (open, i18n::tr("file.save"), Action::Save),
+        (saved, i18n::tr("file.save_a_copy"), Action::SaveCopy),
+        (open, i18n::tr("file.save_as_more"), Action::SaveAs),
+        (open, i18n::tr("file.save_model_json_more"), Action::SaveModelJson),
+        (open, i18n::tr("file.export_more"), Action::Export),
+        (open, i18n::tr("file.print_more"), Action::Print),
+        (open, i18n::tr("file.print_preview_more"), Action::PrintPreview),
+        (open, i18n::tr("file.copy_as_picture"), Action::CopyPicture),
+        (open, i18n::tr("file.document_properties"), Action::DocProps),
+        (true, i18n::tr("file.options_more"), Action::Options),
     ]
 }
 
@@ -142,7 +143,7 @@ impl LayoutCraftApp {
         let (open, saved) = (self.engine.export().is_some(), self.loaded_path.is_some());
         let entries = file_page_commands(open, saved);
         let mut labels: Vec<&str> = vec!["\u{2190} Back"];
-        labels.extend(entries.iter().map(|(_, label, _)| *label));
+        labels.extend(entries.iter().map(|(_, label, _)| label.as_str()));
         let letters = ribbon::label_key_tip_letters(&labels);
         // a shortcut being recorded in the Options pane takes the next key press (Esc cancels it and does not leave the page)
         let mut capture_consumed = false;
@@ -334,7 +335,7 @@ impl LayoutCraftApp {
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(8.0);
-                ui.heading("New");
+                ui.heading(i18n::tr("file.heading_new"));
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
                     for (name, paper, width, height, metric) in BLANK_PAGES {
@@ -344,29 +345,29 @@ impl LayoutCraftApp {
                     }
                 });
                 ui.add_space(18.0);
-                ui.heading("Open");
+                ui.heading(i18n::tr("file.heading_open"));
                 if !crate::host::has_file_paths() {
                     // the browser has no paths to type and keeps no list of them: the chooser is the way in
-                    if ui.button("Choose a file...").clicked() {
+                    if ui.button(i18n::tr("file.choose")).clicked() {
                         action = Some(Action::OpenDialog);
                     }
-                    ui.label("A drawing can also be dropped onto the window. The browser build keeps no list of recent files.");
+                    ui.label(i18n::tr("file.browser_note"));
                     return;
                 }
                 ui.horizontal(|ui| {
-                    let label = ui.label("Path");
+                    let label = ui.label(i18n::tr("file.path"));
                     let width = (ui.available_width() - 90.0).clamp(120.0, 520.0);
                     let field = ui.add(egui::TextEdit::singleline(&mut self.path_input).hint_text(r"path\to\drawing.vsdx or drawing.layoutcraft.json").desired_width(width)).labelled_by(label.id);
                     let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                    if ui.button("Load").clicked() || entered {
+                    if ui.button(i18n::tr("file.load")).clicked() || entered {
                         action = Some(Action::Load);
                     }
                 });
                 ui.add_space(18.0);
-                ui.heading("Recent");
+                ui.heading(i18n::tr("file.heading_recent"));
                 let recent = recent_file().map(|file| read_recent(&file)).unwrap_or_default();
                 if recent.is_empty() {
-                    ui.label("No drawings opened yet.");
+                    ui.label(i18n::tr("file.no_recent"));
                 }
                 if self.recent_dates.iter().map(|(path, _)| path).ne(recent.iter()) {
                     let now = crate::host::now();

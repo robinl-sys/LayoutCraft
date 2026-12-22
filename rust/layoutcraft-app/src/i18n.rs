@@ -7,7 +7,7 @@
 //! note the reviewer in `docs/52`. Until a language has been read through by a native speaker it is not offered in Options.
 //! Not yet moved into the table: most of the app's texts (the pilot is the "file changed on disk" window).
 use std::collections::BTreeMap;
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 
 /// The languages built in: code and file text. English first.
 const TABLES: &[(&str, &str)] = &[("en", include_str!("../locales/en.json"))];
@@ -27,9 +27,10 @@ pub(crate) fn language_name(code: &str) -> &'static str {
     }
 }
 
-fn table(code: &str) -> Option<BTreeMap<String, String>> {
-    let (_, text) = TABLES.iter().find(|(c, _)| *c == code)?;
-    serde_json::from_str(text).ok()
+/// The table of a built-in language, read once: texts are asked for many times in every frame.
+fn table(code: &str) -> Option<&'static BTreeMap<String, String>> {
+    static READ: OnceLock<BTreeMap<&'static str, BTreeMap<String, String>>> = OnceLock::new();
+    READ.get_or_init(|| TABLES.iter().filter_map(|(code, text)| Some((*code, serde_json::from_str(text).ok()?))).collect()).get(code)
 }
 
 /// Use language `code` from now on (an unknown code leaves English).
@@ -66,6 +67,20 @@ pub(crate) fn trf(key: &str, values: &[(&str, &str)]) -> String {
         text = text.replace(&format!("{{{name}}}"), value);
     }
     text
+}
+
+/// The shown text of a name the program also uses as an identifier (a ribbon tab, group or command): `prefix.id` in the
+/// language in use, else `english`.
+pub(crate) fn named(prefix: &str, id: &str, english: &str) -> String {
+    let key = format!("{prefix}.{id}");
+    let text = tr(&key);
+    if text == key { english.to_string() } else { text }
+}
+
+/// Whether English has `key` with exactly this text (for the tests that keep the table complete).
+#[cfg(test)]
+pub(crate) fn english_is(key: &str, text: &str) -> bool {
+    table("en").is_some_and(|t| t.get(key).is_some_and(|have| have == text))
 }
 
 fn text_in(code: &str, key: &str) -> String {

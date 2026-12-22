@@ -197,7 +197,7 @@ pub fn search(ribbon: &Ribbon, query: &str) -> Vec<(String, String, String)> {
             });
             for id in ids {
                 let name = label(id).to_lowercase();
-                let text = format!("{name} {}", group.name.to_lowercase());
+                let text = format!("{name} {}", group_title(&group.name).to_lowercase());
                 if !words.is_empty() && is_built(id) && words.iter().all(|word| text.contains(word)) && !found.iter().any(|(.., other)| other == id) {
                     found.push((!name.starts_with(&query), tab.name.clone(), group.name.clone(), id.clone()));
                 }
@@ -213,7 +213,7 @@ pub fn search(ribbon: &Ribbon, query: &str) -> Vec<(String, String, String)> {
                     Item::Menu { ids, .. } => ids.as_slice(),
                 });
                 for id in ids {
-                    let text = format!("{} {}", label(id).to_lowercase(), group.name.to_lowercase());
+                    let text = format!("{} {}", label(id).to_lowercase(), group_title(&group.name).to_lowercase());
                     let near = |word: &&str| text.contains(word) || (word.chars().count() >= 4 && text.split(|c: char| !c.is_alphanumeric()).any(|have| one_typo_apart(word, have)));
                     if is_built(id) && words.iter().all(near) && !found.iter().any(|(.., other)| other == id) {
                         found.push((true, tab.name.clone(), group.name.clone(), id.clone()));
@@ -743,6 +743,15 @@ pub fn native(id: &str) -> Option<Native> {
 /// A readable label for a web command id ("zFront" -> "Z front", "p:fontSize" -> "Font size").
 pub fn label(id: &str) -> String {
     let id = id.strip_prefix("p:").unwrap_or(id);
+    crate::i18n::named("cmd", id, &english_label(id))
+}
+
+/// The group name as shown.
+pub fn group_title(name: &str) -> String {
+    crate::i18n::named("group", name, name)
+}
+
+fn english_label(id: &str) -> String {
     let known = match id {
         "newBtn" => "New",
         "file" => "Open",
@@ -1141,6 +1150,44 @@ mod tests {
         }
         assert!(ribbon.tabs.iter().all(|tab| !tab.groups.is_empty()), "no empty tab is left");
         assert!(ribbon.tabs.len() < Ribbon::for_desktop().tabs.len(), "fewer tabs than the full ribbon");
+    }
+
+    #[test]
+    fn every_ribbon_name_is_in_the_english_table() {
+        let mut missing = std::collections::BTreeMap::new();
+        for ribbon in [Ribbon::load(), Ribbon::for_desktop()] {
+            let mut need = |prefix: &str, id: &str, english: String| {
+                if !crate::i18n::english_is(&format!("{prefix}.{id}"), &english) {
+                    missing.insert(format!("{prefix}.{id}"), english);
+                }
+            };
+            for tab in &ribbon.tabs {
+                need("tab", &tab.name, tab.name.clone());
+                if let Some(note) = &tab.note {
+                    need("tabnote", &tab.name, note.clone());
+                }
+                for group in &tab.groups {
+                    need("group", &group.name, group.name.clone());
+                    for item in &group.items {
+                        let ids = match item {
+                            Item::Command { id } => std::slice::from_ref(id),
+                            Item::Menu { menu, ids } => {
+                                need("menu", menu, menu.clone());
+                                ids.as_slice()
+                            }
+                        };
+                        for id in ids {
+                            need("cmd", id, english_label(id));
+                        }
+                    }
+                }
+            }
+        }
+        need_none(&missing);
+    }
+
+    fn need_none(missing: &std::collections::BTreeMap<String, String>) {
+        assert!(missing.is_empty(), "add to locales/en.json:\n{}", missing.iter().map(|(k, v)| format!("  {}: {},", serde_json::json!(k), serde_json::json!(v))).collect::<Vec<_>>().join("\n"));
     }
 
     #[test]

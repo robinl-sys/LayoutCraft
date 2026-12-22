@@ -16248,7 +16248,7 @@ impl LayoutCraftApp {
             ui.spacing_mut().item_spacing.x = 12.0;
             for index in 0..self.ribbon.tabs.len() {
                 let name = self.ribbon.tabs[index].name.clone();
-                let response = ribbon_tab(ui, &name, self.ribbon_tab == index, self.ribbon_size.tab_height());
+                let response = ribbon_tab(ui, &i18n::named("tab", &name, &name), self.ribbon_tab == index, self.ribbon_size.tab_height());
                 if self.key_tips {
                     // the letter sits under the tab's name, in a small box so that it reads on any background
                     let badge = egui::Rect::from_center_size(egui::pos2(response.rect.center().x, response.rect.bottom() + 2.0), egui::vec2(16.0, 16.0));
@@ -16361,7 +16361,7 @@ impl LayoutCraftApp {
                         ui.push_id(id, |ui| {
                             ui.horizontal(|ui| {
                                 self.ribbon_button(ui, ctx, id, action);
-                                ui.weak(format!("{tab} \u{203a} {group}"));
+                                ui.weak(format!("{} \u{203a} {}", i18n::named("tab", tab, tab), ribbon::group_title(group)));
                             });
                         });
                     }
@@ -16396,7 +16396,7 @@ impl LayoutCraftApp {
         }
         ui.horizontal_top(|ui| {
             if tab.groups.is_empty() {
-                ui.label(egui::RichText::new(tab.note.clone().unwrap_or_default()).weak());
+                ui.label(egui::RichText::new(tab.note.as_deref().map(|note| i18n::named("tabnote", &tab.name, note)).unwrap_or_default()).weak());
             }
             for group in &tab.groups {
                 let mut cells: Vec<Cell> = Vec::new();
@@ -16447,7 +16447,7 @@ impl LayoutCraftApp {
                                 column
                                     .iter()
                                     .filter_map(|&index| match &cells[index] {
-                                        Cell::Select => Some(pad + fonts::text_width(ui, "Select")),
+                                        Cell::Select => Some(pad + fonts::text_width(ui, &i18n::named("menu", "Select", "Select"))),
                                         Cell::Command(id) if !large[index] => {
                                             let label = ribbon::label(id);
                                             match id.as_str() {
@@ -16468,7 +16468,7 @@ impl LayoutCraftApp {
                                             }
                                         }
                                         Cell::Menu(label, ids) if !matches!(ids.as_slice(), [id] if id == "themeGallery" || id == "variantGallery") => {
-                                            Some(pad + fonts::text_width(ui, &format!("{label} \u{25be}")))
+                                            Some(pad + fonts::text_width(ui, &format!("{} \u{25be}", i18n::named("menu", label, label))))
                                         }
                                         _ => None,
                                     })
@@ -16483,7 +16483,7 @@ impl LayoutCraftApp {
                                     match cell {
                                         Cell::Select => {
                                             let selecting = self.tool == Tool::Select;
-                                            let mut button = egui::Button::new("Select").selected(selecting);
+                                            let mut button = egui::Button::new(i18n::named("menu", "Select", "Select")).selected(selecting);
                                             if width > 0.0 {
                                                 button = button.min_size(egui::vec2(width, 0.0));
                                             }
@@ -16514,7 +16514,7 @@ impl LayoutCraftApp {
                                             // the Font popup stays open while A- / A+ and B / I / U are clicked again and again; the others close after a click
                                             let behavior = if label == "Font" { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
                                             let mut button = egui::Button::new({
-                                                let title = egui::RichText::new(format!("{label} \u{25be}"));
+                                                let title = egui::RichText::new(format!("{} \u{25be}", i18n::named("menu", label, label)));
                                                 if label == "Font" && self.selected_font().is_some_and(|(_, replaced)| replaced.is_some()) { title.color(appearance::chrome(ui.visuals().dark_mode).error) } else { title }
                                             });
                                             if width > 0.0 {
@@ -16550,7 +16550,7 @@ impl LayoutCraftApp {
                     // the group name centred under the items (the label takes the width of the items, not the whole row)
                     let width = items.response.rect.width().max(40.0);
                     ui.allocate_ui_with_layout(egui::vec2(width, self.ribbon_size.label_height()), egui::Layout::top_down(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new(&group.name).small().weak());
+                        ui.label(egui::RichText::new(ribbon::group_title(&group.name)).small().weak());
                     });
                 });
                 // a thin line of the group's height (ui.separator() would fill the whole available height and grow every frame)
@@ -16596,7 +16596,7 @@ impl LayoutCraftApp {
         }
         if id == "selectMenu" {
             ui.add_enabled_ui(self.texture.is_some(), |ui| {
-                let (response, _) = ribbon_menu_button(ui, "Select \u{25be}", self.ribbon_width, |ui| {
+                let (response, _) = ribbon_menu_button(ui, format!("{} \u{25be}", i18n::named("menu", "Select", "Select")), self.ribbon_width, |ui| {
                     for (label, kind) in [("Select all", Kind::All), ("All shapes", Kind::Shapes), ("All connectors", Kind::Connectors), ("All containers", Kind::Containers)] {
                         if ui.button(label).clicked() {
                             *action = Some(Action::SelectKind(kind));
@@ -16720,7 +16720,7 @@ impl LayoutCraftApp {
             self.ribbon_large = true;
             self.ribbon_button(ui, ctx, "pageAdd", action);
             self.ribbon_large = false;
-            let (response, _) = ribbon_menu_button(ui, "Pages \u{25be}", self.ribbon_width, |ui| {
+            let (response, _) = ribbon_menu_button(ui, format!("{} \u{25be}", i18n::named("menu", "Pages", "Pages")), self.ribbon_width, |ui| {
                 let compact = std::mem::replace(&mut self.ribbon_compact, false);
                 let column_width = std::mem::take(&mut self.ribbon_width);
                 for page_id in ["pageDup", "pageRename", "pageDel", "pageLeft", "pageRight"] {

@@ -533,11 +533,12 @@ impl Server {
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
                     "share" => self.engine.export_share_file()?.html,
                     "mermaid" => self.engine.export_mermaid(p)?.text,
+                    "mermaid-sequence" => self.engine.export_mermaid_sequence(p)?.text,
                     "dot" => self.engine.export_dot(p)?.text,
                     "graphml" => self.engine.export_graphml(p)?.text,
                     "bpmn-doc" => self.engine.bpmn_documentation(p)?.html,
                     "bpmn-csv" => self.engine.bpmn_documentation(p)?.csv,
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, dot, graphml, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx or share".into()),
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, mermaid-sequence, dot, graphml, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -2055,6 +2056,8 @@ mod tests {
         let (err, out) = call(&mut s, "export", json!({"format":"bpmn-docx","page":0,"path":"out/process.docx"}));
         assert!(!err && std::fs::read(dir.join("out/process.docx")).unwrap().starts_with(b"PK"), "{out}");
         assert!(call(&mut s, "export", json!({"format":"bpmn-docx","path":"../p.docx"})).0, "outside the root is refused");
+        let (err, why) = call(&mut s, "export", json!({"format":"mermaid-sequence","page":0}));
+        assert!(err && why.contains("no lifelines"), "{why}");
         assert!(call(&mut s, "export", json!({"format":"bpmn-xlsx","path":"../e.xlsx"})).0, "outside the root is refused");
         std::fs::remove_dir_all(&dir).ok();
     }

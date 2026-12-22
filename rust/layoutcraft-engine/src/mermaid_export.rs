@@ -451,6 +451,86 @@ impl Engine {
     }
 }
 
+/// A Mermaid `sequenceDiagram` line's text: one line, without what would end it early.
+fn sequence_text(label: &str) -> String {
+    label.split_whitespace().collect::<Vec<_>>().join(" ").replace('#', "#35;").replace(';', "#59;")
+}
+
+impl Engine {
+    /// Page `page` as Mermaid `sequenceDiagram` text: the shapes made from a Lifeline or Actor master are the participants (left to
+    /// right), and the connectors between them are the messages (top to bottom), a dashed one as a reply. What is left out is in
+    /// `notes`; an error when the page has no lifeline.
+    pub fn export_mermaid_sequence(&self, page: usize) -> Result<MermaidExport, String> {
+        let document = self.document().ok_or("no document")?;
+        let shown = document.pages.get(page).ok_or("There is no such page to export")?;
+        let masters: Vec<Value> = serde_json::from_str(&self.page_masters_json(page)?).map_err(|e| e.to_string())?;
+        // (root shape, its sheets, whether it is an actor)
+        let mut found: Vec<(String, Vec<String>, bool)> = Vec::new();
+        let editor = layoutcraft_vsdx::groupedit::GroupEditor::open(self.package_ref()?, page).map_err(|e| e.to_string())?;
+        for master in &masters {
+            let name = text_of(master, "name");
+            let actor = name.starts_with("Actor");
+            if !actor && !name.starts_with("Lifeline") {
+                continue;
+            }
+            for root in self.shapes_by(page, Some(text_of(master, "id")), None)? {
+                let sheets = editor.subtree_ids(&root).map_err(|e| e.to_string())?;
+                found.push((root, sheets, actor));
+            }
+        }
+        if found.is_empty() {
+            return Err("the page has no lifelines: a sequence diagram is written from shapes made from the Lifeline or Actor shape".to_string());
+        }
+        let mut boxes = self.boxes(page);
+        let left = |boxes: &mut std::collections::BTreeMap<String, (f64, f64, f64, f64)>, root: &str| boxes.get(root).map_or(0.0, |b| b.0);
+        found.sort_by(|x, y| left(&mut boxes, &x.0).total_cmp(&left(&mut boxes, &y.0)));
+        let mut lines = vec!["sequenceDiagram".to_string()];
+        let mut of_sheet: std::collections::HashMap<String, usize> = Default::default();
+        for (at, (_, sheets, actor)) in found.iter().enumerate() {
+            let title = shown.shapes.iter().filter(|shape| shape.visio_id.as_ref().is_some_and(|id| sheets.contains(id))).map(|shape| sequence_text(&shape.label)).find(|text| !text.is_empty()).unwrap_or_else(|| format!("P{}", at + 1));
+            lines.push(format!("  {} P{} as {title}", if *actor { "actor" } else { "participant" }, at + 1));
+            for sheet in sheets {
+                of_sheet.insert(sheet.clone(), at + 1);
+            }
+        }
+        let model = serde_json::to_value(shown).map_err(|e| e.to_string())?;
+        let connectors: &[Value] = model["connectors"].as_array().map_or(&[], Vec::as_slice);
+        // (height on the page in scene pixels, downwards; line)
+        let mut messages: Vec<(f64, String)> = Vec::new();
+        let mut skipped = 0usize;
+        for connector in connectors {
+            // an end glued to a lifeline is that lifeline; a loose end is the lifeline it stands on, by its place across
+            let lifeline = |end: &str| {
+                of_sheet.get(&end_id(connector.get(end))).copied().or_else(|| {
+                    let x = connector.get(end)?.get("point")?.get("x")?.as_f64()?;
+                    found.iter().position(|(root, ..)| boxes.get(root).is_some_and(|b| x >= b.0 && x <= b.2)).map(|at| at + 1)
+                })
+            };
+            let (Some(from), Some(to)) = (lifeline("from"), lifeline("to")) else {
+                skipped += 1;
+                continue;
+            };
+            let at = |end: &str| connector.get(end).and_then(|e| e.get("point")).and_then(|p| p.get("y")).and_then(Value::as_f64);
+            let height = match (at("from"), at("to")) {
+                (Some(a), Some(b)) => (a + b) / 2.0,
+                (Some(a), None) | (None, Some(a)) => a,
+                (None, None) => boxes.get(&id_string(connector)).map_or(0.0, |b| (b.1 + b.3) / 2.0),
+            };
+            let arrow = if text_of(connector, "strokeStyle") == "dashed" { "-->>" } else { "->>" };
+            messages.push((height, format!("  P{from}{arrow}P{to}: {}", sequence_text(text_of(connector, "label")))));
+        }
+        messages.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let links = messages.len();
+        lines.extend(messages.into_iter().map(|(_, line)| line));
+        let mut notes = Vec::new();
+        if skipped > 0 {
+            note(&mut notes, format!("{skipped} connector(s) that do not join two lifelines are not written"));
+        }
+        note(&mut notes, "activations, notes, loops and the difference between kinds of message other than dashed replies are not written".to_string());
+        Ok(MermaidExport { text: lines.join("\n") + "\n", nodes: found.len(), links, subgraphs: 0, notes })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::Engine;

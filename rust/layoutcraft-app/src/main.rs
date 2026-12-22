@@ -7905,6 +7905,8 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(bytes.starts_with(b"PK"), "{xlsx_what}");
         let (bytes, docx_what) = crate::desktop_export(&mut driver.app.engine, 0, "docx-doc", false, 2.0, false).expect("process Word document");
         assert!(bytes.starts_with(b"PK"), "{docx_what}");
+        let why = crate::desktop_export(&mut driver.app.engine, 0, "mmd-seq", false, 2.0, false).expect_err("a BPMN page has no lifelines");
+        assert!(why.contains("no lifelines"), "{why}");
         assert!(what.contains("process documentation"), "the status line says what was made: {what}");
     }
 
@@ -11799,6 +11801,11 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
             (made.html.into_bytes(), format!("the page as BPMN process documentation HTML{notes}"))
         })
+    } else if ext == "mmd-seq" {
+        engine.export_mermaid_sequence(page).map(|made| {
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            (made.text.into_bytes(), format!("{} participant(s), {} message(s) in a Mermaid sequence diagram{notes}", made.nodes, made.links))
+        })
     } else if ext == "docx-doc" {
         engine.bpmn_documentation_docx(page).map(|bytes| (bytes, "the page as a Word document of BPMN process documentation".to_string()))
     } else if ext == "xlsx-doc" {
@@ -12756,7 +12763,7 @@ impl LayoutCraftApp {
         if !self.export_open {
             return;
         }
-        const FORMATS: [(&str, &str, &str); 17] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files"), ("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)", "dot", "DOT files"), ("GraphML (the current page: nodes with label and shape, glued connectors as edges)", "graphml", "GraphML files"), ("Process documentation (HTML: processes and pools, the diagram, an element table with lanes and documentation, notes and a glossary of the current page)", "html-doc", "HTML files"), ("Process elements (CSV for a spreadsheet: the element table of the current page as BPMN)", "csv-doc", "CSV files"), ("Process elements (Excel workbook .xlsx: the element table of the current page as BPMN)", "xlsx-doc", "Excel workbooks"), ("Process documentation (Word .docx: the diagram picture and the element table of the current page)", "docx-doc", "Word documents")];
+        const FORMATS: [(&str, &str, &str); 18] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files"), ("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)", "dot", "DOT files"), ("GraphML (the current page: nodes with label and shape, glued connectors as edges)", "graphml", "GraphML files"), ("Process documentation (HTML: processes and pools, the diagram, an element table with lanes and documentation, notes and a glossary of the current page)", "html-doc", "HTML files"), ("Process elements (CSV for a spreadsheet: the element table of the current page as BPMN)", "csv-doc", "CSV files"), ("Process elements (Excel workbook .xlsx: the element table of the current page as BPMN)", "xlsx-doc", "Excel workbooks"), ("Process documentation (Word .docx: the diagram picture and the element table of the current page)", "docx-doc", "Word documents"), ("Mermaid sequence diagram (the current page: Lifeline and Actor shapes and the messages between them)", "mmd-seq", "Mermaid files")];
         let (mut go, mut cancel) = (false, false);
         ui.heading("Export");
         ui.label("Export the current page as:");
@@ -12801,6 +12808,7 @@ impl LayoutCraftApp {
                 "csv-doc" => "csv",
                 "xlsx-doc" => "xlsx",
                 "docx-doc" => "docx",
+                "mmd-seq" => "mmd",
                 other => other,
             };
             let message = match made {

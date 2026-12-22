@@ -55,7 +55,7 @@ look-alikes made by looking at X, or AI-generated pictures that imitate a named 
   ([71](71-browser-host.md)); `Engine::bundled_stencil_names` / `Engine::stencil_bundled` are the one path for both hosts.
 - A check in CI that every source is an SVG the builder accepts without notes, and that each folder has its provenance line
   (`tests/stencil_sources.rs` checks the built files against their sources).
-- More sets from the list above (BPMN is built; next candidates: org chart boxes, electrical and pneumatic symbols).
+- More sets from the list above (BPMN and, since 2026-12-22, org chart boxes are built; next candidates: electrical and pneumatic symbols).
 
 ## Provenance guard
 

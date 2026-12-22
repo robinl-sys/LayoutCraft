@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- A new built-in stencil, **Org chart**: eight boxes of our own for people, teams and departments (#354).
 - Desktop app: the Edit text window shows bold, italic, underline, strike-through and colour of the characters (#354).
 - Lay out the page (layers) lines shapes up with the shapes they are connected to, so more connectors run straight (#354).
 - The colour picker shows, under each slider, the colours that moving it would give (#354).

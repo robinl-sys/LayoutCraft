@@ -20898,31 +20898,31 @@ impl eframe::App for LayoutCraftApp {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 let pages = self.page_count();
-                if ui.add_enabled(self.page_index > 0 && pages > 0, egui::Button::new("<")).on_hover_text("Previous page").clicked() {
+                if ui.add_enabled(self.page_index > 0 && pages > 0, egui::Button::new("<")).on_hover_text(i18n::tr("statusbar.previous")).clicked() {
                     action = Some(Action::Page(self.page_index - 1));
                 }
-                ui.label(format!("page {} / {}", if pages == 0 { 0 } else { self.page_index + 1 }, pages));
-                if ui.add_enabled(self.page_index + 1 < pages, egui::Button::new(">")).on_hover_text("Next page").clicked() {
+                ui.label(i18n::trf("statusbar.page", &[("page", &(if pages == 0 { 0 } else { self.page_index + 1 }).to_string()), ("pages", &pages.to_string())]));
+                if ui.add_enabled(self.page_index + 1 < pages, egui::Button::new(">")).on_hover_text(i18n::tr("statusbar.next")).clicked() {
                     action = Some(Action::Page(self.page_index + 1));
                 }
                 // the selected shape's size; a click goes to the fields of the inspector
                 if let Some(geometry) = status_geometry(&self.size_pos, self.page_index, self.selected.as_deref()).filter(|_| !self.full_screen) {
                     ui.separator();
-                    if ui.button(geometry).on_hover_text("Edit in Size and Position").clicked() {
+                    if ui.button(geometry).on_hover_text(i18n::tr("statusbar.size_hint")).clicked() {
                         self.go_to_size_fields(2);
                     }
                 }
                 if !self.font_warnings.is_empty() && !self.inspector_open {
                     ui.separator();
-                    let text = egui::RichText::new("\u{26a0} Fonts replaced").color(appearance::chrome(ui.visuals().dark_mode).error);
-                    if ui.button(text).on_hover_text("A font of this drawing is not installed here; show which").clicked() {
+                    let text = egui::RichText::new(i18n::tr("statusbar.fonts")).color(appearance::chrome(ui.visuals().dark_mode).error);
+                    if ui.button(text).on_hover_text(i18n::tr("statusbar.fonts_hint")).clicked() {
                         self.inspector_open = true;
                     }
                 }
                 ui.separator();
                 if let Some(spoken) = self.key_tip_announcement() {
                     // key tips shown: the status line names them for a screen reader (a live status region that changes when they open)
-                    let response = ui.label(egui::RichText::new("Key tips: press a letter on a badge (Esc closes).").strong());
+                    let response = ui.label(egui::RichText::new(i18n::tr("statusbar.key_tips")).strong());
                     ui.ctx().accesskit_node_builder(response.id, |node| {
                         node.set_role(egui::Role::Status);
                         node.set_live(egui::accesskit::Live::Polite);
@@ -20932,15 +20932,15 @@ impl eframe::App for LayoutCraftApp {
                     ui.label(&self.status);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(self.texture.is_some(), egui::Button::new("Fit")).on_hover_text("Fit the page to the window (Ctrl+Shift+W)").clicked() {
+                    if ui.add_enabled(self.texture.is_some(), egui::Button::new(i18n::tr("statusbar.fit"))).on_hover_text(i18n::tr("statusbar.fit_hint")).clicked() {
                         action = Some(Action::Fit);
                     }
-                    let full_screen = if self.full_screen { "Leave Full Screen" } else { "Full Screen" };
+                    let full_screen = i18n::tr(if self.full_screen { "statusbar.leave_full" } else { "statusbar.full" });
                     if ui.add_enabled(self.texture.is_some() || self.full_screen, egui::Button::new(full_screen)).on_hover_text("F5").clicked() {
                         action = Some(Action::FullScreen);
                     }
                     let percent = zoom_percent(self.zoom, self.raster_scale);
-                    ui.label(format!("zoom {percent:.0}%"));
+                    ui.label(i18n::trf("statusbar.zoom", &[("percent", &format!("{percent:.0}"))]));
                     ui.add_enabled_ui(self.texture.is_some(), |ui| {
                         if let Some(level) = zoom_slider(ui, percent) {
                             action = Some(Action::ZoomTo(level));
@@ -20970,37 +20970,33 @@ impl eframe::App for LayoutCraftApp {
                 .resizable(true)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.heading("Document");
+                        ui.heading(i18n::tr("inspector.document"));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Close").on_hover_text("Close this panel (View > Show > Inspector)").clicked() {
+                            if ui.small_button(i18n::tr("inspector.close")).on_hover_text(i18n::tr("inspector.close_hint")).clicked() {
                                 self.inspector_open = false;
                             }
                         });
                     });
                     if let Some(document) = &self.engine.document {
-                        ui.label(format!("Pages: {}", document.pages.len()));
-                        ui.label(format!("Media: {}", document.media.len()));
+                        ui.label(i18n::trf("inspector.pages", &[("count", &document.pages.len().to_string())]));
+                        ui.label(i18n::trf("inspector.media", &[("count", &document.media.len().to_string())]));
                         if let Some(page) = document.pages.get(self.page_index) {
-                            ui.label(format!("Page: {}", page.name));
-                            ui.label(format!(
-                                "Shapes: {}  Connectors: {}",
-                                page.shapes.len(),
-                                page.connectors.len()
-                            ));
+                            ui.label(i18n::trf("inspector.page", &[("name", &page.name)]));
+                            ui.label(i18n::trf("inspector.counts", &[("shapes", &page.shapes.len().to_string()), ("connectors", &page.connectors.len().to_string())]));
                         }
                         for found in &self.font_warnings {
-                            ui.colored_label(appearance::chrome(ui.visuals().dark_mode).error, format!("\u{26a0} Font {} is not installed: drawn with {}", found.requested, found.used))
-                                .on_hover_text("The file keeps the font it names; only this screen uses the replacement, so text may look and wrap a little differently.");
+                            ui.colored_label(appearance::chrome(ui.visuals().dark_mode).error, i18n::trf("inspector.font_missing", &[("requested", &found.requested), ("used", &found.used)]))
+                                .on_hover_text(i18n::tr("inspector.font_note"));
                         }
                     } else {
-                        ui.label("Nothing loaded.");
+                        ui.label(i18n::tr("inspector.nothing"));
                     }
                     ui.separator();
-                    ui.heading("Selection");
+                    ui.heading(i18n::tr("inspector.selection"));
                     if let Some(selected) = self.selected.clone() {
                         if let Some(shape) = self.scene_shape(&selected) {
-                            ui.label(format!("Shape {selected}"));
-                            ui.label(format!("Parts: {}", shape.parts.len()));
+                            ui.label(i18n::trf("inspector.shape", &[("id", &selected)]));
+                            ui.label(i18n::trf("inspector.parts", &[("count", &shape.parts.len().to_string())]));
                             // the shape's hyperlinks (edited in the Hyperlink window, Ctrl+K)
                             let key = (selected.clone(), self.page_index, self.engine.undo_depth());
                             let cached = self.links_cache.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone());
@@ -21010,7 +21006,7 @@ impl eframe::App for LayoutCraftApp {
                                 parsed
                             });
                             for (name, address) in &links {
-                                ui.label(egui::RichText::new(format!("Link: {} {}", if name.is_empty() { "(unnamed)" } else { name }, address)).small());
+                                ui.label(egui::RichText::new(i18n::trf("inspector.link", &[("name", &if name.is_empty() { i18n::tr("inspector.unnamed") } else { name.to_string() }), ("address", address)])).small());
                             }
                             if let Some(text) = shape_text(shape) {
                                 ui.add_space(4.0);
@@ -21020,9 +21016,9 @@ impl eframe::App for LayoutCraftApp {
                         if let Some(shape) = self.doc_shape(&selected).cloned() {
                             ui.add_space(4.0);
                             if shape.group.is_some() {
-                                ui.label("Part of a group (click the group again to pick another part)");
+                                ui.label(i18n::tr("inspector.in_group"));
                             } else if shape.rot.abs() >= 1e-6 {
-                                ui.label("Rotated: move only, resize disabled");
+                                ui.label(i18n::tr("inspector.rotated"));
                             }
                             // the selection's Shape Data (the contextual properties panel of T3-11): visible fields, in sort order
                             let mut rows = shape.data.clone();
@@ -21031,27 +21027,27 @@ impl eframe::App for LayoutCraftApp {
                             }
                             if !rows.is_empty() {
                                 ui.separator();
-                                ui.label("Shape Data");
+                                ui.label(i18n::tr("inspector.shape_data"));
                                 let visible: Vec<&DataRow> = rows.iter().filter(|row| row.invisible == 0).collect();
                                 if visible.is_empty() {
-                                    ui.label(egui::RichText::new("All fields are hidden.").weak());
+                                    ui.label(egui::RichText::new(i18n::tr("inspector.all_hidden")).weak());
                                 }
                                 for row in visible {
                                     let title = if row.label.is_empty() { &row.name } else { &row.label };
                                     ui.horizontal_wrapped(|ui| {
                                         ui.label(egui::RichText::new(format!("{title}:")).strong());
-                                        ui.label(if row.value.is_empty() { "(empty)" } else { &row.value });
+                                        ui.label(if row.value.is_empty() { i18n::tr("inspector.empty") } else { row.value.clone() });
                                     });
                                 }
                             }
-                            if ui.small_button("Shape Fields...").on_hover_text("Edit the shape's fields and screen tip").clicked() && self.data_pane.is_none() {
+                            if ui.small_button(i18n::tr("inspector.fields")).on_hover_text(i18n::tr("inspector.fields_hint")).clicked() && self.data_pane.is_none() {
                                 self.data_pane = Some(DataPane::default());
                             }
                         }
                         self.shape_name_controls(ui, &selected, &mut field_commit);
                         self.size_pos_controls(ui, &selected, &mut field_commit);
                         ui.horizontal(|ui| {
-                            if ui.button("Edit text").clicked() {
+                            if ui.button(i18n::tr("inspector.edit_text")).clicked() {
                                 action = Some(Action::EditText);
                             }
                             if ui
@@ -21059,7 +21055,7 @@ impl eframe::App for LayoutCraftApp {
                                     self.doc_shape(&selected)
                                         .is_some_and(|shape| shape.group.is_none())
                                         || self.is_connector(&selected),
-                                    egui::Button::new("Delete"),
+                                    egui::Button::new(i18n::tr("inspector.delete")),
                                 )
                                 .clicked()
                             {
@@ -21072,28 +21068,28 @@ impl eframe::App for LayoutCraftApp {
                             }
                             if let Some(draft) = &mut self.style_draft {
                                 ui.separator();
-                                ui.label("Style");
+                                ui.label(i18n::tr("inspector.style"));
                                 ui.horizontal(|ui| {
-                                    let first = ui.checkbox(&mut draft.has_fill, "Fill");
+                                    let first = ui.checkbox(&mut draft.has_fill, i18n::tr("inspector.fill"));
                                     if std::mem::take(&mut self.style_focus) {
                                         first.request_focus();
                                         first.scroll_to_me(None);
                                     }
-                                    colourpicker::button(ui, &mut draft.fill, "Fill colour");
+                                    colourpicker::button(ui, &mut draft.fill, &i18n::tr("inspector.fill_colour"));
                                 });
                                 ui.horizontal(|ui| {
-                                    ui.checkbox(&mut draft.has_line, "Line");
-                                    colourpicker::button(ui, &mut draft.line, "Line colour");
+                                    ui.checkbox(&mut draft.has_line, i18n::tr("inspector.line"));
+                                    colourpicker::button(ui, &mut draft.line, &i18n::tr("inspector.line_colour"));
                                     ui.add(egui::DragValue::new(&mut draft.weight_px).range(0.0..=40.0).speed(0.1).suffix(" px"));
                                 });
-                                egui::ComboBox::from_label("Pattern")
-                                    .selected_text(LINE_PATTERNS.iter().find(|(code, _)| *code == draft.pattern).map_or("Other", |(_, name)| *name))
+                                egui::ComboBox::from_label(i18n::tr("inspector.pattern"))
+                                    .selected_text(LINE_PATTERNS.iter().find(|(code, _)| *code == draft.pattern).map_or_else(|| i18n::tr("inspector.other"), |(_, name)| (*name).to_string()))
                                     .show_ui(ui, |ui| {
                                         for (code, name) in LINE_PATTERNS {
                                             ui.selectable_value(&mut draft.pattern, code, name);
                                         }
                                     });
-                                if ui.add_enabled(draft.changes().is_some(), egui::Button::new("Apply style")).clicked() {
+                                if ui.add_enabled(draft.changes().is_some(), egui::Button::new(i18n::tr("inspector.apply_style"))).clicked() {
                                     action = Some(Action::ApplyStyle);
                                 }
                             }
@@ -21103,16 +21099,16 @@ impl eframe::App for LayoutCraftApp {
                         }
                         if let Some((_, rows)) = self.parts_list.as_mut().filter(|(_, rows)| !rows.is_empty()) {
                             ui.separator();
-                            ui.label("Parts (recolour one part; the other parts and the other copies stay as they are)");
+                            ui.label(i18n::tr("inspector.parts_note"));
                             for (number, row) in rows.iter_mut().enumerate() {
                                 ui.horizontal(|ui| {
-                                    let what = if row.role == "fill" { "fill" } else { "line" };
-                                    let name = format!("Part {}, {what}", number + 1);
+                                    let what = i18n::tr(if row.role == "fill" { "inspector.part_fill" } else { "inspector.part_line" });
+                                    let name = i18n::trf("inspector.part", &[("number", &(number + 1).to_string()), ("what", &what)]);
                                     ui.label(&name);
-                                    let swatch = colourpicker::button(ui, &mut row.color, "Colour");
-                                    ui.ctx().accesskit_node_builder(swatch.id, |node| node.set_label(format!("Colour of {name}")));
-                                    let apply = ui.add_enabled(row.color != row.initial, egui::Button::new("Apply"));
-                                    ui.ctx().accesskit_node_builder(apply.id, |node| node.set_label(format!("Apply the colour of {name}")));
+                                    let swatch = colourpicker::button(ui, &mut row.color, &i18n::tr("inspector.colour"));
+                                    ui.ctx().accesskit_node_builder(swatch.id, |node| node.set_label(i18n::trf("inspector.colour_of", &[("name", &name)])));
+                                    let apply = ui.add_enabled(row.color != row.initial, egui::Button::new(i18n::tr("inspector.apply")));
+                                    ui.ctx().accesskit_node_builder(apply.id, |node| node.set_label(i18n::trf("inspector.apply_of", &[("name", &name)])));
                                     if apply.clicked() {
                                         action = Some(Action::ApplyPart(row.id.clone(), part_style_json(&row.role, row.color)));
                                     }
@@ -21120,32 +21116,33 @@ impl eframe::App for LayoutCraftApp {
                             }
                         }
                     } else {
-                        ui.label("Click a shape on the canvas.");
+                        ui.label(i18n::tr("inspector.click_shape"));
                     }
                     if self.selected.is_some() {
                         ui.separator();
-                        ui.label(format!("Arrange ({} selected; shift-click adds)", 1 + self.extra_selected.len()));
+                        ui.label(i18n::trf("inspector.arrange", &[("count", &(1 + self.extra_selected.len()).to_string())]));
                         ui.horizontal_wrapped(|ui| {
                             for (label, command) in [
-                                ("Group", ArrangeCmd::Group),
-                                ("Ungroup", ArrangeCmd::Ungroup),
-                                ("Front", ArrangeCmd::Order(2)),
-                                ("Back", ArrangeCmd::Order(3)),
-                                ("Fwd", ArrangeCmd::Order(4)),
-                                ("Bwd", ArrangeCmd::Order(5)),
-                                ("Rot R", ArrangeCmd::RotateQuarter),
-                                ("Flip H", ArrangeCmd::Flip(false)),
-                                ("Flip V", ArrangeCmd::Flip(true)),
+                                ("inspector.group", ArrangeCmd::Group),
+                                ("inspector.ungroup", ArrangeCmd::Ungroup),
+                                ("inspector.front", ArrangeCmd::Order(2)),
+                                ("inspector.back", ArrangeCmd::Order(3)),
+                                ("inspector.forward", ArrangeCmd::Order(4)),
+                                ("inspector.backward", ArrangeCmd::Order(5)),
+                                ("inspector.rotate", ArrangeCmd::RotateQuarter),
+                                ("inspector.flip_h", ArrangeCmd::Flip(false)),
+                                ("inspector.flip_v", ArrangeCmd::Flip(true)),
                             ] {
-                                if ui.small_button(label).clicked() {
+                                if ui.small_button(i18n::tr(label)).clicked() {
                                     action = Some(Action::Arrange(command));
                                 }
                             }
                         });
                         ui.horizontal_wrapped(|ui| {
-                            ui.label("Align");
-                            for (label, mode, name) in [("L", 0, "Align left edges"), ("C", 1, "Align centres, left to right"), ("R", 2, "Align right edges"), ("T", 3, "Align top edges"), ("M", 4, "Align middles, top to bottom"), ("B", 5, "Align bottom edges")] {
-                                let button = ui.small_button(label).on_hover_text(name);
+                            ui.label(i18n::tr("inspector.align"));
+                            for (label, mode, name) in [("L", 0, "inspector.align_left"), ("C", 1, "inspector.align_centre"), ("R", 2, "inspector.align_right"), ("T", 3, "inspector.align_top"), ("M", 4, "inspector.align_middle"), ("B", 5, "inspector.align_bottom")] {
+                                let name = i18n::tr(name);
+                                let button = ui.small_button(label).on_hover_text(&name);
                                 ui.ctx().accesskit_node_builder(button.id, |node| node.set_label(name));
                                 if mode == 0 && std::mem::take(&mut self.align_focus) {
                                     button.request_focus();
@@ -21155,7 +21152,7 @@ impl eframe::App for LayoutCraftApp {
                                     action = Some(Action::Arrange(ArrangeCmd::Align(mode)));
                                 }
                             }
-                            ui.label("Spread");
+                            ui.label(i18n::tr("inspector.spread"));
                             if ui.small_button("H").clicked() {
                                 action = Some(Action::Arrange(ArrangeCmd::Distribute(false)));
                             }
@@ -21165,15 +21162,11 @@ impl eframe::App for LayoutCraftApp {
                         });
                     }
                     ui.separator();
-                    ui.label("Layers");
+                    ui.label(i18n::tr("inspector.layers"));
                     self.layer_controls(ui, &mut action);
                     ui.separator();
                     ui.label(
-                        egui::RichText::new(
-                            "Drag a shape to move. Drag a corner handle to resize.\n\
-                             Ctrl+Z undo, Ctrl+Shift+Z redo, Ctrl+S save a copy.\n\
-                             Wheel scrolls, Ctrl+wheel zooms; drag empty canvas to pan.",
-                        )
+                        egui::RichText::new(i18n::tr("inspector.help"))
                         .small()
                         .weak(),
                     );

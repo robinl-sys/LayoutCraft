@@ -23376,59 +23376,63 @@ impl eframe::App for LayoutCraftApp {
                     .collect(),
                 Err(_) => Vec::new(),
             };
-            egui::Window::new("Review changes").open(&mut open).collapsible(false).default_width(760.0).show(&ctx, |ui| match &changes {
+            egui::Window::new(i18n::tr("review.title")).open(&mut open).collapsible(false).default_width(760.0).show(&ctx, |ui| match &changes {
                 Ok(changes) => {
                     if let Some(pictures) = self.review_pictures.as_ref() {
                         ui.horizontal(|ui| {
-                            for (label, texture, error) in [("Before", pictures.before.as_ref(), pictures.before_error.as_ref()), ("After", pictures.after.as_ref(), pictures.after_error.as_ref())] {
+                            for (label, texture, error) in [("review.before", pictures.before.as_ref(), pictures.before_error.as_ref()), ("review.after", pictures.after.as_ref(), pictures.after_error.as_ref())] {
                                 ui.vertical(|ui| {
-                                    ui.label(egui::RichText::new(label).strong());
+                                    ui.label(egui::RichText::new(i18n::tr(label)).strong());
                                     if let Some(texture) = texture {
                                         let size = texture.resolution_vec2();
                                         ui.add(egui::Image::new(egui::load::SizedTexture::new(texture.id(), size)));
                                     } else if let Some(error) = error {
-                                        ui.label(format!("No picture: {error}"));
+                                        ui.label(i18n::trf("review.no_picture", &[("error", error)]));
                                     } else {
-                                        ui.label("Drawing...");
+                                        ui.label(i18n::tr("review.drawing"));
                                     }
                                 });
                             }
                         });
                         ui.separator();
                     }
-                    ui.label(format!("Since the review began: {} added, {} removed, {} changed.", changes.added, changes.removed, changes.changed));
+                    let (added, removed, changed) = (changes.added.to_string(), changes.removed.to_string(), changes.changed.to_string());
+                    ui.label(i18n::trf("review.summary", &[("added", &added), ("removed", &removed), ("changed", &changed)]));
                     if !self.review_marks.is_empty() {
-                        ui.add(egui::Label::new("Outlined on the drawing: green Added, amber Changed. Removed ones are in the list and the Before picture.").wrap());
+                        ui.add(egui::Label::new(i18n::tr("review.marks_note")).wrap());
                     }
                     if !self.review_error.is_empty() {
                         ui.colored_label(ui.visuals().error_fg_color, &self.review_error);
                     }
-                    ui.add(egui::Label::new("Tick the differences to keep with Keep selected differences, or keep or reject the whole batch.").wrap());
+                    ui.add(egui::Label::new(i18n::tr("review.hint")).wrap());
                     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                         if changes.diffs.is_empty() {
-                            ui.label("Nothing has changed yet.");
+                            ui.label(i18n::tr("review.nothing"));
                         }
                         for (index, diff) in changes.diffs.iter().take(200).enumerate() {
-                            let line = format!("{}: {} {} {}{}", diff.page_name, diff.kind, diff.what, diff.label, if diff.detail.is_empty() { String::new() } else { format!(" ({})", diff.detail) });
+                            let detail = if diff.detail.is_empty() { String::new() } else { i18n::trf("review.detail_suffix", &[("detail", &diff.detail)]) };
+                            let line = i18n::trf("review.diff", &[("page", &diff.page_name), ("kind", &diff.kind), ("what", &diff.what), ("label", &diff.label), ("detail", &detail)]);
                             ui.checkbox(&mut self.review_keep[index], line);
                         }
                         if changes.diffs.len() > 200 {
-                            ui.label(format!("... and {} more (only the first 200 can be ticked)", changes.diffs.len() - 200));
+                            let more = (changes.diffs.len() - 200).to_string();
+                            ui.label(i18n::trf("review.more", &[("more", &more)]));
                         }
                     });
                     ui.horizontal(|ui| {
-                        keep = ui.button("Keep the changes").on_hover_text("The changes stay, as one undo step").clicked();
+                        keep = ui.button(i18n::tr("review.keep")).on_hover_text(i18n::tr("review.keep_hover")).clicked();
                         let chosen: Vec<usize> = self.review_keep.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
                         let partial = !chosen.is_empty() && chosen.len() < changes.diffs.len();
-                        let partial_clicked = ui.add_enabled(partial, egui::Button::new("Keep selected differences")).on_hover_text("Keep only the ticked differences; one undo brings the whole batch back").clicked();
+                        let partial_clicked = ui.add_enabled(partial, egui::Button::new(i18n::tr("review.keep_selected"))).on_hover_text(i18n::tr("review.keep_selected_hover")).clicked();
                         if partial_clicked {
                             keep_some = Some(chosen);
                         }
-                        reject = ui.button("Reject the changes").on_hover_text("Go back to Before. Undo brings the changes back").clicked();
+                        reject = ui.button(i18n::tr("review.reject")).on_hover_text(i18n::tr("review.reject_hover")).clicked();
                     });
                 }
                 Err(error) => {
-                    ui.label(format!("The review has ended: {error}"));
+                    let error = error.to_string();
+                    ui.label(i18n::trf("review.ended", &[("error", &error)]));
                 }
             });
             let selected = self.selected.clone();

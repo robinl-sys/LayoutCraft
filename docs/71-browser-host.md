@@ -182,7 +182,7 @@ name on the open drawing elsewhere; a chosen file while the open drawing has uns
 browser); the
 File System Access API (writing back to a chosen file in Chromium) is not used; the other opens (Check a file, Open and Repair,
 Compare, pictures, SVG files) are not available in the browser and, since stage 5 (below), say so in the status line (rule 7); stencils
-read from the My Shapes folder stay silent when there is no folder; IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
+read from the My Shapes folder cannot be listed, and the menu says so (since 2026-12-22); IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
 state is per browser profile and per address. The filename a browser gives a download (for example "public-connectors (1).vsdx") is the
 browser's business.
 

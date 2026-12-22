@@ -193,6 +193,11 @@ pub(crate) fn unavailable(what: &'static str) {
     UNAVAILABLE.with(|slot| *slot.borrow_mut() = Some(what));
 }
 
+/// What to say where a list read from a folder is empty because this host has no folders to read; `None` on the desktop.
+pub(crate) fn no_folders_note() -> Option<&'static str> {
+    cfg!(target_arch = "wasm32").then_some("My Shapes folders are not available in the browser yet; open a stencil file instead.")
+}
+
 /// The command that could not be served since the last call, if any.
 pub(crate) fn take_unavailable() -> Option<&'static str> {
     UNAVAILABLE.with(|slot| slot.borrow_mut().take())

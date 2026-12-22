@@ -21246,7 +21246,7 @@ impl eframe::App for LayoutCraftApp {
                                 let matches = |path: &Path| needle.is_empty() || name(path).to_lowercase().contains(&needle);
                                 if found.is_empty() {
                                     let place = folder.as_ref().map_or_else(|| "the My Shapes folder (not found)".to_string(), |folder| folder.display().to_string());
-                                    ui.label(format!("No stencils in {place}."));
+                                    ui.label(host::no_folders_note().map_or_else(|| format!("No stencils in {place}."), str::to_string));
                                 }
                                 let mut listed = 0usize;
                                 // A folder can hold a whole stencil set (the Visio built-ins are one: a metric and a US version of each):

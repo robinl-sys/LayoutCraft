@@ -62,11 +62,30 @@ pub(crate) fn tr(key: &str) -> String {
 
 /// `tr` with each `{name}` replaced by its value.
 pub(crate) fn trf(key: &str, values: &[(&str, &str)]) -> String {
-    let mut text = tr(key);
-    for (name, value) in values {
-        text = text.replace(&format!("{{{name}}}"), value);
+    fill(&tr(key), values)
+}
+
+/// `text` with its `{name}` marks filled in one pass, so that a value that itself holds braces stays as it is.
+fn fill(text: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('{') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let found = values.iter().find(|(name, _)| rest[1..].strip_prefix(name).is_some_and(|after| after.starts_with('}')));
+        match found {
+            Some((name, value)) => {
+                out.push_str(value);
+                rest = &rest[name.len() + 2..];
+            }
+            None => {
+                out.push('{');
+                rest = &rest[1..];
+            }
+        }
     }
-    text
+    out.push_str(rest);
+    out
 }
 
 /// The shown text of a name the program also uses as an identifier (a ribbon tab, group or command): `prefix.id` in the
@@ -168,13 +187,24 @@ mod tests {
     }
 
     #[test]
+    fn a_filled_in_value_is_not_read_as_a_mark() {
+        assert_eq!(fill("{a} and {b} {c}", &[("a", "{b}"), ("b", "two")]), "{b} and two {c}");
+    }
+
+    #[test]
     fn every_key_the_source_asks_for_is_in_english() {
         // texts asked for as tr("key") or trf("key", ..) anywhere in the app's sources
         let en = table("en").unwrap();
-        // every source file that asks for a text is listed here
-        let sources: [(&str, &[u8]); 8] = [("colourpicker.rs", include_bytes!("colourpicker.rs")), ("filepage.rs", include_bytes!("filepage.rs")), ("i18n.rs", include_bytes!("i18n.rs")), ("main.rs", include_bytes!("main.rs")), ("options.rs", include_bytes!("options.rs")), ("print.rs", include_bytes!("print.rs")), ("stencilsave.rs", include_bytes!("stencilsave.rs")), ("styles.rs", include_bytes!("styles.rs"))];
-        for (name, bytes) in sources {
-            let text = String::from_utf8_lossy(bytes);
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut read = 0;
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            read += 1;
+            let (name, bytes) = (path.display(), std::fs::read(&path).unwrap());
+            let text = String::from_utf8_lossy(&bytes);
             for call in ["i18n::tr(\"", "i18n::trf(\""] {
                 let mut rest: &str = &text;
                 while let Some(at) = rest.find(call) {
@@ -184,5 +214,6 @@ mod tests {
                 }
             }
         }
+        assert!(read > 8, "the sources were read");
     }
 }

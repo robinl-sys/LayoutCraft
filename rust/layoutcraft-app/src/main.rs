@@ -636,10 +636,10 @@ fn same_size_plan(frames: &str, ids: &[String], is_connector: impl Fn(&str) -> b
         })
         .collect();
     let [(_, first_w, first_h), rest @ ..] = sizes.as_slice() else {
-        return Err("select two or more shapes of the page (shift-click)".to_string());
+        return Err(i18n::tr("app.select_two_or_more_shapes_of"));
     };
     if rest.is_empty() {
-        return Err("select two or more shapes of the page (shift-click)".to_string());
+        return Err(i18n::tr("app.select_two_or_more_shapes_of"));
     }
     Ok(rest.iter().map(|(id, w, h)| ((*id).clone(), if width { *first_w } else { *w }, if height { *first_h } else { *h })).collect())
 }
@@ -768,7 +768,7 @@ fn text_targets(engine: &Engine, page: usize, ids: &[String]) -> Vec<(String, us
 fn format_whole_text(engine: &mut Engine, page: usize, ids: &[String], spec: &serde_json::Value) -> Result<usize, String> {
     let targets = text_targets(engine, page, ids);
     if targets.is_empty() {
-        return Err("the selection has no text".to_string());
+        return Err(i18n::tr("app.the_selection_has_no_text"));
     }
     let depth = engine.undo_depth();
     let result = targets.iter().try_for_each(|(owner, length)| {
@@ -803,7 +803,7 @@ enum CharFormat {
 fn format_characters(engine: &mut Engine, page: usize, id: &str, text: &str, range: (usize, usize), format: &CharFormat) -> Result<(), String> {
     let (start, end) = (range.0.min(range.1), range.0.max(range.1));
     if start == end {
-        return Err("select the characters to format in the text first".to_string());
+        return Err(i18n::tr("app.select_the_characters_to_format_in"));
     }
     let depth = engine.undo_depth();
     let result = (|| {
@@ -1124,7 +1124,7 @@ fn changeable_shapes(frames: &str, ids: &[String], is_connector: impl Fn(&str) -
 /// Returns the new ids.
 fn change_shapes(engine: &mut Engine, page: usize, ids: &[String], stencil: i32, master: &str) -> Result<Vec<String>, String> {
     if ids.is_empty() {
-        return Err("select a shape of the page that is not a connector and not locked".to_string());
+        return Err(i18n::tr("app.select_a_shape_of_the_page"));
     }
     let depth = engine.undo_depth();
     let result: Result<Vec<String>, String> = ids.iter().map(|id| engine.replace_shape(page, stencil, &format!("{id}|{master}"))).collect();
@@ -1338,7 +1338,7 @@ fn window_title(path: Option<&Path>, open: bool, changed: bool) -> String {
     if !open {
         return "LayoutCraft".to_string();
     }
-    let name = path.and_then(|path| path.file_name()).map_or_else(|| "New drawing".to_string(), |name| name.to_string_lossy().into_owned());
+    let name = path.and_then(|path| path.file_name()).map_or_else(|| i18n::tr("app.new_drawing"), |name| name.to_string_lossy().into_owned());
     format!("{name}{} - LayoutCraft", if changed { " (unsaved changes)" } else { "" })
 }
 
@@ -1512,7 +1512,7 @@ struct LinkDraft {
 fn save_links(engine: &mut Engine, page: usize, shape: &str, links: &[serde_json::Value]) -> Result<bool, String> {
     let blank = |link: &serde_json::Value, key: &str| link[key].as_str().unwrap_or("").trim().is_empty();
     if links.iter().any(|link| blank(link, "address") && blank(link, "subAddress")) {
-        return Err("A hyperlink needs an address or a sub-address.".to_string());
+        return Err(i18n::tr("app.a_hyperlink_needs_an_address_or"));
     }
     let before: Vec<serde_json::Value> = serde_json::from_str(&engine.hyperlinks_json(page, shape)?).map_err(|error| error.to_string())?;
     if before == links {
@@ -1597,7 +1597,7 @@ fn typed_data_row(mut row: DataRow, kind: u32, choices: &str, prompt: &str) -> R
         row.value = String::new();
     } else if kind == 1 {
         let items: Vec<&str> = choices.split(';').map(str::trim).filter(|item| !item.is_empty()).collect();
-        row.value = items.first().ok_or_else(|| "Type the choices of the list, separated by \";\".".to_string())?.to_string();
+        row.value = items.first().ok_or_else(|| i18n::tr("app.type_the_choices_of_the_list"))?.to_string();
         row.format = items.join(";");
     }
     Ok(row)
@@ -1772,7 +1772,7 @@ fn size_texts(frame: SizeFrame, per_inch: f64) -> [String; 5] {
 /// turns the shape about its pin. One undo step.
 fn apply_size_field(engine: &mut Engine, page: usize, id: &str, field: usize, value: f64, per_inch: f64) -> Result<(), String> {
     if !value.is_finite() {
-        return Err(format!("{} must be a number", SIZE_FIELDS[field]));
+        return Err(i18n::trf("app.must_be_a_number", &[("field", &(SIZE_FIELDS[field]).to_string())]));
     }
     let frame = size_frame(&engine.group_info_json(page)?, id)?;
     let length = value / per_inch;
@@ -1781,7 +1781,7 @@ fn apply_size_field(engine: &mut Engine, page: usize, id: &str, field: usize, va
         1 => engine.edit(page, 2, id, 0.0, length - frame.pin.1, 0.0, 0.0, 0),
         2 | 3 => {
             if length < MIN_SIDE_IN {
-                return Err("a shape must be at least 0.05 in wide and high".to_string());
+                return Err(i18n::tr("app.a_shape_must_be_at_least"));
             }
             let (w, h) = if field == 2 { (length, frame.size.1) } else { (frame.size.0, length) };
             let fraction = |at: f64, side: f64| if side.abs() > 1e-9 { at / side } else { 0.5 };
@@ -2131,7 +2131,7 @@ fn typed_zoom(text: &str, raster_scale: f64) -> Result<f64, String> {
     let number = text.trim().trim_end_matches('%').trim_end();
     match number.parse::<f64>() {
         Ok(percent) if (least..=most).contains(&percent) => Ok(percent),
-        _ => Err(format!("Type a number from {least:.0} to {most:.0}.")),
+        _ => Err(i18n::trf("app.type_a_number_from_to", &[("least", &format!("{:.0}", least)), ("most", &format!("{:.0}", most))])),
     }
 }
 
@@ -2216,7 +2216,7 @@ mod tab_tests {
 fn zoom_slider(ui: &mut egui::Ui, percent: f64) -> Option<u32> {
     let mut value = percent;
     let slider = egui::Slider::new(&mut value, 10.0..=800.0).logarithmic(true).show_value(false).clamping(egui::SliderClamping::Edits);
-    let response = ui.add(slider).on_hover_text("Zoom");
+    let response = ui.add(slider).on_hover_text(i18n::tr("app.zoom"));
     (response.changed() && (value - percent).abs() >= 0.5).then(|| value.round() as u32)
 }
 
@@ -2584,7 +2584,7 @@ fn status_geometry(size_pos: &SizePos, page: usize, selected: Option<&str>) -> O
     }
     let (_, read) = size_pos.fields.as_ref()?.as_ref().ok()?;
     let unit = size_pos.unit;
-    Some(format!("Width {} {unit}  Height {} {unit}  Angle {} deg", read[2], read[3], read[4]))
+    Some(i18n::trf("app.width_height_angle_deg", &[("read", &(read[2]).to_string()), ("unit", &unit.to_string()), ("read2", &(read[3]).to_string()), ("read3", &(read[4]).to_string())]))
 }
 
 #[cfg(test)]
@@ -10804,7 +10804,7 @@ fn main() {
             )
             .await;
         if let Err(error) = started {
-            web_sys::console::error_1(&format!("LayoutCraft could not start: {error:?}").into());
+            web_sys::console::error_1(&i18n::trf("app.layoutcraft_could_not_start", &[("error", &format!("{:?}", error))]).into());
         }
     });
 }
@@ -10949,7 +10949,7 @@ mod file_dialog {
 
     fn run_ext(save: bool, title: &str, default_name: Option<&str>, label: &str, ext: &str) -> Option<PathBuf> {
         let filter: Vec<u16> =
-            format!("{label} (*.{ext})\0*.{ext}\0All files (*.*)\0*.*\0\0")
+            format!("{label} (*.{ext})\0*.{ext}\0{}\0*.*\0\0", crate::i18n::tr("app.all_files"))
                 .encode_utf16()
                 .collect();
         let title = wide(title);
@@ -11430,12 +11430,12 @@ struct LinkWindow {
 /// (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`) as CSV text from the engine (`Engine::table_text_from_workbook`).
 fn table_file_text(engine: &Engine, path: &str) -> Result<String, String> {
     let path = path.trim();
-    let bytes = std::fs::read(path).map_err(|error| format!("Could not read the file: {error}"))?;
+    let bytes = std::fs::read(path).map_err(|error| i18n::trf("app.could_not_read_the_file", &[("error", &error.to_string())]))?;
     let extension = Path::new(path).extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     if ["xlsx", "xlsm", "xltx", "xltm", "xlsb"].contains(&extension.as_str()) {
         engine.table_text_from_workbook(&bytes, None)
     } else {
-        String::from_utf8(bytes).map_err(|_| "The file is not UTF-8 text. Use a comma, tab or semicolon separated text file, or an Excel workbook (.xlsx, .xlsm, .xlsb).".to_string())
+        String::from_utf8(bytes).map_err(|_| i18n::tr("app.the_file_is_not_utf_8"))
     }
 }
 
@@ -11469,7 +11469,7 @@ impl TableWindow {
 fn table_column_choice(ui: &mut egui::Ui, id_salt: &str, title: &str, value: &mut usize, columns: &[String], allow_none: bool) {
     let label = ui.label(title);
     let selected = if *value == 0 && allow_none {
-        "None".to_string()
+        i18n::tr("app.none")
     } else if let Some(name) = columns.get(value.saturating_sub(1)) {
         format!("{value}: {name}")
     } else {
@@ -11480,7 +11480,7 @@ fn table_column_choice(ui: &mut egui::Ui, id_salt: &str, title: &str, value: &mu
         .selected_text(selected)
         .show_ui(ui, |ui| {
             if allow_none {
-                ui.selectable_value(value, 0, "None");
+                ui.selectable_value(value, 0, i18n::tr("app.none"));
             }
             if columns.is_empty() {
                 for n in 1..=8 {
@@ -11736,7 +11736,7 @@ struct LayerCache {
 /// The bytes of one export from the Export window and a short description for the status line.
 /// What the status line says after a Mermaid, DOT or GraphML diagram was drawn: its counts and what was left out.
 fn diagram_import_notice(kind: &str, made: &layoutcraft_engine::mermaid::Import) -> String {
-    let mut said = format!("Drew {} nodes and {} connections from the {kind} file", made.nodes, made.connectors);
+    let mut said = i18n::trf("app.drew_nodes_and_connections_from_the", &[("nodes", &made.nodes.to_string()), ("connectors", &made.connectors.to_string()), ("kind", &kind.to_string())]);
     if !made.losses.is_empty() {
         said.push_str(". ");
         said.push_str(&made.losses.join(" "));
@@ -11764,7 +11764,7 @@ fn open_diagram_text(kind: &str, text: &str, name: &str) -> Result<(Engine, Stri
 fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool, png_scale: f64, png_transparent: bool) -> Result<(Vec<u8>, String), String> {
     if ext == "pdf" {
         engine.export_pdf(2.0).map(|p| {
-            let what = format!("{} page(s), {} as vector pages{}", p.pages, p.vector_pages, if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) });
+            let what = i18n::trf("app.page_s_as_vector_pages", &[("pages", &p.pages.to_string()), ("vector_pages", &p.vector_pages.to_string()), ("join", &(if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) }).to_string())]);
             (p.bytes, what)
         })
     } else if ext == "drawio" {
@@ -11782,70 +11782,70 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
     } else if ext == "bpmn" {
         engine.export_bpmn(page).map(|made| {
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
-            (made.text.into_bytes(), format!("the page as a BPMN 2.0 file{notes}"))
+            (made.text.into_bytes(), i18n::trf("app.the_page_as_a_bpmn_2", &[("notes", &notes.to_string())]))
         })
     } else if ext == "pptx" {
         engine.export_pptx().map(|bytes| {
             let pages = engine.page_count().unwrap_or(0);
-            (bytes, format!("a presentation of {pages} slide(s), each a picture of the page, not editable shapes"))
+            (bytes, i18n::trf("app.a_presentation_of_slide_s_each", &[("pages", &pages.to_string())]))
         })
     } else if ext == "mmd" {
         engine.export_mermaid(page).map(|made| {
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
-            (made.text.into_bytes(), format!("{} node(s), {} link(s) in a Mermaid flowchart{notes}", made.nodes, made.links))
+            (made.text.into_bytes(), i18n::trf("app.node_s_link_s_in_a", &[("nodes", &made.nodes.to_string()), ("links", &made.links.to_string()), ("notes", &notes.to_string())]))
         })
     } else if ext == "dot" {
-        engine.export_dot(page).map(|graph| (graph.text.into_bytes(), format!("the page as Graphviz DOT: {} node(s), {} edge(s)", graph.nodes, graph.edges)))
+        engine.export_dot(page).map(|graph| (graph.text.into_bytes(), i18n::trf("app.the_page_as_graphviz_dot_node", &[("nodes", &graph.nodes.to_string()), ("edges", &graph.edges.to_string())])))
     } else if ext == "graphml" {
-        engine.export_graphml(page).map(|graph| (graph.text.into_bytes(), format!("the page as GraphML: {} node(s), {} edge(s)", graph.nodes, graph.edges)))
+        engine.export_graphml(page).map(|graph| (graph.text.into_bytes(), i18n::trf("app.the_page_as_graphml_node_s", &[("nodes", &graph.nodes.to_string()), ("edges", &graph.edges.to_string())])))
     } else if ext == "html-doc" {
         engine.bpmn_documentation(page).map(|made| {
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
-            (made.html.into_bytes(), format!("the page as BPMN process documentation HTML{notes}"))
+            (made.html.into_bytes(), i18n::trf("app.the_page_as_bpmn_process_documentation", &[("notes", &notes.to_string())]))
         })
     } else if ext == "mmd-seq" {
         engine.export_mermaid_sequence(page).map(|made| {
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
-            (made.text.into_bytes(), format!("{} participant(s), {} message(s) in a Mermaid sequence diagram{notes}", made.nodes, made.links))
+            (made.text.into_bytes(), i18n::trf("app.participant_s_message_s_in_a", &[("nodes", &made.nodes.to_string()), ("links", &made.links.to_string()), ("notes", &notes.to_string())]))
         })
     } else if ext == "mmd-class" {
         engine.export_mermaid_classes(page).map(|made| {
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
-            (made.text.into_bytes(), format!("{} class(es), {} relation(s) in a Mermaid class diagram{notes}", made.nodes, made.links))
+            (made.text.into_bytes(), i18n::trf("app.class_es_relation_s_in_a", &[("nodes", &made.nodes.to_string()), ("links", &made.links.to_string()), ("notes", &notes.to_string())]))
         })
     } else if ext == "docx-doc" {
-        engine.bpmn_documentation_docx(page).map(|bytes| (bytes, "the page as a Word document of BPMN process documentation".to_string()))
+        engine.bpmn_documentation_docx(page).map(|bytes| (bytes, i18n::tr("app.the_page_as_a_word_document")))
     } else if ext == "xlsx-doc" {
         engine.bpmn_documentation(page).map(|made| {
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
-            (made.xlsx, format!("the page's BPMN elements as an Excel workbook{notes}"))
+            (made.xlsx, i18n::trf("app.the_page_s_bpmn_elements_as_2", &[("notes", &notes.to_string())]))
         })
     } else if ext == "csv-doc" {
         engine.bpmn_documentation(page).map(|made| {
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
-            (made.csv.into_bytes(), format!("the page's BPMN elements as CSV{notes}"))
+            (made.csv.into_bytes(), i18n::trf("app.the_page_s_bpmn_elements_as", &[("notes", &notes.to_string())]))
         })
     } else if ext == "png" {
         match engine.png_with_options(page, png_scale, png_transparent) {
             Some(Ok(bytes)) => {
                 let dpi = (png_scale * 96.0).round() as u32;
                 let background = if png_transparent { ", transparent background" } else { "" };
-                Ok((bytes, format!("the page as a picture at {dpi} dpi{background}")))
+                Ok((bytes, i18n::trf("app.the_page_as_a_picture_at", &[("dpi", &dpi.to_string()), ("background", &background.to_string())])))
             }
             Some(Err(error)) => Err(error),
-            None => Err("no document".to_string()),
+            None => Err(i18n::tr("app.no_document")),
         }
     } else if ext == "html" && share_file {
-        engine.export_share_file().map(|s| (s.html.into_bytes(), format!("a read-only share file: {} page(s), {} comment(s)", s.pages, s.comments)))
+        engine.export_share_file().map(|s| (s.html.into_bytes(), i18n::trf("app.a_read_only_share_file_page", &[("pages", &s.pages.to_string()), ("comments", &s.comments.to_string())])))
     } else if ext == "html" {
-        engine.export_webpage().map(|w| (w.html.clone().into_bytes(), format!("{} link(s) in a web page", w.links)))
+        engine.export_webpage().map(|w| (w.html.clone().into_bytes(), i18n::trf("app.link_s_in_a_web_page", &[("links", &w.links.to_string())])))
     } else if ext == "dxf" {
-        engine.export_dxf(page).map(|d| (d.dxf.clone().into_bytes(), format!("{} polylines, {} circles, {} texts", d.polylines, d.circles, d.texts)))
+        engine.export_dxf(page).map(|d| (d.dxf.clone().into_bytes(), i18n::trf("app.polylines_circles_texts", &[("polylines", &d.polylines.to_string()), ("circles", &d.circles.to_string()), ("texts", &d.texts.to_string())])))
     } else {
         match engine.svg_described(page, true) {
-            Some(Ok(text)) => Ok((text.into_bytes(), "the page".to_string())),
+            Some(Ok(text)) => Ok((text.into_bytes(), i18n::tr("app.the_page"))),
             Some(Err(error)) => Err(error),
-            None => Err("no document".to_string()),
+            None => Err(i18n::tr("app.no_document")),
         }
     }
 }
@@ -12643,7 +12643,7 @@ impl LayoutCraftApp {
             review_error: String::new(),
             comment_reply: None,
             comment_text: String::new(),
-            comment_author: settings::read_text("comment-author.txt").map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).unwrap_or_else(|| "Me".to_string()),
+            comment_author: settings::read_text("comment-author.txt").map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).unwrap_or_else(|| i18n::tr("app.me")),
             comment_author_edit: None,
             comment_edit: None,
             help_about_open: false,
@@ -12658,7 +12658,7 @@ impl LayoutCraftApp {
             shift_down: false,
             ctrl_down: false,
             add_down: false,
-            status: "Open a Visio drawing (.vsdx, or the older .vsd and .vdx) or drop one on the window.".to_string(),
+            status: i18n::tr("app.open_a_visio_drawing_vsdx_or"),
         };
         if let Some(path) = initial {
             app.load(&cc.egui_ctx, Path::new(&path));
@@ -12907,13 +12907,13 @@ impl LayoutCraftApp {
             let letters = ribbon::key_tip_letters(&names);
             let parts: Vec<String> = names.iter().zip(letters).map(|(name, letter)| format!("{letter} {name}")).collect();
             if !parts.is_empty() {
-                return Some(format!("Key tips: {}. Press a letter, Escape closes them.", parts.join(", ")));
+                return Some(i18n::trf("app.key_tips_press_a_letter_escape", &[("join", &parts.join(", ").to_string())]));
             }
         }
         if self.command_key_tips {
             let parts: Vec<String> = self.key_tip_command_letters.iter().map(|(id, letter)| format!("{letter} {}", ribbon::label(id))).collect();
             if !parts.is_empty() {
-                return Some(format!("Key tips: {}. Press a letter, Escape closes them.", parts.join(", ")));
+                return Some(i18n::trf("app.key_tips_press_a_letter_escape", &[("join", &parts.join(", ").to_string())]));
             }
         }
         None
@@ -12980,7 +12980,7 @@ impl LayoutCraftApp {
             self.recovery_beat = self.recovery_written;
             if let Some(bytes) = self.engine.export() {
                 if let Err(error) = recovery.write(bytes, self.loaded_path.as_deref()) {
-                    self.status = format!("AutoRecover could not write its copy: {error}");
+                    self.status = i18n::trf("app.autorecover_could_not_write_its_copy", &[("error", &error.to_string())]);
                 }
             }
         } else if self.recovery_beat.elapsed() >= autorecover::BEAT {
@@ -12996,8 +12996,8 @@ impl LayoutCraftApp {
             self.loaded_path = None;
             self.dirty = true;
             self.status = match &found.original {
-                Some(original) => format!("Recovered a copy of {}. Use Save as to keep it; the file itself was not changed.", original.display()),
-                None => "Recovered a drawing that was never saved. Use Save as to keep it.".to_string(),
+                Some(original) => i18n::trf("app.recovered_a_copy_of_use_save", &[("original", &original.display().to_string())]),
+                None => i18n::tr("app.recovered_a_drawing_that_was_never"),
             };
         }
     }
@@ -13005,7 +13005,7 @@ impl LayoutCraftApp {
     /// The label of tab `index`: its file name, or "Untitled N" for a drawing never saved.
     fn tab_label(&self, index: usize) -> String {
         let path = if index == self.active_tab { self.loaded_path.as_ref() } else { self.tabs.get(index).and_then(|tab| tab.loaded_path.as_ref()) };
-        path.and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| format!("Untitled {}", index + 1))
+        path.and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| i18n::trf("app.untitled", &[("index", &(index + 1).to_string())]))
     }
 
     /// Put the shown document into its tab slot, leaving the active fields empty and clean for the next one.
@@ -13092,7 +13092,7 @@ impl LayoutCraftApp {
         }
         self.park_active();
         self.restore_tab(ctx, to);
-        self.status = format!("Switched to {}.", self.tab_label(to));
+        self.status = i18n::trf("app.switched_to", &[("to", &self.tab_label(to).to_string())]);
     }
 
     fn new_tab(&mut self, ctx: &egui::Context) {
@@ -13104,10 +13104,10 @@ impl LayoutCraftApp {
         self.tabs.push(ParkedDocument::empty());
         self.active_tab = index;
         if let Err(error) = self.engine.new_blank(11.0, 8.5, false, "Page-1") {
-            self.status = format!("Could not create a drawing: {error}");
+            self.status = i18n::trf("app.could_not_create_a_drawing", &[("error", &error.to_string())]);
             return;
         }
-        self.show_new_drawing(ctx, "New drawing in a new tab; Save as keeps it.".to_string());
+        self.show_new_drawing(ctx, i18n::tr("app.new_drawing_in_a_new_tab"));
     }
 
     fn open_in_new_tab_dialog(&mut self, ctx: &egui::Context) {
@@ -13132,7 +13132,7 @@ impl LayoutCraftApp {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.status = format!("Could not read {}: {error}", path.display());
+                self.status = i18n::trf("app.could_not_read_2", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
                 return;
             }
         };
@@ -13157,7 +13157,7 @@ impl LayoutCraftApp {
         let name = self.tab_label(index);
         if index == self.active_tab {
             if self.dirty {
-                self.status = format!("The tab {name} has unsaved changes; save it before closing the tab.");
+                self.status = i18n::trf("app.the_tab_has_unsaved_changes_save", &[("name", &name.to_string())]);
                 return;
             }
             self.tabs.remove(index);
@@ -13165,7 +13165,7 @@ impl LayoutCraftApp {
             self.restore_tab(ctx, next);
         } else {
             if self.tabs[index].dirty {
-                self.status = format!("The tab {name} has unsaved changes; save it before closing the tab.");
+                self.status = i18n::trf("app.the_tab_has_unsaved_changes_save", &[("name", &name.to_string())]);
                 return;
             }
             self.tabs.remove(index);
@@ -13173,7 +13173,7 @@ impl LayoutCraftApp {
                 self.active_tab -= 1;
             }
         }
-        self.status = format!("Closed the tab {name}.");
+        self.status = i18n::trf("app.closed_the_tab", &[("name", &name.to_string())]);
     }
 
     fn any_tab_dirty(&self) -> bool {
@@ -13191,8 +13191,8 @@ impl LayoutCraftApp {
                     if tab.clicked() && !selected {
                         *action = Some(Action::SwitchTab(index));
                     }
-                    let close = ui.add(egui::Button::new("\u{d7}")).on_hover_text(format!("Close {name}"));
-                    name_control(ui, &close, &format!("Close {name}"));
+                    let close = ui.add(egui::Button::new("\u{d7}")).on_hover_text(i18n::trf("app.close", &[("name", &name.to_string())]));
+                    name_control(ui, &close, &i18n::trf("app.close", &[("name", &name.to_string())]));
                     if close.clicked() {
                         *action = Some(Action::CloseTab(index));
                     }
@@ -13200,7 +13200,7 @@ impl LayoutCraftApp {
                         ui.separator();
                     }
                 }
-                if ui.button("+").on_hover_text("New tab (Ctrl+T)").clicked() {
+                if ui.button("+").on_hover_text(i18n::tr("app.new_tab_ctrl_t")).clicked() {
                     *action = Some(Action::NewTab);
                 }
             });
@@ -13211,11 +13211,11 @@ impl LayoutCraftApp {
         if self.master_view_blocks() {
             return;
         }
-        self.status = format!("Opening {}...", path.display());
+        self.status = i18n::trf("app.opening", &[("path", &path.display().to_string())]);
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.status = format!("Could not read {}: {error}", path.display());
+                self.status = i18n::trf("app.could_not_read_2", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
                 return;
             }
         };
@@ -13245,15 +13245,15 @@ impl LayoutCraftApp {
             self.engine.import_drawio(&bytes).map(|summary| import_notice = summary.losses())
         } else if is_bpmn {
             let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "BPMN".to_string());
-            self.engine.import_bpmn(&bytes, &name).map(|made| import_notice = Some(format!("Drew {} shapes and {} connections from the BPMN file. {}", made.shapes, made.connectors, made.losses.join(" "))))
+            self.engine.import_bpmn(&bytes, &name).map(|made| import_notice = Some(i18n::trf("app.drew_shapes_and_connections_from_the", &[("shapes", &made.shapes.to_string()), ("connectors", &made.connectors.to_string()), ("join", &made.losses.join(" ").to_string())])))
         } else if is_dxf {
             self.engine.import_dxf(&bytes).map(|summary| import_notice = Some(summary.notice()))
         } else if is_excalidraw {
-            String::from_utf8(bytes).map_err(|_| "This is not an Excalidraw file (it is not UTF-8 text)".to_string()).and_then(|text| self.engine.import_excalidraw(&text).map(|summary| import_notice = summary.losses()))
+            String::from_utf8(bytes).map_err(|_| i18n::tr("app.this_is_not_an_excalidraw_file")).and_then(|text| self.engine.import_excalidraw(&text).map(|summary| import_notice = summary.losses()))
         } else if is_mermaid || is_dot || is_graphml {
             let (kind, fallback) = if is_mermaid { ("Mermaid", "Flow") } else if is_dot { ("DOT", "Graph") } else { ("GraphML", "Graph") };
             let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| fallback.to_string());
-            String::from_utf8(bytes).map_err(|_| format!("This is not a {kind} file (it is not UTF-8 text)")).and_then(|text| {
+            String::from_utf8(bytes).map_err(|_| i18n::trf("app.this_is_not_a_file_it", &[("kind", &kind.to_string())])).and_then(|text| {
                 open_diagram_text(kind, &text, &name).map(|(engine, notice)| {
                     self.engine = engine;
                     import_notice = Some(notice);
@@ -13265,7 +13265,7 @@ impl LayoutCraftApp {
             self.engine.open(bytes)
         };
         if let Err(error) = opened {
-            self.status = format!("Could not open {}: {error}", path.display());
+            self.status = i18n::trf("app.could_not_open", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
             return;
         }
         let document = match self.engine.document() {
@@ -13295,9 +13295,9 @@ impl LayoutCraftApp {
             .as_ref()
             .map_or(0, |document| document.pages.len());
         self.status = if let Some(notice) = import_notice {
-            format!("Imported {} as a new drawing: {notice}. Use Save as to keep it", path.display())
+            i18n::trf("app.imported_as_a_new_drawing_use_2", &[("path", &path.display().to_string()), ("notice", &notice.to_string())])
         } else if is_scene {
-            format!("Imported {} as a new drawing; use Save as to keep it", path.display())
+            i18n::trf("app.imported_as_a_new_drawing_use", &[("path", &path.display().to_string())])
         } else if let Some(notice) = self.engine.open_notice() {
             format!("{} - {pages} page(s). {notice}", path.display())
         } else {
@@ -13315,10 +13315,10 @@ impl LayoutCraftApp {
             return;
         }
         if let Err(error) = self.engine.new_blank(width, height, metric, "Page-1") {
-            self.status = format!("Could not create a drawing: {error}");
+            self.status = i18n::trf("app.could_not_create_a_drawing", &[("error", &error.to_string())]);
             return;
         }
-        self.show_new_drawing(ctx, "New drawing; Save as keeps it.".to_string());
+        self.show_new_drawing(ctx, i18n::tr("app.new_drawing_save_as_keeps_it"));
     }
 
     /// A new drawing from the template file at `path`. The file is only read: the drawing has no file name, so Save asks for one.
@@ -13329,28 +13329,28 @@ impl LayoutCraftApp {
         if let Some(id) = path.to_str().and_then(|text| text.strip_prefix(BUILTIN_PREFIX)) {
             let name = layoutcraft_engine::BUILTIN_TEMPLATES.iter().find(|(known, ..)| *known == id).map_or(id, |(_, name, _)| *name);
             if let Err(error) = self.engine.new_from_builtin(id, self.template_a4) {
-                self.status = format!("Could not start from the template {name}: {error}");
+                self.status = i18n::trf("app.could_not_start_from_the_template", &[("name", &name.to_string()), ("error", &error.to_string())]);
                 return;
             }
             self.template_window = None;
-            self.show_new_drawing(ctx, format!("New drawing from the built-in template {name}; Save as keeps it."));
+            self.show_new_drawing(ctx, i18n::trf("app.new_drawing_from_the_built_in", &[("name", &name.to_string())]));
             return;
         }
         let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.status = format!("Could not read the template {name}: {error}");
+                self.status = i18n::trf("app.could_not_read_the_template", &[("name", &name.to_string()), ("error", &error.to_string())]);
                 return;
             }
         };
         if let Err(error) = self.engine.new_from_template(bytes) {
-            self.status = format!("Could not start from the template {name}: {error}");
+            self.status = i18n::trf("app.could_not_start_from_the_template", &[("name", &name.to_string()), ("error", &error.to_string())]);
             return;
         }
         self.template_window = None;
         let notice = self.engine.open_notice().map(|notice| format!(" {notice}")).unwrap_or_default();
-        self.show_new_drawing(ctx, format!("New drawing from the template {name}; Save as keeps it.{notice}"));
+        self.show_new_drawing(ctx, i18n::trf("app.new_drawing_from_the_template_save", &[("name", &name.to_string()), ("notice", &notice.to_string())]));
     }
 
     /// The state of the window after the engine started a new drawing.
@@ -13397,7 +13397,7 @@ impl LayoutCraftApp {
             }
             return;
         }
-        self.stencils.insert(0, StencilEntry { index: DOCUMENT_STENCIL, name: "This document's shapes".to_string(), masters, path: None });
+        self.stencils.insert(0, StencilEntry { index: DOCUMENT_STENCIL, name: i18n::tr("app.this_document_s_shapes"), masters, path: None });
         if show {
             self.open_stencil_shown = Some(DOCUMENT_STENCIL);
         }
@@ -13535,7 +13535,7 @@ impl LayoutCraftApp {
         let mut scene = match self.page_scene(document) {
             Ok(scene) => scene,
             Err(error) => {
-                self.status = format!("Could not build page scene: {error}");
+                self.status = i18n::trf("app.could_not_build_page_scene", &[("error", &error.to_string())]);
                 return;
             }
         };
@@ -13598,7 +13598,7 @@ impl LayoutCraftApp {
         let (image_width, image_height, rgba) = match rendered {
             Ok(image) => image,
             Err(error) => {
-                self.status = format!("Could not rasterize page: {error}");
+                self.status = i18n::trf("app.could_not_rasterize_page", &[("error", &error.to_string())]);
                 self.scene = Some(scene);
                 return false;
             }
@@ -13705,7 +13705,7 @@ impl LayoutCraftApp {
                     self.texture = Some(texture);
                     self.last_view_px = self.view_scale() * ctx.pixels_per_point();
                 }
-                Err(error) => self.status = format!("Could not draw the page: {error}"),
+                Err(error) => self.status = i18n::trf("app.could_not_draw_the_page", &[("error", &error.to_string())]),
             }
         }
     }
@@ -13927,7 +13927,7 @@ impl LayoutCraftApp {
 
     fn select_contents(&mut self) {
         let Some((_, members)) = self.selected_container() else {
-            self.status = "Select a container first.".to_string();
+            self.status = i18n::tr("app.select_a_container_first");
             return;
         };
         // members that are drawn on this page; a member that is a bodiless group is picked by one of its parts
@@ -13945,13 +13945,13 @@ impl LayoutCraftApp {
         let mut ids = drawn.into_iter();
         self.selected = ids.next();
         self.extra_selected = ids.collect();
-        self.status = format!("{} shape(s) of the container selected", self.all_selected().len());
+        self.status = i18n::trf("app.shape_s_of_the_container_selected", &[("all_selected", &self.all_selected().len().to_string())]);
     }
 
     /// A new container round the selection (a picked part stands for its group); it becomes the selection.
     fn insert_container(&mut self, ctx: &egui::Context) {
         if self.selected.is_none() {
-            self.status = "Select the shapes to put in a container first.".to_string();
+            self.status = i18n::tr("app.select_the_shapes_to_put_in");
             return;
         }
         let ids = self.whole(&self.all_selected());
@@ -13960,13 +13960,13 @@ impl LayoutCraftApp {
                 self.extra_selected.clear();
                 self.finish_edit(ctx, Ok(()), "Put the shapes in a new container", Some(id));
             }
-            Err(error) => self.status = format!("Could not make a container: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_make_a_container", &[("error", &error.to_string())]),
         }
     }
 
     fn lock_container(&mut self, ctx: &egui::Context, locked: bool) {
         let Some((id, _)) = self.selected_container() else {
-            self.status = "Select a container first.".to_string();
+            self.status = i18n::tr("app.select_a_container_first");
             return;
         };
         let result = self.engine.set_container_lock(self.page_index, &id, locked);
@@ -13977,7 +13977,7 @@ impl LayoutCraftApp {
     /// Resize the selected container around what it holds, margins and heading room included (one undo step).
     fn fit_container(&mut self, ctx: &egui::Context) {
         let Some((id, _)) = self.selected_container() else {
-            self.status = "Select a container first.".to_string();
+            self.status = i18n::tr("app.select_a_container_first");
             return;
         };
         let result = self.engine.fit_container(self.page_index, &id);
@@ -13987,7 +13987,7 @@ impl LayoutCraftApp {
     /// Show the selected container's margin and resize setting.
     fn open_container_settings(&mut self) {
         let Some(id) = self.selected.clone().and_then(|id| self.whole(std::slice::from_ref(&id)).pop()) else {
-            self.status = "Select a container first.".to_string();
+            self.status = i18n::tr("app.select_a_container_first");
             return;
         };
         match self.engine.container_settings(self.page_index, &id) {
@@ -13995,7 +13995,7 @@ impl LayoutCraftApp {
                 self.container_draft = Some(ContainerDraft { id, margin, grows });
                 self.container_open = true;
             }
-            None => self.status = "This shape is not a container.".to_string(),
+            None => self.status = i18n::tr("app.this_shape_is_not_a_container"),
         }
     }
 
@@ -14138,14 +14138,14 @@ impl LayoutCraftApp {
             if self.texture.is_some() {
                 self.build_page(ctx, false);
             }
-            self.status = "Paper colour changed for the view; the drawing is not changed".to_string();
+            self.status = i18n::tr("app.paper_colour_changed_for_the_view");
         }
         self.paper_open = open && !ctx.input(|input| input.key_pressed(egui::Key::Escape));
     }
 
     fn disband_container(&mut self, ctx: &egui::Context) {
         let Some((id, _)) = self.selected_container() else {
-            self.status = "Select a container first.".to_string();
+            self.status = i18n::tr("app.select_a_container_first");
             return;
         };
         let result = self.engine.disband_container(self.page_index, &id);
@@ -14723,7 +14723,7 @@ impl LayoutCraftApp {
                 let page = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.page_width_in as f32 * ppi, self.page_height_in as f32 * ppi));
                 self.drag = Some(DragState { visio_id: String::new(), mode: DragMode::PageResize(edge), start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: page });
                 self.preview = Some(page);
-                self.status = "Drag the page edge to resize the page; release to apply.".to_string();
+                self.status = i18n::tr("app.drag_the_page_edge_to_resize");
                 return;
             }
         }
@@ -14772,7 +14772,7 @@ impl LayoutCraftApp {
             });
             self.preview = Some(start);
             self.selected = None;
-            self.status = "Drag on the page to draw the shape.".to_string();
+            self.status = i18n::tr("app.drag_on_the_page_to_draw");
             return;
         }
         if self.tool == Tool::Connector {
@@ -14781,7 +14781,7 @@ impl LayoutCraftApp {
                 Some((id, start_at, site)) => {
                     self.connect_from_site = site;
                     let start = egui::Rect::from_min_size(start_at, egui::Vec2::ZERO);
-                    self.status = format!("Connector from shape {id}{}: release on another shape (on a connection point to glue it there).", site.map_or(String::new(), |n| format!(" point {n}")));
+                    self.status = i18n::trf("app.connector_from_shape_release_on_another_2", &[("id", &id.to_string()), ("n", &(site.map_or(String::new(), |n| format!(" point {n}"))).to_string())]);
                     self.drag = Some(DragState {
                         visio_id: id,
                         mode: DragMode::Connect,
@@ -14798,14 +14798,14 @@ impl LayoutCraftApp {
                     self.connect_from_site = None;
                     self.drag = Some(DragState { visio_id: String::new(), mode: DragMode::Connect, start_pointer: at, end_pointer: at, start_rect: start });
                     self.preview = Some(start);
-                    self.status = "Release on a shape to connect to it, or on the empty page.".to_string();
+                    self.status = i18n::tr("app.release_on_a_shape_to_connect");
                 }
             }
             return;
         }
         if self.tool == Tool::TextBlock {
             let Some(id) = self.pick_shape(scene_pointer) else {
-                self.status = "Click a shape's text to move its text block.".to_string();
+                self.status = i18n::tr("app.click_a_shape_s_text_to");
                 return;
             };
             let Some(shape) = self.doc_shape(&id) else { return };
@@ -14819,7 +14819,7 @@ impl LayoutCraftApp {
             self.extra_selected.clear();
             self.drag = Some(DragState { visio_id: id, mode: DragMode::TextBlock, start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: rect });
             self.preview = Some(rect);
-            self.status = "Drag the text block; release to place it.".to_string();
+            self.status = i18n::tr("app.drag_the_text_block_release_to");
             return;
         }
         if self.edit_points {
@@ -14827,14 +14827,14 @@ impl LayoutCraftApp {
                 self.selected_vertex = Some((id.clone(), index));
                 let start = egui::Rect::from_min_size(scene_pointer, egui::Vec2::ZERO);
                 self.drag = Some(DragState { visio_id: id, mode: DragMode::Vertex(index), start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: start });
-                self.status = "Drag the point; Delete removes it.".to_string();
+                self.status = i18n::tr("app.drag_the_point_delete_removes_it");
                 return;
             }
             self.selected_vertex = None;
             if let Some((id, segment)) = self.edit_bow_handle_at(scene_pointer).or_else(|| self.edit_segment_at(scene_pointer).map(|(id, segment, _)| (id, segment))) {
                 let start = egui::Rect::from_min_size(scene_pointer, egui::Vec2::ZERO);
                 self.drag = Some(DragState { visio_id: id, mode: DragMode::Bow(segment), start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: start });
-                self.status = "Drag to bend the segment; release to keep the arc.".to_string();
+                self.status = i18n::tr("app.drag_to_bend_the_segment_release");
                 return;
             }
         }
@@ -14852,7 +14852,7 @@ impl LayoutCraftApp {
                         self.drag = Some(DragState { visio_id: selected_id.clone(), mode: DragMode::ConnEnd, start_pointer: at, end_pointer: at, start_rect: start });
                         self.preview = Some(start);
                         self.connector_preview = None;
-                        self.status = format!("Dragging the {} of connector {selected_id}: release on a shape or connection point to glue it, elsewhere to leave it loose.", if is_begin { "start" } else { "end" });
+                        self.status = i18n::trf("app.dragging_the_of_connector_release_on_2", &[("end", &(if is_begin { "start" } else { "end" }).to_string()), ("selected_id", &selected_id.to_string())]);
                         return;
                     }
                 }
@@ -14860,7 +14860,7 @@ impl LayoutCraftApp {
             if let Some(segment) = self.segment_handles(&selected_id).into_iter().find(|(_, middle)| (self.scene_to_screen(*middle, image_rect) - pointer).length() <= 9.0).map(|(segment, _)| segment) {
                 let start = egui::Rect::from_min_size(scene_pointer, egui::Vec2::ZERO);
                 self.drag = Some(DragState { visio_id: selected_id.clone(), mode: DragMode::Segment(segment), start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: start });
-                self.status = "Drag the segment sideways; release to keep the route.".to_string();
+                self.status = i18n::tr("app.drag_the_segment_sideways_release_to");
                 return;
             }
             if self.press_label_handle(pointer, image_rect) || self.press_end_handle(pointer, image_rect) {
@@ -14874,7 +14874,7 @@ impl LayoutCraftApp {
                     let rect = self.scene_shape(&selected_id).map(Self::shape_scene_rect).unwrap_or(egui::Rect::NOTHING);
                     self.drag = Some(DragState { visio_id: selected_id.clone(), mode: DragMode::Rotate, start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: rect });
                     self.preview = Some(rect);
-                    self.status = format!("Rotating shape {selected_id} (Shift snaps to 15 degrees)");
+                    self.status = i18n::trf("app.rotating_shape_shift_snaps_to_15", &[("selected_id", &selected_id.to_string())]);
                     return;
                 }
             }
@@ -14890,7 +14890,7 @@ impl LayoutCraftApp {
                             start_rect: rect,
                         });
                         self.preview = Some(rect);
-                        self.status = format!("Resizing shape {selected_id}");
+                        self.status = i18n::trf("app.resizing_shape", &[("selected_id", &selected_id.to_string())]);
                         return;
                     }
                 }
@@ -14934,7 +14934,7 @@ impl LayoutCraftApp {
                 start_rect: rect,
             });
             self.preview = Some(rect);
-            self.status = format!("Moving shape {id}");
+            self.status = i18n::trf("app.moving_shape", &[("id", &id.to_string())]);
         } else {
             // empty canvas: a rubber band (Shift keeps what is selected and adds to it)
             if !shift {
@@ -14945,7 +14945,7 @@ impl LayoutCraftApp {
             self.drag = Some(DragState { visio_id: String::new(), mode: DragMode::Marquee, start_pointer: scene_pointer, end_pointer: scene_pointer, start_rect: start });
             self.preview = Some(start);
             self.panning = false;
-            self.status = "Drag to select the shapes inside the rectangle (Space + drag, middle button or the Pan tool move the view).".to_string();
+            self.status = i18n::tr("app.drag_to_select_the_shapes_inside");
         }
     }
 
@@ -15011,23 +15011,20 @@ impl LayoutCraftApp {
         }
         // colour is not the only signal: the status bar says the shape and connection point the end would glue to
         if let Some(id) = &preview.target {
-            let where_to = preview.site.map_or_else(|| "its nearest connection point".to_string(), |n| format!("connection point {n}"));
+            let where_to = preview.site.map_or_else(|| i18n::tr("app.its_nearest_connection_point"), |n| i18n::trf("app.connection_point", &[("n", &n.to_string())]));
             self.status = match mode {
-                DragMode::Connect => format!("Release on shape {id} to glue the connector there ({where_to})."),
-                DragMode::ConnEnd => format!("Release to glue the {} of the connector to shape {id} ({where_to}).", if begin == Some(true) { "start" } else { "end" }),
+                DragMode::Connect => i18n::trf("app.release_on_shape_to_glue_the", &[("id", &id.to_string()), ("where_to", &where_to.to_string())]),
+                DragMode::ConnEnd => i18n::trf("app.release_to_glue_the_of_the", &[("end", &(if begin == Some(true) { "start" } else { "end" }).to_string()), ("id", &id.to_string()), ("where_to", &where_to.to_string())]),
                 _ => self.status.clone(),
             };
         } else if mode == DragMode::Connect {
             self.status = if visio_id.is_empty() {
-                "Release on a shape to connect to it, or on the empty page.".to_string()
+                i18n::tr("app.release_on_a_shape_to_connect")
             } else {
-                format!("Connector from shape {visio_id}{}: release on another shape (on a connection point to glue it there).", self.connect_from_site.map_or(String::new(), |n| format!(" point {n}")))
+                i18n::trf("app.connector_from_shape_release_on_another", &[("visio_id", &visio_id.to_string()), ("n", &(self.connect_from_site.map_or(String::new(), |n| format!(" point {n}"))).to_string())])
             };
         } else if mode == DragMode::ConnEnd {
-            self.status = format!(
-                "Dragging the {} of connector {visio_id}: release on a shape or connection point to glue it, elsewhere to leave it loose.",
-                if begin == Some(true) { "start" } else { "end" }
-            );
+            self.status = i18n::trf("app.dragging_the_of_connector_release_on", &[("end", &(if begin == Some(true) { "start" } else { "end" }).to_string()), ("visio_id", &visio_id.to_string())]);
         }
         self.connector_preview = Some(preview);
     }
@@ -15076,7 +15073,7 @@ impl LayoutCraftApp {
                 let clamp = |value: f32| value.clamp(0.5 * ppi, 200.0 * ppi);
                 let w = if matches!(edge, PageEdge::Right | PageEdge::Corner) { clamp(start.x + delta.x) } else { start.x };
                 let h = if matches!(edge, PageEdge::Bottom | PageEdge::Corner) { clamp(start.y + delta.y) } else { start.y };
-                resize_status = Some(format!("Page {:.2} x {:.2} in: release to resize (Ctrl+drag the right or bottom edge)", w / ppi, h / ppi));
+                resize_status = Some(i18n::trf("app.page_x_in_release_to_resize", &[("ppi", &format!("{:.2}", w / ppi)), ("ppi2", &format!("{:.2}", h / ppi))]));
                 egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))
             }
             DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) => egui::Rect::from_min_size(pointer, egui::Vec2::ZERO),
@@ -15127,9 +15124,9 @@ impl LayoutCraftApp {
                 self.joining = targets.into_iter().map(|(id, b)| (id, egui::Rect::from_min_max(egui::pos2(b.0 as f32, b.1 as f32), egui::pos2(b.2 as f32, b.3 as f32)))).collect();
                 if !self.joining.is_empty() {
                     let names: Vec<&str> = self.joining.iter().map(|(id, _)| id.as_str()).collect();
-                    self.status = format!("Release to add to container {}.", names.join(", "));
+                    self.status = i18n::trf("app.release_to_add_to_container", &[("join", &names.join(", ").to_string())]);
                 } else if had {
-                    self.status = "Release to move without adding to a container.".to_string();
+                    self.status = i18n::tr("app.release_to_move_without_adding_to");
                 }
             }
         }
@@ -15184,7 +15181,7 @@ impl LayoutCraftApp {
             let ppi = self.ppi();
             let (w_in, h_in) = (f64::from(w) / ppi, f64::from(h) / ppi);
             let result = self.engine.page_op(6, self.page_index, 0, &format!("{w_in:.4},{h_in:.4}")).map(|_| ());
-            let verb = format!("Resized the page to {w_in:.2} x {h_in:.2} in");
+            let verb = i18n::trf("app.resized_the_page_to_x_in", &[("w_in", &format!("{:.2}", w_in)), ("h_in", &format!("{:.2}", h_in))]);
             let selected = self.selected.clone();
             self.finish_edit(ctx, result, &verb, selected);
             return;
@@ -15334,8 +15331,8 @@ impl LayoutCraftApp {
             None => self.engine.move_connector_end(page, connector, begin, None, (f64::from(end.x) / self.ppi(), self.page_height_in - f64::from(end.y) / self.ppi())),
         };
         let verb = match &target {
-            Some((shape, _, _)) => format!("Glued the {} of the connector to shape {shape}", if begin { "start" } else { "end" }),
-            None => format!("Left the {} of the connector loose", if begin { "start" } else { "end" }),
+            Some((shape, _, _)) => i18n::trf("app.glued_the_of_the_connector_to", &[("end", &(if begin { "start" } else { "end" }).to_string()), ("shape", &shape.to_string())]),
+            None => i18n::trf("app.left_the_of_the_connector_loose", &[("end", &(if begin { "start" } else { "end" }).to_string())]),
         };
         self.finish_edit(ctx, result, &verb, Some(connector.to_string()));
     }
@@ -15381,7 +15378,7 @@ impl LayoutCraftApp {
         let mut ids = chosen.into_iter();
         self.selected = ids.next();
         self.extra_selected = ids.collect();
-        self.status = format!("{} shape(s) selected", self.all_selected().len());
+        self.status = i18n::trf("app.shape_s_selected", &[("all_selected", &self.all_selected().len().to_string())]);
     }
 
     /// A resize drag ended: the engine's resize (the same operation as the web shell: sub-shapes and text follow, glued connectors are routed again)
@@ -15411,7 +15408,7 @@ impl LayoutCraftApp {
         }
         self.selected = None;
         self.extra_selected.clear();
-        self.status = "Pencil: click the next corner; double-click or Enter ends the line, a click on the first corner closes it, Esc cancels.".to_string();
+        self.status = i18n::tr("app.pencil_click_the_next_corner_double");
         false
     }
 
@@ -15420,14 +15417,14 @@ impl LayoutCraftApp {
         let corners = std::mem::take(&mut self.pencil);
         self.tool = Tool::Select;
         if corners.len() < if closed { 3 } else { 2 } {
-            self.status = "Pencil: nothing drawn (a line needs two corners, a polygon three).".to_string();
+            self.status = i18n::tr("app.pencil_nothing_drawn_a_line_needs");
             return;
         }
         let points: Vec<(f64, f64)> = corners.iter().map(|p| self.scene_to_page(*p)).collect();
         let page = self.page_index;
         match self.engine.draw_polyline(page, &points, closed) {
             Ok(id) => self.finish_edit(ctx, Ok(()), if closed { "Drew a polygon (Edit Points changes its corners)" } else { "Drew a polyline (Edit Points changes its corners)" }, Some(id)),
-            Err(error) => self.status = format!("Pencil: {error}"),
+            Err(error) => self.status = i18n::trf("app.pencil", &[("error", &error.to_string())]),
         }
     }
 
@@ -15441,7 +15438,7 @@ impl LayoutCraftApp {
             self.tool = Tool::Select;
             match self.engine.draw_stroke(page, &points) {
                 Ok(id) => self.finish_edit(ctx, Ok(()), "Drew a curve (Edit Points changes it)", Some(id)),
-                Err(error) => self.status = format!("Freeform: {error}."),
+                Err(error) => self.status = i18n::trf("app.freeform", &[("error", &error.to_string())]),
             }
             return;
         }
@@ -15449,7 +15446,7 @@ impl LayoutCraftApp {
             let (from, to) = (self.scene_to_page(self.snapped_point(start)), self.scene_to_page(self.snapped_point(end)));
             let chord = (to.0 - from.0).hypot(to.1 - from.1);
             if chord * self.ppi() < f64::from(MIN_SHAPE_PX) {
-                self.status = "Drag a longer chord to draw the arc.".to_string();
+                self.status = i18n::tr("app.drag_a_longer_chord_to_draw");
                 return;
             }
             let page = self.page_index;
@@ -15458,14 +15455,14 @@ impl LayoutCraftApp {
                     self.tool = Tool::Select;
                     self.finish_edit(ctx, Ok(()), "Drew an arc (Edit Points bends it)", Some(id));
                 }
-                Err(error) => self.status = format!("Could not draw: {error}"),
+                Err(error) => self.status = i18n::trf("app.could_not_draw", &[("error", &error.to_string())]),
             }
             return;
         }
         let is_line = kind == 6;
         let too_small = if is_line { (end - start).length() < MIN_SHAPE_PX } else { rect.width() < MIN_SHAPE_PX || rect.height() < MIN_SHAPE_PX };
         if too_small {
-            self.status = "Drag a larger area to draw the shape.".to_string();
+            self.status = i18n::tr("app.drag_a_larger_area_to_draw");
             return;
         }
         let page_h = self.page_height_in;
@@ -15477,7 +15474,7 @@ impl LayoutCraftApp {
                 self.tool = Tool::Select;
                 self.finish_edit(ctx, Ok(()), "Drew shape", Some(id));
             }
-            Err(error) => self.status = format!("Could not draw: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_draw", &[("error", &error.to_string())]),
         }
     }
 
@@ -15494,7 +15491,7 @@ impl LayoutCraftApp {
         }
         // only a resize can make a shape too small; a move keeps its size (stencil parts like the 0.05 in SFP modules are tiny on purpose)
         if resized && (rect.width() < MIN_SHAPE_PX || rect.height() < MIN_SHAPE_PX) {
-            self.status = "Shape would be too small.".to_string();
+            self.status = i18n::tr("app.shape_would_be_too_small");
             return;
         }
         if !resized {
@@ -15514,7 +15511,7 @@ impl LayoutCraftApp {
                 };
                 drop(edit_timer);
                 if let Err(error) = result {
-                    self.status = format!("Could not move {visio_id}: {error}");
+                    self.status = i18n::trf("app.could_not_move", &[("visio_id", &visio_id.to_string()), ("error", &error.to_string())]);
                     return;
                 }
                 let changes_timer = Timer::new("  has_changes", 0.0);
@@ -15522,7 +15519,7 @@ impl LayoutCraftApp {
                 drop(changes_timer);
                 self.selected = Some(visio_id.to_string());
                 self.build_page(ctx, false);
-                self.status = format!("{verb} shape {visio_id}; save a copy to keep it.");
+                self.status = i18n::trf("app.shape_save_a_copy_to_keep", &[("verb", &verb.to_string()), ("visio_id", &visio_id.to_string())]);
                 return;
             }
         }
@@ -15567,32 +15564,32 @@ impl LayoutCraftApp {
         let new_bytes = match patched {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.status = format!("Could not write {visio_id}: {error}");
+                self.status = i18n::trf("app.could_not_write", &[("visio_id", &visio_id.to_string()), ("error", &error.to_string())]);
                 return;
             }
         };
         if let Err(error) = self.engine.commit(new_bytes) {
-            self.status = format!("Could not re-import patched package: {error}");
+            self.status = i18n::trf("app.could_not_re_import_patched_package", &[("error", &error.to_string())]);
             return;
         }
         self.dirty = self.has_changes();
         self.selected = Some(visio_id.to_string());
         self.build_page(ctx, false);
-        self.status = format!("{verb} shape {visio_id}; save a copy to keep it.");
+        self.status = i18n::trf("app.shape_save_a_copy_to_keep", &[("verb", &verb.to_string()), ("visio_id", &visio_id.to_string())]);
     }
 
     fn undo(&mut self, ctx: &egui::Context) {
         let before = self.engine.undo_depth();
         match self.engine.undo() {
             Ok(true) => {
-                let label = self.undo_labels.remove(&before).unwrap_or_else(|| "Change".to_string());
+                let label = self.undo_labels.remove(&before).unwrap_or_else(|| i18n::tr("app.change"));
                 self.redo_labels.push(label);
                 self.reimport(ctx);
                 self.dirty = self.has_changes();
-                self.status = "Undo".to_string();
+                self.status = i18n::tr("app.undo");
             }
             Ok(false) => {}
-            Err(error) => self.status = format!("Could not undo: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_undo", &[("error", &error.to_string())]),
         }
     }
 
@@ -15600,14 +15597,14 @@ impl LayoutCraftApp {
         match self.engine.redo() {
             Ok(true) => {
                 let depth = self.engine.undo_depth();
-                let label = self.redo_labels.pop().unwrap_or_else(|| "Change".to_string());
+                let label = self.redo_labels.pop().unwrap_or_else(|| i18n::tr("app.change"));
                 self.undo_labels.insert(depth, label);
                 self.reimport(ctx);
                 self.dirty = self.has_changes();
-                self.status = "Redo".to_string();
+                self.status = i18n::tr("app.redo");
             }
             Ok(false) => self.redo_labels.clear(),
-            Err(error) => self.status = format!("Could not redo: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_redo", &[("error", &error.to_string())]),
         }
     }
 
@@ -15676,7 +15673,7 @@ impl LayoutCraftApp {
             let finding = filewatch::look(seen);
             if finding != filewatch::Finding::Same {
                 self.disk_changed = Some(finding);
-                self.status = "The file changed on disk since you opened it. Nothing was saved: choose what to do in the window.".to_string();
+                self.status = i18n::tr("app.the_file_changed_on_disk_since");
                 return;
             }
         }
@@ -15692,10 +15689,10 @@ impl LayoutCraftApp {
                 self.disk_seen = Some(filewatch::Seen { path: path.clone(), stamp: filewatch::Stamp::of(&path) });
                 self.baseline = self.engine.document.clone();
                 self.dirty = false;
-                self.status = format!("Saved {}", path.display());
+                self.status = i18n::trf("app.saved", &[("path", &path.display().to_string())]);
             }
             Err(error) => {
-                self.status = format!("Could not save {}: {error}", path.display());
+                self.status = i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
             }
         }
     }
@@ -15723,10 +15720,10 @@ impl LayoutCraftApp {
             Ok(()) => {
                 self.baseline = self.engine.document.clone();
                 self.dirty = false;
-                self.status = format!("Saved copy to {}", output.display());
+                self.status = i18n::trf("app.saved_copy_to", &[("output", &output.display().to_string())]);
             }
             Err(error) => {
-                self.status = format!("Could not save {}: {error}", output.display());
+                self.status = i18n::trf("app.could_not_save_2", &[("output", &output.display().to_string()), ("error", &error.to_string())]);
             }
         }
     }
@@ -15783,7 +15780,7 @@ impl LayoutCraftApp {
     fn load_from_input(&mut self, ctx: &egui::Context) {
         let path = self.path_input.trim().trim_matches('"').to_string();
         if path.is_empty() {
-            self.status = "Enter a VSDX/VSTX path first.".to_string();
+            self.status = i18n::tr("app.enter_a_vsdx_vstx_path_first");
         } else if self.dirty {
             self.pending_open = Some(PendingOpen::Load(path));
         } else {
@@ -15812,7 +15809,7 @@ impl LayoutCraftApp {
             (host::Pick::Stencil, bytes) => self.open_stencil_bytes(name, bytes),
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) if self.dirty => self.pending_open = Some(PendingOpen::Bytes(name, bytes)),
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) => self.load_bytes(ctx, &name, bytes),
-            (host::Pick::Drawing | host::Pick::Model, Err(error)) => self.status = format!("Could not read {}: {error}", name.display()),
+            (host::Pick::Drawing | host::Pick::Model, Err(error)) => self.status = i18n::trf("app.could_not_read", &[("name", &name.display().to_string()), ("error", &error.to_string())]),
         }
     }
 }
@@ -15908,7 +15905,7 @@ impl LayoutCraftApp {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.status = format!("Could not read {}: {error}", path.display());
+                self.status = i18n::trf("app.could_not_read_2", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
                 return;
             }
         };
@@ -15916,7 +15913,7 @@ impl LayoutCraftApp {
         let report = match self.engine.open_repaired(bytes, extension.as_deref()) {
             Ok(report) => report,
             Err(error) => {
-                self.status = format!("Could not open {name}: {error}");
+                self.status = i18n::trf("app.could_not_open_2", &[("name", &name.to_string()), ("error", &error.to_string())]);
                 return;
             }
         };
@@ -15935,7 +15932,7 @@ impl LayoutCraftApp {
         self.build_page(ctx, true);
         let report: serde_json::Value = serde_json::from_str(&report).unwrap_or_default();
         let (fixed, lost) = (report["fixed"].as_array().map_or(0, Vec::len), report["dropped"].as_array().map_or(0, Vec::len));
-        self.status = format!("Opened a repaired copy of {name} ({fixed} repairs, {lost} parts lost). Use Save as to keep it; the file itself is not changed.");
+        self.status = i18n::trf("app.opened_a_repaired_copy_of_repairs", &[("name", &name.to_string()), ("fixed", &fixed.to_string()), ("lost", &lost.to_string())]);
         self.repair_report = Some((name, report));
     }
 
@@ -15967,10 +15964,10 @@ impl LayoutCraftApp {
                 self.path_input = path.display().to_string();
                 self.baseline = self.engine.document.clone();
                 self.dirty = false;
-                self.status = format!("Saved {}", path.display());
+                self.status = i18n::trf("app.saved", &[("path", &path.display().to_string())]);
             }
             Err(error) => {
-                self.status = format!("Could not save {}: {error}", path.display());
+                self.status = i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
             }
         }
     }
@@ -15998,13 +15995,13 @@ impl LayoutCraftApp {
         let losses = self.engine.model_json_loss_notice();
         match host::write_file(&path, json.as_bytes()) {
             Ok(()) => {
-                let mut status = format!("Saved the model to {}.", path.display());
+                let mut status = i18n::trf("app.saved_the_model_to", &[("path", &path.display().to_string())]);
                 if let Some(losses) = losses {
                     status.push_str(&format!(" {losses}"));
                 }
                 self.status = status;
             }
-            Err(error) => self.status = format!("Could not save {}: {error}", path.display()),
+            Err(error) => self.status = i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
         }
     }
 
@@ -16102,8 +16099,8 @@ impl LayoutCraftApp {
         self.selected = ids.next();
         self.extra_selected = ids.collect();
         self.status = match self.all_selected().len() {
-            0 => "There is nothing of that kind on this page.".to_string(),
-            count => format!("{count} object(s) selected"),
+            0 => i18n::tr("app.there_is_nothing_of_that_kind"),
+            count => i18n::trf("app.object_s_selected", &[("count", &count.to_string())]),
         };
         self.canvas_keys = true;
     }
@@ -16152,7 +16149,7 @@ impl LayoutCraftApp {
             let compact = std::mem::replace(&mut self.ribbon_compact, true);
             let redo_depth = self.engine.redo_depth();
             while self.redo_labels.len() < redo_depth {
-                self.redo_labels.push("Change".to_string());
+                self.redo_labels.push(i18n::tr("app.change"));
             }
             self.redo_labels.truncate(redo_depth);
             for id in self.qat_commands.clone() {
@@ -16164,7 +16161,7 @@ impl LayoutCraftApp {
                         if id == "undo" {
                             let depth = self.engine.undo_depth();
                             if depth == 0 {
-                                ui.label("Nothing to undo.");
+                                ui.label(i18n::tr("app.nothing_to_undo"));
                             }
                             for at in (1..=depth).rev() {
                                 let name = self.undo_labels.get(&at).map_or("Change", String::as_str);
@@ -16177,7 +16174,7 @@ impl LayoutCraftApp {
                             let depth = self.engine.undo_depth();
                             let redo = self.engine.redo_depth();
                             if redo == 0 {
-                                ui.label("Nothing to redo.");
+                                ui.label(i18n::tr("app.nothing_to_redo"));
                             }
                             for (k, name) in self.redo_labels.iter().rev().take(redo).enumerate() {
                                 let at = depth + k + 1;
@@ -16197,7 +16194,7 @@ impl LayoutCraftApp {
                                 self.redo(ctx);
                             }
                         }
-                        self.status = if id == "undo" { format!("Undid {count} step(s)") } else { format!("Redid {count} step(s)") };
+                        self.status = if id == "undo" { i18n::trf("app.undid_step_s_2", &[("count", &count.to_string())]) } else { i18n::trf("app.redid_step_s_2", &[("count", &count.to_string())]) };
                     }
                 }
             }
@@ -16271,7 +16268,7 @@ impl LayoutCraftApp {
                     self.ribbon_collapsed = !self.ribbon_collapsed;
                     self.ribbon_peek = false;
                 }
-                let field = ui.add(egui::TextEdit::singleline(&mut self.command_search).hint_text("Search commands (Alt+Q)").desired_width(170.0));
+                let field = ui.add(egui::TextEdit::singleline(&mut self.command_search).hint_text(i18n::tr("app.search_commands_alt_q")).desired_width(170.0));
                 name_control(ui, &field, "Search commands");
                 if ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::Q)) {
                     field.request_focus();
@@ -16320,7 +16317,7 @@ impl LayoutCraftApp {
                 self.remember_recent_command(&id);
                 self.command_search.clear();
             }
-            None => self.status = format!("{}: Enter cannot run this here; use it in the list.", ribbon::label(&id)),
+            None => self.status = i18n::trf("app.enter_cannot_run_this_here_use", &[("id", &ribbon::label(&id).to_string())]),
         }
     }
 
@@ -16344,9 +16341,9 @@ impl LayoutCraftApp {
                 let compact = std::mem::replace(&mut self.ribbon_compact, false);
                 if recent_only {
                     if recent.is_empty() {
-                        ui.weak("Type to search commands. Commands you use are listed here.");
+                        ui.weak(i18n::tr("app.type_to_search_commands_commands_you"));
                     } else {
-                        ui.weak("Recent commands");
+                        ui.weak(i18n::tr("app.recent_commands"));
                         for id in &recent {
                             ui.push_id(format!("recent-{id}"), |ui| {
                                 ui.horizontal(|ui| self.ribbon_button(ui, ctx, id, action));
@@ -16355,7 +16352,7 @@ impl LayoutCraftApp {
                     }
                 } else {
                     if found.is_empty() {
-                        ui.label("No command matches.");
+                        ui.label(i18n::tr("app.no_command_matches"));
                     }
                     for (tab, group, id) in found.iter().take(8) {
                         ui.push_id(id, |ui| {
@@ -16366,7 +16363,7 @@ impl LayoutCraftApp {
                         });
                     }
                     if found.len() > 8 {
-                        ui.weak(format!("{} more: type more of the name.", found.len() - 8));
+                        ui.weak(i18n::trf("app.more_type_more_of_the_name", &[("found", &(found.len() - 8).to_string())]));
                     }
                 }
                 self.ribbon_compact = compact;
@@ -16487,7 +16484,7 @@ impl LayoutCraftApp {
                                             if width > 0.0 {
                                                 button = button.min_size(egui::vec2(width, 0.0));
                                             }
-                                            if ui.add(button).on_hover_text("Select, move and resize shapes").clicked() {
+                                            if ui.add(button).on_hover_text(i18n::tr("app.select_move_and_resize_shapes")).clicked() {
                                                 self.tool = Tool::Select;
                                             }
                                         }
@@ -16605,16 +16602,16 @@ impl LayoutCraftApp {
                     }
                     let layers: Vec<(u32, String)> = self.engine.document.as_ref().and_then(|document| document.pages.get(self.page_index)).map(|page| page.layers.iter().map(|layer| (layer.index, layer.name.clone())).collect()).unwrap_or_default();
                     ui.add_enabled_ui(!layers.is_empty(), |ui| {
-                        ui.menu_button("By layer", |ui| {
+                        ui.menu_button(i18n::tr("app.by_layer"), |ui| {
                             for (index, name) in &layers {
-                                if ui.button(name).on_hover_text(format!("Select what is on the layer {name}")).clicked() {
+                                if ui.button(name).on_hover_text(i18n::trf("app.select_what_is_on_the_layer", &[("name", &name.to_string())])).clicked() {
                                     *action = Some(Action::SelectKind(Kind::Layer(*index)));
                                     ui.close();
                                 }
                             }
                         })
                         .response
-                        .on_disabled_hover_text("This page has no layers");
+                        .on_disabled_hover_text(i18n::tr("app.this_page_has_no_layers"));
                     });
                     let masters: Vec<(String, String, u64)> = self
                         .engine
@@ -16627,16 +16624,16 @@ impl LayoutCraftApp {
                         .filter_map(|master| Some((master["id"].as_str()?.to_string(), master["name"].as_str()?.to_string(), master["count"].as_u64()?)))
                         .collect();
                     ui.add_enabled_ui(!masters.is_empty(), |ui| {
-                        ui.menu_button("By master", |ui| {
+                        ui.menu_button(i18n::tr("app.by_master"), |ui| {
                             for (id, name, count) in &masters {
-                                if ui.button(format!("{name} ({count})")).on_hover_text(format!("Select the shapes made from {name}")).clicked() {
+                                if ui.button(format!("{name} ({count})")).on_hover_text(i18n::trf("app.select_the_shapes_made_from", &[("name", &name.to_string())])).clicked() {
                                     *action = Some(Action::SelectKind(Kind::Master(id.clone())));
                                     ui.close();
                                 }
                             }
                         })
                         .response
-                        .on_disabled_hover_text("No shape on this page is made from a master");
+                        .on_disabled_hover_text(i18n::tr("app.no_shape_on_this_page_is"));
                     });
                     let types: Vec<(String, String, u64)> = self
                         .engine
@@ -16650,24 +16647,24 @@ impl LayoutCraftApp {
                         .collect();
                     let any_type = types.iter().any(|(_, _, count)| *count > 0);
                     ui.add_enabled_ui(any_type, |ui| {
-                        ui.menu_button("By type", |ui| {
+                        ui.menu_button(i18n::tr("app.by_type"), |ui| {
                             for (id, name, count) in &types {
-                                if ui.add_enabled(*count > 0, egui::Button::new(format!("{name} ({count})"))).on_hover_text(format!("Select the {name} on this page")).clicked() {
+                                if ui.add_enabled(*count > 0, egui::Button::new(format!("{name} ({count})"))).on_hover_text(i18n::trf("app.select_the_on_this_page", &[("name", &name.to_string())])).clicked() {
                                     *action = Some(Action::SelectKind(Kind::Type(id.clone())));
                                     ui.close();
                                 }
                             }
                         })
                         .response
-                        .on_disabled_hover_text("No picture, group or shape with text on this page");
+                        .on_disabled_hover_text(i18n::tr("app.no_picture_group_or_shape_with"));
                     });
                     ui.separator();
-                    if ui.add(egui::Button::new("Lasso select").selected(self.tool == Tool::Lasso)).clicked() {
+                    if ui.add(egui::Button::new(i18n::tr("app.lasso_select")).selected(self.tool == Tool::Lasso)).clicked() {
                         *action = Some(Action::Lasso);
                         ui.close();
                     }
                 });
-                response.on_hover_text("Select objects on this page");
+                response.on_hover_text(i18n::tr("app.select_objects_on_this_page"));
             });
             return;
         }
@@ -16691,10 +16688,10 @@ impl LayoutCraftApp {
         }
         // the recently opened drawings stand beside Open
         if id == "file" {
-            ui.menu_button("Recent \u{25be}", |ui| {
+            ui.menu_button(i18n::tr("app.recent"), |ui| {
                 let list = recent_file().map(|file| read_recent(&file)).unwrap_or_default();
                 if list.is_empty() {
-                    ui.label("No drawings opened yet.");
+                    ui.label(i18n::tr("app.no_drawings_opened_yet"));
                 }
                 for path in list {
                     let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
@@ -16705,7 +16702,7 @@ impl LayoutCraftApp {
                 }
             })
             .response
-            .on_hover_text("Drawings opened lately");
+            .on_hover_text(i18n::tr("app.drawings_opened_lately"));
         }
         if id == "zl" {
             self.ribbon_zoom(ui, action);
@@ -16729,7 +16726,7 @@ impl LayoutCraftApp {
                 self.ribbon_compact = compact;
                 self.ribbon_width = column_width;
             });
-            response.on_hover_text("Duplicate, rename, delete and move the page");
+            response.on_hover_text(i18n::tr("app.duplicate_rename_delete_and_move_the"));
             return;
         }
         if matches!(id, "p:bold" | "p:strike" | "p:alignL" | "p:indLeft" | "p:lineSp" | "p:fontSize" | "p:fontFamily" | "p:fillColor" | "p:lineColor" | "p:shadow") {
@@ -16773,7 +16770,7 @@ impl LayoutCraftApp {
         let response = if enabled {
             response.on_hover_text(label)
         } else {
-            response.on_disabled_hover_text(format!("{label} (not in the native app yet)"))
+            response.on_disabled_hover_text(i18n::trf("app.not_in_the_native_app_yet", &[("label", &label.to_string())]))
         };
         if self.command_key_tips {
             if let Some((_, letter)) = self.key_tip_command_letters.iter().find(|(command, _)| command == id) {
@@ -16849,9 +16846,9 @@ impl LayoutCraftApp {
                     self.shapes_open = true;
                     self.shapes_minimised = false;
                     self.armed_master = None;
-                    self.status = "Change Shape: click a shape in the Shapes panel (Esc cancels).".to_string();
+                    self.status = i18n::tr("app.change_shape_click_a_shape_in");
                 } else if self.selected.is_none() {
-                    self.status = "Select the shape to change first.".to_string();
+                    self.status = i18n::tr("app.select_the_shape_to_change_first");
                 }
             }
             ribbon::Native::PageOverview => self.overview_open = !self.overview_open,
@@ -17155,7 +17152,7 @@ impl LayoutCraftApp {
     fn format_selected_text(&mut self, ctx: &egui::Context, spec: &serde_json::Value) {
         let ids = self.all_selected();
         let Some(primary) = self.selected.clone() else {
-            self.status = "Select a shape first.".to_string();
+            self.status = i18n::tr("app.select_a_shape_first");
             return;
         };
         let page = self.page_index;
@@ -17167,7 +17164,7 @@ impl LayoutCraftApp {
     /// Style the shapes `ids`, which need not be the selected ones; the selection stays.
     fn style_shapes(&mut self, ctx: &egui::Context, ids: &[String], json: &str) {
         if ids.is_empty() {
-            self.status = "Select a shape first.".to_string();
+            self.status = i18n::tr("app.select_a_shape_first");
             return;
         }
         let result = self.engine.edit(self.page_index, 10, &format!("{}\n{json}", ids.join("\n")), 0.0, 0.0, 0.0, 0.0, 0);
@@ -17178,7 +17175,7 @@ impl LayoutCraftApp {
     fn style_selected(&mut self, ctx: &egui::Context, json: &str) {
         let ids = self.all_selected();
         let Some(primary) = self.selected.clone() else {
-            self.status = "Select a shape first.".to_string();
+            self.status = i18n::tr("app.select_a_shape_first");
             return;
         };
         let page = self.page_index;
@@ -17191,7 +17188,7 @@ impl LayoutCraftApp {
     fn quick_style_gallery(&mut self, ui: &mut egui::Ui, action: &mut Option<Action>) {
         let styles: Vec<serde_json::Value> = serde_json::from_str(&self.engine.quick_styles_json()).unwrap_or_default();
         let enabled = self.selected.is_some() && self.texture.is_some();
-        ui.label(egui::RichText::new("Quick styles").strong());
+        ui.label(egui::RichText::new(i18n::tr("app.quick_styles")).strong());
         ui.add_enabled_ui(enabled, |ui| {
             egui::Grid::new("quick-styles").spacing([5.0, 4.0]).show(ui, |ui| {
                 for (index, style) in styles.iter().enumerate() {
@@ -17200,7 +17197,7 @@ impl LayoutCraftApp {
                     }
                     ui.vertical(|ui| {
                         let response = quick_style_tile(ui, style);
-                        name_control(ui, &response, &format!("Quick style: {}", style["name"].as_str().unwrap_or("")));
+                        name_control(ui, &response, &i18n::trf("app.quick_style", &[("unwrap_or", &(style["name"].as_str().unwrap_or("")).to_string())]));
                         let entered = response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space));
                         if response.clicked() || entered {
                             *action = Some(Action::QuickStyle(index));
@@ -17211,7 +17208,7 @@ impl LayoutCraftApp {
             });
         });
         if !enabled {
-            ui.label(egui::RichText::new("Select a shape to use a quick style.").small().weak());
+            ui.label(egui::RichText::new(i18n::tr("app.select_a_shape_to_use_a")).small().weak());
         }
     }
 
@@ -17220,7 +17217,7 @@ impl LayoutCraftApp {
     fn lock_selection(&mut self, ctx: &egui::Context, locked: bool) {
         let ids = self.all_selected();
         if ids.is_empty() {
-            self.status = "Select a shape first.".to_string();
+            self.status = i18n::tr("app.select_a_shape_first");
             return;
         }
         let change = serde_json::json!({ "lock": locked }).to_string();
@@ -17332,13 +17329,13 @@ impl LayoutCraftApp {
         if let Some(vertex) = self.edit_point_at(at) {
             self.selected_vertex = Some(vertex);
             self.selected_bow = None;
-            self.status = "Point chosen: drag it, or Delete removes it.".to_string();
+            self.status = i18n::tr("app.point_chosen_drag_it_or_delete");
             return true;
         }
         if let Some(handle) = self.edit_bow_handle_at(at) {
             self.selected_bow = Some(handle);
             self.selected_vertex = None;
-            self.status = "Arc chosen: drag its handle to bend it, or Delete straightens it.".to_string();
+            self.status = i18n::tr("app.arc_chosen_drag_its_handle_to");
             return true;
         }
         let Some((id, segment, near)) = self.edit_segment_at(at) else { return false };
@@ -17367,7 +17364,7 @@ impl LayoutCraftApp {
     /// Add a callout with the text "Callout" attached to the selected shape (engine `callout_add_outlined`: one undo step) and select it.
     fn add_callout(&mut self, ctx: &egui::Context, outline: &str) {
         let Some(id) = self.selected.clone().filter(|_| self.extra_selected.is_empty()) else {
-            self.status = "Select one shape to add a callout to.".to_string();
+            self.status = i18n::tr("app.select_one_shape_to_add_a");
             return;
         };
         let made = self.engine.callout_add_outlined(self.page_index, &id, "Callout", 1.5, 0.5, outline);
@@ -17378,7 +17375,7 @@ impl LayoutCraftApp {
     /// Let the selected callout go from its target, staying on the page (one undo step).
     fn detach_callout(&mut self, ctx: &egui::Context) {
         let Some(id) = self.selected.clone().filter(|_| self.extra_selected.is_empty()) else {
-            self.status = "Select one callout to detach.".to_string();
+            self.status = i18n::tr("app.select_one_callout_to_detach");
             return;
         };
         let result = self.engine.callout_detach(self.page_index, &id);
@@ -17390,7 +17387,7 @@ impl LayoutCraftApp {
     fn make_list(&mut self, ctx: &egui::Context, direction: u32) {
         let ids = self.all_selected();
         if ids.is_empty() {
-            self.status = "Select the shapes to make a list of.".to_string();
+            self.status = i18n::tr("app.select_the_shapes_to_make_a");
             return;
         }
         let made = self.engine.list_create(self.page_index, &ids, direction);
@@ -17411,7 +17408,7 @@ impl LayoutCraftApp {
     /// Put the other selected shapes at the end of the selected list (one undo step) and select the list.
     fn add_to_list(&mut self, ctx: &egui::Context) {
         let Some((list, items)) = self.list_and_new_items() else {
-            self.status = "Select one list and the shapes to add to it.".to_string();
+            self.status = i18n::tr("app.select_one_list_and_the_shapes");
             return;
         };
         let result = self.engine.list_add_items(self.page_index, &list, &items);
@@ -17421,7 +17418,7 @@ impl LayoutCraftApp {
     /// Fit a smooth curve through the selected open polyline's points (one undo step).
     fn fit_curve(&mut self, ctx: &egui::Context) {
         let Some(id) = self.selected.clone() else {
-            self.status = "Select an open polyline first.".to_string();
+            self.status = i18n::tr("app.select_an_open_polyline_first");
             return;
         };
         let result = self.engine.page_op(35, self.page_index, 0, &id).map(|_| ());
@@ -17432,7 +17429,7 @@ impl LayoutCraftApp {
     fn apply_quick_style(&mut self, ctx: &egui::Context, index: usize) {
         let ids = self.all_selected();
         if ids.is_empty() {
-            self.status = "Select a shape first.".to_string();
+            self.status = i18n::tr("app.select_a_shape_first");
             return;
         }
         let name = serde_json::from_str::<serde_json::Value>(&self.engine.quick_styles_json())
@@ -17441,14 +17438,14 @@ impl LayoutCraftApp {
             .unwrap_or_else(|| "quick".to_string());
         let result = self.engine.apply_quick_style(self.page_index, &ids, index);
         let selected = self.selected.clone();
-        self.finish_edit(ctx, result, &format!("Applied the {name} quick style"), selected);
+        self.finish_edit(ctx, result, &i18n::trf("app.applied_the_quick_style", &[("name", &name.to_string())]), selected);
     }
 
     /// The Line ends menu with nothing selected, or with the Connector tool in hand: the ends every new connector gets.
     /// The choice is the session's and is not an edit, so it adds no undo step.
     fn set_default_line_ends(&mut self, json: &str) {
         let Ok(change) = serde_json::from_str::<serde_json::Value>(json) else {
-            self.status = "Could not read the line ends.".to_string();
+            self.status = i18n::tr("app.could_not_read_the_line_ends");
             return;
         };
         let mut ends = self.engine.connector_ends();
@@ -17458,13 +17455,13 @@ impl LayoutCraftApp {
             }
         }
         self.engine.set_connector_ends(ends);
-        self.status = format!("New connectors: {} at the start, {} at the end.", connectors::line_end_name(ends.begin), connectors::line_end_name(ends.end));
+        self.status = i18n::trf("app.new_connectors_at_the_start_at", &[("begin", &connectors::line_end_name(ends.begin).to_string()), ("end", &connectors::line_end_name(ends.end).to_string())]);
     }
 
     /// Give new connectors the built-in default line ends again.
     fn reset_default_line_ends(&mut self) {
         self.engine.set_connector_ends(layoutcraft_engine::ConnectorEnds::default());
-        self.status = "New connectors get the default line ends again.".to_string();
+        self.status = i18n::tr("app.new_connectors_get_the_default_line");
     }
 
     fn action_for(native: ribbon::Native) -> Action {
@@ -17592,7 +17589,7 @@ impl LayoutCraftApp {
                 self.compare_diffs = diffs;
                 self.compare_open = true;
             }
-            Err(error) => self.status = format!("Cannot compare with {name}: {error}"),
+            Err(error) => self.status = i18n::trf("app.cannot_compare_with", &[("name", &name.to_string()), ("error", &error.to_string())]),
         }
     }
 
@@ -17639,7 +17636,7 @@ impl LayoutCraftApp {
         let Ok(text) = fs::read_to_string(file) else { return };
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let path = std::path::PathBuf::from(line.trim());
-            let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Stencil".to_string());
+            let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| i18n::tr("app.stencil"));
             let opened = fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| self.engine.stencil_open(bytes)).and_then(|json| self.register_stencil(&name, &json));
             match opened {
                 Ok(()) => {
@@ -17647,7 +17644,7 @@ impl LayoutCraftApp {
                         entry.path = Some(path);
                     }
                 }
-                Err(error) => self.status = format!("Could not reopen the stencil {}: {error}", path.display()),
+                Err(error) => self.status = i18n::trf("app.could_not_reopen_the_stencil", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
             }
         }
     }
@@ -17668,7 +17665,7 @@ impl LayoutCraftApp {
             self.register_stencil(name, &json)
         });
         if let Err(error) = result {
-            self.status = format!("Could not open the built-in stencil {name}: {error}");
+            self.status = i18n::trf("app.could_not_open_the_built_in", &[("name", &name.to_string()), ("error", &error.to_string())]);
         }
     }
 
@@ -17687,7 +17684,7 @@ impl LayoutCraftApp {
     fn open_my_shape(&mut self, path: PathBuf) {
         if let Some(entry) = self.stencils.iter().find(|entry| entry.path.as_deref() == Some(path.as_path())) {
             self.open_stencil_shown = Some(entry.index);
-            self.status = format!("The stencil {} is open already.", entry.name);
+            self.status = i18n::trf("app.the_stencil_is_open_already", &[("name", &entry.name.to_string())]);
             return;
         }
         self.open_stencil_path(path);
@@ -17700,7 +17697,7 @@ impl LayoutCraftApp {
         if swapped {
             if let Some(entry) = self.stencils.iter().find(|entry| entry.path.as_deref() == Some(path.as_path())) {
                 self.open_stencil_shown = Some(entry.index);
-                self.status = format!("The stencil {} is open already.", entry.name);
+                self.status = i18n::trf("app.the_stencil_is_open_already", &[("name", &entry.name.to_string())]);
                 return;
             }
         }
@@ -17710,7 +17707,7 @@ impl LayoutCraftApp {
 
     /// Open the stencil file `path` whose contents are `bytes` (or why they could not be read) into the pane.
     fn open_stencil_bytes(&mut self, path: PathBuf, bytes: Result<Vec<u8>, String>) {
-        let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Stencil".to_string());
+        let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| i18n::tr("app.stencil"));
         let mut converted = String::new();
         let mut empty = false;
         let result = bytes.and_then(|bytes| self.engine.stencil_open(bytes)).and_then(|json| {
@@ -17726,9 +17723,9 @@ impl LayoutCraftApp {
             self.remember_stencils();
         }
         self.status = match result {
-            Ok(()) if empty => format!("Opened the stencil {name}: it has no shapes."),
-            Ok(()) => format!("Opened the stencil {name}: click a shape, then click on the page to place it. {converted}"),
-            Err(error) => format!("Could not open {}: {error}", path.display()),
+            Ok(()) if empty => i18n::trf("app.opened_the_stencil_it_has_no", &[("name", &name.to_string())]),
+            Ok(()) => i18n::trf("app.opened_the_stencil_click_a_shape", &[("name", &name.to_string()), ("converted", &converted.to_string())]),
+            Err(error) => i18n::trf("app.could_not_open", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
         };
     }
 
@@ -17746,7 +17743,7 @@ impl LayoutCraftApp {
         for path in paths {
             match fs::read(path) {
                 Ok(bytes) => files.push((path.clone(), bytes)),
-                Err(error) => self.status = format!("Could not read {}: {error}", path.display()),
+                Err(error) => self.status = i18n::trf("app.could_not_read_2", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
             }
         }
         if !files.is_empty() {
@@ -17782,10 +17779,10 @@ impl LayoutCraftApp {
                 self.extra_selected.clear();
                 self.finish_edit(ctx, Ok(()), "Put the picture on the page", Some(id));
                 if let Some(notice) = self.engine.take_picture_notice() {
-                    self.status = format!("Put the picture on the page. {notice}");
+                    self.status = i18n::trf("app.put_the_picture_on_the_page", &[("notice", &notice.to_string())]);
                 }
             }
-            Err(error) => self.status = format!("Could not insert {}: {error}", path.display()),
+            Err(error) => self.status = i18n::trf("app.could_not_insert", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
         }
         true
     }
@@ -17793,19 +17790,19 @@ impl LayoutCraftApp {
     /// Copy Format: take the look of the selected shape, to be given to what is selected next; a second use puts it down.
     fn toggle_painter(&mut self) {
         if self.painter.take().is_some() {
-            self.status = "Copy Format cancelled.".to_string();
+            self.status = i18n::tr("app.copy_format_cancelled");
             return;
         }
         let Some(id) = self.selected.clone().filter(|_| self.extra_selected.is_empty()) else {
-            self.status = "Select the one shape whose format you want to copy.".to_string();
+            self.status = i18n::tr("app.select_the_one_shape_whose_format");
             return;
         };
         match self.engine.format_of(self.page_index, &id) {
             Ok(style) => {
                 self.painter = Some((self.page_index, id, style));
-                self.status = "Format copied: click the shape to give it to (Esc cancels).".to_string();
+                self.status = i18n::tr("app.format_copied_click_the_shape_to");
             }
-            Err(error) => self.status = format!("Could not copy the format: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_copy_the_format", &[("error", &error.to_string())]),
         }
     }
 
@@ -17892,7 +17889,7 @@ impl LayoutCraftApp {
                         let dy = if y < 0.0 { -y } else if y + h > page_h { page_h - (y + h) } else { 0.0 };
                         if dx == 0.0 && dy == 0.0 { Ok(()) } else { self.engine.edit(page, 2, &issue.id, dx / DPI, -dy / DPI, 0.0, 0.0, 0) }
                     }
-                    _ => Err("the shape was not found".to_string()),
+                    _ => Err(i18n::tr("app.the_shape_was_not_found")),
                 }
             }
             _ => return,
@@ -17920,7 +17917,7 @@ impl LayoutCraftApp {
         } else {
             self.extra_selected.push(id.to_string());
         }
-        self.status = format!("{} shape(s) selected", self.all_selected().len());
+        self.status = i18n::trf("app.shape_s_selected", &[("all_selected", &self.all_selected().len().to_string())]);
     }
 
     /// Group, order, align, distribute, rotate or flip the selected shapes through the engine (one undo step).
@@ -17936,7 +17933,7 @@ impl LayoutCraftApp {
         // the shapes a shape operation made: all of them stay selected
         let mut pieces: Vec<String> = Vec::new();
         let (verb, result): (&str, Result<Option<String>, String>) = match command {
-            ArrangeCmd::Group if !need(2) => ("Group", Err("select two or more shapes (shift-click)".to_string())),
+            ArrangeCmd::Group if !need(2) => ("Group", Err(i18n::tr("app.select_two_or_more_shapes_shift"))),
             ArrangeCmd::Group => ("Grouped", self.engine.group_op(page, 0, &list).map(Some)),
             // the freed shapes all stay selected, so that their frames show the group came apart
             ArrangeCmd::Ungroup => (
@@ -17947,7 +17944,7 @@ impl LayoutCraftApp {
                 }),
             ),
             ArrangeCmd::Order(op) => ("Changed the order", self.engine.group_op(page, op, &list).map(|_| None)),
-            ArrangeCmd::Align(_) if !need(2) => ("Align", Err("select two or more shapes (shift-click)".to_string())),
+            ArrangeCmd::Align(_) if !need(2) => ("Align", Err(i18n::tr("app.select_two_or_more_shapes_shift"))),
             ArrangeCmd::Align(mode) => ("Aligned", self.engine.edit(page, 14, &list, mode as f64, 0.0, 0.0, 0.0, 0).map(|_| None)),
             ArrangeCmd::Tidy => {
                 let whole = self.whole(&ids);
@@ -17956,14 +17953,14 @@ impl LayoutCraftApp {
                     result => ("Tidied the alignment and spacing", result.map(|_| None)),
                 }
             }
-            ArrangeCmd::Distribute(_) if !need(3) => ("Spread", Err("select three or more shapes (shift-click)".to_string())),
+            ArrangeCmd::Distribute(_) if !need(3) => ("Spread", Err(i18n::tr("app.select_three_or_more_shapes_shift"))),
             ArrangeCmd::Distribute(vertical) => ("Spread evenly", self.engine.edit(page, 15, &list, 0.0, 0.0, 0.0, 0.0, vertical as i32).map(|_| None)),
             // as the web ribbon: rotate right is -PI/2 (clockwise), rotate left +PI/2
             ArrangeCmd::RotateQuarter => ("Rotated right", self.engine.edit(page, 11, &list, -std::f64::consts::FRAC_PI_2, 0.0, 0.0, 0.0, 0).map(|_| None)),
             ArrangeCmd::RotateLeft => ("Rotated left", self.engine.edit(page, 11, &list, std::f64::consts::FRAC_PI_2, 0.0, 0.0, 0.0, 0).map(|_| None)),
             ArrangeCmd::Flip(vertical) => ("Flipped", self.engine.edit(page, 12, &list, 0.0, 0.0, 0.0, 0.0, vertical as i32).map(|_| None)),
             ArrangeCmd::SameSize(width, height) => ("Resized", self.make_same_size(&ids, width, height).map(|_| None)),
-            ArrangeCmd::Shapes(op) if !need(shape_op_info(op).1) => (shape_op_info(op).0, Err("select two or more shapes (shift-click)".to_string())),
+            ArrangeCmd::Shapes(op) if !need(shape_op_info(op).1) => (shape_op_info(op).0, Err(i18n::tr("app.select_two_or_more_shapes_shift"))),
             ArrangeCmd::Shapes(op) => (
                 shape_op_info(op).0,
                 self.engine.group_op(page, op, &list).map(|made| {
@@ -18047,7 +18044,7 @@ impl LayoutCraftApp {
             Ok(count) => {
                 self.finish_edit(ctx, Ok(()), "Replaced text", selected);
                 if let Some(find) = self.find.as_mut() {
-                    find.status = format!("Replaced in {count} shape(s).");
+                    find.status = i18n::trf("app.replaced_in_shape_s", &[("count", &count.to_string())]);
                 }
                 if all {
                     return;
@@ -18055,7 +18052,7 @@ impl LayoutCraftApp {
             }
             Err(error) => {
                 if let Some(find) = self.find.as_mut() {
-                    find.status = format!("Could not replace: {error}");
+                    find.status = i18n::trf("app.could_not_replace", &[("error", &error.to_string())]);
                 }
                 return;
             }
@@ -18064,7 +18061,7 @@ impl LayoutCraftApp {
         if !all {
             self.find_next();
         } else if let Some(find) = self.find.as_mut() {
-            find.status = "Nothing to replace on this page.".to_string();
+            find.status = i18n::tr("app.nothing_to_replace_on_this_page");
         }
     }
 
@@ -18085,10 +18082,10 @@ impl LayoutCraftApp {
         let after = find.last.filter(|(last_page, _)| *last_page == page).map(|(_, at)| at);
         let (count, next) = find_match(&texts, &find.text, find.match_case, after);
         find.status = match (find.text.is_empty(), count) {
-            (true, _) => "Type the text to find.".to_string(),
-            (false, 0) => "Not found on this page.".to_string(),
-            (false, 1) => "1 shape matches.".to_string(),
-            (false, count) => format!("{count} shapes match."),
+            (true, _) => i18n::tr("app.type_the_text_to_find"),
+            (false, 0) => i18n::tr("app.not_found_on_this_page"),
+            (false, 1) => i18n::tr("app.1_shape_matches"),
+            (false, count) => i18n::trf("app.shapes_match", &[("count", &count.to_string())]),
         };
         if let Some(at) = next {
             find.last = Some((page, at));
@@ -18240,7 +18237,7 @@ impl LayoutCraftApp {
             let selected = self.selected.clone();
             let author_name = {
                 let trimmed = self.comment_author.trim();
-                if trimmed.is_empty() { "Me".to_string() } else { trimmed.to_string() }
+                if trimmed.is_empty() { i18n::tr("app.me") } else { trimmed.to_string() }
             };
             let author_initials = comment_initials(&author_name);
             if author_name_changed {
@@ -18403,10 +18400,10 @@ impl LayoutCraftApp {
             Ok(mut made) => {
                 let rest = made.split_off(made.len().min(1));
                 let count = rest.len() + made.len();
-                self.finish_edit(ctx, Ok(()), &format!("Changed {count} shape(s) to \"{name}\""), made.pop());
+                self.finish_edit(ctx, Ok(()), &i18n::trf("app.changed_shape_s_to", &[("count", &count.to_string()), ("name", &name.to_string())]), made.pop());
                 self.extra_selected = rest;
             }
-            Err(error) => self.status = format!("Could not change the shape: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_change_the_shape", &[("error", &error.to_string())]),
         }
     }
 
@@ -18537,16 +18534,16 @@ impl LayoutCraftApp {
         let page = self.page_index;
         let Some((name, target)) = self.page_link_target(page, shape) else { return false };
         let Some(to) = target else {
-            self.status = format!("No page is named {name}.");
+            self.status = i18n::trf("app.no_page_is_named", &[("name", &name.to_string())]);
             return true;
         };
         if to == page {
-            self.status = format!("Already on page {name}.");
+            self.status = i18n::trf("app.already_on_page", &[("name", &name.to_string())]);
             return true;
         }
         self.page_history.push(page);
         self.go_to_page(ctx, to);
-        self.status = format!("Followed the page link to {name} (Back returns to the page before).");
+        self.status = i18n::trf("app.followed_the_page_link_to_back", &[("name", &name.to_string())]);
         true
     }
 
@@ -18556,7 +18553,7 @@ impl LayoutCraftApp {
             if to < pages && to != self.page_index {
                 self.go_to_page(ctx, to);
                 let name = self.page_names().get(self.page_index).cloned().unwrap_or_default();
-                self.status = format!("Went back to {name}.");
+                self.status = i18n::trf("app.went_back_to", &[("name", &name.to_string())]);
                 return;
             }
         }
@@ -18578,7 +18575,7 @@ impl LayoutCraftApp {
         link["subAddress"] = serde_json::Value::String(target.to_string());
         links.push(link);
         let result = self.engine.page_op(19, page, 0, &format!("{shape}|{}", serde_json::Value::Array(links))).map(|_| ());
-        let verb = format!("Linked shape {shape} to page {target}");
+        let verb = i18n::trf("app.linked_shape_to_page", &[("shape", &shape.to_string()), ("target", &target.to_string())]);
         self.finish_edit(ctx, result, &verb, Some(shape.to_string()));
     }
 
@@ -18619,7 +18616,7 @@ impl LayoutCraftApp {
     /// Open the Hyperlink window for the one selected shape.
     fn open_links(&mut self) {
         let [shape] = &self.all_selected()[..] else {
-            self.status = "Select one shape to give it a hyperlink.".to_string();
+            self.status = i18n::tr("app.select_one_shape_to_give_it");
             return;
         };
         let shape = shape.clone();
@@ -18631,7 +18628,7 @@ impl LayoutCraftApp {
                 }
                 self.link_draft = Some(LinkDraft { page, shape, links, error: String::new(), focus: true });
             }
-            Err(error) => self.status = format!("Could not read the hyperlinks: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_read_the_hyperlinks", &[("error", &error.to_string())]),
         }
     }
 
@@ -18979,7 +18976,7 @@ impl LayoutCraftApp {
         self.full_screen = !self.full_screen;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.full_screen));
         self.fit_pending = true;
-        self.status = if self.full_screen { "Full screen: Esc or F5 leaves it.".to_string() } else { "Left full screen.".to_string() };
+        self.status = if self.full_screen { i18n::tr("app.full_screen_esc_or_f5_leaves") } else { i18n::tr("app.left_full_screen") };
     }
 
     /// The layers of the shown page: visible / prints / locked, the selected shape's membership, delete and add.
@@ -19123,7 +19120,7 @@ impl LayoutCraftApp {
             self.name_field.key = Some(key);
         }
         ui.horizontal(|ui| {
-            let label = ui.label("Name");
+            let label = ui.label(i18n::tr("app.name"));
             let edit = ui.add(egui::TextEdit::singleline(&mut self.name_field.text).hint_text("automatic").desired_width(150.0)).labelled_by(label.id);
             match field_left(ui, &edit) {
                 Some(Left::Revert) => self.name_field.text = self.name_field.read.clone(),
@@ -19141,7 +19138,7 @@ impl LayoutCraftApp {
         let selected = self.selected.clone();
         // a name another shape has is made unique by the engine: say what the shape is called now
         let given = self.engine.shape_names_json(page).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).and_then(|names| names[id].as_str().map(str::to_string)).unwrap_or_default();
-        let done = if given.is_empty() { "The shape has its automatic name again".to_string() } else { format!("The shape is named {given}") };
+        let done = if given.is_empty() { i18n::tr("app.the_shape_has_its_automatic_name") } else { i18n::trf("app.the_shape_is_named", &[("given", &given.to_string())]) };
         self.finish_edit(ctx, result, &done, selected);
     }
 
@@ -19152,20 +19149,20 @@ impl LayoutCraftApp {
             self.inspector_open = true;
             self.style_focus = true;
         } else {
-            self.status = "Select one shape to edit its style in the inspector.".to_string();
+            self.status = i18n::tr("app.select_one_shape_to_edit_its");
         }
     }
 
     /// Open the inspector with the keyboard in a Size and Position field, or say why there is none.
     fn go_to_size_fields(&mut self, field: usize) {
         let Some(selected) = self.selected.clone() else {
-            self.status = "Select a shape to see its size and position.".to_string();
+            self.status = i18n::tr("app.select_a_shape_to_see_its");
             return;
         };
         self.read_size_fields(&selected);
         match &self.size_pos.fields {
             Some(Err(reason)) => self.status = reason.to_string(),
-            _ if self.full_screen => self.status = "Leave Full Screen to edit size and position.".to_string(),
+            _ if self.full_screen => self.status = i18n::tr("app.leave_full_screen_to_edit_size"),
             _ => {
                 self.inspector_open = true;
                 self.size_pos.focus = Some(field);
@@ -19197,7 +19194,7 @@ impl LayoutCraftApp {
     fn size_pos_controls(&mut self, ui: &mut egui::Ui, id: &str, action: &mut Option<Action>) {
         self.read_size_fields(id);
         ui.add_space(4.0);
-        ui.label("Size and Position");
+        ui.label(i18n::tr("app.size_and_position"));
         let unit = self.size_pos.unit;
         let per_inch = self.size_pos.per_inch;
         match self.size_pos.fields.as_mut() {
@@ -19319,7 +19316,7 @@ impl LayoutCraftApp {
             let selected = self.selected.clone();
             match result {
                 Ok(verb) => self.finish_edit(ctx, Ok(()), verb, selected),
-                Err(error) => self.status = format!("Could not change the guide: {error}"),
+                Err(error) => self.status = i18n::trf("app.could_not_change_the_guide", &[("error", &error.to_string())]),
             }
         }
     }
@@ -19335,7 +19332,7 @@ impl LayoutCraftApp {
                     self.finish_edit(ctx, Ok(()), verb, selected);
                     self.selected_guide = Some(id.to_string());
                 }
-                Err(error) => self.status = format!("Could not move the guide: {error}"),
+                Err(error) => self.status = i18n::trf("app.could_not_move_the_guide", &[("error", &error.to_string())]),
             }
         }
     }
@@ -19343,7 +19340,7 @@ impl LayoutCraftApp {
     /// Add a guide through the middle of the canvas (a vertical one when `vertical`) and choose it, so that the arrows move it.
     fn add_guide_by_keyboard(&mut self, ctx: &egui::Context, vertical: bool) {
         if !self.last_viewport.is_positive() || self.engine.document().is_none() {
-            self.status = "Open a drawing first.".to_string();
+            self.status = i18n::tr("app.open_a_drawing_first");
             return;
         }
         let (x, y) = self.page_point(self.last_viewport.center(), self.image_rect(self.last_viewport));
@@ -19360,16 +19357,16 @@ impl LayoutCraftApp {
                 self.selected = None;
                 self.extra_selected.clear();
                 self.selected_guide = self.guides.iter().find(|guide| !before.contains(&guide.0)).map(|guide| guide.0.clone());
-                self.status = "Added a guide: the arrow keys move it (Shift for larger steps), Delete removes it.".to_string();
+                self.status = i18n::tr("app.added_a_guide_the_arrow_keys");
             }
-            Err(error) => self.status = format!("Could not add the guide: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_add_the_guide", &[("error", &error.to_string())]),
         }
     }
 
     /// Choose the next guide of the page (after the chosen one, in page order), so that the arrows move it.
     fn choose_next_guide(&mut self) {
         if self.guides.is_empty() {
-            self.status = "This page has no guides.".to_string();
+            self.status = i18n::tr("app.this_page_has_no_guides");
             return;
         }
         let next = match self.selected_guide.as_ref().and_then(|id| self.guides.iter().position(|guide| &guide.0 == id)) {
@@ -19381,7 +19378,7 @@ impl LayoutCraftApp {
         self.show_guides = true;
         let (id, vertical, at) = self.guides[next].clone();
         self.selected_guide = Some(id);
-        self.status = format!("Guide {} of {} chosen ({} at {:.3} in): the arrow keys move it, Delete removes it.", next + 1, self.guides.len(), if vertical { "vertical" } else { "horizontal" }, at);
+        self.status = i18n::trf("app.guide_of_chosen_at_in_the", &[("next", &(next + 1).to_string()), ("guides", &self.guides.len().to_string()), ("horizontal", &(if vertical { "vertical" } else { "horizontal" }).to_string()), ("at", &format!("{:.3}", at))]);
     }
 
     fn delete_selected_guide(&mut self, ctx: &egui::Context) {
@@ -19511,7 +19508,7 @@ impl LayoutCraftApp {
             x1: f64::from(rect.max.x),
             y1: f64::from(rect.max.y),
         };
-        let page_name = self.page_names().get(self.page_index).cloned().unwrap_or_else(|| format!("Page {}", self.page_index + 1));
+        let page_name = self.page_names().get(self.page_index).cloned().unwrap_or_else(|| i18n::trf("app.page_2", &[("page_index", &(self.page_index + 1).to_string())]));
         let canvas = ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_role(egui::Role::Canvas);
             node.set_label(format!("{page_name} page"));
@@ -19585,7 +19582,7 @@ impl LayoutCraftApp {
     /// The accessible name of a shape: its text, else its alt text, else its kind.
     fn shape_accessibility_name(&self, visio_id: &str) -> String {
         let visio_id = visio_id.strip_prefix("shape:visio:").unwrap_or(visio_id);
-        let Some(shape) = self.doc_shape(visio_id) else { return "Shape".to_string() };
+        let Some(shape) = self.doc_shape(visio_id) else { return i18n::tr("app.shape") };
         let text = shape.label.trim();
         if !text.is_empty() {
             return text.to_string();
@@ -19594,7 +19591,7 @@ impl LayoutCraftApp {
             return alt.to_string();
         }
         let kind = shape.shape_type.trim();
-        if kind.is_empty() { "Unnamed shape".to_string() } else { format!("{kind} shape") }
+        if kind.is_empty() { i18n::tr("app.unnamed_shape") } else { format!("{kind} shape") }
     }
 
     /// The accessible name of a connector: its own label, else the shapes at its ends ("from A to B").
@@ -19605,10 +19602,10 @@ impl LayoutCraftApp {
         let model = self.engine.document().and_then(|document| document.pages.get(self.page_index)).and_then(|page| page.connectors.iter().find(|connector| connector.visio_id.as_deref() == Some(visio_id)));
         if let Some(model) = model {
             if let (Some(from), Some(to)) = (model.from.shape_id.as_deref(), model.to.shape_id.as_deref()) {
-                return format!("Connector from {} to {}", self.shape_accessibility_name(from), self.shape_accessibility_name(to));
+                return i18n::trf("app.connector_from_to", &[("from", &self.shape_accessibility_name(from).to_string()), ("to", &self.shape_accessibility_name(to).to_string())]);
             }
         }
-        "Connector".to_string()
+        i18n::tr("app.connector")
     }
 
     /// The shapes Tab steps through: the shapes of the page (a group as one shape), in drawing order.
@@ -19635,7 +19632,7 @@ impl LayoutCraftApp {
         let ids = self.shape_cycle_ids();
         if let Some(next) = next_in_cycle(&ids, self.selected.as_deref(), backwards) {
             let at = ids.iter().position(|id| *id == next).map_or(0, |at| at + 1);
-            self.status = format!("Shape {next} selected ({at} of {}); Esc leaves the shapes.", ids.len());
+            self.status = i18n::trf("app.shape_selected_of_esc_leaves_the", &[("next", &next.to_string()), ("at", &at.to_string()), ("ids", &ids.len().to_string())]);
             self.selected = Some(next);
             self.extra_selected.clear();
         }
@@ -19645,7 +19642,7 @@ impl LayoutCraftApp {
     /// shape, connected to it) with its default size, and select it for F2.
     fn place_shape_key(&mut self, ctx: &egui::Context, kind: i32) {
         if self.engine.export().is_none() {
-            self.status = "Open or start a drawing first.".to_string();
+            self.status = i18n::tr("app.open_or_start_a_drawing_first");
             return;
         }
         let page = self.page_index;
@@ -19663,7 +19660,7 @@ impl LayoutCraftApp {
         let outcome = if selected.len() == 1 && !self.is_connector(&selected[0]) && self.doc_shape(&selected[0]).is_some() {
             self.engine
                 .connect_new_shape(page, &selected[0], layoutcraft_engine::Direction::Right, kind)
-                .map(|id| (id, format!("Placed a {name} to the right of the selected shape and connected it")))
+                .map(|id| (id, i18n::trf("app.placed_a_to_the_right_of", &[("name", &name.to_string())])))
         } else {
             let (x, y) = if self.last_viewport.is_positive() {
                 let image = self.image_rect(self.last_viewport);
@@ -19672,28 +19669,28 @@ impl LayoutCraftApp {
             } else {
                 (self.page_width_in / 2.0, self.page_height_in / 2.0)
             };
-            self.engine.place_shape(page, kind, x, y).map(|id| (id, format!("Placed a {name} at the centre of the view")))
+            self.engine.place_shape(page, kind, x, y).map(|id| (id, i18n::trf("app.placed_a_at_the_centre_of", &[("name", &name.to_string())])))
         };
         match outcome {
             Ok((id, verb)) => {
                 self.tool = Tool::Select;
                 self.finish_edit(ctx, Ok(()), &verb, Some(id));
             }
-            Err(error) => self.status = format!("Could not place a shape: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_place_a_shape", &[("error", &error.to_string())]),
         }
     }
 
     /// Ctrl+Shift+Enter: connect two selected shapes, or the one selected shape to the next shape in Tab order.
     fn connect_selected_shapes(&mut self, ctx: &egui::Context) {
         if self.engine.export().is_none() {
-            self.status = "Open or start a drawing first.".to_string();
+            self.status = i18n::tr("app.open_or_start_a_drawing_first");
             return;
         }
         let page = self.page_index;
         let selected = self.whole(&self.all_selected());
         let pair = match selected.as_slice() {
             [] => {
-                self.status = "Select a shape (connect to the next) or two shapes.".to_string();
+                self.status = i18n::tr("app.select_a_shape_connect_to_the");
                 return;
             }
             [one] => {
@@ -19702,14 +19699,14 @@ impl LayoutCraftApp {
                 match next {
                     Some(to) => (one.clone(), to),
                     None => {
-                        self.status = "Place or select another shape to connect to.".to_string();
+                        self.status = i18n::tr("app.place_or_select_another_shape_to");
                         return;
                     }
                 }
             }
             [from, to] => (from.clone(), to.clone()),
             _ => {
-                self.status = "Select one shape (connect to the next) or two shapes.".to_string();
+                self.status = i18n::tr("app.select_one_shape_connect_to_the");
                 return;
             }
         };
@@ -19717,9 +19714,9 @@ impl LayoutCraftApp {
         match self.engine.connect_shapes(page, &from, &to) {
             Ok(_) => {
                 let selection = self.selected.clone();
-                self.finish_edit(ctx, Ok(()), &format!("Connected shape {from} to shape {to}"), selection);
+                self.finish_edit(ctx, Ok(()), &i18n::trf("app.connected_shape_to_shape", &[("from", &from.to_string()), ("to", &to.to_string())]), selection);
             }
-            Err(error) => self.status = format!("Could not connect the shapes: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_connect_the_shapes", &[("error", &error.to_string())]),
         }
     }
 
@@ -19747,7 +19744,7 @@ impl LayoutCraftApp {
             pane.groups = json.map(|json| sheet_groups(&json)).unwrap_or_default();
             pane.key = key;
         }
-        let page_name = self.page_names().get(page).cloned().unwrap_or_else(|| format!("Page {}", page + 1));
+        let page_name = self.page_names().get(page).cloned().unwrap_or_else(|| i18n::trf("app.page", &[("page", &(page + 1).to_string())]));
         let mut open = true;
         egui::Window::new(i18n::tr("sheet.title")).open(&mut open).collapsible(true).default_width(460.0).show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -20104,7 +20101,7 @@ impl LayoutCraftApp {
     /// F7: check the texts of the shown page (or of every page with Check every page) with the engine's English dictionary and open the Spell Check window.
     fn run_spellcheck(&mut self, ctx: &egui::Context) {
         if self.engine.package.is_none() {
-            self.status = "Open a drawing first.".to_string();
+            self.status = i18n::tr("app.open_a_drawing_first");
             return;
         }
         let words = self.spellcheck_words();
@@ -20112,7 +20109,7 @@ impl LayoutCraftApp {
         let issues = match if all { self.engine.spellcheck_document_json(&words) } else { self.engine.spellcheck_page_json(self.page_index, &words) } {
             Ok(text) => text,
             Err(error) => {
-                self.status = format!("Could not check the spelling: {error}");
+                self.status = i18n::trf("app.could_not_check_the_spelling", &[("error", &error.to_string())]);
                 return;
             }
         };
@@ -20139,7 +20136,7 @@ impl LayoutCraftApp {
         self.status = if count == 0 {
             if all { "No spelling mistakes found in the drawing." } else { "No spelling mistakes found on this page." }.to_string()
         } else {
-            format!("Spell check: {count} word(s) not in the dictionary.")
+            i18n::trf("app.spell_check_word_s_not_in", &[("count", &count.to_string())])
         };
         let _ = ctx;
     }
@@ -20150,13 +20147,13 @@ impl LayoutCraftApp {
             let info: serde_json::Value = serde_json::from_str(&self.engine.text_info_json(page, &issue.owner)?).map_err(|e| e.to_string())?;
             let text = info["text"].as_str().ok_or("the shape has no text")?;
             if issue.start > issue.end || issue.end > text.len() || !text.is_char_boundary(issue.start) || !text.is_char_boundary(issue.end) {
-                return Err("the text changed; check again".to_string());
+                return Err(i18n::tr("app.the_text_changed_check_again"));
             }
             let new = format!("{}{}{}", &text[..issue.start], suggestion, &text[issue.end..]);
             self.engine.edit(page, 8, &format!("{}\n{new}", issue.owner), 0.0, 0.0, 0.0, 0.0, 0)
         })();
         let ok = result.is_ok();
-        let verb = format!("Spelling: changed \"{}\" to \"{}\"", issue.word, suggestion);
+        let verb = i18n::trf("app.spelling_changed_to", &[("word", &issue.word.to_string()), ("suggestion", &suggestion.to_string())]);
         let selected = if page == self.page_index { Some(issue.owner.clone()) } else { self.selected.clone() };
         self.finish_edit(ctx, result, &verb, selected);
         if ok {
@@ -20232,13 +20229,13 @@ impl LayoutCraftApp {
         if let Some(idx) = ignore {
             if idx < self.spellcheck_issues.len() {
                 let word = self.spellcheck_issues.remove(idx).word;
-                self.status = format!("Spell check: \"{word}\" left as it is.");
+                self.status = i18n::trf("app.spell_check_left_as_it_is", &[("word", &word.to_string())]);
             }
         }
         if let Some(word) = ignore_all {
             self.spellcheck_ignored.insert(word.clone());
             self.spellcheck_issues.retain(|issue| issue.word.to_lowercase() != word);
-            self.status = format!("Spell check: \"{word}\" ignored for this session.");
+            self.status = i18n::trf("app.spell_check_ignored_for_this_session", &[("word", &word.to_string())]);
         }
         if let Some(word) = add_word {
             if !self.spellcheck_custom.iter().any(|known| known.eq_ignore_ascii_case(&word)) {
@@ -20246,7 +20243,7 @@ impl LayoutCraftApp {
                 self.save_spellcheck_words();
             }
             self.spellcheck_issues.retain(|issue| issue.word.to_lowercase() != word);
-            self.status = format!("Spell check: \"{word}\" added to the dictionary.");
+            self.status = i18n::trf("app.spell_check_added_to_the_dictionary", &[("word", &word.to_string())]);
         }
         if recheck {
             self.run_spellcheck(ctx);
@@ -20367,8 +20364,8 @@ impl LayoutCraftApp {
         if route_style != before_route {
             self.engine.set_connector_route_style(route_style);
             self.status = match route_style {
-                layoutcraft_engine::ConnectorRouteStyle::RightAngle => "New connectors: right-angle elbows (until the drawing is closed).".to_string(),
-                layoutcraft_engine::ConnectorRouteStyle::Straight => "New connectors: straight lines (until the drawing is closed).".to_string(),
+                layoutcraft_engine::ConnectorRouteStyle::RightAngle => i18n::tr("app.new_connectors_right_angle_elbows_until"),
+                layoutcraft_engine::ConnectorRouteStyle::Straight => i18n::tr("app.new_connectors_straight_lines_until_the"),
             };
         }
         self.snap_open = open && !(!self.focus_at_frame_start && ctx.input(|input| input.key_pressed(egui::Key::Escape)));
@@ -20379,7 +20376,7 @@ impl LayoutCraftApp {
     /// lie in that box are in the picture too), else the whole page, at twice the screen's resolution.
     fn copy_page_picture(&mut self, ctx: &egui::Context) {
         let Some(scene) = self.scene.as_ref() else {
-            self.status = "Open a drawing first.".to_string();
+            self.status = i18n::tr("app.open_a_drawing_first");
             return;
         };
         let region = self.selection_picture_region();
@@ -20391,9 +20388,9 @@ impl LayoutCraftApp {
             Ok(picture) => {
                 let [width, height] = picture.resolution();
                 ctx.copy_image(picture);
-                self.status = format!("Sent a {width} x {height} picture of {what} to the clipboard.");
+                self.status = i18n::trf("app.sent_a_x_picture_of_to", &[("width", &width.to_string()), ("height", &height.to_string()), ("what", &what.to_string())]);
             }
-            Err(error) => self.status = format!("Could not draw the picture: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_draw_the_picture", &[("error", &error.to_string())]),
         }
     }
 
@@ -20415,7 +20412,7 @@ impl LayoutCraftApp {
     /// Copy the selected shape to the engine's clipboard (`Engine::copy`).
     fn copy_selected(&mut self) {
         let Some(id) = self.selected.clone() else {
-            self.status = "Select a shape to copy.".to_string();
+            self.status = i18n::tr("app.select_a_shape_to_copy");
             return;
         };
         let page = self.page_index;
@@ -20423,9 +20420,9 @@ impl LayoutCraftApp {
         match self.engine.copy(page, &whole) {
             Ok(count) => {
                 self.paste_count = 0;
-                self.status = format!("Copied {count} shape(s); Paste or Ctrl+V puts them on the page.");
+                self.status = i18n::trf("app.copied_shape_s_paste_or_ctrl", &[("count", &count.to_string())]);
             }
-            Err(error) => self.status = format!("Could not copy: {error}"),
+            Err(error) => self.status = i18n::trf("app.could_not_copy", &[("error", &error.to_string())]),
         }
     }
 
@@ -20441,7 +20438,7 @@ impl LayoutCraftApp {
             }
             Err(error) => {
                 self.paste_count -= 1;
-                self.status = format!("Could not paste: {error}");
+                self.status = i18n::trf("app.could_not_paste", &[("error", &error.to_string())]);
             }
         }
     }
@@ -20476,7 +20473,7 @@ impl LayoutCraftApp {
                 self.preview = None;
                 self.dirty = self.has_changes();
                 self.build_page(ctx, true);
-                self.status = format!("{verb}; save as to keep it.");
+                self.status = i18n::trf("app.save_as_to_keep_it", &[("verb", &verb.to_string())]);
             }
             Err(error) => self.status = format!("{verb} failed: {error}"),
         }
@@ -20488,7 +20485,7 @@ impl LayoutCraftApp {
 
     fn delete_page(&mut self, ctx: &egui::Context) {
         if self.page_count() <= 1 {
-            self.status = "A drawing needs at least one page.".to_string();
+            self.status = i18n::tr("app.a_drawing_needs_at_least_one");
             return;
         }
         self.run_page_op(ctx, 2, self.page_index, 0, "", "Deleted page (Undo brings it back)");
@@ -20502,7 +20499,7 @@ impl LayoutCraftApp {
     fn move_page(&mut self, ctx: &egui::Context, direction: i32) {
         let target = self.page_index as i64 + direction as i64;
         if target < 0 || target >= self.page_count() as i64 {
-            self.status = "The page is already at that end.".to_string();
+            self.status = i18n::tr("app.the_page_is_already_at_that");
             return;
         }
         self.run_page_op(ctx, 4, self.page_index, target as usize, "", "Moved page");
@@ -20528,7 +20525,7 @@ impl LayoutCraftApp {
         let ids = self.all_selected();
         let name = self.engine.document().and_then(|document| document.pages.get(to)).map(|page| page.name.clone()).unwrap_or_default();
         let result = self.engine.move_shapes_to_page(self.page_index, &ids, to, keep);
-        let verb = if keep { format!("Copied {} shape(s) to {name}", ids.len()) } else { format!("Moved {} shape(s) to {name}", ids.len()) };
+        let verb = if keep { i18n::trf("app.copied_shape_s_to", &[("ids", &ids.len().to_string()), ("name", &name.to_string())]) } else { i18n::trf("app.moved_shape_s_to", &[("ids", &ids.len().to_string()), ("name", &name.to_string())]) };
         // a copy leaves the shapes where they are, selected; a move leaves nothing here to select
         let selected = if keep { self.selected.clone() } else { None };
         self.finish_edit(ctx, result.map(|_| ()), &verb, selected);
@@ -20555,7 +20552,7 @@ impl LayoutCraftApp {
         self.undo_labels.retain(|at, _| *at < depth);
         self.undo_labels.insert(depth, verb.to_string());
         self.redo_labels.clear();
-        self.status = format!("{verb}; save as to keep it.");
+        self.status = i18n::trf("app.save_as_to_keep_it", &[("verb", &verb.to_string())]);
     }
 }
 
@@ -20769,7 +20766,7 @@ impl eframe::App for LayoutCraftApp {
                         self.inspector_open = true;
                         self.align_focus = true;
                     } else {
-                        self.status = "Select two or more shapes to align them.".to_string();
+                        self.status = i18n::tr("app.select_two_or_more_shapes_to");
                     }
                 }
                 Some(ViewKey::StyleSettings) => self.go_to_style_settings(),
@@ -20845,7 +20842,7 @@ impl eframe::App for LayoutCraftApp {
                 if !self.focus_at_frame_start {
                     if !self.pencil.is_empty() {
                         self.pencil.clear();
-                        self.status = "Pencil: cancelled.".to_string();
+                        self.status = i18n::tr("app.pencil_cancelled");
                     }
                     if matches!(self.tool, Tool::ConnectionPoint | Tool::Lasso | Tool::Draw(DRAW_PENCIL)) {
                         self.take_tool(Tool::Select);
@@ -21184,11 +21181,11 @@ impl eframe::App for LayoutCraftApp {
 
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) && self.armed_master.is_some() {
             self.armed_master = None;
-            self.status = "Cancelled placing a shape.".to_string();
+            self.status = i18n::tr("app.cancelled_placing_a_shape");
         }
         if self.change_shape && (self.selected.is_none() || !self.shapes_open || self.shapes_minimised || ctx.input(|input| input.key_pressed(egui::Key::Escape))) {
             self.change_shape = false;
-            self.status = "Change Shape cancelled.".to_string();
+            self.status = i18n::tr("app.change_shape_cancelled");
         }
         if self.shapes_open && !self.stencil_autoopen_done && self.texture.is_some() {
             self.stencil_autoopen_done = true;
@@ -21315,13 +21312,13 @@ impl eframe::App for LayoutCraftApp {
                         let (name, index, count) = (self.stencil_title(&self.stencils[si]), self.stencils[si].index, self.stencils[si].masters.len());
                         let shown = self.open_stencil_shown == Some(index) || self.also_shown.contains(&index);
                         let text = if shown { fonts::bold(name) } else { egui::RichText::new(name) };
-                        let row = ui.selectable_label(shown, text).on_hover_text(if index == layoutcraft_engine::DOCUMENT_STENCIL { format!("{count} shapes made from this drawing's own shapes") } else { format!("{count} shapes; right-click to close the stencil") });
+                        let row = ui.selectable_label(shown, text).on_hover_text(if index == layoutcraft_engine::DOCUMENT_STENCIL { i18n::trf("app.shapes_made_from_this_drawing_s", &[("count", &count.to_string())]) } else { i18n::trf("app.shapes_right_click_to_close_the", &[("count", &count.to_string())]) });
                         if row.clicked() {
                             let together = ui.input(|input| input.modifiers.command);
                             self.open_stencil_shown = stencil_clicked_with(self.open_stencil_shown, &mut self.also_shown, index, together);
                         }
                         if self.stencil_ui.dirty.contains(&index) {
-                            name_control(ui, &row, &format!("{}, unsaved changes", self.stencils[si].name));
+                            name_control(ui, &row, &i18n::trf("app.unsaved_changes", &[("name", &(self.stencils[si].name).to_string())]));
                         }
                         row.context_menu(|ui| {
                             if self.engine.stencil_writable(index) {
@@ -21368,11 +21365,11 @@ impl eframe::App for LayoutCraftApp {
                             .filter_map(|(sname, mname)| self.stencils.iter().find(|s| s.name == sname).and_then(|s| s.masters.iter().find(|(_, n)| n == mname).map(|(id, n)| (s.index, id.clone(), n.clone()))))
                             .collect();
                         if !quick.is_empty() {
-                            lists.push((Some("Quick Shapes".to_string()), quick));
+                            lists.push((Some(i18n::tr("app.quick_shapes")), quick));
                         }
                     }
                     if !searching && !self.recent_masters.is_empty() {
-                        lists.push((Some("Recently used".to_string()), self.recent_masters.clone()));
+                        lists.push((Some(i18n::tr("app.recently_used")), self.recent_masters.clone()));
                     }
                     for stencil in &self.stencils {
                         if !searching && self.open_stencil_shown != Some(stencil.index) && !self.also_shown.contains(&stencil.index) {
@@ -21407,12 +21404,12 @@ impl eframe::App for LayoutCraftApp {
                                         manage = Some((index, id.clone(), op));
                                     }
                                 }
-                                let response = response.on_hover_text(if writable { format!("{mname}\nCtrl+E edits, F2 renames, Ctrl+D copies, Delete removes, Alt+Left or Right moves") } else { mname.clone() });
+                                let response = response.on_hover_text(if writable { i18n::trf("app.ctrl_e_edits_f2_renames_ctrl", &[("mname", &mname.to_string())]) } else { mname.clone() });
                                 if response.clicked() && self.change_shape {
                                     replace = Some((index, id.clone(), mname.clone()));
                                 } else if response.clicked() {
                                     self.armed_master = Some((index, id.clone(), mname.clone()));
-                                    self.status = format!("Click on the page to place \"{mname}\".");
+                                    self.status = i18n::trf("app.click_on_the_page_to_place", &[("mname", &mname.to_string())]);
                                 }
                                 // drag a master onto the page: the drop is placed by the canvas block (it knows the page rectangle)
                                 if response.drag_started() {
@@ -21618,7 +21615,7 @@ impl eframe::App for LayoutCraftApp {
                             draft.text = hex(colour);
                             draft.refused = false;
                             self.eyedropper = false;
-                            self.status = format!("Picked {} from the page.", hex(colour));
+                            self.status = i18n::trf("app.picked_from_the_page", &[("colour", &hex(colour).to_string())]);
                         }
                     }
                 }
@@ -21902,11 +21899,11 @@ impl eframe::App for LayoutCraftApp {
                         let (x, y) = (at.x as f64 / self.ppi(), self.page_height_in - at.y as f64 / self.ppi());
                         match self.engine.stencil_drop(page, index, &master, x, y) {
                             Ok(id) => {
-                                self.finish_edit(&ctx, Ok(()), &format!("Placed \"{name}\""), Some(id));
+                                self.finish_edit(&ctx, Ok(()), &i18n::trf("app.placed", &[("name", &name.to_string())]), Some(id));
                                 self.remember_master(index, &master);
                                 self.refresh_document_stencil(false);
                             }
-                            Err(error) => self.status = format!("Could not place \"{name}\": {error}"),
+                            Err(error) => self.status = i18n::trf("app.could_not_place", &[("name", &name.to_string()), ("error", &error.to_string())]),
                         }
                         self.armed_master = None;
                         dropped_now = true;
@@ -21922,11 +21919,11 @@ impl eframe::App for LayoutCraftApp {
                                 let (x, y) = (at.x as f64 / self.ppi(), self.page_height_in - at.y as f64 / self.ppi());
                                 match self.engine.stencil_drop(page, index, &master, x, y) {
                                     Ok(id) => {
-                                        self.finish_edit(&ctx, Ok(()), &format!("Placed \"{name}\""), Some(id));
+                                        self.finish_edit(&ctx, Ok(()), &i18n::trf("app.placed", &[("name", &name.to_string())]), Some(id));
                                         self.remember_master(index, &master);
                                 self.refresh_document_stencil(false);
                                     }
-                                    Err(error) => self.status = format!("Could not place \"{name}\": {error}"),
+                                    Err(error) => self.status = i18n::trf("app.could_not_place", &[("name", &name.to_string()), ("error", &error.to_string())]),
                                 }
                                 dropped_now = true;
                             }
@@ -22034,7 +22031,7 @@ impl eframe::App for LayoutCraftApp {
                         if self.engine.connector_route_pinned(self.page_index, &selected) == Some(true) {
                             if let Some(first) = screen.first().copied() {
                                 let anchor = first + egui::vec2(8.0, -8.0);
-                                let galley = painter.layout_no_wrap("Route kept".to_string(), egui::FontId::proportional(11.0), egui::Color32::BLACK);
+                                let galley = painter.layout_no_wrap(i18n::tr("app.route_kept"), egui::FontId::proportional(11.0), egui::Color32::BLACK);
                                 let frame = egui::Rect::from_min_size(anchor - egui::vec2(0.0, galley.size().y), galley.size()).expand(3.0);
                                 painter.rect_filled(frame, 3.0, egui::Color32::WHITE);
                                 painter.rect_stroke(frame, 3.0, egui::Stroke::new(1.0, appearance::mark::HANDLE_RIM), egui::StrokeKind::Inside);
@@ -22677,7 +22674,7 @@ impl eframe::App for LayoutCraftApp {
                         }
                     });
                     ui.label(
-                        egui::RichText::new("Ctrl+Enter or F2 applies, Esc discards.")
+                        egui::RichText::new(i18n::tr("app.ctrl_enter_or_f2_applies_esc"))
                             .small()
                             .weak(),
                     );
@@ -22734,7 +22731,7 @@ impl eframe::App for LayoutCraftApp {
                 let page = self.page_index;
                 let result = self.engine.apply_border(page, style, self.border_title.trim()).map(|_| ());
                 let selected = self.selected.clone();
-                self.finish_edit(&ctx, result, &format!("Added the border \"{style}\""), selected);
+                self.finish_edit(&ctx, result, &i18n::trf("app.added_the_border", &[("style", &style.to_string())]), selected);
             }
             if remove {
                 let page = self.page_index;
@@ -22804,8 +22801,8 @@ impl eframe::App for LayoutCraftApp {
                     let base = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
                     if let Some(path) = file_dialog::save_csv(&format!("{base}-inventory.csv")) {
                         self.status = match host::write_file(&path, csv.as_bytes()) {
-                            Ok(()) => format!("Saved the report to {}", path.display()),
-                            Err(error) => format!("Could not save {}: {error}", path.display()),
+                            Ok(()) => i18n::trf("app.saved_the_report_to", &[("path", &path.display().to_string())]),
+                            Err(error) => i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
                         };
                     }
                 }
@@ -22855,8 +22852,8 @@ impl eframe::App for LayoutCraftApp {
                 let base = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
                 if let Some(path) = file_dialog::save_csv(&format!("{base}-compare.csv")) {
                     self.status = match host::write_file(&path, csv.as_bytes()) {
-                        Ok(()) => format!("Saved {} difference(s) to {}", self.compare_diffs.len(), path.display()),
-                        Err(error) => format!("Could not save {}: {error}", path.display()),
+                        Ok(()) => i18n::trf("app.saved_difference_s_to", &[("compare_diffs", &self.compare_diffs.len().to_string()), ("path", &path.display().to_string())]),
+                        Err(error) => i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
                     };
                 }
             }
@@ -22918,8 +22915,8 @@ impl eframe::App for LayoutCraftApp {
                 let csv = layoutcraft_engine::check::issues_to_csv(&self.check_issues, &names);
                 match file_dialog::save_csv("check-diagram.csv") {
                     Some(path) => match host::write_file(&path, csv.as_bytes()) {
-                        Ok(()) => self.status = format!("Saved the list to {}", path.display()),
-                        Err(error) => self.status = format!("Could not save {}: {error}", path.display()),
+                        Ok(()) => self.status = i18n::trf("app.saved_the_list_to", &[("path", &path.display().to_string())]),
+                        Err(error) => self.status = i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
                     },
                     None => {}
                 }
@@ -22996,8 +22993,8 @@ impl eframe::App for LayoutCraftApp {
                 let csv = layoutcraft_engine::bpmn::issues_to_csv(&self.check_bpmn_issues, &page_name);
                 match file_dialog::save_csv("check-process.csv") {
                     Some(path) => match host::write_file(&path, csv.as_bytes()) {
-                        Ok(()) => self.status = format!("Saved the list to {}", path.display()),
-                        Err(error) => self.status = format!("Could not save {}: {error}", path.display()),
+                        Ok(()) => self.status = i18n::trf("app.saved_the_list_to", &[("path", &path.display().to_string())]),
+                        Err(error) => self.status = i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
                     },
                     None => {}
                 }
@@ -23890,13 +23887,13 @@ impl eframe::App for LayoutCraftApp {
                     let result = self.engine.import_table(self.page_index, &window.text, &window.spec());
                     match result {
                         Ok(made) => {
-                            let note = if made.warnings.is_empty() { String::new() } else { format!(" ({} note(s) in the preview)", made.warnings.len()) };
-                            let verb = format!("Drew {} box(es) and {} connector(s) from the table{note}", made.boxes, made.connectors);
+                            let note = if made.warnings.is_empty() { String::new() } else { i18n::trf("app.note_s_in_the_preview", &[("warnings", &made.warnings.len().to_string())]) };
+                            let verb = i18n::trf("app.drew_box_es_and_connector_s", &[("boxes", &made.boxes.to_string()), ("connectors", &made.connectors.to_string()), ("note", &note.to_string())]);
                             self.finish_edit(&ctx, Ok(()), &verb, None);
                             self.status = verb;
                         }
                         Err(error) => {
-                            self.status = format!("Could not draw the table: {error}");
+                            self.status = i18n::trf("app.could_not_draw_the_table", &[("error", &error.to_string())]);
                             self.table_window = Some(window);
                         }
                     }
@@ -23944,7 +23941,7 @@ impl eframe::App for LayoutCraftApp {
             });
             if let Some(version) = chosen {
                 if self.dirty {
-                    self.status = "Save or discard the changes first: opening a version replaces the drawing on screen.".to_string();
+                    self.status = i18n::tr("app.save_or_discard_the_changes_first");
                 } else {
                     let original = self.loaded_path.clone();
                     self.load(&ctx, &version);
@@ -23952,8 +23949,8 @@ impl eframe::App for LayoutCraftApp {
                         self.loaded_path = None;
                         self.dirty = true;
                         self.status = match original {
-                            Some(original) => format!("Opened an earlier version of {}. Use Save as to keep it; the file itself was not changed.", original.display()),
-                            None => "Opened an earlier version. Use Save as to keep it.".to_string(),
+                            Some(original) => i18n::trf("app.opened_an_earlier_version_of_use", &[("original", &original.display().to_string())]),
+                            None => i18n::tr("app.opened_an_earlier_version_use_save"),
                         };
                     }
                     self.versions_open = false;
@@ -23974,9 +23971,9 @@ impl eframe::App for LayoutCraftApp {
                         self.compare_open = true;
                         self.versions_open = false;
                         open = false;
-                        self.status = format!("Comparing the open drawing with an earlier version ({text})");
+                        self.status = i18n::trf("app.comparing_the_open_drawing_with_an", &[("text", &text.to_string())]);
                     }
-                    Err(error) => self.status = format!("Cannot compare with the version: {error}"),
+                    Err(error) => self.status = i18n::trf("app.cannot_compare_with_the_version", &[("error", &error.to_string())]),
                 }
             }
             if !open {
@@ -24028,9 +24025,9 @@ impl eframe::App for LayoutCraftApp {
                 self.redo(&ctx);
             }
             if back > 0 {
-                self.status = format!("Undid {back} step(s)");
+                self.status = i18n::trf("app.undid_step_s", &[("back", &back.to_string())]);
             } else if forward > 0 {
-                self.status = format!("Redid {forward} step(s)");
+                self.status = i18n::trf("app.redid_step_s", &[("forward", &forward.to_string())]);
             }
             if !open {
                 self.undo_history_open = false;
@@ -24133,7 +24130,7 @@ impl eframe::App for LayoutCraftApp {
                     let selected = self.selected.clone();
                     match self.engine.link_data(self.page_index, &rows, &key, field, window.overwrite, &[]) {
                         Ok(report) => {
-                            let refreshed = if report.refreshed > 0 { format!(" ({} from an older table value)", report.refreshed) } else { String::new() };
+                            let refreshed = if report.refreshed > 0 { i18n::trf("app.from_an_older_table_value", &[("refreshed", &report.refreshed.to_string())]) } else { String::new() };
                             let verb = format!(
                                 "Linked {} shape(s), wrote {} field(s){refreshed}, kept {} typed by hand; {} shape(s) and {} table row(s) found no partner",
                                 report.linked, report.written, report.kept, report.unmatched_shapes.len(), report.unmatched_rows.len()
@@ -24144,8 +24141,8 @@ impl eframe::App for LayoutCraftApp {
                             self.link_window = Some(window);
                         }
                         Err(error) => {
-                            self.status = format!("Could not link the table: {error}");
-                            window.note = format!("Could not link the table: {error}");
+                            self.status = i18n::trf("app.could_not_link_the_table", &[("error", &error.to_string())]);
+                            window.note = i18n::trf("app.could_not_link_the_table", &[("error", &error.to_string())]);
                             self.link_window = Some(window);
                         }
                     }
@@ -24310,7 +24307,7 @@ impl LayoutCraftApp {
                 let ids = self.all_selected();
                 let selected = self.selected.clone();
                 let result = if ids.is_empty() {
-                    Err("no shape is selected".to_string())
+                    Err(i18n::tr("app.no_shape_is_selected"))
                 } else {
                     self.engine.edit(self.page_index, 45, &ids.join("\n"), 0.0, 0.0, 0.0, 0.0, 0)
                 };
@@ -24320,7 +24317,7 @@ impl LayoutCraftApp {
                 let selected = self.selected.clone();
                 let result = match &selected {
                     Some(id) => self.engine.set_connector_route_pinned(self.page_index, id, pin),
-                    None => Err("no connector is selected".to_string()),
+                    None => Err(i18n::tr("app.no_connector_is_selected")),
                 };
                 self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
             }
@@ -24333,8 +24330,8 @@ impl LayoutCraftApp {
                 let selected = self.selected.clone();
                 let result = match &selected {
                     Some(id) if self.is_connector(id) => self.engine.insert_shape_on_connector(self.page_index, id, kind),
-                    Some(_) => Err("select a connector to insert a shape on it".to_string()),
-                    None => Err("no connector is selected".to_string()),
+                    Some(_) => Err(i18n::tr("app.select_a_connector_to_insert_a")),
+                    None => Err(i18n::tr("app.no_connector_is_selected")),
                 };
                 let new_shape = result.as_ref().ok().cloned();
                 self.finish_edit(&ctx, result.map(|_| ()), "Inserted a shape on the connector", new_shape.or(selected));
@@ -24369,7 +24366,7 @@ impl LayoutCraftApp {
             }
             Some(Action::ReviewChanges) => {
                 if self.engine.export().is_none() {
-                    self.status = "Open or start a drawing first.".to_string();
+                    self.status = i18n::tr("app.open_or_start_a_drawing_first");
                 } else if !self.master_view_blocks() {
                     if !self.engine.review_active() {
                         match self.engine.review_begin() {
@@ -24377,9 +24374,9 @@ impl LayoutCraftApp {
                                 self.review_pictures = None;
                                 self.review_keep.clear();
                                 self.review_error.clear();
-                                self.status = "Review started: the drawing as it is now is Before. Make the changes, then keep or reject them in the Review window.".to_string();
+                                self.status = i18n::tr("app.review_started_the_drawing_as_it");
                             }
-                            Err(error) => self.status = format!("Could not start a review: {error}"),
+                            Err(error) => self.status = i18n::trf("app.could_not_start_a_review", &[("error", &error.to_string())]),
                         }
                     }
                     self.review_open = self.engine.review_active();
@@ -24389,14 +24386,14 @@ impl LayoutCraftApp {
             Some(Action::UndoHistory) => self.undo_history_open = !self.undo_history_open,
             Some(Action::LinkData) => {
                 if self.engine.export().is_none() {
-                    self.status = "Open or start a drawing first.".to_string();
+                    self.status = i18n::tr("app.open_or_start_a_drawing_first");
                 } else if !self.master_view_blocks() {
                     self.link_window = Some(LinkWindow { path: String::new(), text: String::new(), key_column: 1, field: String::new(), overwrite: false, note: String::new(), report: None });
                 }
             }
             Some(Action::DiagramFromTable) => {
                 if self.engine.export().is_none() {
-                    self.status = "Open or start a drawing first.".to_string();
+                    self.status = i18n::tr("app.open_or_start_a_drawing_first");
                 } else if !self.master_view_blocks() {
                     self.table_window = Some(TableWindow { path: String::new(), text: String::new(), id_column: 1, label_column: 1, parent_column: 0, has_header: true, note: String::new() });
                 }
@@ -24437,7 +24434,7 @@ impl LayoutCraftApp {
                     let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
                     match fs::read(&path) {
                         Ok(bytes) => self.package_report = serde_json::from_str(&Engine::validate_package(&bytes)).ok().map(|report| (name, report)),
-                        Err(error) => self.status = format!("Could not read {name}: {error}"),
+                        Err(error) => self.status = i18n::trf("app.could_not_read", &[("name", &name.to_string()), ("error", &error.to_string())]),
                     }
                 } else {
                     self.file_page_cancel();
@@ -24454,7 +24451,7 @@ impl LayoutCraftApp {
                 if let [shape] = &self.all_selected()[..] {
                     self.page_link_picker = Some((self.page_index, shape.clone()));
                 } else {
-                    self.status = "Select one shape to link to a page.".to_string();
+                    self.status = i18n::tr("app.select_one_shape_to_link_to");
                 }
             }
             Some(Action::GoToPageLink) => {
@@ -24534,7 +24531,7 @@ impl LayoutCraftApp {
                     self.export_message.clear();
                     self.open_print();
                 } else {
-                    self.status = "Open a drawing to print it.".to_string();
+                    self.status = i18n::tr("app.open_a_drawing_to_print_it");
                 }
             }
             Some(Action::PrintPreview) => self.open_print_preview(),
@@ -24647,14 +24644,14 @@ impl LayoutCraftApp {
                     if svgimport::is_svg_name(&path) {
                         self.bring_svg(&ctx, &[path], true);
                     } else if !self.drop_picture(&ctx, &path) {
-                        self.status = format!("{} is not named as a PNG, JPEG, GIF, BMP or SVG picture.", path.display());
+                        self.status = i18n::trf("app.is_not_named_as_a_png", &[("path", &path.display().to_string())]);
                     }
                 }
             }
             Some(Action::Painter) => self.toggle_painter(),
             Some(Action::Lasso) => {
                 self.take_tool(Tool::Lasso);
-                self.status = "Draw a loop round the shapes to select (Esc cancels).".to_string();
+                self.status = i18n::tr("app.draw_a_loop_round_the_shapes");
             }
             Some(Action::LockContainer(locked)) => self.lock_container(&ctx, locked),
             Some(Action::ZoomDialog) => self.zoom_draft = Some(ZoomDraft { focus: true, ..ZoomDraft::default() }),
@@ -24689,7 +24686,7 @@ impl LayoutCraftApp {
     /// Says in the status line that the browser build cannot do what a command asked for (set by the browser's file dialog stand-ins).
     fn show_unavailable(&mut self, ctx: &egui::Context) {
         if let Some(what) = host::take_unavailable() {
-            self.status = format!("{what} is not available in the browser yet.");
+            self.status = i18n::trf("app.is_not_available_in_the_browser", &[("what", &what.to_string())]);
             ctx.request_repaint();
         }
     }

@@ -73,11 +73,11 @@ impl LayoutCraftApp {
                 let index = self.stencils.last()?.index;
                 self.stencil_ui.dirty.insert(index);
                 self.shapes_open = true;
-                self.status = format!("Made {name}: add shapes to it, then save it.");
+                self.status = i18n::trf("stencils.made", &[("name", &name)]);
                 Some(index)
             }
             Err(error) => {
-                self.status = format!("Could not make a stencil: {error}");
+                self.status = i18n::trf("stencils.make_failed", &[("error", &error)]);
                 None
             }
         }
@@ -87,7 +87,7 @@ impl LayoutCraftApp {
     pub(crate) fn begin_master(&mut self) {
         let ids = self.all_selected();
         if ids.is_empty() {
-            self.status = "Select the shapes to add to a stencil first.".to_string();
+            self.status = i18n::tr("stencils.select_first");
             return;
         }
         let names: serde_json::Value = self.engine.shape_names_json(self.page_index).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
@@ -105,9 +105,9 @@ impl LayoutCraftApp {
             Ok(added) => {
                 let name = added["name"].as_str().unwrap_or("").to_string();
                 let stencil = self.stencil_changed(index, &added);
-                self.status = format!("Added \"{name}\" to {stencil}. Save the stencil to keep it.");
+                self.status = i18n::trf("stencils.added", &[("name", &name), ("stencil", &stencil)]);
             }
-            Err(error) => self.status = format!("Could not add to the stencil: {error}"),
+            Err(error) => self.status = i18n::trf("stencils.add_failed", &[("error", &error)]),
         }
     }
 
@@ -126,13 +126,13 @@ impl LayoutCraftApp {
                     stencil = self.stencil_changed(index, &made);
                     said.extend(made["notes"].as_array().into_iter().flatten().filter_map(|note| note.as_str()).map(|note| format!("{file}: {note}")));
                 }
-                Err(error) => said.push(format!("Could not add {file}: {error}")),
+                Err(error) => said.push(i18n::trf("stencils.add_file_failed", &[("file", &file), ("error", &error)])),
             }
         }
         let head = match added {
             0 => String::new(),
-            1 => format!("Added 1 shape to {stencil}. Save the stencil to keep it."),
-            n => format!("Added {n} shapes to {stencil}. Save the stencil to keep it."),
+            1 => i18n::trf("stencils.added_one", &[("stencil", &stencil)]),
+            n => i18n::trf("stencils.added_many", &[("count", &n.to_string()), ("stencil", &stencil)]),
         };
         self.status = std::iter::once(head).chain(said).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
     }
@@ -180,11 +180,11 @@ impl LayoutCraftApp {
                 self.stencil_ui.renaming = Some(Renaming { stencil: index, id: id.to_string(), name, focused: false });
                 return;
             }
-            MasterOp::Duplicate => (self.engine.stencil_duplicate_master(index, id), format!("Copied \"{name}\".")),
-            MasterOp::Delete => (self.engine.stencil_delete_master(index, id), format!("Deleted \"{name}\". Undo in stencil brings it back.")),
+            MasterOp::Duplicate => (self.engine.stencil_duplicate_master(index, id), i18n::trf("stencils.copied", &[("name", &name)])),
+            MasterOp::Delete => (self.engine.stencil_delete_master(index, id), i18n::trf("stencils.deleted", &[("name", &name)])),
             MasterOp::Move(later) => {
                 let to = if later { at + 1 } else { at.saturating_sub(1) };
-                (self.engine.stencil_move_master(index, id, to), format!("Moved \"{name}\"."))
+                (self.engine.stencil_move_master(index, id, to), i18n::trf("stencils.moved", &[("name", &name)]))
             }
         };
         self.after_stencil_change(index, done, said);
@@ -193,7 +193,7 @@ impl LayoutCraftApp {
     /// Take back the last change of stencil `index`, or do it again.
     pub(crate) fn undo_stencil(&mut self, index: usize, redo: bool) {
         let done = self.engine.stencil_undo(index, redo);
-        self.after_stencil_change(index, done, if redo { "Did the stencil change again." } else { "Took back the last stencil change." }.to_string());
+        self.after_stencil_change(index, done, i18n::tr(if redo { "stencils.redone" } else { "stencils.undone" }));
     }
 
     pub(crate) fn after_stencil_change(&mut self, index: usize, done: Result<String, String>, said: String) {
@@ -207,7 +207,7 @@ impl LayoutCraftApp {
                 }
                 self.status = said;
             }
-            Err(error) => self.status = format!("Could not change the stencil: {error}"),
+            Err(error) => self.status = i18n::trf("stencils.change_failed", &[("error", &error)]),
         }
     }
 
@@ -235,11 +235,11 @@ impl LayoutCraftApp {
                 }
                 self.stencil_ui.dirty.remove(&index);
                 self.remember_stencils();
-                self.status = format!("Saved the stencil {}.", path.display());
+                self.status = i18n::trf("stencils.saved", &[("path", &path.display().to_string())]);
                 true
             }
             Err(error) => {
-                self.status = format!("Could not save {}: {error}", path.display());
+                self.status = i18n::trf("stencils.save_failed", &[("path", &path.display().to_string()), ("error", &error)]);
                 false
             }
         }
@@ -317,8 +317,8 @@ impl LayoutCraftApp {
         let (mut accept, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("rename-master")).show(ctx, |ui| {
             ui.set_width(300.0);
-            ui.heading("Rename shape");
-            let label = ui.label("Name of the shape");
+            ui.heading(i18n::tr("stencils.rename_title"));
+            let label = ui.label(i18n::tr("stencils.shape_name"));
             let field = ui.add(egui::TextEdit::singleline(&mut renaming.name).desired_width(f32::INFINITY)).labelled_by(label.id);
             if !renaming.focused {
                 field.request_focus();
@@ -329,14 +329,14 @@ impl LayoutCraftApp {
                 accept = named;
             }
             ui.horizontal(|ui| {
-                accept |= ui.add_enabled(named, egui::Button::new("Rename")).clicked();
-                cancel = ui.button("Cancel").clicked();
+                accept |= ui.add_enabled(named, egui::Button::new(i18n::tr("stencils.rename"))).clicked();
+                cancel = ui.button(i18n::tr("stencils.cancel")).clicked();
             });
         });
         if accept {
             let done = self.engine.stencil_rename_master(renaming.stencil, &renaming.id, &renaming.name);
             let name = done.as_ref().ok().and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok()).and_then(|v| v["name"].as_str().map(str::to_string)).unwrap_or_default();
-            self.after_stencil_change(renaming.stencil, done, format!("Renamed to \"{name}\"."));
+            self.after_stencil_change(renaming.stencil, done, i18n::trf("stencils.renamed", &[("name", &name)]));
         } else if !cancel && !modal.should_close() {
             self.stencil_ui.renaming = Some(renaming);
         }
@@ -348,8 +348,8 @@ impl LayoutCraftApp {
         let (mut accept, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("name-master")).show(ctx, |ui| {
             ui.set_width(320.0);
-            ui.heading("Add to stencil");
-            let label = ui.label("Name of the shape");
+            ui.heading(i18n::tr("stencils.add_title"));
+            let label = ui.label(i18n::tr("stencils.shape_name"));
             let field = ui.add(egui::TextEdit::singleline(&mut naming.name).desired_width(f32::INFINITY)).labelled_by(label.id);
             if !naming.focused {
                 naming.focused = true;
@@ -357,20 +357,20 @@ impl LayoutCraftApp {
             }
             accept = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
-                let label = ui.label("Stencil");
-                let shown = naming.stencil.and_then(|index| targets.iter().find(|(i, _)| *i == index)).map_or_else(|| "A new stencil".to_string(), |(_, name)| name.clone());
+                let label = ui.label(i18n::tr("stencils.stencil"));
+                let shown = naming.stencil.and_then(|index| targets.iter().find(|(i, _)| *i == index)).map_or_else(|| i18n::tr("stencils.a_new"), |(_, name)| name.clone());
                 egui::ComboBox::from_id_salt("master-target").selected_text(shown).show_ui(ui, |ui| {
                     for (index, name) in &targets {
                         ui.selectable_value(&mut naming.stencil, Some(*index), name);
                     }
-                    ui.selectable_value(&mut naming.stencil, None, "A new stencil");
+                    ui.selectable_value(&mut naming.stencil, None, i18n::tr("stencils.a_new"));
                 })
                 .response
                 .labelled_by(label.id);
             });
             ui.horizontal(|ui| {
-                accept |= ui.button("Add").clicked();
-                cancel = ui.button("Cancel").clicked();
+                accept |= ui.button(i18n::tr("stencils.add")).clicked();
+                cancel = ui.button(i18n::tr("stencils.cancel")).clicked();
             });
         });
         if accept {
@@ -390,12 +390,12 @@ impl LayoutCraftApp {
         let (mut save, mut discard, mut cancel) = (false, false, false);
         let modal = egui::Modal::new(egui::Id::unique("save-stencil")).show(ctx, |ui| {
             ui.set_width(340.0);
-            ui.heading("Save the stencil?");
-            ui.label(format!("Changes that are not saved: {}.", names.join(", ")));
+            ui.heading(i18n::tr("stencils.save_title"));
+            ui.label(i18n::trf("stencils.unsaved_list", &[("names", &names.join(", "))]));
             ui.horizontal(|ui| {
-                save = ui.button("Save").clicked();
-                discard = ui.button("Don't save").clicked();
-                cancel = ui.button("Cancel").clicked();
+                save = ui.button(i18n::tr("stencils.save_button")).clicked();
+                discard = ui.button(i18n::tr("stencils.dont_save")).clicked();
+                cancel = ui.button(i18n::tr("stencils.cancel")).clicked();
             });
         });
         if save {

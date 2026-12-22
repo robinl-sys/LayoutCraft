@@ -345,6 +345,14 @@ impl LayoutCraftApp {
                 });
                 ui.add_space(18.0);
                 ui.heading("Open");
+                if !crate::host::has_file_paths() {
+                    // the browser has no paths to type and keeps no list of them: the chooser is the way in
+                    if ui.button("Choose a file...").clicked() {
+                        action = Some(Action::OpenDialog);
+                    }
+                    ui.label("A drawing can also be dropped onto the window. The browser build keeps no list of recent files.");
+                    return;
+                }
                 ui.horizontal(|ui| {
                     let label = ui.label("Path");
                     let width = (ui.available_width() - 90.0).clamp(120.0, 520.0);

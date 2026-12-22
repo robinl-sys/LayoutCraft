@@ -193,6 +193,11 @@ pub(crate) fn unavailable(what: &'static str) {
     UNAVAILABLE.with(|slot| *slot.borrow_mut() = Some(what));
 }
 
+/// Whether files are named by paths that can be typed, listed and opened again: not in the browser.
+pub(crate) fn has_file_paths() -> bool {
+    !cfg!(target_arch = "wasm32")
+}
+
 /// What to say where a list read from a folder is empty because this host has no folders to read; `None` on the desktop.
 pub(crate) fn no_folders_note() -> Option<&'static str> {
     cfg!(target_arch = "wasm32").then_some("My Shapes folders are not available in the browser yet; open a stencil file instead.")

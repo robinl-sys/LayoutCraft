@@ -234,7 +234,10 @@ Checked in headless Edge: File > Check a file... showed "Choosing a package file
   `layoutcraft-render` examples build the public font-metrics table from them. They move to a folder that is not `web/` (with the SIL OFL licence
   texts) and those paths are updated; they must not be deleted with the shell.
 
-**Not done in this stage:** the File page's desktop "Path" box and Recent list, and a native
+Since 2026-12-22 the File page in the browser shows **Choose a file...** in place of the desktop's Path box and Recent list (not tried by
+hand in a browser).
+
+**Not done in this stage:** a native
 "not available" message for stencil actions that read My Shapes or templates from folders (these stay silent when the folder is missing).
 
 ### Stage 6: the JavaScript shell is deleted

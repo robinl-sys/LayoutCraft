@@ -111,7 +111,7 @@ PDF export, a long-lived multi-document mode.
 ## Connecting a client from the application
 
 * **Help > AI assistant (MCP)** in the desktop app (the native egui application, docs/17 and docs/34) opens a window with the configuration for a client: it fills in the path of the `layoutcraft-mcp` that sits next to the application (or you type the path), and you type the drawings folder, then copy the JSON block (Claude Desktop: Settings > Developer > Edit Config, then restart it) or the `claude mcp add` command (Claude Code). The server is started by the client, never by the application.
-* The browser shell has the same dialog (`web/mcpinfo.js`); there you type the path of the program, and the entries are remembered in the browser. A web page cannot start the server.
+* The browser build is the same app, so it has the same window; there you type the path of the program. A web page cannot start the server.
 
 ## Callouts (2026-12-16)
 

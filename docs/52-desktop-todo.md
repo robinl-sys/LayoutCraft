@@ -51,7 +51,7 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   2026-12-21 a shape's right-click menu has **Add callout** (rounded callout with text "Callout", placed like a dropped
   callout and attached, one undo step; engine `callout_add`), a callout's menu has **Detach callout**, and the selection's
   menu has **Make list** in four directions (engine `list_create`, one undo step); MCP `add_list_item` adds a shape to an existing list
-  at an index (2026-12-21, engine `list_add_item`), with no desktop command or drag for it yet. Since 2026-12-21 the page's right-click menu has **Insert table...** (rows, columns, cell size, header row: a group of rectangles,
+  at an index (2026-12-21, engine `list_add_item`); the desktop app has **Add to list** (at the end, 2026-12-22) but no drag. Since 2026-12-21 the page's right-click menu has **Insert table...** (rows, columns, cell size, header row: a group of rectangles,
   one undo step, engine `table_create`), and the Insert tab's Diagram Parts group has Table, Callout and List buttons (List is left to
   right; the shape menu has all four directions). There is still no native table object or cell grid editor. Swimlanes and
   the application's own drag of callouts and list items are still
@@ -137,7 +137,7 @@ lists above when it is picked.
   router under "Waiting on a decision" above. Automatic layout (layers along
   connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); since 2026-12-21
   also tree (org-chart) layout with a root choice, ghost outline preview on the page, and containers/lists as units
-  (2026-12-21). Not built: more than one parent per shape, aligning layers on their connectors; Auto Align of
+  (2026-12-21). Layers are aligned on their connectors since 2026-12-22. Not built: a tree with more than one parent per shape; Auto Align of
   connector lines (P3).
 - Callouts and lists (P2): the relationship, tail, attach/detach and `create_list` exist in the engine and MCP; the desktop
   shape right-click menu has Add callout (with Detach callout on a callout) and Make list (2026-12-21), and the Insert tab's
@@ -469,7 +469,7 @@ through Visio, so it is NOT started. This step is the second one: link a table t
   (also in `written`); a field changed by hand, or with no record, is kept as `keptHandTyped` unless `overwrite` is on, and an overwrite
   records the new table value. The report also lists shapes that found no row and rows no shape asked for.
 - ONE undo step; nothing is written (no undo step) when everything is current. Tests: `layoutcraft-engine/tests/data_link.rs`, MCP test.
-- **Not built:** the data window of the desktop app, live links to a file or workbook, data graphics (text callout, data bar, icon set, colour)
+- **Not built:** live links to a file or workbook, data graphics (text callout, data bar, icon set, colour)
   and a legend, native Visio data graphics.
 
 ### Linking data: the desktop window (T3-03 step 2b)

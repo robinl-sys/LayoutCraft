@@ -151,7 +151,7 @@ automation (the application's drag was not measured; as for containers, automati
 - Deleting a target leaves its callouts (the delete already takes the references out). Pasting keeps a link only among the pasted shapes.
 - Not done: Visio keeps cached geometry rows with the leader's end point and does not recalculate on load, so a tail drawn by a shape's master
   geometry is stale in Visio until the shape is edited there (our own drawing recalculates). Duplicating a target does not duplicate its
-  callouts (Visio does). No callout masters of our own and no menu entry in the desktop app yet.
+  callouts (Visio does). No callout masters of our own yet (the desktop app has **Add callout** in the shape menu and on the Insert tab).
 - MCP (2026-12-16): `list_callouts`, `add_callout` (draws a plain rectangle with the text 0.554 in right of the target's left edge and 0.252 in above its top, the measured offsets, and attaches it), `attach_callout`, `detach_callout`; the tool list has 89 tools. The shape drawn is our own rectangle, not a Visio callout shape: it has no speech-bubble outline, only the tail.
 
 ### Lists
@@ -198,7 +198,7 @@ A table in a Visio drawing is therefore ordinary shapes. LayoutCraft draws a tab
 rows x columns rectangles, one per cell, each with its text, a pale bold first row when asked, and groups them, in one undo step. A file with such a
 table opens in Visio as a group of rectangles that can be edited there.
 
-Not built: add or delete a row or column, merge cells, drag a boundary, banded styling, a desktop menu entry, and keeping the cells' sizes in step
+Not built: add or delete a row or column, merge cells, drag a boundary, banded styling, and keeping the cells' sizes in step
 when one is resized (every cell is its own shape).
 
 ## Not established

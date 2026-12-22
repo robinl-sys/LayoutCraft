@@ -64,7 +64,7 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 
 ## What is not done yet
 
-The file layer and Phase 1 are built (below). Not built yet: a browser-shell BPMN entry, Save as `.bpmn` as the normal save, a picker for the
+The file layer and Phase 1 are built (below). Not built yet: Save as `.bpmn` as the normal save, a picker for the
 reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, compensation
 and ad-hoc markers on every activity, data associations as such, and the Phase 2 items of the BPMN checklist (multi-file imports, XSD
 validation in CI, process documentation beyond the engine's HTML page, sub-process drill-down, DI limits, localised labels). The coverage table
@@ -102,7 +102,8 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
 - **MCP.** `import_bpmn` (a `.bpmn` file below the root, drawn on a new page, returns the losses) and `export_bpmn` (writes a `.bpmn` file below the
   root, returns the notes); both refuse paths outside the roots the server started with (107 tools).
 - **Desktop app.** File > Open takes `.bpmn` (the drawing is not tied to the file, so Ctrl+S never writes a drawing over it; the status line says what
-  was not drawn), and File > Export has "BPMN 2.0" for the current page. Not built: a browser-shell entry (wasm), Save as `.bpmn` as the normal save.
+  was not drawn), and File > Export has "BPMN 2.0" for the current page. The browser build is the same app and its file chooser accepts `.bpmn` (not tried by hand in a browser). Not built: Save as
+  `.bpmn` as the normal save.
   The BPMN diagram starter is described under Template below.
 - **Checks.** `layoutcraft-bpmn/src/check.rs` states the rules by element name, in our own words: start and end events present and used as such,
   nothing leading to or from a flow node without reason, boundary events with a host and a trigger, gateway ways out with a condition or a default,

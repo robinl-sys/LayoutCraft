@@ -2026,6 +2026,15 @@ mod tests {
     }
 
     #[test]
+    fn every_built_in_template_is_offered_in_the_tool_list() {
+        let listed: Value = serde_json::from_str(include_str!("../tests/oracle/tools-list.json")).unwrap();
+        let tool = listed["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "new_from_template").expect("the tool is listed");
+        let offered: Vec<&str> = tool["inputSchema"]["properties"]["template"]["enum"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        let built: Vec<&str> = layoutcraft_engine::BUILTIN_TEMPLATES.iter().map(|(id, ..)| *id).collect();
+        assert!(built.iter().all(|id| offered.contains(id)) && offered.len() == built.len(), "offered {offered:?}, built {built:?}");
+    }
+
+    #[test]
     fn new_from_template_builds_a_built_in_template_drawing() {
         let mut s = Server::new(std::env::temp_dir());
         let (err, out) = call(&mut s, "new_from_template", json!({"template":"basic-electrical"}));

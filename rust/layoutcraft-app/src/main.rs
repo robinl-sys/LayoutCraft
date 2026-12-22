@@ -4377,7 +4377,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         look(&mut driver, "inspector");
         driver.app.data_pane = Some(DataPane::default());
         look(&mut driver, "shape fields");
-        driver.app.template_window = Some(crate::TemplateWindow { folder: String::new(), query: String::new(), found: Vec::new(), pictures: Default::default() });
+        driver.app.template_window = Some(crate::TemplateWindow { folder: String::new(), query: String::new(), found: Vec::new(), pictures: Default::default(), file_pictures: Default::default() });
         look(&mut driver, "templates");
         driver.app.template_window = None;
         let ctx = driver.ctx.clone();
@@ -9278,7 +9278,13 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let window = driver.app.template_window.as_mut().expect("the template window opens");
         window.folder = folder.display().to_string();
         window.refresh();
-        driver.frames(3);
+        std::fs::write(folder.join("Broken.vstx"), b"not a package").unwrap();
+        driver.app.template_window.as_mut().unwrap().refresh();
+        driver.frames(5);
+        let pictures = &driver.app.template_window.as_ref().unwrap().file_pictures;
+        assert!(pictures.get(&file).is_some_and(Option::is_some), "the listed template has a picture");
+        assert!(pictures.get(&folder.join("Broken.vstx")).is_some_and(Option::is_none), "a file that cannot be drawn is listed without one");
+        assert_eq!(driver.named("Broken").len(), 1);
         let entry = driver.named("Flow chart");
         assert_eq!(entry.len(), 1, "the template is listed by name: {:?}", driver.named.iter().map(|(name, ..)| name.clone()).collect::<Vec<_>>());
         driver.click(entry[0].0.center(), Modifiers::NONE);
@@ -11400,6 +11406,8 @@ struct TemplateWindow {
     found: Vec<templates::TemplateEntry>,
     /// The picture of each built-in template, by template id (`None` = it could not be drawn); drawn when the window first opens.
     pictures: std::collections::BTreeMap<String, Option<egui::TextureHandle>>,
+    /// The picture of each listed template file (`None` = no picture); drawn when its row first comes into view.
+    file_pictures: std::collections::BTreeMap<PathBuf, Option<egui::TextureHandle>>,
 }
 
 impl TemplateWindow {
@@ -11411,6 +11419,8 @@ impl TemplateWindow {
         }
         folders.extend(templates::usual_folders());
         self.found = templates::find(&folders, &self.query);
+        // only what is listed keeps its picture
+        self.file_pictures.retain(|path, _| self.found.iter().any(|entry| &entry.path == path));
     }
 }
 
@@ -23168,10 +23178,27 @@ impl eframe::App for LayoutCraftApp {
                         ui.label(i18n::tr("template.none"));
                     }
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        // one picture is drawn in a frame, so a long list does not stall the window
+                        let mut may_draw = true;
                         for entry in &window.found {
-                            if ui.button(entry.name.as_str()).on_hover_text(entry.path.display().to_string()).clicked() {
-                                chosen = Some(entry.path.display().to_string());
-                            }
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(templates::FILE_PREVIEW, egui::Sense::hover());
+                                if ui.is_rect_visible(rect) && !window.file_pictures.contains_key(&entry.path) {
+                                    if may_draw {
+                                        may_draw = false;
+                                        window.file_pictures.insert(entry.path.clone(), templates::file_preview(&ctx, &entry.path));
+                                    }
+                                    ctx.request_repaint();
+                                }
+                                if let Some(texture) = window.file_pictures.get(&entry.path).and_then(Option::as_ref) {
+                                    let size = texture.resolution_vec2() / 2.0;
+                                    let at = egui::Rect::from_center_size(rect.center(), size);
+                                    ui.painter().image(texture.id(), at, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                                }
+                                if ui.button(entry.name.as_str()).on_hover_text(entry.path.display().to_string()).clicked() {
+                                    chosen = Some(entry.path.display().to_string());
+                                }
+                            });
                         }
                     });
                     ui.separator();
@@ -24098,7 +24125,7 @@ impl LayoutCraftApp {
             Some(Action::NewFromTemplate) => {
                 if !self.master_view_blocks() {
                     let folder = templates::remembered_folder().unwrap_or_default();
-                    let mut window = TemplateWindow { folder, query: String::new(), found: Vec::new(), pictures: Default::default() };
+                    let mut window = TemplateWindow { folder, query: String::new(), found: Vec::new(), pictures: Default::default(), file_pictures: Default::default() };
                     window.refresh();
                     self.template_window = Some(window);
                 }

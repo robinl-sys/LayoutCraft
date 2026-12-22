@@ -213,7 +213,7 @@ Added 2026-12-16 (todo T2-02). File > New from template... opens a window with a
 - A macro-enabled template (`.vstm`) is refused in plain words (its macros would not be run or kept); a stencil is refused as not a template; a plain drawing is accepted as a model. Old-format templates (`.vst`) are converted as when opening them.
 - Unsaved changes: the usual question is asked first.
 - Tests: `layoutcraft-vsdx/tests/template.rs` and `layoutcraft-engine/tests/new_from_template.rs` (templates made by our own writer), the list and search in `layoutcraft-app/src/templates.rs`, and the window end to end in `layoutcraft-app` (`a_template_from_the_list_starts_a_new_drawing_and_the_template_file_is_not_changed`).
-- Not done: a gallery with previews (the list is names only), a folder picker button (the folder is typed; on Windows the app has no folder dialog yet), Visio's own template folders by install path. Our own built-in templates were added since (see "Built-in templates" below).
+- Not done: a folder picker button (the folder is typed; on Windows the app has no folder dialog yet), Visio's own template folders by install path. Our own built-in templates were added since (see "Built-in templates" below).
 
 ## Hover tips on shapes
 
@@ -382,7 +382,8 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - **MCP (2026-12-20):** `new_from_template` starts a drawing from any built-in template id with optional `metric` (A4) paper; test `new_from_template_builds_a_built_in_template_drawing` (tool list 106).
 - **Previews (2026-12-21):** each built-in template shows a small picture above its button in the New from template window, drawn by the engine
   and our own renderer (US Letter or A4 as chosen; redrawn when the paper choice changes). Test
-  `the_template_window_draws_a_picture_for_every_built_in_template`. **Not built:** previews for the `.vstx` folder list (names only), and new
+  `the_template_window_draws_a_picture_for_every_built_in_template`. Template files in the folder list have a small picture of their first
+  page too, drawn one per frame as rows come into view (files over 8 MB or that cannot be drawn are listed without one). **Not built:** new
   stencil sets from the candidate list in docs/62.
 
 ## Automatic layout (todo T3-02 step 1: engine and MCP)

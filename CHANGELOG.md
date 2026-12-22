@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Desktop app: New from template shows a small picture beside each template file in your folders (#354).
 - Desktop app: with a list and other shapes selected, the right-click menu has **Add to list**; the shapes join the end of the list in
   one undo step (#354).
 - `large_drawing_bench --json` prints the raw measurement document instead of the Markdown table: platform, flags, and for each size

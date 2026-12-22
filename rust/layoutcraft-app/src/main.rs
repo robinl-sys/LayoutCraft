@@ -21239,7 +21239,7 @@ impl eframe::App for LayoutCraftApp {
                         }
                     });
                     // A click inside a menu normally closes it; this one holds a search field, so only a click elsewhere closes it.
-                    egui::containers::menu::SubMenuButton::new("My Shapes")
+                    egui::containers::menu::SubMenuButton::new(i18n::tr("pane.my_shapes"))
                         .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
                         .ui(ui, |ui| {
                             // the list scrolls with auto_shrink off across, which took the whole width the popup may have (a bar as wide as the window
@@ -21251,15 +21251,15 @@ impl eframe::App for LayoutCraftApp {
                                 let found = myshapes::scan(folder.as_deref());
                                 self.my_shapes = Some((web_time::Instant::now(), folder, found));
                             }
-                            let search = ui.add(egui::TextEdit::singleline(&mut self.my_shapes_filter).hint_text("Search stencils").desired_width(220.0));
-                            name_control(ui, &search, "Search stencils");
+                            let search = ui.add(egui::TextEdit::singleline(&mut self.my_shapes_filter).hint_text(i18n::tr("pane.search_stencils")).desired_width(220.0));
+                            name_control(ui, &search, &i18n::tr("pane.search_stencils"));
                             let needle = self.my_shapes_filter.trim().to_lowercase();
                             if let Some((_, folder, found)) = &self.my_shapes {
-                                let name = |path: &Path| path.file_stem().map_or_else(|| "Stencil".to_string(), |stem| stem.to_string_lossy().into_owned());
+                                let name = |path: &Path| path.file_stem().map_or_else(|| i18n::tr("pane.stencil"), |stem| stem.to_string_lossy().into_owned());
                                 let matches = |path: &Path| needle.is_empty() || name(path).to_lowercase().contains(&needle);
                                 if found.is_empty() {
-                                    let place = folder.as_ref().map_or_else(|| "the My Shapes folder (not found)".to_string(), |folder| folder.display().to_string());
-                                    ui.label(host::no_folders_note().map_or_else(|| format!("No stencils in {place}."), str::to_string));
+                                    let place = folder.as_ref().map_or_else(|| i18n::tr("pane.folder_missing"), |folder| folder.display().to_string());
+                                    ui.label(host::no_folders_note().map_or_else(|| i18n::trf("pane.none_in", &[("place", place.as_str())]), str::to_string));
                                 }
                                 let mut listed = 0usize;
                                 // A folder can hold a whole stencil set (the Visio built-ins are one: a metric and a US version of each):
@@ -21289,10 +21289,10 @@ impl eframe::App for LayoutCraftApp {
                                     }
                                 });
                                 if !found.is_empty() && listed == 0 {
-                                    ui.label("No stencil matches.");
+                                    ui.label(i18n::tr("pane.no_match"));
                                 }
                                 if found.left_out > 0 {
-                                    ui.label(format!("{} more stencils are not listed.", found.left_out));
+                                    ui.label(i18n::trf("pane.more", &[("count", &found.left_out.to_string())]));
                                 }
                             }
                         });
@@ -21332,13 +21332,13 @@ impl eframe::App for LayoutCraftApp {
                 self.stencil_buttons(ui);
                 ui.separator();
                 if self.change_shape {
-                    ui.add(egui::Label::new(egui::RichText::new("Change Shape: click the new shape (Esc cancels).").small()).wrap());
+                    ui.add(egui::Label::new(egui::RichText::new(i18n::tr("pane.change_shape")).small()).wrap());
                 } else if let Some((_, _, name)) = &self.armed_master {
-                    ui.add(egui::Label::new(egui::RichText::new(format!("Click on the page to place \"{name}\" (Esc cancels).")).small()).wrap());
+                    ui.add(egui::Label::new(egui::RichText::new(i18n::trf("pane.click_to_place", &[("name", name.as_str())])).small()).wrap());
                 } else if self.stencils.is_empty() {
-                    ui.label("No stencil open.");
+                    ui.label(i18n::tr("pane.none_open"));
                 } else if self.stencils.iter().any(|stencil| self.open_stencil_shown == Some(stencil.index) && stencil.masters.is_empty()) {
-                    ui.label("This stencil has no shapes.");
+                    ui.label(i18n::tr("pane.empty"));
                 }
                 let searching = !self.shape_search.trim().is_empty();
                 let several = !self.also_shown.is_empty();

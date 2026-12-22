@@ -604,5 +604,16 @@
   "mastermenu.duplicate": "Duplicate",
   "mastermenu.delete_from_the_stencil": "Delete from the stencil",
   "mastermenu.move_earlier": "Move earlier",
-  "mastermenu.move_later": "Move later"
+  "mastermenu.move_later": "Move later",
+  "pane.my_shapes": "My Shapes",
+  "pane.search_stencils": "Search stencils",
+  "pane.stencil": "Stencil",
+  "pane.folder_missing": "the My Shapes folder (not found)",
+  "pane.none_in": "No stencils in {place}.",
+  "pane.no_match": "No stencil matches.",
+  "pane.more": "{count} more stencils are not listed.",
+  "pane.change_shape": "Change Shape: click the new shape (Esc cancels).",
+  "pane.click_to_place": "Click on the page to place \"{name}\" (Esc cancels).",
+  "pane.none_open": "No stencil open.",
+  "pane.empty": "This stencil has no shapes."
 }

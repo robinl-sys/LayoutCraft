@@ -4402,10 +4402,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         look(&mut driver, "table");
         assert!(!driver.texts("Draw the diagram").is_empty(), "the table window with a preview and its button was drawn");
         driver.app.table_window = None;
-        driver.app.layout_window = Some(crate::LayoutWindow { down: true, spacing: 1, ids: vec![ids[0].clone(), ids[1].clone()], tree: false, root: None });
+        driver.app.layout_window = Some(crate::LayoutWindow { down: true, spacing: 1, ids: vec![ids[0].clone(), ids[1].clone()], tree: false, root: None, parents: Default::default() });
         look(&mut driver, "layout");
         assert!(!driver.texts("Lay out the page").is_empty(), "the layout window was drawn");
-        driver.app.layout_window = Some(crate::LayoutWindow { down: false, spacing: 2, ids: vec![ids[0].clone(), ids[1].clone()], tree: true, root: Some(ids[0].clone()) });
+        driver.app.layout_window = Some(crate::LayoutWindow { down: false, spacing: 2, ids: vec![ids[0].clone(), ids[1].clone()], tree: true, parents: Default::default(), root: Some(ids[0].clone()) });
         look(&mut driver, "layout tree");
         assert!(!driver.texts("Root").is_empty(), "the layout window with the tree and root choices was drawn");
         driver.app.layout_window = None;
@@ -9550,6 +9550,35 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!((a.0 - b.0).abs() < 2.0, "the child is centred under its parent: a={a:?} b={b:?}");
     }
 
+    /// A shape with connectors from two shapes gets a parent choice in the tree layout, and hangs under the one chosen.
+    #[test]
+    fn the_layout_window_lets_the_parent_of_a_shared_shape_be_chosen() {
+        let (mut driver, ids) = Driver::new();
+        driver.ctx.enable_accesskit();
+        let third = driver.app.engine.draw(0, 0, 6.0, 1.0, 7.0, 1.6).unwrap();
+        for from in [&ids[0], &ids[1]] {
+            driver.app.engine.add_connector(0, from, None, &third, None).unwrap();
+        }
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        driver.app.run_action(&ctx, None, Some(crate::Action::AutoLayout));
+        driver.frames(3);
+        driver.app.layout_window.as_mut().expect("the layout window").tree = true;
+        driver.frames(3);
+        assert!(!driver.texts(&format!("Parent of {third}")).is_empty(), "the shared shape offers a parent choice");
+        driver.app.layout_window.as_mut().unwrap().parents.insert(third.clone(), ids[1].clone());
+        driver.frames(3);
+        let button = driver.named("Lay out");
+        driver.click(button[0].0.center(), Modifiers::NONE);
+        driver.frames(3);
+        let across = |id: &str| {
+            let shape = driver.app.engine.document().unwrap().pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id)).unwrap();
+            shape.x + shape.w / 2.0
+        };
+        assert!((across(&third) - across(&ids[1])).abs() < 2.0, "under the chosen parent: {}", driver.app.status);
+    }
+
     /// The Outline window lists pages and their shapes and connectors; clicking a shape selects it and clicking another page goes there.
     #[test]
     fn the_outline_window_lists_pages_shapes_and_selects_on_click() {
@@ -11468,6 +11497,8 @@ struct LayoutWindow {
     tree: bool,
     /// The chosen root of a tree layout (None: automatic).
     root: Option<String>,
+    /// The parent chosen for a shape that has connectors from several (shape id to parent id); used while the root is automatic.
+    parents: std::collections::BTreeMap<String, String>,
 }
 
 /// The Insert table window: a table of `rows` by `columns` cells, each `cell_width` by `cell_height` inches, with an optional
@@ -23431,8 +23462,12 @@ impl eframe::App for LayoutCraftApp {
                             .collect()
                     })
                     .unwrap_or_default();
+                let parent_choices = if window.tree && window.root.is_none() { self.engine.layout_tree_choices(page, &window.ids).unwrap_or_default() } else { Vec::new() };
+                // a choice that no longer matches a connector is forgotten
+                window.parents.retain(|child, parent| parent_choices.iter().any(|(c, list)| c == child && list.contains(parent)));
+                let parents: Vec<(String, String)> = window.parents.clone().into_iter().collect();
                 let would_move = if window.tree {
-                    self.engine.layout_tree_plan(page, &window.ids, window.down, window.spacing, window.root.as_deref())
+                    self.engine.layout_tree_plan_with(page, &window.ids, window.down, window.spacing, window.root.as_deref(), &parents)
                 } else {
                     self.engine.layout_plan(page, &window.ids, window.down, window.spacing)
                 };
@@ -23481,6 +23516,30 @@ impl eframe::App for LayoutCraftApp {
                                 .response
                                 .labelled_by(label.id);
                         });
+                        let name_of = |id: &str| root_choices.iter().find(|(choice, _)| choice == id).map_or_else(|| id.to_string(), |(_, name)| name.clone());
+                        egui::ScrollArea::vertical().id_salt("layout-parents").max_height(120.0).show(ui, |ui| {
+                            for (child, list) in &parent_choices {
+                                ui.horizontal(|ui| {
+                                    let shown = name_of(child);
+                                    let label = ui.label(i18n::trf("layout.parent_of", &[("shape", shown.as_str())]));
+                                    let mut chosen = window.parents.get(child).cloned();
+                                    egui::ComboBox::from_id_salt(("layout-parent", child))
+                                        .selected_text(chosen.as_deref().map_or_else(|| i18n::tr("layout.automatic"), name_of))
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut chosen, None, i18n::tr("layout.automatic"));
+                                            for parent in list {
+                                                ui.selectable_value(&mut chosen, Some(parent.clone()), name_of(parent));
+                                            }
+                                        })
+                                        .response
+                                        .labelled_by(label.id);
+                                    match chosen {
+                                        Some(parent) => window.parents.insert(child.clone(), parent),
+                                        None => window.parents.remove(child),
+                                    };
+                                });
+                            }
+                        });
                     }
                     match &would_move {
                         Ok(moves) if moves.is_empty() => {
@@ -23503,9 +23562,10 @@ impl eframe::App for LayoutCraftApp {
             }
             if apply {
                 let (ids, down, spacing, tree, root) = self.layout_window.as_ref().map(|w| (w.ids.clone(), w.down, w.spacing, w.tree, w.root.clone())).unwrap_or_default();
+                let parents: Vec<(String, String)> = self.layout_window.as_ref().filter(|w| w.root.is_none()).map(|w| w.parents.clone().into_iter().collect()).unwrap_or_default();
                 let selected = self.selected.clone();
                 let result = if tree {
-                    self.engine.layout_tree_apply(page, &ids, down, spacing, root.as_deref())
+                    self.engine.layout_tree_apply_with(page, &ids, down, spacing, root.as_deref(), &parents)
                 } else {
                     self.engine.layout_apply(page, &ids, down, spacing)
                 }
@@ -24254,7 +24314,7 @@ impl LayoutCraftApp {
             }
             Some(Action::AutoLayout) => {
                 let picked = self.all_selected();
-                self.layout_window = Some(LayoutWindow { down: true, spacing: 1, ids: if picked.len() >= 2 { picked } else { Vec::new() }, tree: false, root: None });
+                self.layout_window = Some(LayoutWindow { down: true, spacing: 1, ids: if picked.len() >= 2 { picked } else { Vec::new() }, tree: false, parents: Default::default(), root: None });
             }
             Some(Action::InsertTable) => {
                 self.table_make = Some(TableMakeWindow { rows: 3, columns: 3, cell_width: 1.5, cell_height: 0.4, header: true });

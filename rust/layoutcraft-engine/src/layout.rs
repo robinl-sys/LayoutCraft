@@ -304,7 +304,7 @@ fn place_tree_node(node: usize, level: usize, children: &[Vec<usize>], nodes: &[
 /// The moves a tree (org-chart) layout makes: parent above children (or left of them), each parent centred over its children,
 /// leaves side by side; a node has one parent (the first connector into it), a loop edge is dropped, and `root` makes that node
 /// the root (edges into it are dropped).
-fn plan_tree(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64, root: Option<usize>) -> Vec<LayoutMove> {
+fn plan_tree(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64, root: Option<usize>, chosen_parents: &[(usize, usize)]) -> Vec<LayoutMove> {
     let n = nodes.len();
     if n == 0 {
         return Vec::new();
@@ -339,6 +339,10 @@ fn plan_tree(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64, roo
                 }
             }
         }
+    }
+    // chosen parents go first, so that the connectors below cannot take those shapes (the caller has checked them)
+    for &(child, chosen) in chosen_parents {
+        parent[child] = Some(chosen);
     }
     for &(a, b) in edges {
         if a == b || Some(b) == root || parent[b].is_some() {
@@ -553,13 +557,54 @@ impl Engine {
     /// shape not connected to the root becomes another tree from the shapes nothing points to. `ids`, `spacing`, locked shapes
     /// and shapes in groups are as in `layout_plan`.
     pub fn layout_tree_plan(&self, page: usize, ids: &[String], down: bool, spacing: usize, root: Option<&str>) -> Result<Vec<LayoutMove>, String> {
+        self.layout_tree_plan_with(page, ids, down, spacing, root, &[])
+    }
+
+    /// The shapes of a tree layout that have connectors from more than one shape, each with those shapes: the places where
+    /// `layout_tree_plan_with` can be told which one is the parent.
+    pub fn layout_tree_choices(&self, page: usize, ids: &[String]) -> Result<Vec<(String, Vec<String>)>, String> {
+        let (nodes, edges) = self.layout_graph(page, ids)?;
+        let mut from: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); nodes.len()];
+        for &(a, b) in &edges {
+            if a != b {
+                from[b].insert(a);
+            }
+        }
+        Ok(from.iter().enumerate().filter(|(_, list)| list.len() > 1).map(|(child, list)| (nodes[child].id.clone(), list.iter().map(|&p| nodes[p].id.clone()).collect())).collect())
+    }
+
+    /// `layout_tree_plan` with the parent chosen for some shapes: each pair is (shape, parent), and a connector must run from the
+    /// parent to the shape. Not together with `root`, which decides every parent itself.
+    pub fn layout_tree_plan_with(&self, page: usize, ids: &[String], down: bool, spacing: usize, root: Option<&str>, parents: &[(String, String)]) -> Result<Vec<LayoutMove>, String> {
         let gap = SPACING_PRESETS.get(spacing).ok_or("spacing is 0 (tight), 1 (normal) or 2 (loose)")?.1;
         let (nodes, edges) = self.layout_graph(page, ids)?;
+        if root.is_some() && !parents.is_empty() {
+            return Err("chosen parents cannot be used with a chosen root".to_string());
+        }
+        let index = |id: &str| nodes.iter().position(|node| node.id == id).ok_or_else(|| format!("shape {id} is not one of the shapes to lay out"));
+        let mut chosen: BTreeMap<usize, usize> = BTreeMap::new();
+        for (child, parent) in parents {
+            let (c, p) = (index(child)?, index(parent)?);
+            if c == p || !edges.contains(&(p, c)) {
+                return Err(format!("no connector runs from shape {parent} to shape {child}"));
+            }
+            chosen.insert(c, p);
+        }
+        for &start in chosen.keys() {
+            let mut cursor = chosen.get(&start);
+            for _ in 0..chosen.len() {
+                if cursor == Some(&start) {
+                    return Err("the chosen parents make a loop".to_string());
+                }
+                cursor = cursor.and_then(|at| chosen.get(at));
+            }
+        }
+        let chosen: Vec<(usize, usize)> = chosen.into_iter().collect();
         let root_index = match root {
             None => None,
             Some(id) => Some(nodes.iter().position(|node| node.id == id).ok_or_else(|| format!("shape {id} is not one of the shapes to lay out (locked shapes and shapes in groups are not laid out)"))?),
         };
-        Ok(plan_tree(&nodes, &edges, down, gap, root_index))
+        Ok(plan_tree(&nodes, &edges, down, gap, root_index, &chosen))
     }
 
     /// Lay `page` out (see `layout_plan`), ONE undo step; returns the number of shapes moved. Nothing is changed (and no undo step made) when
@@ -572,7 +617,12 @@ impl Engine {
     /// Lay `page` out as a tree (see `layout_tree_plan`), ONE undo step; returns the number of shapes moved. Nothing is changed
     /// (and no undo step made) when everything is in its place already.
     pub fn layout_tree_apply(&mut self, page: usize, ids: &[String], down: bool, spacing: usize, root: Option<&str>) -> Result<usize, String> {
-        let moves = self.layout_tree_plan(page, ids, down, spacing, root)?;
+        self.layout_tree_apply_with(page, ids, down, spacing, root, &[])
+    }
+
+    /// `layout_tree_apply` with chosen parents (see `layout_tree_plan_with`).
+    pub fn layout_tree_apply_with(&mut self, page: usize, ids: &[String], down: bool, spacing: usize, root: Option<&str>, parents: &[(String, String)]) -> Result<usize, String> {
+        let moves = self.layout_tree_plan_with(page, ids, down, spacing, root, parents)?;
         self.apply_layout_moves(page, moves)
     }
 

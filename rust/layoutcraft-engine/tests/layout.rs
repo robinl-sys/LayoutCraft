@@ -111,6 +111,29 @@ fn a_tree_layout_centres_each_parent_over_its_children_and_a_chosen_root_turns_t
 }
 
 #[test]
+fn a_shape_with_two_parents_hangs_under_the_one_chosen() {
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let left = engine.draw(0, 0, 1.0, 6.0, 2.0, 6.6).unwrap();
+    let right = engine.draw(0, 0, 6.0, 6.0, 7.0, 6.6).unwrap();
+    let shared = engine.draw(0, 0, 3.0, 2.0, 4.0, 2.6).unwrap();
+    for from in [&left, &right] {
+        engine.add_connector(0, from, None, &shared, None).unwrap();
+    }
+    let choices = engine.layout_tree_choices(0, &[]).unwrap();
+    assert_eq!(choices.len(), 1, "{choices:?}");
+    assert!(choices[0].0 == shared && choices[0].1.contains(&left) && choices[0].1.contains(&right), "{choices:?}");
+    for parent in [&left, &right] {
+        engine.layout_tree_apply_with(0, &[], true, 1, None, &[(shared.clone(), parent.clone())]).unwrap();
+        assert!((centre(&engine, &shared).0 - centre(&engine, parent).0).abs() < 1e-6, "the shared shape is under {parent}");
+        engine.undo().unwrap();
+    }
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert!(engine.layout_tree_plan_with(0, &[], true, 1, None, &[pair(&left, &right)]).is_err(), "no connector between them");
+    assert!(engine.layout_tree_plan_with(0, &[], true, 1, Some(&left), &[pair(&shared, &left)]).is_err(), "not with a root");
+}
+
+#[test]
 fn a_tree_layout_left_to_right_puts_parents_left_of_their_children() {
     let mut engine = Engine::new();
     engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();

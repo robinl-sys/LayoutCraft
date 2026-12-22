@@ -1456,12 +1456,21 @@ impl Server {
                 if root.is_some() && !tree {
                     return Err("root is only used with layout tree".into());
                 }
+                let mut parents: Vec<(String, String)> = Vec::new();
+                if let Some(given) = a.get("parents").filter(|v| !v.is_null()) {
+                    if !tree {
+                        return Err("parents is only used with layout tree".into());
+                    }
+                    for (child, parent) in given.as_object().ok_or("parents is an object of shape id to parent shape id")? {
+                        parents.push((child.clone(), parent.as_str().ok_or("each parent is a shape id")?.to_string()));
+                    }
+                }
                 if a.get("preview").and_then(Value::as_bool).unwrap_or(false) {
-                    let moves = if tree { self.engine.layout_tree_plan(p, &ids, down, spacing, root)? } else { self.engine.layout_plan(p, &ids, down, spacing)? };
+                    let moves = if tree { self.engine.layout_tree_plan_with(p, &ids, down, spacing, root, &parents)? } else { self.engine.layout_plan(p, &ids, down, spacing)? };
                     let list: Vec<Value> = moves.iter().map(|m| json!({ "id": m.id, "dx": inch(m.dx), "dy": inch(m.dy) })).collect();
                     return Ok(pretty(&json!({ "moves": list, "applied": false })));
                 }
-                let moved = if tree { self.engine.layout_tree_apply(p, &ids, down, spacing, root)? } else { self.engine.layout_apply(p, &ids, down, spacing)? };
+                let moved = if tree { self.engine.layout_tree_apply_with(p, &ids, down, spacing, root, &parents)? } else { self.engine.layout_apply(p, &ids, down, spacing)? };
                 Ok(pretty(&json!({ "moved": moved, "applied": true })))
             }
             "fit_container" => {
@@ -1971,6 +1980,10 @@ mod tests {
         assert!(y(&after, &b) > y(&after, &a), "with b chosen as root, b is above a");
         assert!(call(&mut s, "layout_page", json!({"layout":"tree","root":"999"})).0, "an unknown root is refused");
         assert!(call(&mut s, "layout_page", json!({"layout":"layers","root":a.clone()})).0, "root needs layout tree");
+        let (err, done) = call(&mut s, "layout_page", json!({"layout":"tree","parents":{(b.clone()): a.clone()}}));
+        assert!(!err, "{done}");
+        assert!(call(&mut s, "layout_page", json!({"layout":"tree","parents":{(a.clone()): a.clone()}})).0, "a shape is not its own parent");
+        assert!(call(&mut s, "layout_page", json!({"parents":{(b.clone()): a.clone()}})).0, "parents needs layout tree");
         assert!(call(&mut s, "layout_page", json!({"layout":"sunburst"})).0, "layout must be layers or tree");
     }
 

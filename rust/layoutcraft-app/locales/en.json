@@ -460,5 +460,6 @@
   "quit.save": "Save and quit",
   "quit.without": "Quit without saving",
   "discard.unsaved": "Unsaved changes.",
-  "discard.confirm": "Discard and continue"
+  "discard.confirm": "Discard and continue",
+  "layout.parent_of": "Parent of {shape}"
 }

@@ -444,8 +444,10 @@ choice (Layers along connectors / Tree (org chart)) and, for a tree, a Root choi
 takes `layout: "tree"` and `root` (refused with layers, and for a shape that is not laid out). Tests: engine
 `layout` (tree centred, root turns the tree, left-to-right), MCP `layout_page` test, app
 `the_layout_window_lays_out_a_tree_from_a_chosen_root`.
-- **Not built (tree):** a per-shape parent choice where one shape has several parents, a drawn preview, radial or compact
-  trees.
+- A shape with connectors from several shapes has a **Parent of** choice in the window while the root is automatic (MCP
+`parents`, shape id to parent id; since 2026-12-22). Tests: engine `a_shape_with_two_parents_hangs_under_the_one_chosen`, app
+`the_layout_window_lets_the_parent_of_a_shared_shape_be_chosen`.
+- **Not built (tree):** a drawn preview beyond the ghost outlines, radial or compact trees.
 
 ## Outline window (page and diagram navigation, 2026-12-21)
 

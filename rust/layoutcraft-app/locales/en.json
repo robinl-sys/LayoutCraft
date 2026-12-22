@@ -345,5 +345,21 @@
   "mcp.command_label": "Command for Claude Code:",
   "mcp.copy_command": "Copy command",
   "mcp.copied_command": "Command copied.",
-  "mcp.warning": "A connected assistant can read and change the files below the drawings folder. Choose a folder that holds only drawings you are willing to let it edit."
+  "mcp.warning": "A connected assistant can read and change the files below the drawings folder. Choose a folder that holds only drawings you are willing to let it edit.",
+  "spell.title": "Spell Check",
+  "spell.check_every": "Check every page",
+  "spell.check_every_hover": "Check the texts of all pages, not only the page shown",
+  "spell.no_errors_all": "No spelling mistakes found in the drawing.",
+  "spell.no_errors_page": "No spelling mistakes found on this page.",
+  "spell.words_not_found": "{count} word(s) not in the dictionary. Choose a suggestion to change the text, or ignore it.",
+  "spell.page_default": "Page {page}",
+  "spell.no_suggestion": "no suggestion",
+  "spell.change_hover": "Change \"{word}\" to \"{suggestion}\"",
+  "spell.ignore": "Ignore",
+  "spell.ignore_hover": "Leave this word as it is",
+  "spell.ignore_all": "Ignore all",
+  "spell.ignore_all_hover": "Leave every occurrence of this word as it is for this session",
+  "spell.add": "Add to dictionary",
+  "spell.add_hover": "Use this word in spell checks from now on, kept in your settings",
+  "spell.again": "Check again"
 }

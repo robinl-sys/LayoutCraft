@@ -19956,45 +19956,47 @@ impl LayoutCraftApp {
         let mut recheck = false;
         let page_names = self.page_names();
         let mut check_all = self.spellcheck_all_pages;
-        egui::Window::new("Spell Check").open(&mut open).collapsible(false).resizable(true).default_width(520.0).show(ctx, |ui| {
-            if ui.checkbox(&mut check_all, "Check every page").on_hover_text("Check the texts of all pages, not only the page shown").changed() {
+        egui::Window::new(i18n::tr("spell.title")).open(&mut open).collapsible(false).resizable(true).default_width(520.0).show(ctx, |ui| {
+            if ui.checkbox(&mut check_all, i18n::tr("spell.check_every")).on_hover_text(i18n::tr("spell.check_every_hover")).changed() {
                 self.spellcheck_all_pages = check_all;
                 recheck = true;
             }
             if self.spellcheck_issues.is_empty() {
-                ui.label(if self.spellcheck_all_pages { "No spelling mistakes found in the drawing." } else { "No spelling mistakes found on this page." });
+                ui.label(if self.spellcheck_all_pages { i18n::tr("spell.no_errors_all") } else { i18n::tr("spell.no_errors_page") });
             } else {
-                ui.label(format!("{} word(s) not in the dictionary. Choose a suggestion to change the text, or ignore it.", self.spellcheck_issues.len()));
+                let count = self.spellcheck_issues.len().to_string();
+                ui.label(i18n::trf("spell.words_not_found", &[("count", &count)]));
                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                     for (idx, issue) in self.spellcheck_issues.iter().enumerate() {
                         ui.horizontal_wrapped(|ui| {
                             if self.spellcheck_all_pages {
-                                let name = page_names.get(issue.page).cloned().unwrap_or_else(|| format!("Page {}", issue.page + 1));
+                                let number = (issue.page + 1).to_string();
+                                let name = page_names.get(issue.page).cloned().unwrap_or_else(|| i18n::trf("spell.page_default", &[("page", &number)]));
                                 ui.label(egui::RichText::new(name).weak());
                             }
                             ui.label(egui::RichText::new(&issue.word).strong());
                             if issue.suggestions.is_empty() {
-                                ui.label(egui::RichText::new("no suggestion").weak());
+                                ui.label(egui::RichText::new(i18n::tr("spell.no_suggestion")).weak());
                             }
                             for suggestion in &issue.suggestions {
-                                if ui.button(suggestion.as_str()).on_hover_text(format!("Change \"{}\" to \"{}\"", issue.word, suggestion)).clicked() {
+                                if ui.button(suggestion.as_str()).on_hover_text(i18n::trf("spell.change_hover", &[("word", &issue.word), ("suggestion", suggestion)])).clicked() {
                                     replace = Some((idx, suggestion.clone()));
                                 }
                             }
-                            if ui.button("Ignore").on_hover_text("Leave this word as it is").clicked() {
+                            if ui.button(i18n::tr("spell.ignore")).on_hover_text(i18n::tr("spell.ignore_hover")).clicked() {
                                 ignore = Some(idx);
                             }
-                            if ui.button("Ignore all").on_hover_text("Leave every occurrence of this word as it is for this session").clicked() {
+                            if ui.button(i18n::tr("spell.ignore_all")).on_hover_text(i18n::tr("spell.ignore_all_hover")).clicked() {
                                 ignore_all = Some(issue.word.to_lowercase());
                             }
-                            if ui.button("Add to dictionary").on_hover_text("Use this word in spell checks from now on, kept in your settings").clicked() {
+                            if ui.button(i18n::tr("spell.add")).on_hover_text(i18n::tr("spell.add_hover")).clicked() {
                                 add_word = Some(issue.word.to_lowercase());
                             }
                         });
                     }
                 });
                 ui.separator();
-                if ui.button("Check again").clicked() {
+                if ui.button(i18n::tr("spell.again")).clicked() {
                     recheck = true;
                 }
             }

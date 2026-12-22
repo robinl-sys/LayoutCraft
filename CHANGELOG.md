@@ -11,12 +11,12 @@ the GitHub releases page.
 
 - `large_drawing_bench --json` prints the raw measurement document instead of the Markdown table: platform, flags, and for each size
   every run's samples (ms) and medians, for keeping raw performance data beside a write-up (#354).
-- Languages: the New from template, Zoom and Ruler and Grid windows' texts moved to the message table (`template.*`, `zoom.*`, `ruler.*`
-  and `common.apply` / `common.cancel` keys, plus `background.*`, `paper.*`, `container.*` and `snap.*` for the Background page, Paper
-  colour, Container, Snap and Attach, Link to page, Page Overview, Outline, Hyperlinks, Borders & Titles, Shape Formulas, Page setup, Undo
-  history, Recovered drawings, Version history, Diagram from a table, Check Drawing, Check Process, Compare Documents, Inventory report,
-  Link data to shapes, Check a file, Open and Repair, Rename page, Lay out the page, Insert table, Review changes and the colour window in
-  `locales/en.json`), after the file-changed window; the key check test covers them (#354).
+- Languages: the message table (`locales/en.json`) now covers 33 windows besides the file-changed pilot: New from template, Zoom, Ruler
+  and Grid, Background page, Paper colour, Container, Snap and Attach, Link to page, Page Overview, Outline, Hyperlinks, Borders & Titles,
+  Shape Formulas, Page setup, Undo history, Recovered drawings, Version history, Diagram from a table, Check Drawing, Check Process, Compare
+  Documents, Inventory report, Link data to shapes, Check a file, Open and Repair, Rename page, Lay out the page, Insert table, Review
+  changes, About, Welcome, What's New and the colour window, with shared `common.apply` / `common.cancel` / `common.ok`; the key check
+  test covers every key (#354).
 - File > New from template shows a preview picture of every built-in template above its button, drawn by the engine and our own renderer
   on US Letter or A4 (redrawn when the A4 choice changes); the `.vstx` folder list stays names only (#354).
 - BPMN process documentation (engine): `Engine::bpmn_documentation(page)` makes a standalone HTML page from the drawing's BPMN

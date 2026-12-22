@@ -22959,7 +22959,7 @@ impl eframe::App for LayoutCraftApp {
         }
         if self.help_about_open {
             let mut open = true;
-            egui::Window::new(format!("About {}", help::PRODUCT)).open(&mut open).collapsible(false).default_width(420.0).show(&ctx, |ui| {
+            egui::Window::new(i18n::trf("about.title", &[("product", help::PRODUCT)])).open(&mut open).collapsible(false).default_width(420.0).show(&ctx, |ui| {
                 ui.vertical_centered(|ui| {
                     self.about_logo.show(ui);
                     ui.heading(help::PRODUCT);
@@ -22974,28 +22974,21 @@ impl eframe::App for LayoutCraftApp {
         if self.welcome_open {
             let mut open = true;
             let mut start = false;
-            egui::Window::new("Welcome to LayoutCraft").open(&mut open).collapsible(false).resizable(false).default_width(540.0).show(&ctx, |ui| {
-                ui.heading("Welcome to LayoutCraft");
-                ui.add(egui::Label::new("LayoutCraft is a diagram editor that opens, draws and saves Visio drawings (.vsdx).").wrap());
+            egui::Window::new(i18n::tr("welcome.title")).open(&mut open).collapsible(false).resizable(false).default_width(540.0).show(&ctx, |ui| {
+                ui.heading(i18n::tr("welcome.heading"));
+                ui.add(egui::Label::new(i18n::tr("welcome.intro")).wrap());
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new("First steps").strong());
-                for step in [
-                    "1. Draw: choose a shape in the Shapes panel, or pick one on the Draw tab and drag on the page. Double-click a shape (or press F2) to type its text.",
-                    "2. Connect: pick the Connector tool on the Home tab, hover a shape to see its connection points and drag to the second shape.",
-                    "3. Style: select shapes and use the Font, Shape Styles and Arrange groups on the Home tab for fill, line, text, align and group.",
-                    "4. Arrange a diagram: right-click the page and choose \"Lay out the page...\" to lay out connected shapes automatically.",
-                    "5. Save and share: Ctrl+S saves the drawing; the Export tab writes PNG, SVG, PDF or diagram text (Mermaid, DOT, GraphML).",
-                    "6. Help: F1 lists the keyboard shortcuts; the Help tab has this guide again (First steps) and What's New.",
-                ] {
-                    ui.add(egui::Label::new(step).wrap());
+                ui.label(egui::RichText::new(i18n::tr("welcome.first_steps")).strong());
+                for step in ["welcome.step1", "welcome.step2", "welcome.step3", "welcome.step4", "welcome.step5", "welcome.step6"] {
+                    ui.add(egui::Label::new(i18n::tr(step)).wrap());
                     ui.add_space(3.0);
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Start drawing").clicked() {
+                    if ui.button(i18n::tr("welcome.start")).clicked() {
                         start = true;
                     }
-                    ui.label(egui::RichText::new("Open an existing drawing with Ctrl+O or File > Open.").small());
+                    ui.label(egui::RichText::new(i18n::tr("welcome.open_hint")).small());
                 });
             });
             if start || !open {
@@ -23005,11 +22998,11 @@ impl eframe::App for LayoutCraftApp {
         }
         if self.whats_new_open {
             let mut open = true;
-            egui::Window::new("What's New").open(&mut open).collapsible(false).resizable(true).default_width(560.0).show(&ctx, |ui| {
-                ui.heading("What's new in this build");
+            egui::Window::new(i18n::tr("whatsnew.title")).open(&mut open).collapsible(false).resizable(true).default_width(560.0).show(&ctx, |ui| {
+                ui.heading(i18n::tr("whatsnew.heading"));
                 let notes = help::whats_new_notes(help::CHANGELOG);
                 if notes.is_empty() {
-                    ui.label("No notes for this build.");
+                    ui.label(i18n::tr("whatsnew.empty"));
                 } else {
                     egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
                         for note in notes {

@@ -346,10 +346,11 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   Zoom, Ruler and Grid, Background page, Paper colour, Container, Snap and Attach, Link to page, Page Overview, Outline, Hyperlinks,
   Borders & Titles, Shape Formulas, Page setup, Undo history, Recovered drawings, Version history, Diagram from a table, Check Drawing,
   Check Process, Compare Documents, Inventory report, Link data to shapes, Check a file, Open and Repair, Rename page, Lay out the page,
-  Insert table, Review changes and the colour window (`zoom.*`, `ruler.*`, `background.*`, `paper.*`, `container.*`, `snap.*`,
-  `pagelink.*`, `overview.*`, `outline.*`, `hyperlink.*`, `borders.*`, `sheet.*`, `pagesetup.*`, `undo.*`, `recover.*`, `version.*`,
-  `table.*`, `checkdraw.*`, `checkprocess.*`, `compare.*`, `report.*`, `link.*`, `checkfile.*`, `repair.*`, `rename.*`, `layout.*`,
-  `tablemake.*`, `review.*`, `colour.*` and the shared `common.apply` / `common.cancel` / `common.ok`).
+  Insert table, Review changes, About, Welcome, What's New and the colour window (`zoom.*`, `ruler.*`, `background.*`, `paper.*`,
+  `container.*`, `snap.*`, `pagelink.*`, `overview.*`, `outline.*`, `hyperlink.*`, `borders.*`, `sheet.*`, `pagesetup.*`, `undo.*`,
+  `recover.*`, `version.*`, `table.*`, `checkdraw.*`, `checkprocess.*`, `compare.*`, `report.*`, `link.*`, `checkfile.*`, `repair.*`,
+  `rename.*`, `layout.*`, `tablemake.*`, `review.*`, `about.*`, `welcome.*`, `whatsnew.*`, `colour.*` and the shared `common.apply` /
+  `common.cancel` / `common.ok`).
 - **Not done:** the other texts of the app (several thousand strings in `main.rs`, the ribbon names in `ribbon-web.json`, the help, the MCP
   descriptions), plural forms and number or date formats (`craft-i18n` would bring ICU4X, `docs/51`), right-to-left layout, a
   language choice in Options, and any second language. The first languages named in the todo are German, French, Spanish, Simplified Chinese and

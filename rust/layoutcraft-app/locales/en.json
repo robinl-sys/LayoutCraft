@@ -317,5 +317,21 @@
   "review.keep_selected_hover": "Keep only the ticked differences; one undo brings the whole batch back",
   "review.reject": "Reject the changes",
   "review.reject_hover": "Go back to Before. Undo brings the changes back",
-  "review.ended": "The review has ended: {error}"
+  "review.ended": "The review has ended: {error}",
+  "about.title": "About {product}",
+  "welcome.title": "Welcome to LayoutCraft",
+  "welcome.heading": "Welcome to LayoutCraft",
+  "welcome.intro": "LayoutCraft is a diagram editor that opens, draws and saves Visio drawings (.vsdx).",
+  "welcome.first_steps": "First steps",
+  "welcome.step1": "1. Draw: choose a shape in the Shapes panel, or pick one on the Draw tab and drag on the page. Double-click a shape (or press F2) to type its text.",
+  "welcome.step2": "2. Connect: pick the Connector tool on the Home tab, hover a shape to see its connection points and drag to the second shape.",
+  "welcome.step3": "3. Style: select shapes and use the Font, Shape Styles and Arrange groups on the Home tab for fill, line, text, align and group.",
+  "welcome.step4": "4. Arrange a diagram: right-click the page and choose \"Lay out the page...\" to lay out connected shapes automatically.",
+  "welcome.step5": "5. Save and share: Ctrl+S saves the drawing; the Export tab writes PNG, SVG, PDF or diagram text (Mermaid, DOT, GraphML).",
+  "welcome.step6": "6. Help: F1 lists the keyboard shortcuts; the Help tab has this guide again (First steps) and What's New.",
+  "welcome.start": "Start drawing",
+  "welcome.open_hint": "Open an existing drawing with Ctrl+O or File > Open.",
+  "whatsnew.title": "What's New",
+  "whatsnew.heading": "What's new in this build",
+  "whatsnew.empty": "No notes for this build."
 }

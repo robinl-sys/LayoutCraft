@@ -217,7 +217,7 @@ when one is resized (every cell is its own shape).
 
 The built-in **Callouts** stencil holds ten callout shapes of our own (`stencils/README.md`). Dropping one onto a shape places it above
 and to the right of that shape, as **Add callout** does, and attaches it, in one undo step; with several shapes under the point the
-smallest wins, and shapes inside a group are not targets. Dropped beside every shape it is an ordinary shape. The rule is in
+smallest wins, and shapes inside a group, containers and lists are not targets. Dropped beside every shape it is an ordinary shape. The rule is in
 `Engine::stencil_drop`, so the app, the browser build and MCP behave the same. Test `layoutcraft-engine/tests/callout_stencil.rs`.
 The masters do not carry `msvStructureType` "Callout", and nothing was checked in Visio.
 

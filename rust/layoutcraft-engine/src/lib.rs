@@ -3671,14 +3671,17 @@ impl Engine {
         Ok(shape)
     }
 
-    /// The smallest shape of `page` (not one inside a group) whose box holds the point (`x`, `y`), in page inches.
+    /// The smallest shape of `page` whose box holds the point (`x`, `y`), in page inches: not one inside a group, and not a
+    /// container or a list (a callout dropped inside one is meant to stay there).
     fn shape_under(&self, page: usize, x: f64, y: f64) -> Option<String> {
         let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page).ok()?).ok()?;
         let (px, py) = (x * 96.0, (size["h"].as_f64()? - y) * 96.0);
-        let shapes = &self.document.as_ref()?.pages.get(page)?.shapes;
-        shapes
+        let shown = self.document.as_ref()?.pages.get(page)?;
+        let holds = |s: &layoutcraft_model::Shape| shown.containers.iter().any(|record| record["visioId"].as_str() == s.visio_id.as_deref());
+        shown
+            .shapes
             .iter()
-            .filter(|s| s.group.is_none() && px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h)
+            .filter(|s| s.group.is_none() && !holds(s) && px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h)
             .min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
             .and_then(|s| s.visio_id.clone())
     }

@@ -319,6 +319,10 @@ fn process_documentation_lists_processes_elements_lanes_and_the_diagram() {
     // the same rows as CSV, plain text
     assert!(doc.csv.starts_with("Name,Type,Pool / lane,Documentation\r\n"), "{}", doc.csv);
     assert!(doc.csv.lines().any(|line| line.starts_with("Check order,User task,") && line.contains("Shop")), "{}", doc.csv);
+    // and as a workbook, which the workbook reader reads back to the same rows
+    let back = layoutcraft_engine::workbook::workbook_csv(&doc.xlsx, Some("Elements")).expect("a workbook");
+    assert_eq!(back.lines().count(), doc.csv.lines().count(), "{back}");
+    assert!(back.starts_with("Name,Type,Pool / lane,Documentation") && back.contains("Check order,User task,"), "{back}");
     // text from the model is escaped, and the documentation of a task is in its row
     let xml = br#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="urn:t">
   <process id="P" name="Escaped &amp; process">

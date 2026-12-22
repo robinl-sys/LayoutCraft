@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- BPMN: the process elements table can be exported as an Excel workbook (`.xlsx`), in File > Export and MCP `export` `bpmn-xlsx` (#354).
 - Browser build: the File page offers a file chooser in place of the desktop's Path box and Recent list, which did not work there (#354).
 - A built-in Callouts stencil with ten shapes; dropping one onto a shape attaches it as that shape's callout (#354).
 - Tree layout: a shape with connectors from several shapes can be given the parent it hangs under, in the Lay out window and in MCP `layout_page` `parents` (#354).

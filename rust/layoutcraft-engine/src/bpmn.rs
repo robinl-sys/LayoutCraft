@@ -1052,6 +1052,8 @@ pub struct BpmnDocumentation {
     pub html: String,
     /// The elements table as CSV.
     pub csv: String,
+    /// The elements table as an Excel workbook.
+    pub xlsx: Vec<u8>,
     /// What the page cannot say as BPMN, carried over from the export.
     pub notes: Vec<String>,
 }
@@ -1106,6 +1108,40 @@ fn elements_to_csv(rows: &[ElementRow]) -> String {
         lines.push([&row.name, &row.kind, &row.place, &row.documentation.join("\n")].map(|value| field(value)).join(","));
     }
     lines.join("\r\n") + "\r\n"
+}
+
+/// The elements table as an Excel workbook (`.xlsx`, one sheet "Elements", text cells only, so nothing in it is a formula).
+fn elements_to_xlsx(rows: &[ElementRow]) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    // XML 1.0 has no other control characters; a cell holds at most 32767 characters
+    let escape = |text: &str| escape_html(&text.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}'))).take(32_767).collect::<String>());
+    let mut table = vec![["Name", "Type", "Pool / lane", "Documentation"].map(str::to_string)];
+    table.extend(rows.iter().map(|row| [row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")]));
+    let mut sheet = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols><col min=\"1\" max=\"1\" width=\"32\" customWidth=\"1\"/><col min=\"2\" max=\"3\" width=\"24\" customWidth=\"1\"/><col min=\"4\" max=\"4\" width=\"60\" customWidth=\"1\"/></cols><sheetData>");
+    for (r, cells) in table.iter().enumerate() {
+        sheet.push_str(&format!("<row r=\"{}\">", r + 1));
+        for (c, text) in cells.iter().enumerate() {
+            sheet.push_str(&format!("<c r=\"{}{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>", ['A', 'B', 'C', 'D'][c], r + 1, escape(text)));
+        }
+        sheet.push_str("</row>");
+    }
+    sheet.push_str("</sheetData></worksheet>");
+    const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+    const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let parts = [
+        ("[Content_Types].xml", format!("{HEAD}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>")),
+        ("_rels/.rels", format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{RELS}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")),
+        ("xl/workbook.xml", format!("{HEAD}<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"{RELS}\"><sheets><sheet name=\"Elements\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>")),
+        ("xl/_rels/workbook.xml.rels", format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{RELS}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>")),
+        ("xl/worksheets/sheet1.xml", sheet),
+    ];
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, text) in &parts {
+        zip.start_file(*name, options).map_err(|e| e.to_string())?;
+        zip.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
 /// One row of the elements table: a flow node or a sequence flow, in plain text (not escaped).
@@ -1691,7 +1727,7 @@ impl Engine {
             html.push_str(&format!("<dt><strong>{}</strong></dt><dd>{}</dd>\n", escape_html(term), escape_html(meaning)));
         }
         html.push_str("</dl>\n</body>\n</html>\n");
-        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows), notes: exported.notes })
+        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows), xlsx: elements_to_xlsx(&rows)?, notes: exported.notes })
     }
 
     /// Check the process `page` shows (what `export_bpmn` would write) and say what is wrong, in words, with the shape each finding is about.

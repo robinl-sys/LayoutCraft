@@ -18127,9 +18127,9 @@ impl LayoutCraftApp {
                 .resizable(true)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.heading("Comments");
+                        ui.heading(i18n::tr("comments.title"));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Close").on_hover_text("Close this panel (Review > Comments)").clicked() {
+                            if ui.small_button(i18n::tr("comments.close")).on_hover_text(i18n::tr("comments.close_hint")).clicked() {
                                 self.comments_open = false;
                             }
                         });
@@ -18137,54 +18137,54 @@ impl LayoutCraftApp {
                     ui.separator();
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 if list.is_empty() {
-                    ui.label("No comments yet.");
+                    ui.label(i18n::tr("comments.none"));
                 }
                 for (depth, comment) in &threads {
                     ui.horizontal_top(|ui| {
                         ui.add_space(16.0 * (*depth).min(6) as f32);
                         ui.vertical(|ui| {
                             let page = comment["page"].as_i64().map_or("-".to_string(), |page| (page + 1).to_string());
-                            let shape = comment["shape"].as_str().map_or("the page".to_string(), |shape| format!("shape {shape}"));
+                            let shape = comment["shape"].as_str().map_or(i18n::tr("comments.the_page"), |shape| i18n::trf("comments.shape", &[("id", shape)]));
                             let author = comment["author"].as_str().unwrap_or("");
-                            let head = if *depth > 0 { format!("{author} replied, {}", comment["date"].as_str().unwrap_or("")) } else { format!("{author} on {shape} (page {page}), {}", comment["date"].as_str().unwrap_or("")) };
+                            let head = if *depth > 0 { i18n::trf("comments.head_reply", &[("author", author), ("date", comment["date"].as_str().unwrap_or(""))]) } else { i18n::trf("comments.head", &[("author", author), ("shape", &shape), ("page", &page), ("date", comment["date"].as_str().unwrap_or(""))]) };
                             ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new(head).small().weak());
                                 if comment["resolved"] == true {
-                                    ui.label(egui::RichText::new("Resolved").small().strong());
+                                    ui.label(egui::RichText::new(i18n::tr("comments.resolved")).small().strong());
                                 }
                             });
                             ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
                             ui.horizontal(|ui| {
-                                if ui.small_button("Reply").on_hover_text(format!("Answer this comment by {author}")).clicked() {
+                                if ui.small_button(i18n::tr("comments.reply")).on_hover_text(i18n::trf("comments.reply_hint", &[("author", author)])).clicked() {
                                     reply_to = Some(id_of(comment));
                                 }
-                                if ui.small_button("Edit comment").on_hover_text(format!("Change the text of this comment by {author}")).clicked() {
+                                if ui.small_button(i18n::tr("comments.edit")).on_hover_text(i18n::trf("comments.edit_hint", &[("author", author)])).clicked() {
                                     change = Some((id_of(comment), comment["text"].as_str().unwrap_or("").to_string()));
                                 }
-                                if ui.small_button("Delete comment").on_hover_text(format!("Delete this comment by {author} and its replies (Undo brings them back)")).clicked() {
+                                if ui.small_button(i18n::tr("comments.delete")).on_hover_text(i18n::trf("comments.delete_hint", &[("author", author)])).clicked() {
                                     delete = Some(id_of(comment));
                                 }
                                 if *depth == 0 {
                                     let resolved = comment["resolved"] == true;
-                                    if ui.small_button(if resolved { "Reopen thread" } else { "Resolve thread" }).on_hover_text(if resolved { "Mark this thread open again" } else { "Mark this thread resolved (kept in the file)" }).clicked() {
+                                    if ui.small_button(i18n::tr(if resolved { "comments.reopen" } else { "comments.resolve" })).on_hover_text(i18n::tr(if resolved { "comments.reopen_hint" } else { "comments.resolve_hint" })).clicked() {
                                         resolve = Some((id_of(comment), !resolved));
                                     }
                                 }
-                                if ui.small_button("Edit author").on_hover_text(format!("Change who wrote this comment by {author}")).clicked() {
+                                if ui.small_button(i18n::tr("comments.edit_author")).on_hover_text(i18n::trf("comments.edit_author_hint", &[("author", author)])).clicked() {
                                     edit_author = Some((id_of(comment), author.to_string(), comment["initials"].as_str().unwrap_or("").to_string()));
                                 }
                             });
                             if let Some((cid, name, initials)) = self.comment_author_edit.as_mut() {
                                 if *cid == id_of(comment) {
                                     ui.horizontal(|ui| {
-                                        let name_label = ui.label("Author");
+                                        let name_label = ui.label(i18n::tr("comments.author"));
                                         ui.add(egui::TextEdit::singleline(name).desired_width(160.0)).labelled_by(name_label.id);
-                                        let initials_label = ui.label("Initials");
+                                        let initials_label = ui.label(i18n::tr("comments.initials"));
                                         ui.add(egui::TextEdit::singleline(initials).desired_width(60.0)).labelled_by(initials_label.id);
                                     });
                                     ui.horizontal(|ui| {
-                                        save_author = ui.add_enabled(!name.trim().is_empty() && !initials.trim().is_empty(), egui::Button::new("Save author")).clicked();
-                                        if ui.button("Cancel author").clicked() {
+                                        save_author = ui.add_enabled(!name.trim().is_empty() && !initials.trim().is_empty(), egui::Button::new(i18n::tr("comments.save_author"))).clicked();
+                                        if ui.button(i18n::tr("comments.cancel_author")).clicked() {
                                             cancel_author = true;
                                         }
                                     });
@@ -18192,11 +18192,11 @@ impl LayoutCraftApp {
                             }
                             if let Some((parent, text)) = self.comment_reply.as_mut() {
                                 if *parent == id_of(comment) {
-                                    let label = ui.label("Your reply:");
+                                    let label = ui.label(i18n::tr("comments.your_reply"));
                                     ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(360.0)).labelled_by(label.id);
                                     ui.horizontal(|ui| {
-                                        send_reply = ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Send reply")).clicked();
-                                        if ui.button("Cancel reply").clicked() {
+                                        send_reply = ui.add_enabled(!text.trim().is_empty(), egui::Button::new(i18n::tr("comments.send_reply"))).clicked();
+                                        if ui.button(i18n::tr("comments.cancel_reply")).clicked() {
                                             cancel_reply = true;
                                         }
                                     });
@@ -18207,26 +18207,26 @@ impl LayoutCraftApp {
                     ui.separator();
                 }
                 if let Some((_, changed)) = self.comment_edit.as_mut() {
-                    let label = ui.label("Change the comment:");
+                    let label = ui.label(i18n::tr("comments.change_label"));
                     ui.add(egui::TextEdit::multiline(changed).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
                     ui.horizontal(|ui| {
-                        save = ui.add_enabled(!changed.trim().is_empty(), egui::Button::new("Save comment")).clicked();
-                        cancel = ui.button("Cancel").clicked();
+                        save = ui.add_enabled(!changed.trim().is_empty(), egui::Button::new(i18n::tr("comments.save"))).clicked();
+                        cancel = ui.button(i18n::tr("comments.cancel")).clicked();
                     });
                 } else {
                     ui.horizontal(|ui| {
-                        let name_label = ui.label("Your name");
+                        let name_label = ui.label(i18n::tr("comments.your_name"));
                         let response = ui.add(egui::TextEdit::singleline(&mut self.comment_author).desired_width(180.0)).labelled_by(name_label.id);
                         if response.changed() {
                             author_name_changed = true;
                         }
                     });
                     let label = ui.label(match &self.selected {
-                        Some(id) => format!("New comment on shape {id}:"),
-                        None => "New comment on the page:".to_string(),
+                        Some(id) => i18n::trf("comments.new_on_shape", &[("id", id)]),
+                        None => i18n::tr("comments.new_on_page"),
                     });
                     ui.add(egui::TextEdit::multiline(&mut self.comment_text).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
-                    if ui.add_enabled(!self.comment_text.trim().is_empty() && !self.comment_author.trim().is_empty(), egui::Button::new("Add comment")).clicked() {
+                    if ui.add_enabled(!self.comment_text.trim().is_empty() && !self.comment_author.trim().is_empty(), egui::Button::new(i18n::tr("comments.add"))).clicked() {
                         add = true;
                     }
                 }
@@ -18253,18 +18253,18 @@ impl LayoutCraftApp {
                 if result.is_ok() {
                     self.comment_text.clear();
                 }
-                self.finish_edit(&ctx, result, "Comment added", selected);
+                self.finish_edit(&ctx, result, &i18n::tr("comments.added"), selected);
             } else if send_reply {
                 if let Some((parent, text)) = self.comment_reply.clone() {
                     let result = self.engine.page_op(47, page, 0, &format!("{parent}|{author_name}|{author_initials}|{}|{}", iso_now(), text.trim())).map(|_| ());
                     if result.is_ok() {
                         self.comment_reply = None;
                     }
-                    self.finish_edit(&ctx, result, "Reply added", selected);
+                    self.finish_edit(&ctx, result, &i18n::tr("comments.reply_added"), selected);
                 }
             } else if let Some(id) = delete {
                 let result = self.engine.page_op(22, page, 0, &id).map(|_| ());
-                self.finish_edit(&ctx, result, "Comment deleted", selected);
+                self.finish_edit(&ctx, result, &i18n::tr("comments.deleted"), selected);
             } else if save {
                 if let Some((id, changed)) = self.comment_edit.clone() {
                     let before = list.iter().find(|comment| id_of(comment) == id).and_then(|comment| comment["text"].as_str());
@@ -18276,19 +18276,19 @@ impl LayoutCraftApp {
                         if result.is_ok() {
                             self.comment_edit = None;
                         }
-                        self.finish_edit(&ctx, result, "Comment changed", selected);
+                        self.finish_edit(&ctx, result, &i18n::tr("comments.changed"), selected);
                     }
                 }
             } else if let Some((cid, resolved)) = resolve {
                 let result = self.engine.edit_comment(&cid, None, None, Some(resolved), &iso_now());
-                self.finish_edit(&ctx, result, if resolved { "Comment thread resolved" } else { "Comment thread reopened" }, selected);
+                self.finish_edit(&ctx, result, &i18n::tr(if resolved { "comments.resolved_done" } else { "comments.reopened_done" }), selected);
             } else if save_author {
                 if let Some((cid, name, initials)) = self.comment_author_edit.clone() {
                     let result = self.engine.edit_comment(&cid, None, Some((name.trim(), initials.trim())), None, &iso_now());
                     if result.is_ok() {
                         self.comment_author_edit = None;
                     }
-                    self.finish_edit(&ctx, result, "Comment author changed", selected);
+                    self.finish_edit(&ctx, result, &i18n::tr("comments.author_changed"), selected);
                 }
             }
             if cancel {

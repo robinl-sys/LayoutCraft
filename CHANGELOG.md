@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Lay out the page (layers) lines shapes up with the shapes they are connected to, so more connectors run straight (#354).
 - The colour picker shows, under each slider, the colours that moving it would give (#354).
 - Desktop app: New from template shows a small picture beside each template file in your folders (#354).
 - Desktop app: with a list and other shapes selected, the right-click menu has **Add to list**; the shapes join the end of the list in

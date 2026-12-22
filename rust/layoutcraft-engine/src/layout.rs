@@ -5,7 +5,8 @@
 //! 1. an arrow that closes a loop is set aside (a depth first walk from the shapes nothing points to, in place order),
 //! 2. each shape goes into the layer after the last shape that points to it (the longest path),
 //! 3. inside a layer the shapes are ordered by the average place of the shapes they are connected to (two sweeps), which keeps crossings few,
-//! 4. the layers are laid out one after the other with a gap, each centred on the middle of the shapes' old box.
+//! 4. the layers are laid out one after the other with a gap, and inside its layer each shape moves as near the shapes it is connected to
+//!    as the order and the gap allow (so connectors run straight where they can); the whole is centred on the middle of the shapes' old box.
 //!
 //! Locked shapes (position locked) and shapes inside a group stay where they are and are left out of the layers. `layout_plan` only computes the
 //! moves (the preview); `layout_apply` makes them, ONE undo step. Inches, y up.
@@ -48,6 +49,32 @@ fn uf_union(parent: &mut BTreeMap<String, String>, a: &str, b: &str) {
     if ra != rb {
         parent.insert(ra, rb);
     }
+}
+
+/// The places closest (least squares) to `wanted` that keep the given order, neighbours `apart[k]` or more from centre to
+/// centre: neighbours that would come closer are moved as one block (pool adjacent violators).
+fn spread(wanted: &[f64], apart: &[f64]) -> Vec<f64> {
+    let mut offset = 0.0;
+    // blocks of (sum, count) of the wanted places less the room taken before each shape; their means must not decrease
+    let mut blocks: Vec<(f64, usize)> = Vec::new();
+    let mut offsets = Vec::with_capacity(wanted.len());
+    for (k, &place) in wanted.iter().enumerate() {
+        if k > 0 {
+            offset += apart[k - 1];
+        }
+        offsets.push(offset);
+        let mut block = (place - offset, 1);
+        while let Some(&(sum, count)) = blocks.last() {
+            if sum / (count as f64) < block.0 / (block.1 as f64) {
+                break;
+            }
+            blocks.pop();
+            block = (block.0 + sum, block.1 + count);
+        }
+        blocks.push(block);
+    }
+    let means = blocks.iter().flat_map(|&(sum, count)| std::iter::repeat_n(sum / count as f64, count));
+    means.zip(offsets).map(|(mean, offset)| mean + offset).collect()
 }
 
 /// The moves that lay `nodes` out along `edges` (indices into `nodes`), `down` for layers from top to bottom, else from left to right.
@@ -217,6 +244,34 @@ fn plan(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64) -> Vec<L
             at += extent_across(i) + gap;
         }
         cursor += thick + gap * 1.5;
+    }
+    // line the layers up on the connectors: down, up and down again, each shape goes as near the middle of the shapes it is
+    // connected to in the layer before (or after) as the order and the gap in its own layer allow
+    for sweep in 0..3 {
+        let layers: Vec<usize> = if sweep == 1 { (0..depth.saturating_sub(1)).rev().collect() } else { (1..depth).collect() };
+        for l in layers {
+            let row = &rows[l];
+            let wanted: Vec<f64> = row
+                .iter()
+                .map(|&i| {
+                    let list = if sweep == 1 { &succs[i] } else { &preds[i] };
+                    if list.is_empty() { new_across[i] } else { list.iter().map(|&j| new_across[j]).sum::<f64>() / list.len() as f64 }
+                })
+                .collect();
+            let apart: Vec<f64> = row.windows(2).map(|pair| (extent_across(pair[0]) + extent_across(pair[1])) / 2.0 + gap).collect();
+            for (&i, at) in row.iter().zip(spread(&wanted, &apart)) {
+                new_across[i] = at;
+            }
+        }
+    }
+    // the shapes stay centred on the old box's middle
+    let (left, right) = (
+        (0..n).map(|i| new_across[i] - extent_across(i) / 2.0).fold(f64::MAX, f64::min),
+        (0..n).map(|i| new_across[i] + extent_across(i) / 2.0).fold(f64::MIN, f64::max),
+    );
+    let shift = middle - (left + right) / 2.0;
+    for at in &mut new_across {
+        *at += shift;
     }
     let mut moves = Vec::new();
     for i in 0..n {

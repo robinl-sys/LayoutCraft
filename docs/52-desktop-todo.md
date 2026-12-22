@@ -413,7 +413,10 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - **Dummy points for long connectors (2026-12-21):** a connector that spans more than one layer gets a zero-size dummy in every
   layer it crosses during the ordering sweeps and the placement, so it takes its place there and keeps a gap for itself in the
   layers it skips; test `a_connector_that_skips_layers_leaves_room_for_itself_in_the_layers_it_crosses`.
-- **Not built:** radial or compact layouts, aligning the layers' shapes on their connectors, a tree layout that keeps several
+- **Aligned on connectors (2026-12-22):** after the layers are spaced, each shape moves as near the middle of the shapes it is
+  connected to as the order and gap in its layer allow (down, up, down), so connectors run straight where they can; test
+  `a_shape_lines_up_under_the_one_that_points_to_it`.
+- **Not built:** radial or compact layouts, a tree layout that keeps several
   parents of one shape (a tree gives each shape one parent; the first connector into it).
 
 ### Automatic layout: the desktop command (T3-02 step 2)

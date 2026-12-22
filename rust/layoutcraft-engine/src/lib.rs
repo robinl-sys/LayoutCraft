@@ -3650,13 +3650,48 @@ impl Engine {
         if index == DOCUMENT_STENCIL {
             return self.add_master(page, master, x, y);
         }
+        // a shape of the shipped Callouts stencil dropped onto a shape becomes that shape's callout
+        let target = (self.bundled_stencils.get("Callouts") == Some(&index)).then(|| self.shape_under(page, x, y)).flatten();
         let package = self.package_ref()?;
         let stencil = self.stencils.get(index).and_then(|s| s.as_ref()).ok_or("no such stencil")?;
         let (with_master, new_master) = layoutcraft_vsdx::stencil::import_master(package, stencil, master).map_err(|e| e.to_string())?;
         let with_master = Package::from_reader(Cursor::new(with_master)).map_err(|e| e.to_string())?;
         let (bytes, shape) = layoutcraft_vsdx::writer::add_master_instance(&with_master, page, &new_master, x, y).map_err(|e| e.to_string())?;
+        let depth = self.undo_depth();
         self.commit(bytes)?;
+        if let Some(target) = target {
+            if let Err(error) = self.stand_as_callout(page, &shape, &target) {
+                while self.undo_depth() > depth {
+                    let _ = self.undo();
+                }
+                return Err(error);
+            }
+            self.collapse_history(depth);
+        }
         Ok(shape)
+    }
+
+    /// The smallest shape of `page` (not one inside a group) whose box holds the point (`x`, `y`), in page inches.
+    fn shape_under(&self, page: usize, x: f64, y: f64) -> Option<String> {
+        let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page).ok()?).ok()?;
+        let (px, py) = (x * 96.0, (size["h"].as_f64()? - y) * 96.0);
+        let shapes = &self.document.as_ref()?.pages.get(page)?.shapes;
+        shapes
+            .iter()
+            .filter(|s| s.group.is_none() && px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h)
+            .min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
+            .and_then(|s| s.visio_id.clone())
+    }
+
+    /// Move the new shape `callout` to where a callout of `target` is placed (as `callout_add` does) and attach it.
+    fn stand_as_callout(&mut self, page: usize, callout: &str, target: &str) -> Result<(), String> {
+        let boxes = self.boxes(page);
+        let (from, to) = (boxes.get(callout).copied().ok_or("no callout")?, boxes.get(target).copied().ok_or("no target")?);
+        // boxes are scene pixels (left, top, right, bottom, y down); the move is in inches with y up
+        let dx = (to.0 - from.0) / 96.0 + 0.554;
+        let dy = (from.3 - to.1) / 96.0 + 0.252;
+        self.apply_layout_moves(page, vec![layout::LayoutMove { id: callout.to_string(), dx, dy }])?;
+        self.callout_attach(page, callout, target)
     }
 
     /// `bytes` (the drawing after the route of connector `id` changed) with the hops of the connectors around it brought up to date: see

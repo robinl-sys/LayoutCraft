@@ -626,7 +626,7 @@ impl Engine {
         self.apply_layout_moves(page, moves)
     }
 
-    fn apply_layout_moves(&mut self, page: usize, moves: Vec<LayoutMove>) -> Result<usize, String> {
+    pub(crate) fn apply_layout_moves(&mut self, page: usize, moves: Vec<LayoutMove>) -> Result<usize, String> {
         if moves.is_empty() {
             return Ok(0);
         }

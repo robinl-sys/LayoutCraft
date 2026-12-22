@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- A built-in Callouts stencil with ten shapes; dropping one onto a shape attaches it as that shape's callout (#354).
 - Tree layout: a shape with connectors from several shapes can be given the parent it hangs under, in the Lay out window and in MCP `layout_page` `parents` (#354).
 - BPMN: the process elements table (name, type, pool/lane, documentation) can be exported as CSV, in File > Export and MCP `export` `bpmn-csv` (#354).
 - Browser build: choosing a file while the open drawing has unsaved changes now asks whether to discard them, instead of refusing (#354).

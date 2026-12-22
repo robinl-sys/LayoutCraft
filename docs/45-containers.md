@@ -212,3 +212,12 @@ when one is resized (every cell is its own shape).
 - Copy and paste: pasting after copying a selection of only the container through automation gave one shape whose term held
   unresolved references. What the application's own copy does was not measured.
 - Swimlanes; the application's drag of callouts and list items (see the section above for the automation measurements).
+
+## The Callouts stencil (2026-12-22)
+
+The built-in **Callouts** stencil holds ten callout shapes of our own (`stencils/README.md`). Dropping one onto a shape places it above
+and to the right of that shape, as **Add callout** does, and attaches it, in one undo step; with several shapes under the point the
+smallest wins, and shapes inside a group are not targets. Dropped beside every shape it is an ordinary shape. The rule is in
+`Engine::stencil_drop`, so the app, the browser build and MCP behave the same. Test `layoutcraft-engine/tests/callout_stencil.rs`.
+The masters do not carry `msvStructureType` "Callout", and nothing was checked in Visio.
+

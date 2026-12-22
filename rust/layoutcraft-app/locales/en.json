@@ -1014,5 +1014,14 @@
   "pane.built_in": "Built-in stencils",
   "page.empty": "This page is empty",
   "page.empty_drop": "Drop a shape from the Shapes panel, or pick one on the Draw tab.",
-  "page.empty_connect": "Connect shapes with the Connector tool. Save with Ctrl+S."
+  "page.empty_connect": "Connect shapes with the Connector tool. Save with Ctrl+S.",
+  "zoommenu.custom": "Custom zoom...",
+  "zoommenu.wheel": "Mouse wheel zooms",
+  "zoommenu.wheel_hint": "The plain wheel zooms at the pointer (Ctrl+wheel always does)",
+  "zoommenu.fit": "Fit page to window",
+  "zoommenu.width": "Page width",
+  "zoommenu.zoom": "Zoom",
+  "pagetabs.back": "Back",
+  "pagetabs.back_hint": "Go back to the page you came from (Alt+Left)",
+  "pagetabs.add_hint": "Add a page"
 }

@@ -19421,25 +19421,25 @@ impl LayoutCraftApp {
                         ui.close();
                     }
                 }
-                if ui.button("Custom zoom...").clicked() {
+                if ui.button(i18n::tr("zoommenu.custom")).clicked() {
                     *action = Some(Action::ZoomDialog);
                     ui.close();
                 }
                 let mut wheel = self.wheel_zooms;
-                if ui.checkbox(&mut wheel, "Mouse wheel zooms").on_hover_text("The plain wheel zooms at the pointer (Ctrl+wheel always does)").changed() {
+                if ui.checkbox(&mut wheel, i18n::tr("zoommenu.wheel")).on_hover_text(i18n::tr("zoommenu.wheel_hint")).changed() {
                     *action = Some(Action::WheelZooms(wheel));
                     ui.close();
                 }
                 ui.separator();
-                for (name, command) in [("Fit page to window", Action::Fit), ("Page width", Action::FitWidth)] {
-                    if ui.button(name).clicked() {
+                for (name, command) in [("zoommenu.fit", Action::Fit), ("zoommenu.width", Action::FitWidth)] {
+                    if ui.button(i18n::tr(name)).clicked() {
                         *action = Some(command);
                         ui.close();
                     }
                 }
             })
             .0
-            .on_hover_text("Zoom");
+            .on_hover_text(i18n::tr("zoommenu.zoom"));
         });
     }
 
@@ -19452,7 +19452,7 @@ impl LayoutCraftApp {
         let count = document.pages.len();
         egui::ScrollArea::horizontal().id_salt("page-tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
-                if !self.page_history.is_empty() && ui.button("Back").on_hover_text("Go back to the page you came from (Alt+Left)").clicked() {
+                if !self.page_history.is_empty() && ui.button(i18n::tr("pagetabs.back")).on_hover_text(i18n::tr("pagetabs.back_hint")).clicked() {
                     *action = Some(Action::PageBack);
                 }
                 let mut spans = Vec::with_capacity(count);
@@ -19495,7 +19495,7 @@ impl LayoutCraftApp {
                         *action = Some(Action::PageReorder(from, to));
                     }
                 }
-                if ui.button("+").on_hover_text("Add a page").clicked() {
+                if ui.button("+").on_hover_text(i18n::tr("pagetabs.add_hint")).clicked() {
                     *action = Some(Action::PageAdd);
                 }
             });

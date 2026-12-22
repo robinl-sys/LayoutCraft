@@ -38,7 +38,8 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 4. **Deterministic writer.** The same model gives the same bytes: UTF-8, two-space indentation, the namespace prefixes of the source file
    (so prefixed names inside text, such as the value of `xsi:type`, keep their meaning), and the children of each element in the order the
    schema lists them (documentation, extension elements, incoming and outgoing, input and output, resources, loop characteristics).
-5. **Hostile input.** Size (64 MB), nesting depth (256) and node count (4 million) are limited; a DOCTYPE is refused so no entity can expand;
+5. **Hostile input.** Size (64 MB), nesting depth (256) and node count (4 million) are limited, and a
+   diagram position or size beyond 1,000,000 units is replaced by 0 and reported; a DOCTYPE is refused so no entity can expand;
    the encodings read are UTF-8, UTF-16 with a byte order mark, ISO-8859-1 and Windows-1252, and any other declared encoding is refused with a
    plain message. `tests/hostile.rs` holds the tests.
 6. **Diagram interchange is read as written.** Shapes and edges are one ordered list (the order is the drawing order), coordinates are kept as
@@ -67,7 +68,7 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 The file layer and Phase 1 are built (below). Not built yet: Save as `.bpmn` as the normal save, a picker for the
 reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, compensation
 and ad-hoc markers on every activity, data associations as such, and the Phase 2 items of the BPMN checklist (multi-file imports, XSD
-validation in CI, process documentation beyond the engine's HTML page, sub-process drill-down, DI limits, localised labels). The coverage table
+validation in CI, process documentation beyond the engine's HTML page, sub-process drill-down, localised labels). The coverage table
 lists, per element of the vocabulary, whether it is read, written, kept as written, drawn, validated and tested.
 
 ## Phase 1: pages (2026-12-17)

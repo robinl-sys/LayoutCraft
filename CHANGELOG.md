@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Opening a `.bpmn` file with absurdly large diagram coordinates no longer asks for a page of that size: such values become 0 and are
+  reported (#354).
 - A new callout can be a rounded rectangle, a box or an oval: shape menu **Add box callout** / **Add oval callout**, and `shape` on MCP `add_callout` (#354).
 - Desktop app: the fill, line and text colour windows have **Pick from the page**, an eyedropper (#354).
 - MCP: `new_from_template` now lists the `bpmn` template, which it could already draw (#354).

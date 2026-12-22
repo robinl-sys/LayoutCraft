@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Desktop app: with a list and other shapes selected, the right-click menu has **Add to list**; the shapes join the end of the list in
+  one undo step (#354).
 - `large_drawing_bench --json` prints the raw measurement document instead of the Markdown table: platform, flags, and for each size
   every run's samples (ms) and medians, for keeping raw performance data beside a write-up (#354).
 - Languages: the message table (`locales/en.json`) now covers 35 windows besides the file-changed pilot: New from template, Zoom, Ruler

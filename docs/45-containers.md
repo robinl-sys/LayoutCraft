@@ -181,8 +181,10 @@ automation (the application's drag was not measured; as for containers, automati
   One undo step. MCP: `create_list` (tool 90).
 - Adding an item at an index to an existing list exists since 2026-12-21 (PR #354): `Engine::list_add_item(page, list, item, index)` and MCP
   `add_list_item`; the items take their places again from the list's corner in its direction (measured `DropIntoList`: the new item is at the
-  index, the others move on one place, the list grows by the item and a gap), and the list and item name each other. One undo step. Not built:
-  closing up after a delete, growing the list when an item changes, the guarded width of an item, a desktop command or drag, and the swimlane
+  index, the others move on one place, the list grows by the item and a gap), and the list and item name each other. One undo step. The desktop
+  app has **Add to list** in the right-click menu when exactly one list and at least one other shape are selected
+  (`Engine::list_add_items`: all join at the end as one undo step, or none). Not built:
+  closing up after a delete, growing the list when an item changes, the guarded width of an item, adding by drag or at a chosen place on the desktop, and the swimlane
   measurement.
 
 Not established: the application's own drag of an item into or within a list (reordering), what the application does on deleting an item, a

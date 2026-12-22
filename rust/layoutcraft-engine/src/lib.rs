@@ -2363,6 +2363,24 @@ impl Engine {
         self.commit(bytes)
     }
 
+    /// Add the page shapes `items`, in this order, at the end of the list `list` of `page`, ONE undo step (see
+    /// [`Engine::list_add_item`]). When one of them is refused, none is added.
+    pub fn list_add_items(&mut self, page: usize, list: &str, items: &[String]) -> Result<(), String> {
+        if items.is_empty() {
+            return Err("select the shapes to add to the list".to_string());
+        }
+        let depth = self.undo_depth();
+        let result = items.iter().try_for_each(|item| self.list_add_item(page, list, item, None));
+        self.one_step_or_nothing(depth, result)
+    }
+
+    /// Whether the shape `id` of `page` is a list.
+    pub fn is_list(&self, page: usize, id: &str) -> bool {
+        let Some(package) = self.package.as_ref() else { return false };
+        let Some(part) = package.pages().ok().and_then(|pages| pages.get(page).map(|page| page.part.clone())) else { return false };
+        package.text(&part).ok().is_some_and(|xml| layoutcraft_vsdx::containers::list_info(xml, id).is_some())
+    }
+
     /// Whether the container `id` of `page` says so itself (it has the cells of a container, not only members), and if so
     /// whether its membership is locked.
     pub fn container_lock(&self, page: usize, id: &str) -> Option<bool> {

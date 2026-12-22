@@ -113,3 +113,21 @@ fn adding_to_a_horizontal_list_appends_on_the_right_and_bad_requests_are_refused
     };
     assert!(engine.list_add_item(0, &ids[0], &other[2], None).is_err(), "a shape that is not a list");
 }
+
+#[test]
+fn several_shapes_join_a_list_in_one_undo_step_or_not_at_all() {
+    let (mut engine, ids) = three();
+    let list = engine.list_create(0, &ids[..1], 2).unwrap();
+    assert!(engine.is_list(0, &list) && !engine.is_list(0, &ids[1]));
+    let depth = engine.undo_depth();
+    let before = page_shape_box(&engine, &ids[1]);
+    assert!(engine.list_add_items(0, &list, &[ids[1].clone(), ids[0].clone()]).is_err(), "one of them is in the list already");
+    assert_eq!(engine.undo_depth(), depth, "nothing was added");
+    assert_eq!(page_shape_box(&engine, &ids[1]), before);
+    engine.list_add_items(0, &list, &ids[1..]).unwrap();
+    assert_eq!(engine.undo_depth(), depth + 1, "one undo step");
+    let (b, c) = (page_shape_box(&engine, &ids[1]), page_shape_box(&engine, &ids[2]));
+    assert!(c.1 > b.3, "the third follows the second downward: {b:?} {c:?}");
+    engine.undo().unwrap();
+    assert_eq!(page_shape_box(&engine, &ids[1]), before);
+}

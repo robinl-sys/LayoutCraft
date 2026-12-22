@@ -7703,6 +7703,24 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.texts("List").is_empty(), "the button stays after the command: {}", driver.app.status);
     }
 
+    #[test]
+    fn a_selected_list_takes_the_other_selected_shapes() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let list = driver.app.engine.list_create(0, &ids[..1], 2).unwrap();
+        driver.app.build_page(&ctx, false);
+        driver.app.selected = Some(ids[1].clone());
+        assert!(driver.app.list_and_new_items().is_none(), "no list selected");
+        driver.app.extra_selected = vec![list.clone()];
+        let depth = driver.app.engine.undo_depth();
+        driver.app.run_action(&ctx, None, Some(crate::Action::AddToList));
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "one undo step: {}", driver.app.status);
+        assert_eq!(driver.app.selected.as_deref(), Some(list.as_str()), "the list is selected");
+        driver.app.extra_selected = vec![ids[1].clone()];
+        driver.app.run_action(&ctx, None, Some(crate::Action::AddToList));
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "a shape already in the list is refused: {}", driver.app.status);
+    }
+
     /// The right-click menu of the empty page keeps every route or gives every route back to the router.
     #[test]
     fn the_page_menu_keeps_all_routes_and_gives_them_back() {
@@ -17201,6 +17219,26 @@ impl LayoutCraftApp {
         self.finish_edit(ctx, result, "Made a list", made.ok());
     }
 
+    /// The list and the other shapes of a selection that holds exactly one list and at least one more shape.
+    fn list_and_new_items(&self) -> Option<(String, Vec<String>)> {
+        let (lists, items): (Vec<String>, Vec<String>) =
+            self.all_selected().into_iter().partition(|id| self.engine.is_list(self.page_index, id));
+        match (lists.as_slice(), items.is_empty()) {
+            ([list], false) => Some((list.clone(), items)),
+            _ => None,
+        }
+    }
+
+    /// Put the other selected shapes at the end of the selected list (one undo step) and select the list.
+    fn add_to_list(&mut self, ctx: &egui::Context) {
+        let Some((list, items)) = self.list_and_new_items() else {
+            self.status = "Select one list and the shapes to add to it.".to_string();
+            return;
+        };
+        let result = self.engine.list_add_items(self.page_index, &list, &items);
+        self.finish_edit(ctx, result, "Added to the list", Some(list));
+    }
+
     /// Fit a smooth curve through the selected open polyline's points (one undo step).
     fn fit_curve(&mut self, ctx: &egui::Context) {
         let Some(id) = self.selected.clone() else {
@@ -21601,6 +21639,10 @@ impl eframe::App for LayoutCraftApp {
                                     }
                                 });
                             }
+                            if self.list_and_new_items().is_some() && ui.button("Add to list").clicked() {
+                                action = Some(Action::AddToList);
+                                ui.close();
+                            }
                             if !connector_selected {
                                 ui.menu_button("Make list", |ui| {
                                     for (direction, name) in [(2, "Top to bottom"), (0, "Left to right"), (3, "Bottom to top"), (1, "Right to left")] {
@@ -24022,6 +24064,7 @@ impl LayoutCraftApp {
             Some(Action::AddCallout) => self.add_callout(&ctx),
             Some(Action::DetachCallout) => self.detach_callout(&ctx),
             Some(Action::MakeList(direction)) => self.make_list(&ctx, direction),
+            Some(Action::AddToList) => self.add_to_list(&ctx),
             Some(Action::InsertOnConnector(kind)) => {
                 let selected = self.selected.clone();
                 let result = match &selected {
@@ -24435,6 +24478,8 @@ enum Action {
     DetachCallout,
     /// Put the selected shapes into a new list in this direction (0 left to right, 1 right to left, 2 top to bottom, 3 bottom to top).
     MakeList(u32),
+    /// Put the selected shapes at the end of the selected list.
+    AddToList,
     /// Keep (or give back to the router) the routes of the selected connectors, or of every connector of the page.
     PinRoutes { all: bool, pinned: bool },
     /// Take the lasso: the next drag selects what it encloses.

@@ -659,5 +659,7 @@
   "stencils.undo": "Undo in stencil",
   "stencils.redo": "Redo in stencil",
   "stencils.save": "Save stencil",
-  "stencils.save_unsaved": "Save stencil, it has unsaved changes"
+  "stencils.save_unsaved": "Save stencil, it has unsaved changes",
+  "colour.recent": "Recent",
+  "colour.code_label": "Colour code"
 }

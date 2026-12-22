@@ -338,7 +338,7 @@ pub(crate) fn button(ui: &mut Ui, rgb: &mut [u8; 3], name: &str) -> egui::Respon
             response.mark_changed();
         }
         ui.horizontal(|ui| {
-            let label = ui.label(super::i18n::tr("colour.code"));
+            let label = ui.label(super::i18n::tr("colour.code_label"));
             let mut text = hex_of(*rgb);
             let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(80.0)).labelled_by(label.id);
             if field.changed() {

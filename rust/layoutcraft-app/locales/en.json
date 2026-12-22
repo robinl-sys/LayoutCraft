@@ -652,5 +652,12 @@
   "file.tile_letter_landscape": "Letter, landscape",
   "file.tile_letter_portrait": "Letter portrait",
   "file.tile_a4_landscape": "A4 landscape",
-  "file.tile_a4_portrait": "A4 portrait"
+  "file.tile_a4_portrait": "A4 portrait",
+  "stencils.add_selection": "Add selection…",
+  "stencils.add_hover": "Add the selected shapes to a stencil as one shape",
+  "stencils.add_off": "Select shapes on the page to add them to a stencil",
+  "stencils.undo": "Undo in stencil",
+  "stencils.redo": "Redo in stencil",
+  "stencils.save": "Save stencil",
+  "stencils.save_unsaved": "Save stencil, it has unsaved changes"
 }

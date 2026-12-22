@@ -1,6 +1,7 @@
 //! Making stencils in the desktop app: a new stencil, the selected shapes added to it as one master, and saving it as `.vssx`.
 //! The rules are the engine's (`Engine::stencil_new`, `stencil_add_master`, `stencil_export`); this is the dialogs and the
 //! unsaved mark. Nothing is written to a file until it is saved, and closing asks first.
+use super::i18n;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -269,21 +270,21 @@ impl LayoutCraftApp {
     pub(crate) fn stencil_buttons(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let selected = self.selected.is_some();
-            if ui.add_enabled(selected, egui::Button::new("Add selection\u{2026}")).on_hover_text("Add the selected shapes to a stencil as one shape").on_disabled_hover_text("Select shapes on the page to add them to a stencil").clicked() {
+            if ui.add_enabled(selected, egui::Button::new(i18n::tr("stencils.add_selection"))).on_hover_text(i18n::tr("stencils.add_hover")).on_disabled_hover_text(i18n::tr("stencils.add_off")).clicked() {
                 self.begin_master();
             }
             if let Some(index) = self.writable_shown_stencil() {
                 let (undo, redo) = self.engine.stencil_can_undo_redo(index);
-                if undo && ui.button("Undo in stencil").clicked() {
+                if undo && ui.button(i18n::tr("stencils.undo")).clicked() {
                     self.undo_stencil(index, false);
                 }
-                if redo && ui.button("Redo in stencil").clicked() {
+                if redo && ui.button(i18n::tr("stencils.redo")).clicked() {
                     self.undo_stencil(index, true);
                 }
             }
             if let Some(index) = self.writable_shown_stencil().filter(|index| self.stencil_ui.dirty.contains(index)) {
-                let save = ui.button("Save stencil");
-                name_control(ui, &save, "Save stencil, it has unsaved changes");
+                let save = ui.button(i18n::tr("stencils.save"));
+                name_control(ui, &save, &i18n::tr("stencils.save_unsaved"));
                 if save.clicked() {
                     self.save_stencil(index, false);
                 }

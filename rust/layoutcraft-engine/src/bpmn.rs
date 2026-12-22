@@ -1057,6 +1057,7 @@ pub struct BpmnDocumentation {
     /// The page's name, and the table's rows, for `bpmn_documentation_docx`.
     title: String,
     rows: Vec<ElementRow>,
+    processes: Vec<String>,
     /// What the page cannot say as BPMN, carried over from the export.
     pub notes: Vec<String>,
 }
@@ -1140,6 +1141,42 @@ fn elements_to_xlsx(rows: &[ElementRow]) -> Result<Vec<u8>, String> {
     zip_parts(parts.iter().map(|(name, text)| (*name, text.as_bytes())))
 }
 
+/// The terms both process documents explain.
+const GLOSSARY: [(&str, &str); 8] = [
+    ("Pool (participant)", "A participant of a collaboration: the container of a process; a black box pool has no process shown."),
+    ("Lane", "A division inside a pool grouping the work of one role or area."),
+    ("Event", "Something that happens during a process: start, intermediate, end or boundary."),
+    ("Activity", "Work a process does: a task, a sub-process or a call activity."),
+    ("Gateway", "A point where the path branches, merges or waits for an event."),
+    ("Sequence flow", "The order in which activities run inside one pool."),
+    ("Message flow", "A message sent between two pools."),
+    ("Data object, data store", "Information the process uses."),
+];
+
+/// The collaborations, pools and processes of `defs` as plain lines for the Word document.
+fn process_lines(defs: &layoutcraft_bpmn::model::Definitions) -> Vec<String> {
+    let named = |name: &Option<String>, id: &str| name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.to_string());
+    let with = |line: String, common: &layoutcraft_bpmn::model::Common| {
+        let docs: Vec<&str> = common.documentation.iter().map(|d| d.text.trim()).filter(|t| !t.is_empty()).collect();
+        if docs.is_empty() { line } else { format!("{line} - {}", docs.join("\n")) }
+    };
+    let mut lines = Vec::new();
+    for collaboration in defs.collaborations() {
+        lines.push(with(format!("{} (collaboration)", format_collaboration(collaboration)), &collaboration.common));
+        for participant in &collaboration.participants {
+            let kind = if participant.process_ref.is_some() { "pool" } else { "pool, black box: no process shown" };
+            lines.push(with(format!("{} ({kind})", named(&participant.name, &participant.id)), &participant.common));
+        }
+    }
+    for process in defs.processes() {
+        lines.push(with(format!("{} (process)", named(&process.name, &process.id)), &process.common));
+    }
+    if lines.is_empty() {
+        lines.push("No process is shown on this page.".to_string());
+    }
+    lines
+}
+
 /// `text` without the control characters XML 1.0 cannot hold.
 fn xml_text(text: &str) -> String {
     text.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}'))).collect()
@@ -1157,9 +1194,9 @@ fn zip_parts<'a>(parts: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<Vec
     Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
-/// The process documentation as a Word document (`.docx`): the title, the picture of the page, the elements table and the notes.
+/// The process documentation as a Word document (`.docx`): title, processes, the picture of the page, elements table, notes, glossary.
 /// `picture` is a PNG with its size in pixels.
-fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), rows: &[ElementRow], notes: &[String]) -> Result<Vec<u8>, String> {
+fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[String], rows: &[ElementRow], notes: &[String]) -> Result<Vec<u8>, String> {
     // lines of a text become line breaks inside one run
     let run = |text: &str, bold: bool| {
         let body = xml_text(text).split('\n').map(|line| format!("<w:t xml:space=\"preserve\">{}</w:t>", escape_html(line))).collect::<Vec<_>>().join("<w:br/>");
@@ -1171,6 +1208,10 @@ fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), rows: &[Elemen
     };
     let mut body = paragraph("Title", title);
     body.push_str(&paragraph("", "Process documentation made by LayoutCraft from the drawing, based on BPMN 2.0. It describes the diagram; it is not an executable process and not a conformance claim."));
+    body.push_str(&paragraph("Heading1", "Processes"));
+    for line in processes {
+        body.push_str(&paragraph("", line));
+    }
     body.push_str(&paragraph("Heading1", "Diagram"));
     // at most 6.5 by 8 inches, at 96 pixels per inch, in EMU
     let (width, height) = (f64::from(picture.1) / 96.0, f64::from(picture.2) / 96.0);
@@ -1194,6 +1235,10 @@ fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), rows: &[Elemen
         for note in notes {
             body.push_str(&paragraph("", note));
         }
+    }
+    body.push_str(&paragraph("Heading1", "Glossary"));
+    for (term, meaning) in GLOSSARY {
+        body.push_str(&format!("<w:p>{}{}</w:p>", run(&format!("{term}: "), true), run(meaning, false)));
     }
     const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
     const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -1781,30 +1826,21 @@ impl Engine {
         }
 
         html.push_str("<h2>Glossary</h2>\n<dl>\n");
-        for (term, meaning) in [
-            ("Pool (participant)", "A participant of a collaboration: the container of a process; a black box pool has no process shown."),
-            ("Lane", "A division inside a pool grouping the work of one role or area."),
-            ("Event", "Something that happens during a process: start, intermediate, end or boundary."),
-            ("Activity", "Work a process does: a task, a sub-process or a call activity."),
-            ("Gateway", "A point where the path branches, merges or waits for an event."),
-            ("Sequence flow", "The order in which activities run inside one pool."),
-            ("Message flow", "A message sent between two pools."),
-            ("Data object, data store", "Information the process uses."),
-        ] {
+        for (term, meaning) in GLOSSARY {
             html.push_str(&format!("<dt><strong>{}</strong></dt><dd>{}</dd>\n", escape_html(term), escape_html(meaning)));
         }
         html.push_str("</dl>\n</body>\n</html>\n");
-        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows), xlsx: elements_to_xlsx(&rows)?, notes: exported.notes, title, rows })
+        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows), xlsx: elements_to_xlsx(&rows)?, notes: exported.notes, title, rows, processes: process_lines(&defs) })
     }
 
-    /// The process documentation of `page` as a Word document (`.docx`): title, a picture of the page, the elements table and the
-    /// notes. The picture and the table say what `bpmn_documentation` says; the list of processes and the glossary are not in it.
+    /// The process documentation of `page` as a Word document (`.docx`): the sections of
+    /// `bpmn_documentation` (processes, diagram, elements, notes, glossary), with the diagram as a picture.
     pub fn bpmn_documentation_docx(&self, page: usize) -> Result<Vec<u8>, String> {
         let made = self.bpmn_documentation(page)?;
         let png = self.png_with_options(page, 2.0, false).ok_or_else(|| format!("no page {page}"))??;
         // the size stands at a fixed place in a PNG; the picture is twice the page's pixels
         let side = |at: usize| png.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).ok_or("the page picture has no size");
-        documentation_to_docx(&made.title, (&png, side(16)? / 2, side(20)? / 2), &made.rows, &made.notes)
+        documentation_to_docx(&made.title, (&png, side(16)? / 2, side(20)? / 2), &made.processes, &made.rows, &made.notes)
     }
 
     /// Check the process `page` shows (what `export_bpmn` would write) and say what is wrong, in words, with the shape each finding is about.

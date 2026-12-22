@@ -99,7 +99,7 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
   all text from the model is HTML-escaped. Test `process_documentation_lists_processes_elements_lanes_and_the_diagram`. MCP `export`
   takes `format: "bpmn-doc"` (returns the HTML or writes a `.html` file below the root), and the desktop app's File > Export has
   **Process documentation (HTML)** for the current page as `.html` (app test `the_export_pane_offers_bpmn_process_documentation`). Not built
-  yet: Word output of the process list and glossary; a Word document with the diagram picture and the elements table is
+  yet: nothing more for Word; a Word document with the sections of the HTML page (the diagram as a picture) is
   made since 2026-12-22 (`bpmn-docx`; not opened in Word). The elements table is also saved as an Excel workbook since 2026-12-22 (`bpmn-xlsx`, **Process elements
   (Excel workbook .xlsx)**; text cells only; not opened in Excel); since 2026-12-22 the elements table can also be saved as CSV (`bpmn-csv` in MCP,
   **Process elements (CSV)** in File > Export), which a spreadsheet opens. A cell that would read as a formula gets a leading `'`.

@@ -329,6 +329,7 @@ fn process_documentation_lists_processes_elements_lanes_and_the_diagram() {
     let mut body = String::new();
     std::io::Read::read_to_string(&mut package.by_name("word/document.xml").expect("the body"), &mut body).unwrap();
     assert!(body.contains("Check order") && body.contains("Shop / Warehouse") && body.contains("r:embed") && body.contains("tblHeader"), "{body:.300}");
+    assert!(body.contains("(collaboration)") && body.contains("Glossary") && body.contains("Handles one order from the message to the shipment."), "processes and glossary");
     assert!(package.by_name("word/media/diagram.png").is_ok(), "the diagram picture");
     // every XML part is well formed
     for i in 0..package.len() {

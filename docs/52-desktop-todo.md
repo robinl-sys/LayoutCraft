@@ -200,6 +200,9 @@ callout and Make list, insert shape on connector, page link and Back, PNG export
 Added 2026-12-22 and not yet tried by hand: Add to list, the template pictures for your own folders, the colour strips and
 Pick from the page, layers aligned on connectors, character formatting in Edit text, the Org chart stencil (also not yet
 opened in Visio) and the box and oval callouts.
+Also untried since then: the Parent of choice in the tree layout, the Callouts stencil (drop onto a shape; not opened in Visio), the
+BPMN elements CSV and Excel exports and the Word process documentation (neither Office file opened in Excel or Word), and in the
+browser the discard question for a chosen file and the File page's file chooser.
 
 ## Working notes
 

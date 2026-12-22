@@ -1050,6 +1050,8 @@ pub struct BpmnExport {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BpmnDocumentation {
     pub html: String,
+    /// The elements table as CSV.
+    pub csv: String,
     /// What the page cannot say as BPMN, carried over from the export.
     pub notes: Vec<String>,
 }
@@ -1086,6 +1088,32 @@ pub fn issues_to_csv(issues: &[BpmnIssue], page: &str) -> String {
         rows.push([page.to_string(), i.severity.to_string(), i.rule.to_string(), i.shape.clone().unwrap_or_default(), i.message.clone()]);
     }
     rows.iter().map(|r| r.iter().map(|f| field(f)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n") + "\r\n"
+}
+
+/// The elements table of the process documentation as CSV (RFC 4180), for a spreadsheet: one row per flow node and sequence flow,
+/// with plain-text names, documentation joined by line breaks. A cell that a spreadsheet would read as a formula gets a leading `'`.
+fn elements_to_csv(rows: &[ElementRow]) -> String {
+    fn field(value: &str) -> String {
+        let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
+        if value.contains(['"', ',', '\r', '\n']) {
+            format!("\"{guard}{}\"", value.replace('"', "\"\""))
+        } else {
+            format!("{guard}{value}")
+        }
+    }
+    let mut lines = vec!["Name,Type,Pool / lane,Documentation".to_string()];
+    for row in rows {
+        lines.push([&row.name, &row.kind, &row.place, &row.documentation.join("\n")].map(|value| field(value)).join(","));
+    }
+    lines.join("\r\n") + "\r\n"
+}
+
+/// One row of the elements table: a flow node or a sequence flow, in plain text (not escaped).
+struct ElementRow {
+    name: String,
+    kind: String,
+    place: String,
+    documentation: Vec<String>,
 }
 
 /// A shape of the page that shows a BPMN element.
@@ -1591,16 +1619,7 @@ impl Engine {
         html.push_str(" - process documentation</title>\n<style>body{font-family:system-ui,sans-serif;line-height:1.45;max-width:70rem;margin:2rem auto;padding:0 1rem;color:#111;background:#fff}h1,h2{line-height:1.2}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:.35rem .5rem;text-align:left;vertical-align:top}th{background:#f2f2f2}.diagram{overflow:auto;border:1px solid #bbb;padding:.5rem}.note{color:#444}</style>\n</head>\n<body>\n");
         html.push_str(&format!("<h1>{}</h1>\n<p class=\"note\">Process documentation made by LayoutCraft from the drawing, based on BPMN 2.0. It describes the diagram; it is not an executable process and not a conformance claim.</p>\n", escape_html(&title)));
 
-        let mut pool_of: HashMap<&str, &str> = HashMap::new();
-        for collaboration in defs.collaborations() {
-            for participant in &collaboration.participants {
-                if let Some(process_ref) = participant.process_ref.as_deref() {
-                    if let Some(name) = participant.name.as_deref().filter(|n| !n.trim().is_empty()) {
-                        pool_of.insert(process_ref, name);
-                    }
-                }
-            }
-        }
+        let pool_of = pool_names(&defs);
         html.push_str("<h2>Processes</h2>\n<ul>\n");
         for collaboration in defs.collaborations() {
             let name = format_collaboration(collaboration);
@@ -1640,37 +1659,12 @@ impl Engine {
         html.push_str("\n</div>\n");
 
         html.push_str("<h2>Elements</h2>\n<table>\n<thead><tr><th>Name</th><th>Type</th><th>Pool / lane</th><th>Documentation</th></tr></thead>\n<tbody>\n");
-        let mut total = 0usize;
-        for process in defs.processes() {
-            let pool = pool_of.get(process.id.as_str()).copied();
-            let mut lanes = HashMap::new();
-            for set in &process.content.lane_sets {
-                collect_lanes(set, None, &mut lanes);
-            }
-            for item in &process.content.items {
-                match item {
-                    FlowItem::Node(node) => {
-                        let lane = lanes.get(&node.id).cloned();
-                        let place = place_name(pool, lane.as_deref());
-                        let docs = documentation(&node.common).unwrap_or_default();
-                        let name = node.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_default();
-                        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n", escape_html(&name), escape_html(type_label(&node_type(node))), escape_html(&place), docs));
-                        total += 1;
-                        if let NodeKind::SubProcess(sub) = &node.kind {
-                            collect_documented_nodes(&sub.content, pool, lane.as_deref(), &lanes, &mut html, &mut total);
-                        }
-                    }
-                    FlowItem::Flow(flow) => {
-                        total += 1;
-                        let docs = documentation(&flow.common).unwrap_or_default();
-                        let name = flow.name.clone().unwrap_or_default();
-                        html.push_str(&format!("<tr><td>{}</td><td>Sequence flow</td><td>{}</td><td>{}</td></tr>\n", escape_html(&name), escape_html(&place_name(pool, None)), docs));
-                    }
-                    _ => {}
-                }
-            }
+        let rows = element_rows(&defs, &pool_of);
+        for row in &rows {
+            let docs = row.documentation.iter().map(|text| escape_html(text)).collect::<Vec<_>>().join("<br>");
+            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n", escape_html(&row.name), escape_html(&row.kind), escape_html(&row.place), docs));
         }
-        if total == 0 {
+        if rows.is_empty() {
             html.push_str("<tr><td colspan=\"4\">No flow nodes or sequence flows are shown on this page.</td></tr>\n");
         }
         html.push_str("</tbody>\n</table>\n");
@@ -1697,7 +1691,7 @@ impl Engine {
             html.push_str(&format!("<dt><strong>{}</strong></dt><dd>{}</dd>\n", escape_html(term), escape_html(meaning)));
         }
         html.push_str("</dl>\n</body>\n</html>\n");
-        Ok(BpmnDocumentation { html, notes: exported.notes })
+        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows), notes: exported.notes })
     }
 
     /// Check the process `page` shows (what `export_bpmn` would write) and say what is wrong, in words, with the shape each finding is about.
@@ -2115,26 +2109,49 @@ fn place_name(pool: Option<&str>, lane: Option<&str>) -> String {
     }
 }
 
-/// The rows of the elements table for the nodes inside a sub-process, under the lane that holds the sub-process.
-fn collect_documented_nodes(content: &FlowContent, pool: Option<&str>, inherited: Option<&str>, lanes: &HashMap<String, String>, html: &mut String, total: &mut usize) {
+/// The pool name of each process a named participant refers to.
+fn pool_names(defs: &layoutcraft_bpmn::model::Definitions) -> HashMap<&str, &str> {
+    let mut pool_of = HashMap::new();
+    for collaboration in defs.collaborations() {
+        for participant in &collaboration.participants {
+            if let (Some(process_ref), Some(name)) = (participant.process_ref.as_deref(), participant.name.as_deref().filter(|n| !n.trim().is_empty())) {
+                pool_of.insert(process_ref, name);
+            }
+        }
+    }
+    pool_of
+}
+
+/// The elements table of every process of `defs`.
+fn element_rows(defs: &layoutcraft_bpmn::model::Definitions, pool_of: &HashMap<&str, &str>) -> Vec<ElementRow> {
+    let mut rows = Vec::new();
+    for process in defs.processes() {
+        let mut lanes = HashMap::new();
+        for set in &process.content.lane_sets {
+            collect_lanes(set, None, &mut lanes);
+        }
+        collect_elements(&process.content, pool_of.get(process.id.as_str()).copied(), None, &lanes, &mut rows);
+    }
+    rows
+}
+
+/// The rows of the elements table for `content`: its flow nodes and sequence flows, and those inside its sub-processes, under the
+/// lane that holds the sub-process.
+fn collect_elements(content: &FlowContent, pool: Option<&str>, inherited: Option<&str>, lanes: &HashMap<String, String>, rows: &mut Vec<ElementRow>) {
+    let text = |common: &layoutcraft_bpmn::model::Common| common.documentation.iter().map(|d| d.text.trim().to_string()).filter(|t| !t.is_empty()).collect();
     for item in &content.items {
         match item {
             FlowItem::Node(node) => {
                 let lane = lanes.get(&node.id).map(String::as_str).or(inherited);
-                let place = place_name(pool, lane);
-                let docs = documentation(&node.common).unwrap_or_default();
                 let name = node.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_default();
-                html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n", escape_html(&name), escape_html(type_label(&node_type(node))), escape_html(&place), docs));
-                *total += 1;
+                rows.push(ElementRow { name, kind: type_label(&node_type(node)).to_string(), place: place_name(pool, lane), documentation: text(&node.common) });
                 if let NodeKind::SubProcess(sub) = &node.kind {
-                    collect_documented_nodes(&sub.content, pool, lane, lanes, html, total);
+                    collect_elements(&sub.content, pool, lane, lanes, rows);
                 }
             }
             FlowItem::Flow(flow) => {
-                *total += 1;
-                let docs = documentation(&flow.common).unwrap_or_default();
                 let name = flow.name.clone().unwrap_or_default();
-                html.push_str(&format!("<tr><td>{}</td><td>Sequence flow</td><td>{}</td><td>{}</td></tr>\n", escape_html(&name), escape_html(&place_name(pool, inherited)), docs));
+                rows.push(ElementRow { name, kind: "Sequence flow".to_string(), place: place_name(pool, inherited), documentation: text(&flow.common) });
             }
             _ => {}
         }

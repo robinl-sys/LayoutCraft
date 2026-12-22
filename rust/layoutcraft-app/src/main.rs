@@ -7898,6 +7898,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "html-doc", false, 2.0, false).expect("process documentation export");
         let html = String::from_utf8(bytes).unwrap();
         assert!(html.starts_with("<!doctype html>") && html.contains("<svg") && html.contains("Pack goods") && html.contains("Glossary"), "{what}: {html:.200}");
+        let (bytes, csv_what) = crate::desktop_export(&mut driver.app.engine, 0, "csv-doc", false, 2.0, false).expect("process elements export");
+        let csv = String::from_utf8(bytes).unwrap();
+        assert!(csv.starts_with("Name,Type,Pool / lane,Documentation\r\n") && csv.contains("Pack goods,"), "{csv_what}: {csv}");
         assert!(what.contains("process documentation"), "the status line says what was made: {what}");
     }
 
@@ -11761,6 +11764,11 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
             (made.html.into_bytes(), format!("the page as BPMN process documentation HTML{notes}"))
         })
+    } else if ext == "csv-doc" {
+        engine.bpmn_documentation(page).map(|made| {
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            (made.csv.into_bytes(), format!("the page's BPMN elements as CSV{notes}"))
+        })
     } else if ext == "png" {
         match engine.png_with_options(page, png_scale, png_transparent) {
             Some(Ok(bytes)) => {
@@ -12706,7 +12714,7 @@ impl LayoutCraftApp {
         if !self.export_open {
             return;
         }
-        const FORMATS: [(&str, &str, &str); 14] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files"), ("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)", "dot", "DOT files"), ("GraphML (the current page: nodes with label and shape, glued connectors as edges)", "graphml", "GraphML files"), ("Process documentation (HTML: processes and pools, the diagram, an element table with lanes and documentation, notes and a glossary of the current page)", "html-doc", "HTML files")];
+        const FORMATS: [(&str, &str, &str); 15] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files"), ("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)", "dot", "DOT files"), ("GraphML (the current page: nodes with label and shape, glued connectors as edges)", "graphml", "GraphML files"), ("Process documentation (HTML: processes and pools, the diagram, an element table with lanes and documentation, notes and a glossary of the current page)", "html-doc", "HTML files"), ("Process elements (CSV for a spreadsheet: the element table of the current page as BPMN)", "csv-doc", "CSV files")];
         let (mut go, mut cancel) = (false, false);
         ui.heading("Export");
         ui.label("Export the current page as:");
@@ -12746,7 +12754,11 @@ impl LayoutCraftApp {
             let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
             let png_scale = (self.export_png_dpi / 96.0).clamp(0.5, 6.25);
             let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent);
-            let save_ext = if ext == "html-doc" { "html" } else { ext };
+            let save_ext = match ext {
+                "html-doc" => "html",
+                "csv-doc" => "csv",
+                other => other,
+            };
             let message = match made {
                 Ok((text, what)) => {
                     if let Some(path) = file_dialog::save_ext(&format!("{stem}.{save_ext}"), label, save_ext) {

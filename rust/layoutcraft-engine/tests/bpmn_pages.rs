@@ -316,6 +316,9 @@ fn process_documentation_lists_processes_elements_lanes_and_the_diagram() {
     ] {
         assert!(html.contains(wanted), "{wanted} is in the documentation");
     }
+    // the same rows as CSV, plain text
+    assert!(doc.csv.starts_with("Name,Type,Pool / lane,Documentation\r\n"), "{}", doc.csv);
+    assert!(doc.csv.lines().any(|line| line.starts_with("Check order,User task,") && line.contains("Shop")), "{}", doc.csv);
     // text from the model is escaped, and the documentation of a task is in its row
     let xml = br#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="urn:t">
   <process id="P" name="Escaped &amp; process">
@@ -331,4 +334,10 @@ fn process_documentation_lists_processes_elements_lanes_and_the_diagram() {
     assert!(doc.html.contains("Do &lt;work&gt;"), "the task name is escaped");
     assert!(doc.html.contains("node &lt;doc&gt;"), "task documentation is escaped");
     assert!(!doc.html.contains("<work>"), "no raw markup from a name");
+    // a name a spreadsheet would run as a formula is kept as text
+    let formula = br#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="urn:t"><process id="P"><task id="T" name="=1+2, then"/></process></definitions>"#;
+    let mut engine = Engine::new();
+    engine.import_bpmn(formula, "Formula").expect("imports");
+    let csv = engine.bpmn_documentation(0).expect("documentation").csv;
+    assert!(csv.contains("\r\n\"'=1+2, then\",Task,"), "{csv}");
 }

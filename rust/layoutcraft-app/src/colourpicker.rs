@@ -152,6 +152,43 @@ fn marker(painter: &egui::Painter, at: Pos2) {
     painter.circle_stroke(at, 4.0, Stroke::new(1.5, Color32::WHITE));
 }
 
+/// The colour a slider would give at `t` (0..1) of its travel: sliders 0 to 2 are red, green and blue, 3 to 5 hue,
+/// saturation and brightness, with the other two values of the same kind kept.
+fn slider_colour(slider: usize, t: f32, rgb: [u8; 3], (h, s, v): (f32, f32, f32)) -> [u8; 3] {
+    match slider {
+        0..=2 => {
+            let mut colour = rgb;
+            colour[slider] = (t * 255.0).round().clamp(0.0, 255.0) as u8;
+            colour
+        }
+        // the hue slider ends a degree short of a full turn
+        3 => from_hsv(t * 359.0 / 360.0, s, v),
+        4 => from_hsv(h, t, v),
+        _ => from_hsv(h, s, t),
+    }
+}
+
+/// A strip under a slider showing the colours along its travel. It is a picture only: the slider is the control.
+fn slider_strip(ui: &mut Ui, slider: usize, above: egui::Rect, rgb: [u8; 3], hsv: (f32, f32, f32)) {
+    const STEPS: u32 = 24;
+    let (space, _) = ui.allocate_exact_size(vec2(ui.spacing().slider_width, 6.0), Sense::hover());
+    let rect = egui::Rect::from_min_size(pos2(above.left(), space.top()), space.size());
+    let mut mesh = Mesh::default();
+    for i in 0..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        let [r, g, b] = slider_colour(slider, t, rgb, hsv);
+        let x = rect.left() + t * rect.width();
+        mesh.colored_vertex(pos2(x, rect.top()), Color32::from_rgb(r, g, b));
+        mesh.colored_vertex(pos2(x, rect.bottom()), Color32::from_rgb(r, g, b));
+        if i > 0 {
+            let k = i * 2;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k, k + 1);
+        }
+    }
+    ui.painter().add(Shape::mesh(mesh));
+}
+
 /// The picker. `rgb` is the colour; returns whether it changed this frame.
 pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
     let id = ui.id().with("colour-picker");
@@ -231,10 +268,12 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
         let mut channel_changed = false;
         for (index, name) in ["Red", "Green", "Blue"].into_iter().enumerate() {
             let mut value = i32::from(rgb[index]);
-            if ui.add(egui::Slider::new(&mut value, 0..=255).text(name)).changed() {
+            let slider = ui.add(egui::Slider::new(&mut value, 0..=255).text(name));
+            if slider.changed() {
                 rgb[index] = value as u8;
                 channel_changed = true;
             }
+            slider_strip(ui, index, slider.rect, *rgb, memory.hsv);
         }
         if channel_changed {
             let (mut h, s, v) = to_hsv(*rgb);
@@ -246,9 +285,11 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
         let mut hsv_changed = false;
         let mut degrees = (memory.hsv.0 * 360.0).round() as i32;
         let (mut sat, mut bright) = ((memory.hsv.1 * 100.0).round() as i32, (memory.hsv.2 * 100.0).round() as i32);
-        hsv_changed |= ui.add(egui::Slider::new(&mut degrees, 0..=359).text("Hue")).changed();
-        hsv_changed |= ui.add(egui::Slider::new(&mut sat, 0..=100).text("Saturation")).changed();
-        hsv_changed |= ui.add(egui::Slider::new(&mut bright, 0..=100).text("Brightness")).changed();
+        for (index, value, top, name) in [(3, &mut degrees, 359, "Hue"), (4, &mut sat, 100, "Saturation"), (5, &mut bright, 100, "Brightness")] {
+            let slider = ui.add(egui::Slider::new(value, 0..=top).text(name));
+            hsv_changed |= slider.changed();
+            slider_strip(ui, index, slider.rect, *rgb, memory.hsv);
+        }
         if hsv_changed {
             memory.hsv = (degrees as f32 / 360.0, sat as f32 / 100.0, bright as f32 / 100.0);
             *rgb = from_hsv(memory.hsv.0, memory.hsv.1, memory.hsv.2);
@@ -395,6 +436,21 @@ mod tests {
         let at = pos2(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32);
         frame(&ctx, &mut rgb, vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }, egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
         assert_eq!(rgb, [1, 2, 3], "clicking the recent swatch picks its colour");
+    }
+
+    #[test]
+    fn a_slider_strip_shows_what_moving_the_slider_would_give() {
+        let rgb = [200, 100, 50];
+        let hsv = to_hsv(rgb);
+        for channel in 0..3 {
+            let (low, high) = (slider_colour(channel, 0.0, rgb, hsv), slider_colour(channel, 1.0, rgb, hsv));
+            assert_eq!((low[channel], high[channel]), (0, 255));
+            assert!((0..3).filter(|other| *other != channel).all(|other| low[other] == rgb[other] && high[other] == rgb[other]));
+        }
+        let grey = slider_colour(4, 0.0, rgb, hsv);
+        assert!(grey[0] == grey[1] && grey[1] == grey[2], "no saturation is a grey: {grey:?}");
+        assert_eq!(slider_colour(5, 0.0, rgb, hsv), [0, 0, 0], "no brightness is black");
+        assert_ne!(slider_colour(3, 0.0, rgb, hsv), slider_colour(3, 0.5, rgb, hsv), "the hue strip changes hue");
     }
 
     #[test]

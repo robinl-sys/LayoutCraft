@@ -185,6 +185,12 @@ lifeline; a loose end is the lifeline it stands on, across. Activations, notes, 
 and LayoutCraft does not read sequence diagrams. Test `layoutcraft-engine/tests/mermaid_sequence.rs`. Not checked in a Mermaid
 renderer.
 
+**Mermaid class diagrams (2026-12-22).** `Engine::export_mermaid_classes(page)` (MCP `export` `mermaid-classes`, File > Export)
+writes the shapes made from the Class and Interface masters as classes (the first line of the text is the name, each further
+line a member, divider lines left out) and the connectors between them as relations: hollow triangle (inheritance, realisation
+when dashed), hollow and filled diamonds, arrows, plain lines. Multiplicities, packages and notes are not written, and
+LayoutCraft does not read class diagrams. Test `layoutcraft-engine/tests/mermaid_classes.rs`. Not checked in a Mermaid renderer.
+
 ## Graphviz DOT reader (todo T4-07, engine and MCP)
 
 2026-12-17. `Engine::import_dot(text, name)` and the MCP tool `import_dot` (tool 94) draw a DOT graph on a NEW page in one undo step, with the layered

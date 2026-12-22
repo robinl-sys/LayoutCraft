@@ -457,27 +457,88 @@ fn sequence_text(label: &str) -> String {
 }
 
 impl Engine {
+    /// The shapes of `page` made from a master whose name starts with one of `names`: (root shape, the sheets it is made of,
+    /// which of `names`).
+    fn shapes_from_masters(&self, page: usize, names: &[&str]) -> Result<Vec<(String, Vec<String>, usize)>, String> {
+        let masters: Vec<Value> = serde_json::from_str(&self.page_masters_json(page)?).map_err(|e| e.to_string())?;
+        let editor = layoutcraft_vsdx::groupedit::GroupEditor::open(self.package_ref()?, page).map_err(|e| e.to_string())?;
+        let mut found = Vec::new();
+        for master in &masters {
+            let Some(kind) = names.iter().position(|name| text_of(master, "name").starts_with(name)) else { continue };
+            for root in self.shapes_by(page, Some(text_of(master, "id")), None)? {
+                let sheets = editor.subtree_ids(&root).map_err(|e| e.to_string())?;
+                found.push((root, sheets, kind));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Page `page` as Mermaid `classDiagram` text: the shapes made from the Class and Interface masters are the classes (the first
+    /// line of a shape's text is its name, each further line a member), and the connectors between them are the relations, by
+    /// their arrowheads and dashes. What is left out is in `notes`; an error when the page has no class.
+    pub fn export_mermaid_classes(&self, page: usize) -> Result<MermaidExport, String> {
+        let document = self.document().ok_or("no document")?;
+        let shown = document.pages.get(page).ok_or("There is no such page to export")?;
+        let mut found = self.shapes_from_masters(page, &["Class", "Interface"])?;
+        if found.is_empty() {
+            return Err("the page has no classes: a class diagram is written from shapes made from the Class or Interface shape".to_string());
+        }
+        let boxes = self.boxes(page);
+        let place = |root: &str| boxes.get(root).map_or((0.0, 0.0), |b| (b.1, b.0));
+        found.sort_by(|x, y| place(&x.0).0.total_cmp(&place(&y.0).0).then(place(&x.0).1.total_cmp(&place(&y.0).1)));
+        let clean = |line: &str| line.trim().replace(['{', '}', '`', '"'], "'");
+        let mut lines = vec!["classDiagram".to_string()];
+        let mut of_sheet: std::collections::HashMap<String, usize> = Default::default();
+        for (at, (_, sheets, kind)) in found.iter().enumerate() {
+            let text: Vec<String> = shown.shapes.iter().filter(|shape| shape.visio_id.as_ref().is_some_and(|id| sheets.contains(id))).flat_map(|shape| shape.label.lines().map(clean)).filter(|line| !line.chars().all(|c| matches!(c, '-' | '_' | ' '))).collect();
+            let number = at + 1;
+            let title = text.first().cloned().unwrap_or_else(|| format!("C{number}"));
+            lines.push(format!("  class C{number}[\"{title}\"]"));
+            if *kind == 1 {
+                lines.push(format!("  <<interface>> C{number}"));
+            }
+            lines.extend(text.iter().skip(1).map(|member| format!("  C{number} : {member}")));
+            for sheet in sheets {
+                of_sheet.insert(sheet.clone(), number);
+            }
+        }
+        let model = serde_json::to_value(shown).map_err(|e| e.to_string())?;
+        let connectors: &[Value] = model["connectors"].as_array().map_or(&[], Vec::as_slice);
+        let (mut links, mut skipped) = (0usize, 0usize);
+        for connector in connectors {
+            let (Some(from), Some(to)) = (of_sheet.get(&end_id(connector.get("from"))), of_sheet.get(&end_id(connector.get("to")))) else {
+                skipped += 1;
+                continue;
+            };
+            let head = |key: &str, left: bool| match connector.get(key).and_then(Value::as_str).unwrap_or("none") {
+                "none" => "",
+                "hollowTriangle" => if left { "<|" } else { "|>" },
+                "hollowDiamond" => "o",
+                "filledDiamond" => "*",
+                _ => if left { "<" } else { ">" },
+            };
+            let line = if matches!(text_of(connector, "strokeStyle"), "dashed" | "dotted") { ".." } else { "--" };
+            let label = clean(&text_of(connector, "label").replace('\n', " "));
+            let label = if label.is_empty() { label } else { format!(" : {label}") };
+            lines.push(format!("  C{from} {}{line}{} C{to}{label}", head("arrowStart", true), head("arrowEnd", false)));
+            links += 1;
+        }
+        let mut notes = Vec::new();
+        if skipped > 0 {
+            note(&mut notes, format!("{skipped} connector(s) that do not join two classes are not written"));
+        }
+        note(&mut notes, "multiplicities, packages and notes are not written".to_string());
+        Ok(MermaidExport { text: lines.join("\n") + "\n", nodes: found.len(), links, subgraphs: 0, notes })
+    }
+
     /// Page `page` as Mermaid `sequenceDiagram` text: the shapes made from a Lifeline or Actor master are the participants (left to
     /// right), and the connectors between them are the messages (top to bottom), a dashed one as a reply. What is left out is in
     /// `notes`; an error when the page has no lifeline.
     pub fn export_mermaid_sequence(&self, page: usize) -> Result<MermaidExport, String> {
         let document = self.document().ok_or("no document")?;
         let shown = document.pages.get(page).ok_or("There is no such page to export")?;
-        let masters: Vec<Value> = serde_json::from_str(&self.page_masters_json(page)?).map_err(|e| e.to_string())?;
         // (root shape, its sheets, whether it is an actor)
-        let mut found: Vec<(String, Vec<String>, bool)> = Vec::new();
-        let editor = layoutcraft_vsdx::groupedit::GroupEditor::open(self.package_ref()?, page).map_err(|e| e.to_string())?;
-        for master in &masters {
-            let name = text_of(master, "name");
-            let actor = name.starts_with("Actor");
-            if !actor && !name.starts_with("Lifeline") {
-                continue;
-            }
-            for root in self.shapes_by(page, Some(text_of(master, "id")), None)? {
-                let sheets = editor.subtree_ids(&root).map_err(|e| e.to_string())?;
-                found.push((root, sheets, actor));
-            }
-        }
+        let mut found = self.shapes_from_masters(page, &["Actor", "Lifeline"])?;
         if found.is_empty() {
             return Err("the page has no lifelines: a sequence diagram is written from shapes made from the Lifeline or Actor shape".to_string());
         }
@@ -486,9 +547,10 @@ impl Engine {
         found.sort_by(|x, y| left(&mut boxes, &x.0).total_cmp(&left(&mut boxes, &y.0)));
         let mut lines = vec!["sequenceDiagram".to_string()];
         let mut of_sheet: std::collections::HashMap<String, usize> = Default::default();
-        for (at, (_, sheets, actor)) in found.iter().enumerate() {
+        for (at, (_, sheets, kind)) in found.iter().enumerate() {
+            let actor = *kind == 0;
             let title = shown.shapes.iter().filter(|shape| shape.visio_id.as_ref().is_some_and(|id| sheets.contains(id))).map(|shape| sequence_text(&shape.label)).find(|text| !text.is_empty()).unwrap_or_else(|| format!("P{}", at + 1));
-            lines.push(format!("  {} P{} as {title}", if *actor { "actor" } else { "participant" }, at + 1));
+            lines.push(format!("  {} P{} as {title}", if actor { "actor" } else { "participant" }, at + 1));
             for sheet in sheets {
                 of_sheet.insert(sheet.clone(), at + 1);
             }

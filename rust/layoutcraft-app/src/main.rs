@@ -7632,6 +7632,29 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.app.eyedropper && driver.app.engine.undo_depth() == depth, "one pick, nothing drawn or changed");
     }
 
+    /// A drawing the browser read while the open one has unsaved changes waits for the discard question.
+    #[test]
+    fn a_chosen_file_over_unsaved_changes_asks_before_it_replaces_the_drawing() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let mut maker = layoutcraft_engine::Engine::new();
+        maker.new_blank(5.0, 4.0, false, "Chosen").unwrap();
+        let bytes = maker.export().unwrap().to_vec();
+        let read = |bytes: Vec<u8>| crate::host::Read { kind: crate::host::Pick::Drawing, name: "chosen.vsdx".into(), bytes: Ok(bytes) };
+        driver.app.engine.edit(0, 8, &format!("{}\nchanged", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.dirty = true;
+        let page = |driver: &Driver| driver.app.engine.document().unwrap().pages[0].name.clone();
+        let before = page(&driver);
+        driver.app.take_read(&ctx, read(bytes.clone()));
+        assert!(driver.app.pending_open.is_some() && page(&driver) == before, "nothing is replaced yet");
+        driver.app.run_action(&ctx, None, Some(crate::Action::CancelDiscard));
+        assert!(driver.app.pending_open.is_none() && page(&driver) == before, "Cancel keeps the drawing");
+        driver.app.take_read(&ctx, read(bytes));
+        driver.app.run_action(&ctx, None, Some(crate::Action::ConfirmDiscard));
+        assert_eq!(page(&driver), "Chosen", "{}", driver.app.status);
+        assert!(!driver.app.dirty && driver.app.pending_open.is_none());
+    }
+
     /// The page right-click menu's Insert table... opens the window; Insert table puts a 3 x 3 table on the page as one undo step.
     #[test]
     fn the_page_menu_inserts_a_table_as_one_undo_step() {
@@ -11488,6 +11511,8 @@ enum PendingOpen {
     Repair(String),
     /// A new drawing from this template file.
     Template(String),
+    /// A drawing already read, by its name and contents (the browser's file chooser and drop).
+    Bytes(PathBuf, Vec<u8>),
 }
 
 /// The style values the inspector edits for the selected shape; "Apply style" writes the ones that changed (one undo step).
@@ -15705,6 +15730,18 @@ impl LayoutCraftApp {
             PendingOpen::Load(path) => self.load(ctx, Path::new(&path)),
             PendingOpen::Repair(path) => self.load_repaired(ctx, Path::new(&path)),
             PendingOpen::Template(path) => self.new_from_template(ctx, Path::new(&path)),
+            PendingOpen::Bytes(name, bytes) => self.load_bytes(ctx, &name, bytes),
+        }
+    }
+
+    /// Use a file the browser has read: a stencil opens at once; a drawing over unsaved changes asks first, as on the desktop.
+    fn take_read(&mut self, ctx: &egui::Context, read: host::Read) {
+        let name = read.name;
+        match (read.kind, read.bytes) {
+            (host::Pick::Stencil, bytes) => self.open_stencil_bytes(name, bytes),
+            (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) if self.dirty => self.pending_open = Some(PendingOpen::Bytes(name, bytes)),
+            (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) => self.load_bytes(ctx, &name, bytes),
+            (host::Pick::Drawing | host::Pick::Model, Err(error)) => self.status = format!("Could not read {}: {error}", name.display()),
         }
     }
 }
@@ -20523,15 +20560,7 @@ impl eframe::App for LayoutCraftApp {
         self.show_unavailable(&ctx);
         // in the browser the dropped drawings arrive here once their bytes are read
         for read in host::finished_reads() {
-            let name = read.name;
-            match (read.kind, read.bytes) {
-                (host::Pick::Stencil, bytes) => self.open_stencil_bytes(name, bytes),
-                (host::Pick::Drawing | host::Pick::Model, Ok(_)) if self.dirty => {
-                    self.status = format!("Not opened: {} (the open drawing has unsaved changes; the browser build cannot ask yet)", name.display());
-                }
-                (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) => self.load_bytes(&ctx, &name, bytes),
-                (host::Pick::Drawing | host::Pick::Model, Err(error)) => self.status = format!("Could not read {}: {error}", name.display()),
-            }
+            self.take_read(&ctx, read);
         }
 
         if self.file_page_open() {

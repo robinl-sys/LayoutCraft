@@ -178,7 +178,8 @@ the page came back dark after a reload.
 
 **Limits of stage 3:** the File page still shows the desktop's "Path" box and a Recent list (both useless in the browser); a drawing opened
 from the chooser is saved by download only, so "Save" downloads again instead of writing over something, and there is no way to put a
-name on the open drawing elsewhere; a chosen file while the open drawing has unsaved changes is refused (no discard prompt yet); the
+name on the open drawing elsewhere; a chosen file while the open drawing has unsaved changes asks first (Discard and continue, since 2026-12-22; not tried by hand in a
+browser); the
 File System Access API (writing back to a chosen file in Chromium) is not used; the other opens (Check a file, Open and Repair,
 Compare, pictures, SVG files) are not available in the browser and, since stage 5 (below), say so in the status line (rule 7); stencils
 read from the My Shapes folder stay silent when there is no folder; IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
@@ -233,7 +234,7 @@ Checked in headless Edge: File > Check a file... showed "Choosing a package file
   `layoutcraft-render` examples build the public font-metrics table from them. They move to a folder that is not `web/` (with the SIL OFL licence
   texts) and those paths are updated; they must not be deleted with the shell.
 
-**Not done in this stage:** the File page's desktop "Path" box and Recent list, the discard prompt for a chosen file, and a native
+**Not done in this stage:** the File page's desktop "Path" box and Recent list, and a native
 "not available" message for stencil actions that read My Shapes or templates from folders (these stay silent when the folder is missing).
 
 ### Stage 6: the JavaScript shell is deleted

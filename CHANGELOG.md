@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Browser build: choosing a file while the open drawing has unsaved changes now asks whether to discard them, instead of refusing (#354).
 - Opening a `.bpmn` file with absurdly large diagram coordinates no longer asks for a page of that size: such values become 0 and are
   reported (#354).
 - A new callout can be a rounded rectangle, a box or an oval: shape menu **Add box callout** / **Add oval callout**, and `shape` on MCP `add_callout` (#354).

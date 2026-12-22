@@ -90,11 +90,11 @@ impl LayoutCraftApp {
         let target = self.connect_target(end);
         let to = target.as_ref().map(|(id, _, _)| id.clone());
         if !from.is_empty() && to.as_deref() == Some(from) {
-            self.status = "Release on a different shape, or on the empty page.".to_string();
+            self.status = crate::i18n::tr("connectors.release_on_a_different_shape_or");
             return;
         }
         if (from.is_empty() || to.is_none()) && (end - start).length() < MIN_SHAPE_PX {
-            self.status = "Drag a longer line.".to_string();
+            self.status = crate::i18n::tr("connectors.drag_a_longer_line");
             return;
         }
         let page_height = self.page_height_in;
@@ -104,14 +104,14 @@ impl LayoutCraftApp {
             Some(shape) => EndTarget::Glue(shape.clone(), target.as_ref().and_then(|(_, _, site)| *site)),
             None => loose(self.snapped_point(end)),
         };
-        let words = |shape: Option<&str>| shape.map_or("the page".to_string(), |id| format!("shape {id}"));
-        let done = format!("Drew a connector from {} to {}", words((!from.is_empty()).then_some(from)), words(to.as_deref()));
+        let words = |shape: Option<&str>| shape.map_or(crate::i18n::tr("connectors.the_page"), |id| format!("shape {id}"));
+        let done = crate::i18n::trf("connectors.drew_a_connector_from_to", &[("from", &(words((!from.is_empty()).then_some(from))).to_string()), ("as_deref", &(words(to.as_deref())).to_string())]);
         match self.engine.add_connector_between(self.page_index, &begin, &finish) {
             Ok(id) => {
                 self.tool = Tool::Select;
                 self.finish_edit(ctx, Ok(()), &done, Some(id));
             }
-            Err(error) => self.status = format!("Could not connect: {error}"),
+            Err(error) => self.status = crate::i18n::trf("connectors.could_not_connect", &[("error", &error.to_string())]),
         }
     }
 
@@ -186,7 +186,7 @@ impl LayoutCraftApp {
         let start = egui::Rect::from_min_size(at, egui::Vec2::ZERO);
         self.drag = Some(DragState { visio_id: id, mode: DragMode::Connect, start_pointer: at, end_pointer: at, start_rect: start });
         self.preview = Some(start);
-        self.status = "Release on a shape to connect to it, or on the empty page to leave the end loose.".to_string();
+        self.status = crate::i18n::tr("connectors.release_on_a_shape_to_connect");
         true
     }
 
@@ -205,12 +205,12 @@ impl LayoutCraftApp {
             Ok(made) => {
                 self.arrow_shape = None;
                 self.arrow_picker = None;
-                self.finish_edit(ctx, Ok(()), &format!("Placed a shape {} and connected it", direction_words(direction)), Some(made));
+                self.finish_edit(ctx, Ok(()), &crate::i18n::trf("connectors.placed_a_shape_and_connected_it", &[("direction", &direction_words(direction).to_string())]), Some(made));
                 if let Some((stencil, master)) = pick {
                     self.remember_master(stencil, master);
                 }
             }
-            Err(error) => self.status = format!("Could not add a connected shape: {error}"),
+            Err(error) => self.status = crate::i18n::trf("connectors.could_not_add_a_connected_shape", &[("error", &error.to_string())]),
         }
     }
 
@@ -275,7 +275,7 @@ impl LayoutCraftApp {
                 let what = if self.armed_master.is_some() { "place the picked shape" } else { "copy this shape" };
                 // the list of shapes takes the place of the hint, which would cover it
                 if shapes.is_empty() && self.pane_drag.is_none() {
-                    response.clone().on_hover_text_at_pointer(format!("Click to {what} {} and connect them; drag to connect to a shape or to the page", direction_words(direction)));
+                    response.clone().on_hover_text_at_pointer(crate::i18n::trf("connectors.click_to_and_connect_them_drag", &[("what", &what.to_string()), ("direction", &direction_words(direction).to_string())]));
                 }
             }
         }
@@ -294,7 +294,7 @@ impl LayoutCraftApp {
         let list = egui::Area::new(egui::Id::unique("quick-shapes")).order(egui::Order::Foreground).pivot(pivot).fixed_pos(at + turned(screen_step(direction), turn) * PICKER_GAP).constrain(false).show(&response.ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 for (stencil, master, name) in &shapes {
-                    let hint = format!("Place {name} {} and connect it", direction_words(direction));
+                    let hint = crate::i18n::trf("connectors.place_and_connect_it", &[("name", &name.to_string()), ("direction", &direction_words(direction).to_string())]);
                     if ui.add(egui::Button::new(name).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(hint).clicked() {
                         chosen = Some((*stencil, master.clone()));
                     }
@@ -322,7 +322,7 @@ impl LayoutCraftApp {
     pub(super) fn reverse_selected_ends(&mut self, ctx: &egui::Context) {
         let connectors = self.selected_connectors();
         if connectors.is_empty() {
-            self.status = "Select a connector first.".to_string();
+            self.status = crate::i18n::tr("connectors.select_a_connector_first");
             return;
         }
         let depth = self.engine.undo_depth();
@@ -361,7 +361,7 @@ impl LayoutCraftApp {
             let title = if egui::containers::menu::is_in_menu(ui) { "Line ends" } else { "Line ends \u{25be}" };
             ui.menu_button(title, |ui| {
                 if defaults {
-                    ui.label("Arrowheads that new connectors get");
+                    ui.label(crate::i18n::tr("connectors.arrowheads_that_new_connectors_get"));
                     ui.separator();
                 }
                 let current = if defaults { self.default_line_ends() } else { self.current_line_ends() };
@@ -387,7 +387,7 @@ impl LayoutCraftApp {
                     let standard = Self::ends_json(ConnectorEnds::default());
                     if current != standard {
                         ui.separator();
-                        if ui.button("Back to the default ends").clicked() {
+                        if ui.button(crate::i18n::tr("connectors.back_to_the_default_ends")).clicked() {
                             *action = Some(Action::ResetDefaultLineEnds);
                             ui.close();
                         }

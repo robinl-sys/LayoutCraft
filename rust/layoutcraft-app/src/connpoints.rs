@@ -30,7 +30,7 @@ impl LayoutCraftApp {
         if tool == Tool::ConnectionPoint {
             self.selected = None;
             self.extra_selected.clear();
-            self.status = "Click a shape to add a connection point; drag a point to move it, or click it and Delete removes it. Esc leaves.".to_string();
+            self.status = crate::i18n::tr("connpoints.click_a_shape_to_add_a_2");
         }
     }
 
@@ -47,12 +47,12 @@ impl LayoutCraftApp {
         // a point of the shape under the pointer, or of one whose edge the pointer is just beside
         let under = self.pick_shape(at).or_else(|| self.pick_shape_near(at));
         let Some(id) = under.filter(|id| self.doc_shape(id).is_some_and(|shape| shape.group.is_none())) else {
-            self.status = "Click a shape to add a connection point.".to_string();
+            self.status = crate::i18n::tr("connpoints.click_a_shape_to_add_a");
             return;
         };
         let near = self.sites_of(&id).into_iter().filter(|(_, point)| point.distance(at) <= reach).min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)));
         if let Some((number, point)) = near {
-            self.status = format!("Connection point {number} chosen: Delete removes it.");
+            self.status = crate::i18n::trf("connpoints.connection_point_chosen_delete_removes_it", &[("number", &number.to_string())]);
             self.chosen_point = Some(ChosenPoint { page: self.page_index, depth: self.engine.undo_depth(), id, number, at: point });
             return;
         }
@@ -121,7 +121,7 @@ impl LayoutCraftApp {
         let was = self.chosen_point.take().map(|chosen| chosen.at);
         // undoing and editing again can give the same undo depth with other points: the point must still be where it was
         let Some((id, number)) = chosen.filter(|(id, number)| self.sites_of(id).iter().any(|(one, at)| one == number && was.is_some_and(|was| was.distance(*at) < 0.5))) else {
-            self.status = "Click a connection point first, then Delete.".to_string();
+            self.status = crate::i18n::tr("connpoints.click_a_connection_point_first_then");
             return;
         };
         let result = self.engine.page_op(26, self.page_index, 0, &format!("{id}|{number}")).map(|_| ());

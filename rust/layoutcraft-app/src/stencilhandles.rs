@@ -75,7 +75,7 @@ impl LayoutCraftApp {
         let start = egui::Rect::from_min_size(at, egui::Vec2::ZERO);
         self.drag = Some(DragState { visio_id: id.clone(), mode: DragMode::ShapeEnd, start_pointer: at, end_pointer: at, start_rect: start });
         self.preview = None;
-        self.status = format!("Dragging the {} of shape {id}: it turns about the other end (with Shift it is scaled instead).", if begin { "start" } else { "end" });
+        self.status = crate::i18n::trf("stencilhandles.dragging_the_of_shape_it_turns", &[("end", &(if begin { "start" } else { "end" }).to_string()), ("id", &id.to_string())]);
         true
     }
 
@@ -124,7 +124,7 @@ impl LayoutCraftApp {
         };
         let at = self.screen_to_scene(pointer, image_rect);
         let start = egui::Rect::from_min_size(at, egui::Vec2::ZERO);
-        self.status = format!("Dragging the label of shape {id}: release where it shall be.");
+        self.status = crate::i18n::trf("stencilhandles.dragging_the_label_of_shape_release", &[("id", &id.to_string())]);
         self.drag = Some(DragState { visio_id: id, mode: DragMode::Label, start_pointer: at, end_pointer: at, start_rect: start });
         self.preview = None;
         true

@@ -73,18 +73,18 @@ impl NewStyle {
     fn spec(&self) -> Result<serde_json::Value, String> {
         let name = self.name.trim();
         if name.is_empty() {
-            return Err("Give the style a name.".to_string());
+            return Err(crate::i18n::tr("styles.give_the_style_a_name"));
         }
         let mut spec = serde_json::json!({ "name": name });
         for (key, typed, what) in [("lineColor", &self.line, "line colour"), ("fillColor", &self.fill, "fill colour"), ("textColor", &self.text, "text colour")] {
             if !typed.trim().is_empty() {
-                let colour = typed_colour(typed).ok_or_else(|| format!("Type the {what} as #rrggbb."))?;
+                let colour = typed_colour(typed).ok_or_else(|| crate::i18n::trf("styles.type_the_as_rrggbb", &[("what", &what.to_string())]))?;
                 spec[key] = hex(colour).into();
             }
         }
         for (key, typed, what) in [("lineWeight", &self.weight, "line weight"), ("fontSize", &self.size, "font size")] {
             if !typed.trim().is_empty() {
-                let points = typed.trim().parse::<f64>().ok().filter(|points| points.is_finite()).ok_or_else(|| format!("Type the {what} as a number of points."))?;
+                let points = typed.trim().parse::<f64>().ok().filter(|points| points.is_finite()).ok_or_else(|| crate::i18n::trf("styles.type_the_as_a_number_of", &[("what", &what.to_string())]))?;
                 spec[key] = points.into();
             }
         }

@@ -230,21 +230,21 @@ impl LayoutCraftApp {
     pub(super) fn ribbon_palette(&mut self, ui: &mut egui::Ui) {
         let current = ui.ctx().options(|options| options.theme_preference);
         let mut chosen = current;
-        let response = egui::ComboBox::from_id_salt("palette").selected_text(format!("UI color mode: {}", shown_name(current))).show_ui(ui, |ui| {
+        let response = egui::ComboBox::from_id_salt("palette").selected_text(crate::i18n::trf("appearance.ui_color_mode_2", &[("current", &shown_name(current).to_string())])).show_ui(ui, |ui| {
             for (_, name, preference) in PALETTES {
                 ui.selectable_value(&mut chosen, preference, name);
             }
         });
-        response.response.on_hover_text("UI color mode: colours of the application window (the drawing keeps its own); System follows the operating system, and is light when it does not say");
+        response.response.on_hover_text(crate::i18n::tr("appearance.ui_color_mode_colours_of_the"));
         if chosen != current {
             ui.ctx().set_theme(chosen);
             let stored = stored_name(chosen);
             self.status = match super::settings::write_text("appearance.txt", stored) {
-                Ok(()) => format!("UI color mode: {}", shown_name(chosen)),
+                Ok(()) => crate::i18n::trf("appearance.ui_color_mode", &[("chosen", &shown_name(chosen).to_string())]),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    format!("UI color mode: {} (it will not be remembered: no settings folder)", shown_name(chosen))
+                    crate::i18n::trf("appearance.ui_color_mode_it_will_not", &[("chosen", &shown_name(chosen).to_string())])
                 }
-                Err(error) => format!("UI color mode: {} (it could not be saved: {error})", shown_name(chosen)),
+                Err(error) => crate::i18n::trf("appearance.ui_color_mode_it_could_not", &[("chosen", &shown_name(chosen).to_string()), ("error", &error.to_string())]),
             };
         }
     }

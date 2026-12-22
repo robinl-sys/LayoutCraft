@@ -89,18 +89,18 @@ mod cups {
     /// Ask `lpstat` for the printers.
     pub(crate) fn printers() -> Printers {
         if cfg!(target_arch = "wasm32") {
-            return Printers { problem: Some("printing is not available in the browser yet (save a PDF instead)".to_string()), ..Default::default() };
+            return Printers { problem: Some(crate::i18n::tr("print.printing_is_not_available_in_the")), ..Default::default() };
         }
         let names = match command("lpstat").arg("-e").output() {
             Ok(out) if out.status.success() => parse_names(&String::from_utf8_lossy(&out.stdout)),
             Ok(out) => {
                 let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                return Printers { problem: Some(if why.is_empty() { "the print queue lists no printers".to_string() } else { why }), ..Default::default() };
+                return Printers { problem: Some(if why.is_empty() { crate::i18n::tr("print.the_print_queue_lists_no_printers") } else { why }), ..Default::default() };
             }
-            Err(error) => return Printers { problem: Some(format!("lpstat (CUPS) could not run: {error}")), ..Default::default() },
+            Err(error) => return Printers { problem: Some(crate::i18n::trf("print.lpstat_cups_could_not_run", &[("error", &error.to_string())])), ..Default::default() },
         };
         let default = command("lpstat").arg("-d").output().ok().and_then(|out| parse_default(&String::from_utf8_lossy(&out.stdout)));
-        let problem = names.is_empty().then(|| "the print queue lists no printers".to_string());
+        let problem = names.is_empty().then(|| crate::i18n::tr("print.the_print_queue_lists_no_printers"));
         Printers { names, default, problem }
     }
 
@@ -128,17 +128,17 @@ mod cups {
     /// to the print queue when it returns, so the temporary copy is removed then.
     pub(crate) fn send(pdf: &[u8], printer: Option<&str>, copies: u32, title: &str) -> Result<String, String> {
         let file = super::temp_pdf();
-        std::fs::write(&file, pdf).map_err(|error| format!("could not write {}: {error}", file.display()))?;
+        std::fs::write(&file, pdf).map_err(|error| crate::i18n::trf("print.could_not_write", &[("file", &file.display().to_string()), ("error", &error.to_string())]))?;
         let result = command("lp").args(lp_args(printer, copies, title, &file)).output();
         let _ = std::fs::remove_file(&file);
         match result {
             Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
             Ok(out) => {
                 let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                Err(if why.is_empty() { format!("lp ended with {}", out.status) } else { why })
+                Err(if why.is_empty() { crate::i18n::trf("print.lp_ended_with", &[("status", &out.status.to_string())]) } else { why })
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err("the print command lp (CUPS) is not installed".to_string()),
-            Err(error) => Err(format!("lp could not run: {error}")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(crate::i18n::tr("print.the_print_command_lp_cups_is")),
+            Err(error) => Err(crate::i18n::trf("print.lp_could_not_run", &[("error", &error.to_string())])),
         }
     }
 }
@@ -208,20 +208,20 @@ pub(crate) mod spooler {
         // SAFETY: the first call only asks for the size of the list
         unsafe { EnumPrintersW(flags, null(), 4, null_mut(), 0, &mut needed, &mut returned) };
         if needed == 0 {
-            return Printers { default: default_printer(), problem: Some("Windows lists no printers".to_string()), ..Default::default() };
+            return Printers { default: default_printer(), problem: Some(crate::i18n::tr("print.windows_lists_no_printers")), ..Default::default() };
         }
         // 8-byte units: the list is an array of structures with pointers
         let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
         // SAFETY: the buffer is at least `needed` bytes
         let ok = unsafe { EnumPrintersW(flags, null(), 4, buffer.as_mut_ptr().cast(), needed, &mut needed, &mut returned) };
         if ok == 0 {
-            return Printers { default: default_printer(), problem: Some("Windows could not list the printers".to_string()), ..Default::default() };
+            return Printers { default: default_printer(), problem: Some(crate::i18n::tr("print.windows_could_not_list_the_printers")), ..Default::default() };
         }
         let list = buffer.as_ptr().cast::<PRINTER_INFO_4W>();
         // SAFETY: `returned` structures were written at the start of the buffer, and their names point into it
         let mut names: Vec<String> = (0..returned as usize).map(|at| unsafe { from_wide((*list.add(at)).pPrinterName) }).filter(|name| !name.is_empty()).collect();
         names.sort_by_key(|name| name.to_lowercase());
-        let problem = names.is_empty().then(|| "Windows lists no printers".to_string());
+        let problem = names.is_empty().then(|| crate::i18n::tr("print.windows_lists_no_printers"));
         Printers { names, default: default_printer(), problem }
     }
 
@@ -261,7 +261,7 @@ pub(crate) mod spooler {
     /// Print every page of the drawing `copies` times as one job named `title` on `printer` (the default one when `None`). The answer says
     /// how many pages went to which printer.
     pub(crate) fn print(engine: &Engine, printer: Option<&str>, copies: u32, title: &str, marks: &PageMarks) -> Result<String, String> {
-        let name = printer.map(str::to_string).or_else(default_printer).ok_or_else(|| "there is no printer to print to".to_string())?;
+        let name = printer.map(str::to_string).or_else(default_printer).ok_or_else(|| crate::i18n::tr("print.there_is_no_printer_to_print"))?;
         let count = engine.page_count().ok_or("no drawing is open")?;
         let copies = copies.clamp(1, 99);
         let driver = wide("WINSPOOL");
@@ -269,7 +269,7 @@ pub(crate) mod spooler {
         // SAFETY: both names are zero-terminated and outlive the call
         let hdc = unsafe { CreateDCW(driver.as_ptr(), device.as_ptr(), null(), null()) };
         if hdc.is_null() {
-            return Err(format!("Windows could not open the printer {name}"));
+            return Err(crate::i18n::trf("print.windows_could_not_open_the_printer", &[("name", &name.to_string())]));
         }
         let device = Device(hdc);
         // SAFETY: plain queries of the device
@@ -282,13 +282,13 @@ pub(crate) mod spooler {
             )
         };
         if dpi.0 < 1.0 || dpi.1 < 1.0 || area.0 < 1.0 || area.1 < 1.0 {
-            return Err(format!("the printer {name} gave no usable page size"));
+            return Err(crate::i18n::trf("print.the_printer_gave_no_usable_page", &[("name", &name.to_string())]));
         }
         let job = wide(title);
         let info = DOCINFOW { cbSize: std::mem::size_of::<DOCINFOW>() as i32, lpszDocName: job.as_ptr(), lpszOutput: null(), lpszDatatype: null(), fwType: 0 };
         // SAFETY: `info` and the name it points to live until the call returns
         if unsafe { StartDocW(hdc, &info) } <= 0 {
-            return Err(format!("the printer {name} did not accept the job"));
+            return Err(crate::i18n::trf("print.the_printer_did_not_accept_the", &[("name", &name.to_string())]));
         }
         let outcome = (|| -> Result<bool, String> {
             let mut scaled = false;
@@ -303,7 +303,7 @@ pub(crate) mod spooler {
                     // SAFETY: the page is started and ended here; the bitmap rows and header outlive the call
                     unsafe {
                         if StartPage(hdc) <= 0 {
-                            return Err("the printer stopped the job".to_string());
+                            return Err(crate::i18n::tr("print.the_printer_stopped_the_job"));
                         }
                         let mut header: BITMAPINFO = std::mem::zeroed();
                         header.bmiHeader = BITMAPINFOHEADER {
@@ -319,7 +319,7 @@ pub(crate) mod spooler {
                         StretchDIBits(hdc, place.0, place.1, place.2, place.3, 0, 0, width as i32, height as i32, pixels.as_ptr().cast(), &header, DIB_RGB_COLORS, SRCCOPY);
                         draw_marks(hdc, marks, title, page + 1, count, dpi, area, paper, offset);
                         if EndPage(hdc) <= 0 {
-                            return Err("the printer stopped the job".to_string());
+                            return Err(crate::i18n::tr("print.the_printer_stopped_the_job"));
                         }
                     }
                 }
@@ -332,7 +332,7 @@ pub(crate) mod spooler {
                 unsafe { EndDoc(hdc) };
                 drop(device);
                 let each = if copies > 1 { format!(" x {copies}") } else { String::new() };
-                Ok(format!("Sent {count} page(s){each} to {name}{}", if scaled { "; pages larger than the paper were scaled down to fit" } else { "" }))
+                Ok(crate::i18n::trf("print.sent_page_s_to_2", &[("count", &count.to_string()), ("each", &each.to_string()), ("name", &name.to_string()), ("else", &(if scaled { "; pages larger than the paper were scaled down to fit" } else { "" }).to_string())]))
             }
             Err(error) => {
                 // SAFETY: the job was started above
@@ -416,9 +416,9 @@ pub(crate) mod spooler {
 #[cfg(windows)]
 pub(crate) fn open_in_viewer(pdf: &[u8]) -> Result<PathBuf, String> {
     let file = temp_pdf();
-    std::fs::write(&file, pdf).map_err(|error| format!("could not write {}: {error}", file.display()))?;
+    std::fs::write(&file, pdf).map_err(|error| crate::i18n::trf("print.could_not_write", &[("file", &file.display().to_string()), ("error", &error.to_string())]))?;
     // Explorer opens a file with the program registered for its type. The file stays: the viewer reads it after this returns.
-    std::process::Command::new("explorer").arg(&file).spawn().map_err(|error| format!("could not open {}: {error}", file.display()))?;
+    std::process::Command::new("explorer").arg(&file).spawn().map_err(|error| crate::i18n::trf("print.could_not_open", &[("file", &file.display().to_string()), ("error", &error.to_string())]))?;
     Ok(file)
 }
 
@@ -439,7 +439,7 @@ fn picture_pages(export: &layoutcraft_engine::pdf::PdfExport) -> String {
     if export.fallbacks.is_empty() {
         String::new()
     } else {
-        format!(" ({} page(s) as pictures: {})", export.fallbacks.len(), export.fallbacks.join("; "))
+        crate::i18n::trf("print.page_s_as_pictures", &[("fallbacks", &export.fallbacks.len().to_string()), ("join", &export.fallbacks.join("; ").to_string())])
     }
 }
 
@@ -473,7 +473,7 @@ impl super::LayoutCraftApp {
         let mut open = true;
         let chosen = self.print_preview.as_ref().map_or(self.page_index, |preview| preview.page);
         let mut next = None;
-        let title = self.engine.document().and_then(|document| document.pages.first()).map_or_else(|| "Drawing".to_string(), |page| page.name.clone());
+        let title = self.engine.document().and_then(|document| document.pages.first()).map_or_else(|| crate::i18n::tr("print.drawing_2"), |page| page.name.clone());
         let mut marks = self.print_marks.clone();
         marks.date = today();
         egui::Window::new(i18n::tr("print.preview_title")).open(&mut open).collapsible(false).resizable(true).default_width(680.0).show(ctx, |ui| {
@@ -632,11 +632,11 @@ impl super::LayoutCraftApp {
     fn print_now(&mut self) {
         let mut marks = self.print_marks.clone();
         marks.date = today();
-        let title = self.engine.document().and_then(|document| document.pages.first()).map_or_else(|| "Drawing".to_string(), |page| page.name.clone());
+        let title = self.engine.document().and_then(|document| document.pages.first()).map_or_else(|| crate::i18n::tr("print.drawing_2"), |page| page.name.clone());
         let printer = self.print_choice.clone();
         self.status = match spooler::print(&self.engine, printer.as_deref(), self.print_copies, &title, &marks) {
             Ok(answer) => answer,
-            Err(error) => format!("Could not print: {error}"),
+            Err(error) => crate::i18n::trf("print.could_not_print", &[("error", &error.to_string())]),
         };
     }
 
@@ -647,7 +647,7 @@ impl super::LayoutCraftApp {
         let export = match self.engine.export_pdf_marked(2.0, "#ffffff", None, &std::collections::HashMap::new(), &marks) {
             Ok(export) => export,
             Err(error) => {
-                self.status = format!("Could not print: {error}");
+                self.status = crate::i18n::trf("print.could_not_print", &[("error", &error.to_string())]);
                 return;
             }
         };
@@ -656,11 +656,11 @@ impl super::LayoutCraftApp {
             let printer = self.print_choice.clone();
             self.status = match send(&export.bytes, printer.as_deref(), self.print_copies, &job_title(self)) {
                 Ok(answer) => {
-                    let to = printer.unwrap_or_else(|| "the default printer".to_string());
+                    let to = printer.unwrap_or_else(|| crate::i18n::tr("print.the_default_printer"));
                     let answer = if answer.is_empty() { String::new() } else { format!(": {answer}") };
-                    format!("Sent {} page(s) to {to}{answer}{}", export.pages, picture_pages(&export))
+                    crate::i18n::trf("print.sent_page_s_to", &[("pages", &export.pages.to_string()), ("to", &to.to_string()), ("answer", &answer.to_string()), ("export", &picture_pages(&export).to_string())])
                 }
-                Err(error) => format!("Could not print: {error}"),
+                Err(error) => crate::i18n::trf("print.could_not_print", &[("error", &error.to_string())]),
             };
         }
     }
@@ -673,13 +673,13 @@ impl super::LayoutCraftApp {
         let export = match self.engine.export_pdf_marked(2.0, "#ffffff", None, &std::collections::HashMap::new(), &marks) {
             Ok(export) => export,
             Err(error) => {
-                self.status = format!("Could not make the PDF: {error}");
+                self.status = crate::i18n::trf("print.could_not_make_the_pdf", &[("error", &error.to_string())]);
                 return;
             }
         };
         self.status = match open_in_viewer(&export.bytes) {
-            Ok(file) => format!("Opened the drawing as a PDF ({}){}; print it from your PDF viewer.", file.display(), picture_pages(&export)),
-            Err(error) => format!("Could not open the PDF: {error}"),
+            Ok(file) => crate::i18n::trf("print.opened_the_drawing_as_a_pdf", &[("file", &file.display().to_string()), ("export", &picture_pages(&export).to_string())]),
+            Err(error) => crate::i18n::trf("print.could_not_open_the_pdf", &[("error", &error.to_string())]),
         };
     }
 }

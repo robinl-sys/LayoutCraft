@@ -64,11 +64,11 @@ fn recent_row(ui: &mut egui::Ui, path: &std::path::Path, changed: &str) -> egui:
 fn age_text(changed: std::time::SystemTime, now: std::time::SystemTime) -> String {
     let age = now.duration_since(changed).map_or(0, |age| age.as_secs());
     match age {
-        0..=59 => "just now".to_string(),
-        60..=3_599 => format!("{} min ago", age / 60),
-        3_600..=86_399 => format!("{} h ago", age / 3_600),
-        86_400..=172_799 => "1 day ago".to_string(),
-        172_800..=2_591_999 => format!("{} days ago", age / 86_400),
+        0..=59 => crate::i18n::tr("filepage.just_now"),
+        60..=3_599 => crate::i18n::trf("filepage.min_ago", &[("age", &(age / 60).to_string())]),
+        3_600..=86_399 => crate::i18n::trf("filepage.h_ago", &[("_600", &(age / 3_600).to_string())]),
+        86_400..=172_799 => crate::i18n::tr("filepage.1_day_ago"),
+        172_800..=2_591_999 => crate::i18n::trf("filepage.days_ago", &[("_400", &(age / 86_400).to_string())]),
         _ => {
             let seconds = changed.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
             iso_from_unix(seconds).chars().take(10).collect()
@@ -165,7 +165,7 @@ impl LayoutCraftApp {
             if cancel || taken.is_some() {
                 if cancel {
                     self.shortcut_capture = None;
-                    self.shortcut_message = "Shortcut change cancelled.".to_string();
+                    self.shortcut_message = crate::i18n::tr("filepage.shortcut_change_cancelled");
                 } else if let Some((key, modifiers)) = taken {
                     self.finish_shortcut_capture(key, modifiers);
                 }
@@ -246,16 +246,13 @@ impl LayoutCraftApp {
                 }
                 if self.key_tips {
                     // the letters for a screen reader (a live status region that changes when the tips open)
-                    let spoken = format!(
-                        "Key tips: {}. Press a letter, Escape closes them.",
-                        labels
+                    let spoken = crate::i18n::trf("filepage.key_tips_press_a_letter_escape", &[("join", &(labels
                             .iter()
                             .zip(&letters)
                             .map(|(label, letter)| format!("{letter} {}", label.trim_start_matches("\u{2190} ")))
                             .collect::<Vec<_>>()
-                            .join(", ")
-                    );
-                    let response = ui.label(egui::RichText::new("Key tips: press a letter (Esc closes).").small().strong());
+                            .join(", ")).to_string())]);
+                    let response = ui.label(egui::RichText::new(crate::i18n::tr("filepage.key_tips_press_a_letter_esc")).small().strong());
                     ui.ctx().accesskit_node_builder(response.id, |node| {
                         node.set_role(egui::Role::Status);
                         node.set_live(egui::accesskit::Live::Polite);

@@ -85,14 +85,14 @@ fn window_menu(response: &egui::Response) {
     response.context_menu(|ui| {
         let ctx = ui.ctx().clone();
         let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
-        if ui.button("Minimize").clicked() {
+        if ui.button(crate::i18n::tr("titlebar.minimize")).clicked() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
         if ui.button(if maximized { "Restore" } else { "Maximize" }).clicked() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
         }
         ui.separator();
-        if ui.button("Close").clicked() {
+        if ui.button(crate::i18n::tr("titlebar.close")).clicked() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     });

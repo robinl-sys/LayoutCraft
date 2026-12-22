@@ -67,7 +67,7 @@ impl LayoutCraftApp {
     /// A new, unsaved stencil in the pane, shown. `None`: it could not be made.
     pub(crate) fn new_stencil(&mut self) -> Option<usize> {
         let taken: BTreeSet<&str> = self.stencils.iter().map(|s| s.name.as_str()).collect();
-        let name = (1..).map(|n| if n == 1 { "New stencil".to_string() } else { format!("New stencil {n}") }).find(|name| !taken.contains(name.as_str()))?;
+        let name = (1..).map(|n| if n == 1 { crate::i18n::tr("stencilsave.new_stencil_2") } else { crate::i18n::trf("stencilsave.new_stencil", &[("n", &n.to_string())]) }).find(|name| !taken.contains(name.as_str()))?;
         match self.engine.stencil_new().and_then(|json| self.register_stencil(&name, &json)) {
             Ok(()) => {
                 let index = self.stencils.last()?.index;
@@ -93,7 +93,7 @@ impl LayoutCraftApp {
         let names: serde_json::Value = self.engine.shape_names_json(self.page_index).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let name = match ids.as_slice() {
             [one] => names[one.as_str()].as_str().unwrap_or("Shape").to_string(),
-            _ => "Group".to_string(),
+            _ => crate::i18n::tr("stencilsave.group"),
         };
         self.stencil_ui.naming = Some(Naming { stencil: self.writable_shown_stencil(), ids, page: self.page_index, name, focused: false });
     }

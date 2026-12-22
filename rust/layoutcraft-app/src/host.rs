@@ -119,7 +119,7 @@ pub(crate) fn request_pick(ctx: &eframe::egui::Context, kind: Pick) {
                 let name = PathBuf::from(file.name());
                 let bytes = match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
                     Ok(buffer) => Ok(js_sys::Uint8Array::new(&buffer).to_vec()),
-                    Err(_) => Err("the browser could not read the file".to_string()),
+                    Err(_) => Err(crate::i18n::tr("host.the_browser_could_not_read_the")),
                 };
                 READY.with(|ready| ready.borrow_mut().push(Read { kind, name, bytes }));
                 ctx.request_repaint();
@@ -146,7 +146,7 @@ pub(crate) fn write_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Resul
     {
         use wasm_bindgen::JsCast;
         let name = path.file_name().map_or_else(|| "drawing".to_string(), |name| name.to_string_lossy().to_string());
-        let failed = |what: &str| std::io::Error::other(format!("the browser could not start the download ({what})"));
+        let failed = |what: &str| std::io::Error::other(crate::i18n::trf("host.the_browser_could_not_start_the", &[("what", &what.to_string())]));
         let parts = js_sys::Array::new();
         parts.push(&js_sys::Uint8Array::from(bytes));
         let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).map_err(|_| failed("blob"))?;

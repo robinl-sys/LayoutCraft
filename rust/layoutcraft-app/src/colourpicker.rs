@@ -256,7 +256,7 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
                     ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(colour[0], colour[1], colour[2]));
                     ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, ui.visuals().widgets.noninteractive.fg_stroke.color), egui::StrokeKind::Inside);
                     let code = hex_of(colour);
-                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Recent colour {code}")));
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::i18n::trf("colourpicker.recent_colour", &[("code", &code.to_string())])));
                     if response.on_hover_text(code).clicked() {
                         *rgb = colour;
                         memory.hsv = to_hsv(colour);
@@ -332,7 +332,7 @@ pub(crate) fn button(ui: &mut Ui, rgb: &mut [u8; 3], name: &str) -> egui::Respon
         ui.painter().rect_filled(rect, visuals.corner_radius, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
         ui.painter().rect_stroke(rect, visuals.corner_radius, visuals.fg_stroke, egui::StrokeKind::Inside);
     }
-    response = response.on_hover_text(format!("{name}: {code}. Click to choose another colour"));
+    response = response.on_hover_text(crate::i18n::trf("colourpicker.click_to_choose_another_colour", &[("name", &name.to_string()), ("code", &code.to_string())]));
     egui::Popup::menu(&response).id(popup_id).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         if picker(ui, rgb) {
             response.mark_changed();

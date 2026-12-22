@@ -86,14 +86,14 @@ impl LayoutCraftApp {
         for path in paths {
             match std::fs::read(path) {
                 Ok(bytes) => files.push((path.clone(), bytes)),
-                Err(error) => self.status = format!("Could not read {}: {error}", path.display()),
+                Err(error) => self.status = crate::i18n::trf("svgimport.could_not_read", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
             }
         }
         let Some((first_path, first)) = files.first() else { return };
         let choice = match self.engine.svg_choice(first) {
             Ok(choice) => choice,
             Err(error) => {
-                self.status = format!("Could not insert {}: {error}", first_path.display());
+                self.status = crate::i18n::trf("svgimport.could_not_insert_2", &[("first_path", &first_path.display().to_string()), ("error", &error.to_string())]);
                 return;
             }
         };
@@ -140,16 +140,16 @@ impl LayoutCraftApp {
                     last = Some(id);
                     said.extend(self.engine.take_picture_notice().map(|notice| format!("{name}: {notice}")));
                 }
-                Err(error) => said.push(format!("Could not insert {name}: {error}")),
+                Err(error) => said.push(crate::i18n::trf("svgimport.could_not_insert", &[("name", &name.to_string()), ("error", &error.to_string())])),
             }
         }
         if let Some(id) = last {
             self.extra_selected.clear();
             let what = match (placed, shapes) {
-                (1, false) => "Put the picture on the page.".to_string(),
-                (1, true) => "Put the shapes on the page.".to_string(),
-                (n, false) => format!("Put {n} pictures on the page."),
-                (n, true) => format!("Put {n} drawings on the page."),
+                (1, false) => crate::i18n::tr("svgimport.put_the_picture_on_the_page"),
+                (1, true) => crate::i18n::tr("svgimport.put_the_shapes_on_the_page"),
+                (n, false) => crate::i18n::trf("svgimport.put_pictures_on_the_page", &[("n", &n.to_string())]),
+                (n, true) => crate::i18n::trf("svgimport.put_drawings_on_the_page", &[("n", &n.to_string())]),
             };
             self.finish_edit(ctx, Ok(()), &what, Some(id));
             self.status = what;
@@ -162,23 +162,23 @@ impl LayoutCraftApp {
     }
 
     pub(super) fn draw_svg_question(&mut self, ctx: &egui::Context) {
-        let stencil = self.writable_shown_stencil().and_then(|index| self.stencils.iter().find(|s| s.index == index)).map_or_else(|| "a new stencil".to_string(), |s| s.name.clone());
+        let stencil = self.writable_shown_stencil().and_then(|index| self.stencils.iter().find(|s| s.index == index)).map_or_else(|| crate::i18n::tr("svgimport.a_new_stencil"), |s| s.name.clone());
         let Some(asking) = &mut self.svg_asking else { return };
         let (mut insert, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("svg-import")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.heading("Insert SVG");
+            ui.heading(crate::i18n::tr("svgimport.insert_svg"));
             let first = asking.files[0].0.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
             ui.label(match asking.files.len() {
                 1 => first.clone(),
-                n => format!("{n} files; the preview shows {first}."),
+                n => crate::i18n::trf("svgimport.files_the_preview_shows", &[("n", &n.to_string()), ("first", &first.to_string())]),
             });
             if let Some(preview) = &asking.preview {
-                ui.add(egui::Image::new(preview).alt_text(format!("Preview of {first}")));
+                ui.add(egui::Image::new(preview).alt_text(crate::i18n::trf("svgimport.preview_of", &[("first", &first.to_string())])));
             }
-            let picture = ui.radio_value(&mut asking.answer, Answer::Picture, "Picture (looks exactly as the file)");
-            let shapes = ui.add_enabled_ui(asking.choice.shapes.is_ok(), |ui| ui.radio_value(&mut asking.answer, Answer::Shapes, "Editable shapes (colours and outlines can be changed)")).inner;
-            let keep = ui.radio_value(&mut asking.answer, Answer::Stencil, format!("Add to {stencil} (one shape for each file)"));
+            let picture = ui.radio_value(&mut asking.answer, Answer::Picture, crate::i18n::tr("svgimport.picture_looks_exactly_as_the_file"));
+            let shapes = ui.add_enabled_ui(asking.choice.shapes.is_ok(), |ui| ui.radio_value(&mut asking.answer, Answer::Shapes, crate::i18n::tr("svgimport.editable_shapes_colours_and_outlines_can"))).inner;
+            let keep = ui.radio_value(&mut asking.answer, Answer::Stencil, crate::i18n::trf("svgimport.add_to_one_shape_for_each", &[("stencil", &stencil.to_string())]));
             if !asking.focused {
                 match asking.answer {
                     Answer::Picture => picture,
@@ -194,12 +194,12 @@ impl LayoutCraftApp {
                 Err(why) => asking.choice.notes.iter().chain(std::iter::once(why).filter(|_| asking.answer != Answer::Picture)).collect(),
             };
             for note in notes {
-                ui.label(format!("Note: {note}"));
+                ui.label(crate::i18n::trf("svgimport.note", &[("note", &note.to_string())]));
             }
-            ui.checkbox(&mut asking.remember, "Remember my choice for dropped files");
+            ui.checkbox(&mut asking.remember, crate::i18n::tr("svgimport.remember_my_choice_for_dropped_files"));
             ui.horizontal(|ui| {
-                insert = ui.button("Insert").clicked();
-                cancel = ui.button("Cancel").clicked();
+                insert = ui.button(crate::i18n::tr("svgimport.insert")).clicked();
+                cancel = ui.button(crate::i18n::tr("svgimport.cancel")).clicked();
             });
         });
         if modal.should_close() {

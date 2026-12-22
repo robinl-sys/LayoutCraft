@@ -12770,28 +12770,28 @@ impl LayoutCraftApp {
         if !self.export_open {
             return;
         }
-        const FORMATS: [(&str, &str, &str); 19] = [("DXF (CAD outlines, inches, release 12)", "dxf", "DXF files"), ("SVG (the page as a vector picture)", "svg", "SVG files"), ("Web page (one HTML file, a tab per page, live text and links)", "html", "HTML files"), ("Excalidraw (the current page as an editable scene)", "excalidraw", "Excalidraw files"), ("draw.io (every page, uncompressed .drawio)", "drawio", "draw.io files"), ("PDF (every page: vector where possible, a picture otherwise)", "pdf", "PDF files"), ("PNG (the current page as a picture at the resolution chosen below)", "png", "PNG files"), ("Share file (one read-only HTML page to look at: tabs, zoom, shape data, comments)", "html", "HTML files"), ("BPMN 2.0 (the current page as a process file, from the shapes of the BPMN stencil)", "bpmn", "BPMN files"), ("Presentation (.pptx: every page as a slide picture, not editable shapes)", "pptx", "PPTX files"), ("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)", "mmd", "Mermaid files"), ("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)", "dot", "DOT files"), ("GraphML (the current page: nodes with label and shape, glued connectors as edges)", "graphml", "GraphML files"), ("Process documentation (HTML: processes and pools, the diagram, an element table with lanes and documentation, notes and a glossary of the current page)", "html-doc", "HTML files"), ("Process elements (CSV for a spreadsheet: the element table of the current page as BPMN)", "csv-doc", "CSV files"), ("Process elements (Excel workbook .xlsx: the element table of the current page as BPMN)", "xlsx-doc", "Excel workbooks"), ("Process documentation (Word .docx: the diagram picture and the element table of the current page)", "docx-doc", "Word documents"), ("Mermaid sequence diagram (the current page: Lifeline and Actor shapes and the messages between them)", "mmd-seq", "Mermaid files"), ("Mermaid class diagram (the current page: Class and Interface shapes and the relations between them)", "mmd-class", "Mermaid files")];
+        const FORMATS: [(&str, &str, &str); 19] = [("export.format_dxf", "dxf", "DXF files"), ("export.format_svg", "svg", "SVG files"), ("export.format_html", "html", "HTML files"), ("export.format_excalidraw", "excalidraw", "Excalidraw files"), ("export.format_drawio", "drawio", "draw.io files"), ("export.format_pdf", "pdf", "PDF files"), ("export.format_png", "png", "PNG files"), ("export.format_share", "html", "HTML files"), ("export.format_bpmn", "bpmn", "BPMN files"), ("export.format_pptx", "pptx", "PPTX files"), ("export.format_mmd", "mmd", "Mermaid files"), ("export.format_dot", "dot", "DOT files"), ("export.format_graphml", "graphml", "GraphML files"), ("export.format_html_doc", "html-doc", "HTML files"), ("export.format_csv_doc", "csv-doc", "CSV files"), ("export.format_xlsx_doc", "xlsx-doc", "Excel workbooks"), ("export.format_docx_doc", "docx-doc", "Word documents"), ("export.format_mmd_seq", "mmd-seq", "Mermaid files"), ("export.format_mmd_class", "mmd-class", "Mermaid files")];
         let (mut go, mut cancel) = (false, false);
-        ui.heading("Export");
-        ui.label("Export the current page as:");
+        ui.heading(i18n::tr("export.title"));
+        ui.label(i18n::tr("export.current_as"));
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(760.0);
             for (i, (text, _, _)) in FORMATS.iter().enumerate() {
-                ui.radio_value(&mut self.export_format, i, *text);
+                ui.radio_value(&mut self.export_format, i, i18n::tr(text));
             }
             if FORMATS[self.export_format].1 == "png" {
                 ui.horizontal(|ui| {
-                    let label = ui.label("Resolution");
+                    let label = ui.label(i18n::tr("export.resolution"));
                     ui.add(egui::DragValue::new(&mut self.export_png_dpi).range(48.0..=600.0).speed(4.0).suffix(" dpi")).labelled_by(label.id);
-                    ui.label("(96 dpi = screen size; 192 dpi is the old default)");
+                    ui.label(i18n::tr("export.dpi_note"));
                 });
-                ui.checkbox(&mut self.export_png_transparent, "Transparent background (no paper colour)");
+                ui.checkbox(&mut self.export_png_transparent, i18n::tr("export.transparent"));
             }
             ui.horizontal(|ui| {
-                if ui.button("Export\u{2026}").clicked() {
+                if ui.button(i18n::tr("export.go")).clicked() {
                     go = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(i18n::tr("export.cancel")).clicked() {
                     cancel = true;
                 }
             });
@@ -12822,14 +12822,14 @@ impl LayoutCraftApp {
                 Ok((text, what)) => {
                     if let Some(path) = file_dialog::save_ext(&format!("{stem}.{save_ext}"), label, save_ext) {
                         match host::write_file(&path, &text) {
-                            Ok(()) => format!("Exported {what} to {}", path.display()),
-                            Err(error) => format!("Could not save {}: {error}", path.display()),
+                            Ok(()) => i18n::trf("export.done", &[("what", &what), ("path", &path.display().to_string())]),
+                            Err(error) => i18n::trf("export.save_failed", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
                         }
                     } else {
-                        "Export cancelled.".to_string()
+                        i18n::tr("export.cancelled")
                     }
                 }
-                Err(error) => format!("Cannot export: {error}"),
+                Err(error) => i18n::trf("export.failed", &[("error", &error)]),
             };
             self.status = message.clone();
             self.export_message = message;
@@ -12841,27 +12841,27 @@ impl LayoutCraftApp {
             return;
         }
         let ctx = ui.ctx().clone();
-        const FIELDS: [(&str, &str); 8] = [("Title", "title"), ("Subject", "subject"), ("Creator", "creator"), ("Keywords", "keywords"), ("Description", "description"), ("Category", "category"), ("Manager", "manager"), ("Company", "company")];
+        const FIELDS: [(&str, &str); 8] = [("docprops.title", "title"), ("docprops.subject", "subject"), ("docprops.creator", "creator"), ("docprops.keywords", "keywords"), ("docprops.description", "description"), ("docprops.category", "category"), ("docprops.manager", "manager"), ("docprops.company", "company")];
         if self.doc_props_draft.is_none() {
             let props = self.engine.doc_props_json().ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
             self.doc_props_draft = Some(FIELDS.iter().map(|(_, key)| (*key, props.as_ref().and_then(|props| props.get(*key)).and_then(|value| value.as_str()).unwrap_or("").to_string())).collect());
         }
         let mut apply = false;
-        ui.heading("Document properties");
-        ui.label("These describe the whole drawing; Apply writes them as one undo step.");
+        ui.heading(i18n::tr("docprops.title_heading"));
+        ui.label(i18n::tr("docprops.note"));
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(760.0);
             if let Some(draft) = self.doc_props_draft.as_mut() {
                 egui::Grid::new("doc-props").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                     for ((label, _), (_, value)) in FIELDS.iter().zip(draft.iter_mut()) {
-                        let name = ui.label(*label).id;
-                        let edit = if *label == "Description" { egui::TextEdit::multiline(value).desired_rows(3) } else { egui::TextEdit::singleline(value) };
+                        let name = ui.label(i18n::tr(label)).id;
+                        let edit = if *label == "docprops.description" { egui::TextEdit::multiline(value).desired_rows(3) } else { egui::TextEdit::singleline(value) };
                         ui.add(edit.desired_width(420.0)).labelled_by(name);
                         ui.end_row();
                     }
                 });
             }
-            if ui.button("Apply").clicked() {
+            if ui.button(i18n::tr("docprops.apply")).clicked() {
                 apply = true;
             }
             if !self.doc_props_message.is_empty() {
@@ -12873,10 +12873,10 @@ impl LayoutCraftApp {
             let result = self.engine.page_op(11, self.page_index, 0, &serde_json::Value::Object(json).to_string()).map(|_| ());
             let failure = result.as_ref().err().cloned();
             let selected = self.selected.clone();
-            self.finish_edit(&ctx, result, "Changed the document properties", selected);
+            self.finish_edit(&ctx, result, &i18n::tr("docprops.done"), selected);
             self.doc_props_message = match failure {
-                Some(error) => format!("Could not apply: {error}"),
-                None => "Properties applied.".to_string(),
+                Some(error) => i18n::trf("docprops.failed", &[("error", &error)]),
+                None => i18n::tr("docprops.applied"),
             };
         }
     }

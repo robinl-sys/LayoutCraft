@@ -676,15 +676,15 @@ mod same_size_tests {
 }
 
 /// The status verb of a shape operation (`Engine::group_op` 6..12) and how many selected shapes it needs.
-fn shape_op_info(op: i32) -> (&'static str, usize) {
+fn shape_op_info(op: i32) -> (String, usize) {
     match op {
-        6 => ("Joined into one outline", 2),
-        7 => ("Combined", 2),
-        8 => ("Cut into pieces", 2),
-        9 => ("Intersected", 2),
-        10 => ("Subtracted", 2),
-        11 => ("Joined the lines", 1),
-        _ => ("Trimmed", 2),
+        6 => (i18n::tr("edit.joined_into_one_outline"), 2),
+        7 => (i18n::tr("edit.combined"), 2),
+        8 => (i18n::tr("edit.cut_into_pieces"), 2),
+        9 => (i18n::tr("edit.intersected"), 2),
+        10 => (i18n::tr("edit.subtracted"), 2),
+        11 => (i18n::tr("edit.joined_the_lines"), 1),
+        _ => (i18n::tr("edit.trimmed"), 2),
     }
 }
 
@@ -13958,7 +13958,7 @@ impl LayoutCraftApp {
         match self.engine.insert_container(self.page_index, &ids) {
             Ok(id) => {
                 self.extra_selected.clear();
-                self.finish_edit(ctx, Ok(()), "Put the shapes in a new container", Some(id));
+                self.finish_edit(ctx, Ok(()), &i18n::tr("edit.put_the_shapes_in_a_new"), Some(id));
             }
             Err(error) => self.status = i18n::trf("app.could_not_make_a_container", &[("error", &error.to_string())]),
         }
@@ -13971,7 +13971,7 @@ impl LayoutCraftApp {
         };
         let result = self.engine.set_container_lock(self.page_index, &id, locked);
         let selected = self.selected.clone();
-        self.finish_edit(ctx, result, if locked { "Locked the container: its members stay as they are" } else { "Unlocked the container" }, selected);
+        self.finish_edit(ctx, result, &if locked { i18n::tr("edit.locked_the_container_its_members_stay") } else { i18n::tr("edit.unlocked_the_container") }, selected);
     }
 
     /// Resize the selected container around what it holds, margins and heading room included (one undo step).
@@ -13981,7 +13981,7 @@ impl LayoutCraftApp {
             return;
         };
         let result = self.engine.fit_container(self.page_index, &id);
-        self.finish_edit(ctx, result, "Fitted the container to its contents", Some(id));
+        self.finish_edit(ctx, result, &i18n::tr("edit.fitted_the_container_to_its_contents"), Some(id));
     }
 
     /// Show the selected container's margin and resize setting.
@@ -14045,11 +14045,11 @@ impl LayoutCraftApp {
         });
         if margin_changed {
             let result = self.engine.set_container_margin(self.page_index, &draft.id, draft.margin);
-            self.finish_edit(ctx, result, "Changed the container's margin", Some(draft.id.clone()));
+            self.finish_edit(ctx, result, &i18n::tr("edit.changed_the_container_s_margin"), Some(draft.id.clone()));
         }
         if grows_changed {
             let result = self.engine.set_container_resize(self.page_index, &draft.id, draft.grows);
-            self.finish_edit(ctx, result, if draft.grows { "The container grows as needed now" } else { "The container keeps its size when a shape joins" }, Some(draft.id.clone()));
+            self.finish_edit(ctx, result, &if draft.grows { i18n::tr("edit.the_container_grows_as_needed_now") } else { i18n::tr("edit.the_container_keeps_its_size_when") }, Some(draft.id.clone()));
         }
         self.container_draft = Some(draft);
         self.container_open = open;
@@ -14096,11 +14096,11 @@ impl LayoutCraftApp {
         });
         if chosen != assigned {
             let result = self.engine.page_op(12, self.page_index, 0, &chosen).map(|_| ());
-            self.finish_edit(ctx, result, if chosen.is_empty() { "The page has no background page now" } else { "Background page set" }, self.selected.clone());
+            self.finish_edit(ctx, result, &if chosen.is_empty() { i18n::tr("edit.the_page_has_no_background_page") } else { i18n::tr("edit.background_page_set") }, self.selected.clone());
         }
         if make_background {
             let result = self.engine.page_op(13, self.page_index, 0, "").map(|_| ());
-            self.finish_edit(ctx, result, "Made a background page (Page Setup makes it ordinary again)", None);
+            self.finish_edit(ctx, result, &i18n::tr("edit.made_a_background_page_page_setup_2"), None);
             open = false;
         }
         self.background_open = open && !ctx.input(|input| input.key_pressed(egui::Key::Escape));
@@ -14150,7 +14150,7 @@ impl LayoutCraftApp {
         };
         let result = self.engine.disband_container(self.page_index, &id);
         self.extra_selected.clear();
-        self.finish_edit(ctx, result, "Disbanded the container", None);
+        self.finish_edit(ctx, result, &i18n::tr("edit.disbanded_the_container"), None);
     }
 
     /// Whether the shape can be moved or deleted: a page-level shape, or a part that stands for its whole group.
@@ -15194,7 +15194,7 @@ impl LayoutCraftApp {
             let Some((a, b)) = self.edit_segment_ends(segment) else { return };
             let bow = layoutcraft_engine::arc_bow_through(a, b, self.scene_to_page(drag.end_pointer));
             let result = self.engine.page_op(34, self.page_index, 0, &format!("{}|{segment}|{bow}", drag.visio_id)).map(|_| ());
-            self.finish_edit(ctx, result, "Bent the segment", Some(drag.visio_id));
+            self.finish_edit(ctx, result, &i18n::tr("edit.bent_the_segment"), Some(drag.visio_id));
             return;
         }
         if let DragMode::Segment(segment) = drag.mode {
@@ -15207,7 +15207,7 @@ impl LayoutCraftApp {
             // moves along x, which both share: its offset is the same (negating it moved it the other way)
             let page_offset = if horizontal { -offset } else { offset };
             let result = self.engine.connector_move_segment(self.page_index, &drag.visio_id, segment, page_offset);
-            self.finish_edit(ctx, result, "Moved the segment; the route is kept", Some(drag.visio_id));
+            self.finish_edit(ctx, result, &i18n::tr("edit.moved_the_segment_the_route_is"), Some(drag.visio_id));
             return;
         }
         if let DragMode::Vertex(index) = drag.mode {
@@ -15218,7 +15218,7 @@ impl LayoutCraftApp {
             let ppi = self.ppi();
             let text = format!("{}|{}|{}|{}", drag.visio_id, index, f64::from(drag.end_pointer.x) / ppi, self.page_height_in - f64::from(drag.end_pointer.y) / ppi);
             let result = self.engine.page_op(27, self.page_index, 0, &text).map(|_| ());
-            self.finish_edit(ctx, result, "Moved the point", Some(drag.visio_id));
+            self.finish_edit(ctx, result, &i18n::tr("edit.moved_the_point"), Some(drag.visio_id));
             return;
         }
         if drag.mode == DragMode::ShapeEnd {
@@ -15266,7 +15266,7 @@ impl LayoutCraftApp {
             }
             let theta = state.theta.rem_euclid(std::f64::consts::TAU);
             let result = self.engine.edit(self.page_index, 7, &state.id, theta, 0.0, 0.0, 0.0, 0);
-            self.finish_edit(ctx, result, "Rotated", Some(state.id));
+            self.finish_edit(ctx, result, &i18n::tr("edit.rotated"), Some(state.id));
             return;
         }
         if let DragMode::Draw(kind) = drag.mode {
@@ -15286,7 +15286,7 @@ impl LayoutCraftApp {
             let ppi = self.ppi();
             let text = format!("{}|{}|{}", drag.visio_id, f64::from(delta.x) / ppi, -f64::from(delta.y) / ppi);
             let result = self.engine.page_op(41, self.page_index, 0, &text).map(|_| ());
-            self.finish_edit(ctx, result, "Moved the text block", Some(drag.visio_id));
+            self.finish_edit(ctx, result, &i18n::tr("edit.moved_the_text_block"), Some(drag.visio_id));
             return;
         }
         let changed = (rect.min - drag.start_rect.min).length() > 0.4
@@ -15313,12 +15313,12 @@ impl LayoutCraftApp {
             return;
         }
         let verb = match drag.mode {
-            DragMode::Move => "Moved",
-            DragMode::Resize(_) => "Resized",
-            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) | DragMode::PageResize(_) => "Drew",
+            DragMode::Move => i18n::tr("edit.moved"),
+            DragMode::Resize(_) => i18n::tr("edit.resized"),
+            DragMode::Draw(_) | DragMode::Connect | DragMode::Rotate | DragMode::Marquee | DragMode::Lasso | DragMode::ConnEnd | DragMode::ShapeEnd | DragMode::Label | DragMode::TextBlock | DragMode::Vertex(_) | DragMode::Bow(_) | DragMode::Segment(_) | DragMode::PageResize(_) => i18n::tr("edit.drew"),
         };
         let resized = matches!(drag.mode, DragMode::Resize(_));
-        self.commit_rect(ctx, &drag.visio_id, rect, verb, resized);
+        self.commit_rect(ctx, &drag.visio_id, rect, &verb, resized);
     }
 
     /// A connector end was released at `end` (scene px): glued to the shape under it (at the connection point within reach, else the whole shape), or
@@ -15392,7 +15392,7 @@ impl LayoutCraftApp {
         // a part that stands for its whole group resizes the group
         let target = self.stands_for(id);
         let result = self.engine.edit(self.page_index, 3, &target, w, h, ax, ay, 0);
-        self.finish_edit(ctx, result, "Resized", Some(id.to_string()));
+        self.finish_edit(ctx, result, &i18n::tr("edit.resized"), Some(id.to_string()));
     }
 
     /// A press with the Pencil: adds a corner, or closes the polygon when it lands on the first corner of three or more.
@@ -15423,7 +15423,7 @@ impl LayoutCraftApp {
         let points: Vec<(f64, f64)> = corners.iter().map(|p| self.scene_to_page(*p)).collect();
         let page = self.page_index;
         match self.engine.draw_polyline(page, &points, closed) {
-            Ok(id) => self.finish_edit(ctx, Ok(()), if closed { "Drew a polygon (Edit Points changes its corners)" } else { "Drew a polyline (Edit Points changes its corners)" }, Some(id)),
+            Ok(id) => self.finish_edit(ctx, Ok(()), &if closed { i18n::tr("edit.drew_a_polygon_edit_points_changes") } else { i18n::tr("edit.drew_a_polyline_edit_points_changes") }, Some(id)),
             Err(error) => self.status = i18n::trf("app.pencil", &[("error", &error.to_string())]),
         }
     }
@@ -15437,7 +15437,7 @@ impl LayoutCraftApp {
             let page = self.page_index;
             self.tool = Tool::Select;
             match self.engine.draw_stroke(page, &points) {
-                Ok(id) => self.finish_edit(ctx, Ok(()), "Drew a curve (Edit Points changes it)", Some(id)),
+                Ok(id) => self.finish_edit(ctx, Ok(()), &i18n::tr("edit.drew_a_curve_edit_points_changes"), Some(id)),
                 Err(error) => self.status = i18n::trf("app.freeform", &[("error", &error.to_string())]),
             }
             return;
@@ -15453,7 +15453,7 @@ impl LayoutCraftApp {
             match self.engine.draw_arc(page, from, to, chord * layoutcraft_engine::QUARTER_ARC_BOW) {
                 Ok(id) => {
                     self.tool = Tool::Select;
-                    self.finish_edit(ctx, Ok(()), "Drew an arc (Edit Points bends it)", Some(id));
+                    self.finish_edit(ctx, Ok(()), &i18n::tr("edit.drew_an_arc_edit_points_bends"), Some(id));
                 }
                 Err(error) => self.status = i18n::trf("app.could_not_draw", &[("error", &error.to_string())]),
             }
@@ -15472,7 +15472,7 @@ impl LayoutCraftApp {
         match self.engine.draw(page, kind, x0, y0, x1, y1) {
             Ok(id) => {
                 self.tool = Tool::Select;
-                self.finish_edit(ctx, Ok(()), "Drew shape", Some(id));
+                self.finish_edit(ctx, Ok(()), &i18n::tr("edit.drew_shape"), Some(id));
             }
             Err(error) => self.status = i18n::trf("app.could_not_draw", &[("error", &error.to_string())]),
         }
@@ -16034,7 +16034,7 @@ impl LayoutCraftApp {
             }
             self.engine.collapse_history(depth);
         }
-        self.finish_edit(ctx, result, "Updated text", Some(visio_id.to_string()));
+        self.finish_edit(ctx, result, &i18n::tr("edit.updated_text"), Some(visio_id.to_string()));
     }
 
     fn delete_selected(&mut self, ctx: &egui::Context) {
@@ -16048,7 +16048,7 @@ impl LayoutCraftApp {
         // op 6 deletes several shapes as ONE undo step (the web's deleteShapes); op 4 is the single-shape form
         let result = if ids.len() == 1 { self.engine.edit(page, 4, &ids[0], 0.0, 0.0, 0.0, 0.0, 0) } else { self.engine.edit(page, 6, &ids.join("\n"), 0.0, 0.0, 0.0, 0.0, 0) };
         self.extra_selected.clear();
-        self.finish_edit(ctx, result, if ids.len() == 1 { "Deleted shape" } else { "Deleted shapes" }, None);
+        self.finish_edit(ctx, result, &if ids.len() == 1 { i18n::tr("edit.deleted_shape") } else { i18n::tr("edit.deleted_shapes") }, None);
     }
 
     /// Ctrl+A: every page-level shape (not a group member), the first one primary.
@@ -16114,7 +16114,7 @@ impl LayoutCraftApp {
         let ids = self.whole(&ids);
         let page = self.page_index;
         let result = if ids.len() == 1 { self.engine.edit(page, 2, &ids[0], dx, dy, 0.0, 0.0, 0) } else { self.engine.edit(page, 5, &ids.join("\n"), dx, dy, 0.0, 0.0, 0) };
-        self.finish_edit(ctx, result, "Moved", self.selected.clone());
+        self.finish_edit(ctx, result, &i18n::tr("edit.moved"), self.selected.clone());
     }
 
     /// The icon of the ribbon (`assets/icons`) as an egui texture, drawn once at 36 px in the light text colour.
@@ -16871,7 +16871,7 @@ impl LayoutCraftApp {
             ribbon::Native::EditPoints => {
                 self.edit_points = !on;
                 self.selected_vertex = None;
-                self.status = if self.edit_points { "Edit Points: drag a point; Delete removes the chosen one. Click a line to add a point, drag it to bend it into an arc." } else { "Edit Points off" }.to_string();
+                self.status = if self.edit_points { i18n::tr("app.edit_points_drag_a_point_delete") } else { i18n::tr("app.edit_points_off") }.to_string();
             }
             ribbon::Native::FitCurve => *action = Some(Action::FitCurve),
             ribbon::Native::PageBreaks => self.show_breaks = !self.show_breaks,
@@ -17157,7 +17157,7 @@ impl LayoutCraftApp {
         };
         let page = self.page_index;
         let result = format_whole_text(&mut self.engine, page, &ids, spec).map(|_| ());
-        self.finish_edit(ctx, result, "Formatted text", Some(primary));
+        self.finish_edit(ctx, result, &i18n::tr("edit.formatted_text"), Some(primary));
     }
 
     /// Apply an `Engine::edit` op 10 style JSON to every selected shape (one undo step).
@@ -17169,7 +17169,7 @@ impl LayoutCraftApp {
         }
         let result = self.engine.edit(self.page_index, 10, &format!("{}\n{json}", ids.join("\n")), 0.0, 0.0, 0.0, 0.0, 0);
         let selected = self.selected.clone();
-        self.finish_edit(ctx, result, "Changed style", selected);
+        self.finish_edit(ctx, result, &i18n::tr("edit.changed_style"), selected);
     }
 
     fn style_selected(&mut self, ctx: &egui::Context, json: &str) {
@@ -17180,7 +17180,7 @@ impl LayoutCraftApp {
         };
         let page = self.page_index;
         let result = self.engine.edit(page, 10, &format!("{}\n{json}", ids.join("\n")), 0.0, 0.0, 0.0, 0.0, 0);
-        self.finish_edit(ctx, result, "Changed style", Some(primary));
+        self.finish_edit(ctx, result, &i18n::tr("edit.changed_style"), Some(primary));
     }
 
     /// The quick styles of the Shape Styles menu, as tiles that show their fill, line and text. A click is one
@@ -17222,7 +17222,7 @@ impl LayoutCraftApp {
         }
         let change = serde_json::json!({ "lock": locked }).to_string();
         let result = self.engine.edit(self.page_index, 10, &format!("{}\n{change}", ids.join("\n")), 0.0, 0.0, 0.0, 0.0, 0);
-        self.finish_edit(ctx, result, if locked { "Locked the selection" } else { "Unlocked the selection" }, self.selected.clone());
+        self.finish_edit(ctx, result, &if locked { i18n::tr("edit.locked_the_selection") } else { i18n::tr("edit.unlocked_the_selection") }, self.selected.clone());
     }
 
     /// The selected freeform's points, in scene pixels, for the Edit Points handles; read again after an edit or a
@@ -17343,7 +17343,7 @@ impl LayoutCraftApp {
         let result = self.engine.page_op(28, self.page_index, 0, &format!("{id}|{segment}|{x}|{y}")).map(|_| ());
         self.selected_vertex = result.is_ok().then(|| (id.clone(), segment + 1));
         self.selected_bow = None;
-        self.finish_edit(ctx, result, "Added a point", Some(id));
+        self.finish_edit(ctx, result, &i18n::tr("edit.added_a_point"), Some(id));
         true
     }
 
@@ -17351,14 +17351,14 @@ impl LayoutCraftApp {
     fn straighten_selected_bow(&mut self, ctx: &egui::Context) {
         let Some((id, segment)) = self.selected_bow.take() else { return };
         let result = self.engine.page_op(34, self.page_index, 0, &format!("{id}|{segment}|0")).map(|_| ());
-        self.finish_edit(ctx, result, "Straightened the segment", Some(id));
+        self.finish_edit(ctx, result, &i18n::tr("edit.straightened_the_segment"), Some(id));
     }
 
     /// Delete the chosen point of the selected freeform (one undo step).
     fn delete_selected_vertex(&mut self, ctx: &egui::Context) {
         let Some((id, index)) = self.selected_vertex.take() else { return };
         let result = self.engine.page_op(29, self.page_index, 0, &format!("{id}|{index}")).map(|_| ());
-        self.finish_edit(ctx, result, "Deleted the point", Some(id));
+        self.finish_edit(ctx, result, &i18n::tr("edit.deleted_the_point"), Some(id));
     }
 
     /// Add a callout with the text "Callout" attached to the selected shape (engine `callout_add_outlined`: one undo step) and select it.
@@ -17369,7 +17369,7 @@ impl LayoutCraftApp {
         };
         let made = self.engine.callout_add_outlined(self.page_index, &id, "Callout", 1.5, 0.5, outline);
         let result = made.as_ref().map(|_| ()).map_err(|error| error.clone());
-        self.finish_edit(ctx, result, "Added a callout", made.ok());
+        self.finish_edit(ctx, result, &i18n::tr("edit.added_a_callout"), made.ok());
     }
 
     /// Let the selected callout go from its target, staying on the page (one undo step).
@@ -17379,7 +17379,7 @@ impl LayoutCraftApp {
             return;
         };
         let result = self.engine.callout_detach(self.page_index, &id);
-        self.finish_edit(ctx, result, "Detached the callout", Some(id));
+        self.finish_edit(ctx, result, &i18n::tr("edit.detached_the_callout"), Some(id));
     }
 
     /// Put the selected shapes into a new list in `direction` (0 left to right, 1 right to left, 2 top to bottom, 3 bottom to top); one
@@ -17392,7 +17392,7 @@ impl LayoutCraftApp {
         }
         let made = self.engine.list_create(self.page_index, &ids, direction);
         let result = made.as_ref().map(|_| ()).map_err(|error| error.clone());
-        self.finish_edit(ctx, result, "Made a list", made.ok());
+        self.finish_edit(ctx, result, &i18n::tr("edit.made_a_list"), made.ok());
     }
 
     /// The list and the other shapes of a selection that holds exactly one list and at least one more shape.
@@ -17412,7 +17412,7 @@ impl LayoutCraftApp {
             return;
         };
         let result = self.engine.list_add_items(self.page_index, &list, &items);
-        self.finish_edit(ctx, result, "Added to the list", Some(list));
+        self.finish_edit(ctx, result, &i18n::tr("edit.added_to_the_list"), Some(list));
     }
 
     /// Fit a smooth curve through the selected open polyline's points (one undo step).
@@ -17422,7 +17422,7 @@ impl LayoutCraftApp {
             return;
         };
         let result = self.engine.page_op(35, self.page_index, 0, &id).map(|_| ());
-        self.finish_edit(ctx, result, "Fitted a curve through the points", Some(id));
+        self.finish_edit(ctx, result, &i18n::tr("edit.fitted_a_curve_through_the_points"), Some(id));
     }
 
     /// Give the selection quick style `index` (one undo step) and say which one it was.
@@ -17777,7 +17777,7 @@ impl LayoutCraftApp {
         match placed {
             Ok(id) => {
                 self.extra_selected.clear();
-                self.finish_edit(ctx, Ok(()), "Put the picture on the page", Some(id));
+                self.finish_edit(ctx, Ok(()), &i18n::tr("edit.put_the_picture_on_the_page"), Some(id));
                 if let Some(notice) = self.engine.take_picture_notice() {
                     self.status = i18n::trf("app.put_the_picture_on_the_page", &[("notice", &notice.to_string())]);
                 }
@@ -17897,7 +17897,7 @@ impl LayoutCraftApp {
         if page != self.page_index && result.is_ok() {
             self.page_index = page;
         }
-        self.finish_edit(ctx, result, "Fixed", None);
+        self.finish_edit(ctx, result, &i18n::tr("edit.fixed"), None);
         self.refresh_check();
     }
 
@@ -17932,34 +17932,34 @@ impl LayoutCraftApp {
         let need = |count: usize| ids.len() >= count;
         // the shapes a shape operation made: all of them stay selected
         let mut pieces: Vec<String> = Vec::new();
-        let (verb, result): (&str, Result<Option<String>, String>) = match command {
-            ArrangeCmd::Group if !need(2) => ("Group", Err(i18n::tr("app.select_two_or_more_shapes_shift"))),
-            ArrangeCmd::Group => ("Grouped", self.engine.group_op(page, 0, &list).map(Some)),
+        let (verb, result): (String, Result<Option<String>, String>) = match command {
+            ArrangeCmd::Group if !need(2) => (i18n::tr("edit.group"), Err(i18n::tr("app.select_two_or_more_shapes_shift"))),
+            ArrangeCmd::Group => (i18n::tr("edit.grouped"), self.engine.group_op(page, 0, &list).map(Some)),
             // the freed shapes all stay selected, so that their frames show the group came apart
             ArrangeCmd::Ungroup => (
-                "Ungrouped",
+                i18n::tr("edit.ungrouped"),
                 self.engine.group_op(page, 1, &primary).map(|freed| {
                     pieces = serde_json::from_str(&freed).unwrap_or_default();
                     pieces.first().cloned()
                 }),
             ),
-            ArrangeCmd::Order(op) => ("Changed the order", self.engine.group_op(page, op, &list).map(|_| None)),
-            ArrangeCmd::Align(_) if !need(2) => ("Align", Err(i18n::tr("app.select_two_or_more_shapes_shift"))),
-            ArrangeCmd::Align(mode) => ("Aligned", self.engine.edit(page, 14, &list, mode as f64, 0.0, 0.0, 0.0, 0).map(|_| None)),
+            ArrangeCmd::Order(op) => (i18n::tr("edit.changed_the_order"), self.engine.group_op(page, op, &list).map(|_| None)),
+            ArrangeCmd::Align(_) if !need(2) => (i18n::tr("edit.align"), Err(i18n::tr("app.select_two_or_more_shapes_shift"))),
+            ArrangeCmd::Align(mode) => (i18n::tr("edit.aligned"), self.engine.edit(page, 14, &list, mode as f64, 0.0, 0.0, 0.0, 0).map(|_| None)),
             ArrangeCmd::Tidy => {
                 let whole = self.whole(&ids);
                 match self.engine.tidy(page, &whole) {
-                    Ok(0) => ("Already tidy: nothing moved", Ok(None)),
-                    result => ("Tidied the alignment and spacing", result.map(|_| None)),
+                    Ok(0) => (i18n::tr("edit.already_tidy_nothing_moved"), Ok(None)),
+                    result => (i18n::tr("edit.tidied_the_alignment_and_spacing"), result.map(|_| None)),
                 }
             }
-            ArrangeCmd::Distribute(_) if !need(3) => ("Spread", Err(i18n::tr("app.select_three_or_more_shapes_shift"))),
-            ArrangeCmd::Distribute(vertical) => ("Spread evenly", self.engine.edit(page, 15, &list, 0.0, 0.0, 0.0, 0.0, vertical as i32).map(|_| None)),
+            ArrangeCmd::Distribute(_) if !need(3) => (i18n::tr("edit.spread"), Err(i18n::tr("app.select_three_or_more_shapes_shift"))),
+            ArrangeCmd::Distribute(vertical) => (i18n::tr("edit.spread_evenly"), self.engine.edit(page, 15, &list, 0.0, 0.0, 0.0, 0.0, vertical as i32).map(|_| None)),
             // as the web ribbon: rotate right is -PI/2 (clockwise), rotate left +PI/2
-            ArrangeCmd::RotateQuarter => ("Rotated right", self.engine.edit(page, 11, &list, -std::f64::consts::FRAC_PI_2, 0.0, 0.0, 0.0, 0).map(|_| None)),
-            ArrangeCmd::RotateLeft => ("Rotated left", self.engine.edit(page, 11, &list, std::f64::consts::FRAC_PI_2, 0.0, 0.0, 0.0, 0).map(|_| None)),
-            ArrangeCmd::Flip(vertical) => ("Flipped", self.engine.edit(page, 12, &list, 0.0, 0.0, 0.0, 0.0, vertical as i32).map(|_| None)),
-            ArrangeCmd::SameSize(width, height) => ("Resized", self.make_same_size(&ids, width, height).map(|_| None)),
+            ArrangeCmd::RotateQuarter => (i18n::tr("edit.rotated_right"), self.engine.edit(page, 11, &list, -std::f64::consts::FRAC_PI_2, 0.0, 0.0, 0.0, 0).map(|_| None)),
+            ArrangeCmd::RotateLeft => (i18n::tr("edit.rotated_left"), self.engine.edit(page, 11, &list, std::f64::consts::FRAC_PI_2, 0.0, 0.0, 0.0, 0).map(|_| None)),
+            ArrangeCmd::Flip(vertical) => (i18n::tr("edit.flipped"), self.engine.edit(page, 12, &list, 0.0, 0.0, 0.0, 0.0, vertical as i32).map(|_| None)),
+            ArrangeCmd::SameSize(width, height) => (i18n::tr("edit.resized"), self.make_same_size(&ids, width, height).map(|_| None)),
             ArrangeCmd::Shapes(op) if !need(shape_op_info(op).1) => (shape_op_info(op).0, Err(i18n::tr("app.select_two_or_more_shapes_shift"))),
             ArrangeCmd::Shapes(op) => (
                 shape_op_info(op).0,
@@ -17974,7 +17974,7 @@ impl LayoutCraftApp {
                 if new_primary.is_some() {
                     self.extra_selected.clear();
                 }
-                self.finish_edit(ctx, Ok(()), verb, new_primary.or(Some(primary)));
+                self.finish_edit(ctx, Ok(()), &verb, new_primary.or(Some(primary)));
                 if pieces.len() > 1 {
                     self.extra_selected = pieces.split_off(1);
                 }
@@ -18042,7 +18042,7 @@ impl LayoutCraftApp {
         match replace_in_shapes(&mut self.engine, page, &ids, &needle, &with, match_case) {
             Ok(0) => {}
             Ok(count) => {
-                self.finish_edit(ctx, Ok(()), "Replaced text", selected);
+                self.finish_edit(ctx, Ok(()), &i18n::tr("edit.replaced_text"), selected);
                 if let Some(find) = self.find.as_mut() {
                     find.status = i18n::trf("app.replaced_in_shape_s", &[("count", &count.to_string())]);
                 }
@@ -18509,7 +18509,7 @@ impl LayoutCraftApp {
         let result = self.engine.page_op(6, page, 0, &format!("{w},{h}")).map(|_| ());
         let changed = result.is_ok();
         let selected = self.selected.clone();
-        self.finish_edit(ctx, result, "Page size changed", selected);
+        self.finish_edit(ctx, result, &i18n::tr("edit.page_size_changed"), selected);
         self.fit_pending |= changed;
     }
 
@@ -18694,7 +18694,7 @@ impl LayoutCraftApp {
         match save_links(&mut self.engine, draft.page, &draft.shape, &draft.links) {
             Ok(true) => {
                 let selected = self.selected.clone();
-                self.finish_edit(ctx, Ok(()), "Changed hyperlinks", selected);
+                self.finish_edit(ctx, Ok(()), &i18n::tr("edit.changed_hyperlinks"), selected);
             }
             Ok(false) => {}
             Err(error) => {
@@ -18729,7 +18729,7 @@ impl LayoutCraftApp {
         for (old_page, old_shape, row) in left_behind {
             let result = write_data_row(&mut self.engine, old_page, &old_shape, &row);
             let selected = self.selected.clone();
-            self.finish_edit(ctx, result, "Changed shape fields", selected);
+            self.finish_edit(ctx, result, &i18n::tr("edit.changed_shape_fields"), selected);
         }
         let key = shape.as_ref().map(|shape| (page, shape.clone(), self.engine.undo_depth()));
         if pane.key != key {
@@ -18946,7 +18946,7 @@ impl LayoutCraftApp {
             if let Some(result) = result {
                 // read the rows again, also after a refused value
                 pane.key = None;
-                self.finish_edit(ctx, result, "Changed shape fields", Some(shape));
+                self.finish_edit(ctx, result, &i18n::tr("edit.changed_shape_fields"), Some(shape));
             }
         }
         if reread {
@@ -19235,7 +19235,7 @@ impl LayoutCraftApp {
         // read the fields again, also after a refused value
         self.size_pos.key = None;
         let selected = self.selected.clone();
-        self.finish_edit(ctx, result, "Changed size and position", selected);
+        self.finish_edit(ctx, result, &i18n::tr("edit.changed_size_and_position"), selected);
     }
 
     /// The rulers beside the canvas, counting from the page's lower left corner (y up).
@@ -19938,7 +19938,7 @@ impl LayoutCraftApp {
                     let result = self.engine.page_op(42, page, 0, &text).map(|_| ());
                     let ok = result.is_ok();
                     let selected = self.selected.clone();
-                    self.finish_edit(ctx, result, "Changed the ruler and grid of the page", selected);
+                    self.finish_edit(ctx, result, &i18n::tr("edit.changed_the_ruler_and_grid_of"), selected);
                     if !ok {
                         self.ruler_grid_draft = Some(draft);
                     }
@@ -20134,7 +20134,7 @@ impl LayoutCraftApp {
         self.spellcheck_issues = parsed;
         self.spellcheck_open = true;
         self.status = if count == 0 {
-            if all { "No spelling mistakes found in the drawing." } else { "No spelling mistakes found on this page." }.to_string()
+            if all { i18n::tr("app.no_spelling_mistakes_found_in_the") } else { i18n::tr("app.no_spelling_mistakes_found_on_this") }.to_string()
         } else {
             i18n::trf("app.spell_check_word_s_not_in", &[("count", &count.to_string())])
         };
@@ -20355,11 +20355,11 @@ impl LayoutCraftApp {
         }
         if glue != before {
             let result = self.engine.set_glue_settings(glue);
-            self.finish_edit(ctx, result, "Changed what connector ends attach to", self.selected.clone());
+            self.finish_edit(ctx, result, &i18n::tr("edit.changed_what_connector_ends_attach_to"), self.selected.clone());
         }
         if avoid != before_avoid {
             self.engine.set_avoid_shapes(avoid);
-            self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
+            self.status = if avoid { i18n::tr("app.connectors_route_around_other_shapes_until") } else { i18n::tr("app.connectors_route_between_their_shapes_only") }.to_string();
         }
         if route_style != before_route {
             self.engine.set_connector_route_style(route_style);
@@ -20434,7 +20434,7 @@ impl LayoutCraftApp {
         match self.engine.paste(page, step, -step) {
             Ok(ids) => {
                 let first = ids.first().cloned();
-                self.finish_edit(ctx, Ok(()), "Pasted", first);
+                self.finish_edit(ctx, Ok(()), &i18n::tr("edit.pasted"), first);
             }
             Err(error) => {
                 self.paste_count -= 1;
@@ -20448,7 +20448,7 @@ impl LayoutCraftApp {
         let page = self.page_index;
         let result = self.engine.page_op(op, page, index, text).map(|_| ());
         let selected = self.selected.clone();
-        self.finish_edit(ctx, result, "Changed layers", selected);
+        self.finish_edit(ctx, result, &i18n::tr("edit.changed_layers"), selected);
     }
 
     /// Put the selected shape on or off a layer (`Engine::edit` op 16).
@@ -20458,7 +20458,7 @@ impl LayoutCraftApp {
         };
         let page = self.page_index;
         let result = self.engine.edit(page, 16, &id, index as f64, 0.0, 0.0, 0.0, on as i32);
-        self.finish_edit(ctx, result, "Changed the shape's layers", Some(id));
+        self.finish_edit(ctx, result, &i18n::tr("edit.changed_the_shape_s_layers"), Some(id));
     }
 
     /// A page operation of the engine (`Engine::page_op`, one undo step): afterwards the page it names is shown.
@@ -20488,7 +20488,7 @@ impl LayoutCraftApp {
             self.status = i18n::tr("app.a_drawing_needs_at_least_one");
             return;
         }
-        self.run_page_op(ctx, 2, self.page_index, 0, "", "Deleted page (Undo brings it back)");
+        self.run_page_op(ctx, 2, self.page_index, 0, "", &i18n::tr("edit.deleted_page_undo_brings_it_back"));
     }
 
     fn open_page_rename(&mut self) {
@@ -20502,7 +20502,7 @@ impl LayoutCraftApp {
             self.status = i18n::tr("app.the_page_is_already_at_that");
             return;
         }
-        self.run_page_op(ctx, 4, self.page_index, target as usize, "", "Moved page");
+        self.run_page_op(ctx, 4, self.page_index, target as usize, "", &i18n::tr("edit.moved_page"));
     }
 
     /// Write the changed style values of the inspector (Engine::edit op 10), one undo step.
@@ -20516,7 +20516,7 @@ impl LayoutCraftApp {
         };
         let page = self.page_index;
         let result = self.engine.edit(page, 10, &format!("{}\n{json}", draft.id), 0.0, 0.0, 0.0, 0.0, 0);
-        self.finish_edit(ctx, result, "Changed style", Some(draft.id));
+        self.finish_edit(ctx, result, &i18n::tr("edit.changed_style"), Some(draft.id));
     }
 
     /// After an engine edit: redraw the page and update the selection and the status line.
@@ -22384,14 +22384,14 @@ impl eframe::App for LayoutCraftApp {
                         if mark.page != page {
                             continue;
                         }
-                        let (colour, text) = if mark.kind == "added" { (appearance::mark::REVIEW_ADDED, "Added") } else { (appearance::mark::REVIEW_CHANGED, "Changed") };
+                        let (colour, text) = if mark.kind == "added" { (appearance::mark::REVIEW_ADDED, i18n::tr("app.added")) } else { (appearance::mark::REVIEW_CHANGED, i18n::tr("app.changed")) };
                         let stroke = egui::Stroke::new(2.2, colour);
                         if mark.what == "shape" {
                             if let Some(scene) = self.scene_shape(&mark.id) {
                                 let screen = self.scene_rect_to_screen(Self::shape_scene_rect(scene), image_rect);
                                 painter.rect_stroke(screen, 3.0, stroke, egui::StrokeKind::Outside);
                                 let at = egui::pos2(screen.min.x, (screen.min.y - 18.0).max(image_rect.min.y));
-                                tag(&painter, at, colour, text);
+                                tag(&painter, at, colour, &text);
                             }
                         } else if let Some(connector) = self.scene.as_ref().and_then(|scene| {
                             scene.items.iter().find_map(|item| match item {
@@ -22411,7 +22411,7 @@ impl eframe::App for LayoutCraftApp {
                             let screen = self.scene_rect_to_screen(rect, image_rect);
                             painter.rect_stroke(screen.expand(3.0), 3.0, stroke, egui::StrokeKind::Outside);
                             let at = egui::pos2(screen.min.x, (screen.min.y - 20.0).max(image_rect.min.y));
-                            tag(&painter, at, colour, text);
+                            tag(&painter, at, colour, &text);
                         }
                     }
                 }
@@ -22684,7 +22684,7 @@ impl eframe::App for LayoutCraftApp {
             let page = self.page_index;
             let result = format_characters(&mut self.engine, page, &id, &text, range, &format);
             // the editor stays open on the same text and selection; the canvas shows the change
-            self.finish_edit(&ctx, result, "Formatted the selected characters", Some(id));
+            self.finish_edit(&ctx, result, &i18n::tr("edit.formatted_the_selected_characters"), Some(id));
             if let Some(editor) = &mut self.text_editor {
                 editor.focus = true;
             }
@@ -22737,7 +22737,7 @@ impl eframe::App for LayoutCraftApp {
                 let page = self.page_index;
                 let result = self.engine.remove_border(page);
                 let selected = self.selected.clone();
-                self.finish_edit(&ctx, result, "Took the background page off this page", selected);
+                self.finish_edit(&ctx, result, &i18n::tr("edit.took_the_background_page_off_this"), selected);
             }
             self.borders_open = open;
         }
@@ -23125,26 +23125,26 @@ impl eframe::App for LayoutCraftApp {
                 }
             });
             if let Some(id) = ordinary {
-                self.run_page_op(&ctx, 14, 0, 0, &id, "Made an ordinary page again");
+                self.run_page_op(&ctx, 14, 0, 0, &id, &i18n::tr("edit.made_an_ordinary_page_again"));
             }
             if let Some(next) = jump_change {
                 let result = self.engine.set_line_jump(self.page_index, &next);
                 // the next frame fills the fields from the page again (the rounded values, or the old ones after a refusal)
                 self.page_setup_jump_read = None;
                 let selected = self.selected.clone();
-                self.finish_edit(&ctx, result, "Line jumps changed", selected);
+                self.finish_edit(&ctx, result, &i18n::tr("edit.line_jumps_changed"), selected);
             }
             if background != assigned {
                 let result = self.engine.page_op(12, self.page_index, 0, &background).map(|_| ());
                 let selected = self.selected.clone();
-                self.finish_edit(&ctx, result, if background.is_empty() { "The page has no background page now" } else { "Background page set" }, selected);
+                self.finish_edit(&ctx, result, &if background.is_empty() { i18n::tr("edit.the_page_has_no_background_page") } else { i18n::tr("edit.background_page_set") }, selected);
             }
             if apply {
                 let text = format!("{},{}", self.page_setup_size.0, self.page_setup_size.1);
                 let page = self.page_index;
                 let result = self.engine.page_op(6, page, 0, &text).map(|_| ());
                 let selected = self.selected.clone();
-                self.finish_edit(&ctx, result, "Page size changed", selected);
+                self.finish_edit(&ctx, result, &i18n::tr("edit.page_size_changed"), selected);
             }
             self.page_setup_open = open;
         }
@@ -23595,7 +23595,7 @@ impl eframe::App for LayoutCraftApp {
                 }
                 .map(|_| ());
                 self.layout_window = None;
-                self.finish_edit(&ctx, result, "Laid out", selected);
+                self.finish_edit(&ctx, result, &i18n::tr("edit.laid_out"), selected);
             } else if !open {
                 self.layout_window = None;
             }
@@ -23640,7 +23640,7 @@ impl eframe::App for LayoutCraftApp {
                     let top = ((page_h + h) / 2.0).min(page_h - 0.25);
                     let made = self.engine.table_create(page, left, top, window.rows, window.columns, window.cell_width, window.cell_height, window.header, &[]);
                     let result = made.as_ref().map(|_| ()).map_err(|error| error.clone());
-                    self.finish_edit(&ctx, result, "Inserted a table", made.ok());
+                    self.finish_edit(&ctx, result, &i18n::tr("edit.inserted_a_table"), made.ok());
                 }
             } else if cancel || !open {
                 self.table_make = None;
@@ -23742,7 +23742,7 @@ impl eframe::App for LayoutCraftApp {
                         self.review_marks.clear();
                         self.review_keep.clear();
                         self.review_error.clear();
-                        self.finish_edit(&ctx, Ok(()), "Selected changes kept", selected);
+                        self.finish_edit(&ctx, Ok(()), &i18n::tr("edit.selected_changes_kept"), selected);
                     }
                     Err(error) => self.review_error = error,
                 }
@@ -23753,7 +23753,7 @@ impl eframe::App for LayoutCraftApp {
                 self.review_marks.clear();
                 self.review_keep.clear();
                 self.review_error.clear();
-                self.finish_edit(&ctx, result, "Changes kept", selected);
+                self.finish_edit(&ctx, result, &i18n::tr("edit.changes_kept"), selected);
             } else if reject {
                 let result = self.engine.review_reject().map(|_| ());
                 self.review_open = false;
@@ -23761,7 +23761,7 @@ impl eframe::App for LayoutCraftApp {
                 self.review_marks.clear();
                 self.review_keep.clear();
                 self.review_error.clear();
-                self.finish_edit(&ctx, result, "Changes rejected", None);
+                self.finish_edit(&ctx, result, &i18n::tr("edit.changes_rejected"), None);
             } else if changes.is_err() {
                 self.review_open = false;
                 self.review_pictures = None;
@@ -24255,7 +24255,7 @@ impl eframe::App for LayoutCraftApp {
         if let Some(name) = rename_apply {
             self.page_rename = None;
             let page = self.page_index;
-            self.run_page_op(&ctx, 3, page, 0, &name, "Renamed page");
+            self.run_page_op(&ctx, 3, page, 0, &name, &i18n::tr("edit.renamed_page"));
         } else if rename_cancel {
             self.page_rename = None;
         }
@@ -24300,7 +24300,7 @@ impl LayoutCraftApp {
                 let selected = self.selected.clone();
                 let result = self.engine.edit(page, 10, &format!("{part}\n{json}"), 0.0, 0.0, 0.0, 0.0, 0);
                 self.parts_list = None;
-                self.finish_edit(&ctx, result, "Recoloured the part", selected);
+                self.finish_edit(&ctx, result, &i18n::tr("edit.recoloured_the_part"), selected);
             }
             Some(Action::Arrange(command)) => self.arrange(&ctx, command),
             Some(Action::ResetToMaster) => {
@@ -24311,7 +24311,7 @@ impl LayoutCraftApp {
                 } else {
                     self.engine.edit(self.page_index, 45, &ids.join("\n"), 0.0, 0.0, 0.0, 0.0, 0)
                 };
-                self.finish_edit(&ctx, result, "Reset the scale and rotation", selected);
+                self.finish_edit(&ctx, result, &i18n::tr("edit.reset_the_scale_and_rotation"), selected);
             }
             Some(Action::PinRoute(pin)) => {
                 let selected = self.selected.clone();
@@ -24319,7 +24319,7 @@ impl LayoutCraftApp {
                     Some(id) => self.engine.set_connector_route_pinned(self.page_index, id, pin),
                     None => Err(i18n::tr("app.no_connector_is_selected")),
                 };
-                self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
+                self.finish_edit(&ctx, result, &if pin { i18n::tr("edit.kept_the_route_of_the_connector") } else { i18n::tr("edit.the_connector_is_routed_automatically") }, selected);
             }
             Some(Action::AddCallout) => self.add_callout(&ctx, "rounded"),
             Some(Action::AddCalloutAs(outline)) => self.add_callout(&ctx, outline),
@@ -24334,7 +24334,7 @@ impl LayoutCraftApp {
                     None => Err(i18n::tr("app.no_connector_is_selected")),
                 };
                 let new_shape = result.as_ref().ok().cloned();
-                self.finish_edit(&ctx, result.map(|_| ()), "Inserted a shape on the connector", new_shape.or(selected));
+                self.finish_edit(&ctx, result.map(|_| ()), &i18n::tr("edit.inserted_a_shape_on_the_connector"), new_shape.or(selected));
             }
             Some(Action::AutoLayout) => {
                 let picked = self.all_selected();
@@ -24347,7 +24347,7 @@ impl LayoutCraftApp {
                 let selected = self.selected.clone();
                 let ids = if all { Vec::new() } else { self.all_selected() };
                 let result = self.engine.set_connectors_route_pinned(self.page_index, &ids, pinned).map(|_| ());
-                self.finish_edit(&ctx, result, if pinned { "Kept the routes of the connectors" } else { "The connectors are routed automatically" }, selected);
+                self.finish_edit(&ctx, result, &if pinned { i18n::tr("edit.kept_the_routes_of_the_connectors") } else { i18n::tr("edit.the_connectors_are_routed_automatically") }, selected);
             }
             Some(Action::NewDrawing) => {
                 if self.dirty {
@@ -24596,12 +24596,12 @@ impl LayoutCraftApp {
             }
             Some(Action::LayerOp(op, index, ref text)) => self.layer_op(&ctx, op, index, text),
             Some(Action::LayerShape(index, on)) => self.layer_shape(&ctx, index, on),
-            Some(Action::PageAdd) => self.run_page_op(&ctx, 1, self.page_index, 0, "", "Added page"),
-            Some(Action::PageDuplicate) => self.run_page_op(&ctx, 5, self.page_index, 0, "", "Duplicated page"),
+            Some(Action::PageAdd) => self.run_page_op(&ctx, 1, self.page_index, 0, "", &i18n::tr("edit.added_page")),
+            Some(Action::PageDuplicate) => self.run_page_op(&ctx, 5, self.page_index, 0, "", &i18n::tr("edit.duplicated_page")),
             Some(Action::PageDelete) => self.delete_page(&ctx),
             Some(Action::PageRename) => self.open_page_rename(),
             Some(Action::PageMove(direction)) => self.move_page(&ctx, direction),
-            Some(Action::PageReorder(from, to)) => self.run_page_op(&ctx, 4, from, to, "", "Moved page"),
+            Some(Action::PageReorder(from, to)) => self.run_page_op(&ctx, 4, from, to, "", &i18n::tr("edit.moved_page")),
             Some(Action::SelectionToPage(to, keep)) => self.selection_to_page(&ctx, to, keep),
             Some(Action::Reload) => {
                 if self.dirty {
@@ -24622,11 +24622,11 @@ impl LayoutCraftApp {
             Some(Action::ColourDialog(key)) => self.colour_draft = Some(ColourDraft { key, text: String::new(), refused: false, focus: true }),
             Some(Action::WheelZooms(on)) => {
                 self.wheel_zooms = on;
-                self.status = if on { "The mouse wheel zooms." } else { "The mouse wheel scrolls; Ctrl+wheel zooms." }.to_string();
+                self.status = if on { i18n::tr("app.the_mouse_wheel_zooms") } else { i18n::tr("app.the_mouse_wheel_scrolls_ctrl_wheel") }.to_string();
             }
             Some(Action::ShapeName(ref id, ref wanted)) => self.set_shape_name(&ctx, id, wanted),
             Some(Action::Styles) => self.style_pick = if self.style_pick.is_some() { None } else { Some(styles::StylePick::default()) },
-            Some(Action::PageToBackground) => self.run_page_op(&ctx, 13, self.page_index, 0, "", "Made a background page (Page setup makes it ordinary again)"),
+            Some(Action::PageToBackground) => self.run_page_op(&ctx, 13, self.page_index, 0, "", &i18n::tr("edit.made_a_background_page_page_setup")),
             Some(Action::StyleSettings) => self.go_to_style_settings(),
             Some(Action::SelectContents) => self.select_contents(),
             Some(Action::FitContainer) => self.fit_container(&ctx),

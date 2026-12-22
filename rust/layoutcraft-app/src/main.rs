@@ -18887,7 +18887,7 @@ impl LayoutCraftApp {
         let has_selection = self.selected.is_some();
         let switches = self.layer_state().switches;
         if layers.is_empty() {
-            ui.label(egui::RichText::new("This page has no layers.").small().weak());
+            ui.label(egui::RichText::new(i18n::tr("layers.none")).small().weak());
         }
         let (page, depth) = (self.page_index, self.engine.undo_depth());
         if self.layer_rename.as_ref().is_some_and(|((at, _, then), _)| *at != page || *then != depth) {
@@ -18902,18 +18902,18 @@ impl LayoutCraftApp {
                 let (mut visible, mut print, mut locked) = (layer.visible, layer.print, layer.locked);
                 let own = switches.iter().find(|s| s.index == layer.index).copied();
                 let (mut active, mut snap, mut glue) = own.map_or((false, true, true), |s| (s.active, s.snap, s.glue));
-                let a = ui.checkbox(&mut visible, "V").on_hover_text("Visible");
-                let b = ui.checkbox(&mut print, "P").on_hover_text("Prints");
-                let c = ui.checkbox(&mut locked, "L").on_hover_text("Locked");
-                let d = ui.checkbox(&mut active, "A").on_hover_text("Active: shapes added to the page go onto this layer");
-                let e = ui.checkbox(&mut snap, "S").on_hover_text("Snap: other shapes snap to the shapes on this layer");
-                let f = ui.checkbox(&mut glue, "G").on_hover_text("Glue: connectors glue to the shapes on this layer");
+                let a = ui.checkbox(&mut visible, i18n::tr("layers.v")).on_hover_text(i18n::tr("layers.visible_hover"));
+                let b = ui.checkbox(&mut print, i18n::tr("layers.p")).on_hover_text(i18n::tr("layers.print_hover"));
+                let c = ui.checkbox(&mut locked, i18n::tr("layers.l")).on_hover_text(i18n::tr("layers.locked_hover"));
+                let d = ui.checkbox(&mut active, i18n::tr("layers.a")).on_hover_text(i18n::tr("layers.active_hover"));
+                let e = ui.checkbox(&mut snap, i18n::tr("layers.s")).on_hover_text(i18n::tr("layers.snap_hover"));
+                let f = ui.checkbox(&mut glue, i18n::tr("layers.g")).on_hover_text(i18n::tr("layers.glue_hover"));
                 if a.changed() || b.changed() || c.changed() || d.changed() || e.changed() || f.changed() {
                     *action = Some(Action::LayerOp(8, layer.index as usize, format!("|{}|{}|{}|{}|{}|{}", visible as u8, print as u8, locked as u8, active as u8, snap as u8, glue as u8)));
                 }
                 let mut on_layer = selected_layers.contains(&layer.index);
                 let was = on_layer;
-                if ui.add_enabled(has_selection, egui::Checkbox::new(&mut on_layer, "Sel")).on_hover_text("The selected shape is on this layer").changed() && on_layer != was {
+                if ui.add_enabled(has_selection, egui::Checkbox::new(&mut on_layer, i18n::tr("layers.sel"))).on_hover_text(i18n::tr("layers.sel_hover")).changed() && on_layer != was {
                     *action = Some(Action::LayerShape(layer.index as usize, on_layer));
                 }
                 if let Some(colour) = layer.color.as_ref().filter(|colour| typed_colour(colour).is_some()) {
@@ -18921,41 +18921,41 @@ impl LayoutCraftApp {
                     let [r, g, b] = typed_colour(colour).unwrap_or_default();
                     let (rect, square) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                     ui.painter().rect(rect, 0.0, egui::Color32::from_rgb(r, g, b), egui::Stroke::new(1.0, ui.visuals().weak_text_color()), egui::StrokeKind::Inside);
-                    square.on_hover_text(format!("Layer colour {colour}"));
+                    square.on_hover_text(i18n::trf("layers.colour_of", &[("colour", colour.as_str())]));
                 }
                 ui.label(&layer.name);
-                if ui.small_button("Colour").on_hover_text(format!("Colour of the shapes on the layer {}", layer.name)).clicked() {
+                if ui.small_button(i18n::tr("layers.colour")).on_hover_text(i18n::trf("layers.colour_hover", &[("name", layer.name.as_str())])).clicked() {
                     self.layer_colour = Some(((page, layer.index, depth), layer.color.clone().filter(|colour| typed_colour(colour).is_some()).unwrap_or_default()));
                 }
-                if ui.small_button("Rename").on_hover_text(format!("Rename the layer {}", layer.name)).clicked() {
+                if ui.small_button(i18n::tr("layers.rename")).on_hover_text(i18n::trf("layers.rename_hover", &[("name", layer.name.as_str())])).clicked() {
                     self.layer_rename = Some(((page, layer.index, depth), layer.name.clone()));
                 }
-                if ui.small_button("x").on_hover_text("Delete the layer (shapes stay)").clicked() {
+                if ui.small_button("x").on_hover_text(i18n::tr("layers.delete_hover")).clicked() {
                     *action = Some(Action::LayerOp(9, layer.index as usize, String::new()));
                 }
             });
             if let Some((_, code)) = self.layer_colour.as_mut().filter(|((_, index, _), _)| *index == layer.index) {
                 let (mut apply, mut none, mut cancel) = (false, false, false);
                 ui.horizontal(|ui| {
-                    let label = ui.label("Colour code");
+                    let label = ui.label(i18n::tr("layers.code"));
                     let field = ui.add(egui::TextEdit::singleline(code).hint_text("#rrggbb").desired_width(70.0)).labelled_by(label.id);
                     apply = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
                     let mut picked = typed_colour(code).unwrap_or_default();
-                    if colourpicker::button(ui, &mut picked, "Layer colour").changed() {
+                    if colourpicker::button(ui, &mut picked, &i18n::tr("layers.layer_colour")).changed() {
                         *code = hex(picked);
                     }
                 });
                 ui.horizontal(|ui| {
-                    apply |= ui.small_button("Apply colour").clicked();
-                    none = ui.small_button("No colour").clicked();
-                    cancel = ui.small_button("Cancel").clicked();
+                    apply |= ui.small_button(i18n::tr("layers.apply_colour")).clicked();
+                    none = ui.small_button(i18n::tr("layers.no_colour")).clicked();
+                    cancel = ui.small_button(i18n::tr("common.cancel")).clicked();
                 });
                 if none {
                     *action = Some(Action::LayerOp(10, layer.index as usize, "none".to_string()));
                 } else if apply {
                     match typed_colour(code) {
                         Some(colour) => *action = Some(Action::LayerOp(10, layer.index as usize, hex(colour))),
-                        None => *action = Some(Action::Say("Type a colour as #rrggbb, or pick one.".to_string())),
+                        None => *action = Some(Action::Say(i18n::tr("colour.refused"))),
                     }
                 }
                 if cancel {
@@ -18966,17 +18966,17 @@ impl LayoutCraftApp {
             if let Some((_, name)) = renaming {
                 let (mut save, mut cancel) = (false, false);
                 ui.horizontal(|ui| {
-                    let label = ui.label("New name");
+                    let label = ui.label(i18n::tr("layers.new_name"));
                     let field = ui.add(egui::TextEdit::singleline(name).desired_width(110.0)).labelled_by(label.id);
                     save = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                    save |= ui.small_button("Save name").clicked();
-                    cancel = ui.small_button("Cancel").clicked();
+                    save |= ui.small_button(i18n::tr("layers.save_name")).clicked();
+                    cancel = ui.small_button(i18n::tr("common.cancel")).clicked();
                 });
                 if save {
                     let wanted = name.trim().to_string();
                     // "|" separates the parts of the engine's request
                     if wanted.is_empty() || wanted.contains('|') {
-                        *action = Some(Action::Say("A layer name needs at least one character, and cannot contain \"|\".".to_string()));
+                        *action = Some(Action::Say(i18n::tr("layers.bad_name")));
                     } else if wanted == layer.name {
                         cancel = true;
                     } else {
@@ -18989,9 +18989,9 @@ impl LayoutCraftApp {
             }
         }
         ui.horizontal(|ui| {
-            let layer_name = ui.add(egui::TextEdit::singleline(&mut self.layer_name).desired_width(90.0).hint_text("Layer name"));
-            ui.ctx().accesskit_node_builder(layer_name.id, |node| node.set_label("Layer name"));
-            if ui.add_enabled(!self.layer_name.trim().is_empty() && self.texture.is_some(), egui::Button::new("+ Layer")).clicked() {
+            let layer_name = ui.add(egui::TextEdit::singleline(&mut self.layer_name).desired_width(90.0).hint_text(i18n::tr("layers.name")));
+            ui.ctx().accesskit_node_builder(layer_name.id, |node| node.set_label(i18n::tr("layers.name")));
+            if ui.add_enabled(!self.layer_name.trim().is_empty() && self.texture.is_some(), egui::Button::new(i18n::tr("layers.add"))).clicked() {
                 *action = Some(Action::LayerOp(7, 0, self.layer_name.trim().to_string()));
                 self.layer_name.clear();
             }
@@ -21078,7 +21078,7 @@ impl eframe::App for LayoutCraftApp {
 
         if self.layers_open {
             let mut open = true;
-            egui::Window::new("Layers").open(&mut open).collapsible(true).default_width(300.0).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("layers.title")).open(&mut open).collapsible(true).default_width(300.0).show(&ctx, |ui| {
                 self.layer_controls(ui, &mut action);
             });
             // Esc closes it, unless a text field has the keyboard (then Esc only leaves the field)

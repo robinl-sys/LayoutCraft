@@ -18238,8 +18238,8 @@ impl LayoutCraftApp {
         let mut search = false;
         // Some(true) = replace all
         let mut replace: Option<bool> = None;
-        egui::Window::new("Find").open(&mut open).collapsible(false).show(ctx, |ui| {
-            let label = ui.label("Text to find on this page");
+        egui::Window::new(i18n::tr("find.title")).open(&mut open).collapsible(false).show(ctx, |ui| {
+            let label = ui.label(i18n::tr("find.text"));
             let edit = ui.text_edit_singleline(&mut find.text).labelled_by(label.id);
             if std::mem::take(&mut find.focus) {
                 edit.request_focus();
@@ -18252,19 +18252,19 @@ impl LayoutCraftApp {
                 search = true;
                 edit.request_focus();
             }
-            let with_label = ui.label("Replace with");
+            let with_label = ui.label(i18n::tr("find.replace_with"));
             ui.text_edit_singleline(&mut find.replace_with).labelled_by(with_label.id);
-            if ui.checkbox(&mut find.match_case, "Match case").changed() {
+            if ui.checkbox(&mut find.match_case, i18n::tr("find.match_case")).changed() {
                 find.last = None;
             }
             ui.horizontal(|ui| {
-                if ui.button("Find next").clicked() {
+                if ui.button(i18n::tr("find.next")).clicked() {
                     search = true;
                 }
-                if ui.button("Replace").clicked() {
+                if ui.button(i18n::tr("find.replace")).clicked() {
                     replace = Some(false);
                 }
-                if ui.button("Replace all").clicked() {
+                if ui.button(i18n::tr("find.replace_all")).clicked() {
                     replace = Some(true);
                 }
             });
@@ -22417,7 +22417,7 @@ impl eframe::App for LayoutCraftApp {
         // how the characters of the shape's drawn text look, shown in the editor as they are on the page
         let drawn_looks = self.text_editor.as_ref().and_then(|editor| self.scene_shape(&editor.visio_id)).and_then(|shape| shape.text.as_ref()).map(textlook::of_block);
         if let Some(editor) = &mut self.text_editor {
-            egui::Window::new("Edit text")
+            egui::Window::new(i18n::tr("edittext.title"))
                 .collapsible(false)
                 .resizable(true)
                 // the rows of buttons wrap at this width instead of making the window as wide as they are long
@@ -22498,8 +22498,8 @@ impl eframe::App for LayoutCraftApp {
                     ui.horizontal_wrapped(|ui| {
                         let chosen = editor.selection;
                         let label = ui.label(match chosen {
-                            Some((start, end)) => format!("Selected characters ({}):", end - start),
-                            None => "Selected characters (select some text):".to_string(),
+                            Some((start, end)) => i18n::trf("edittext.selected", &[("count", &(end - start).to_string())]),
+                            None => i18n::tr("edittext.select_some"),
                         });
                         ui.add_enabled_ui(chosen.is_some(), |ui| {
                             let mut pick = |format: CharFormat| {
@@ -22507,29 +22507,29 @@ impl eframe::App for LayoutCraftApp {
                                     format_range = Some((editor.visio_id.clone(), editor.text.clone(), range, format));
                                 }
                             };
-                            if ui.button(fonts::bold("B")).on_hover_text("Bold on or off for the selected characters").labelled_by(label.id).clicked() {
+                            if ui.button(fonts::bold("B")).on_hover_text(i18n::tr("edittext.bold_hover")).labelled_by(label.id).clicked() {
                                 pick(CharFormat::Toggle(1));
                             }
-                            if ui.button(egui::RichText::new("I").italics()).on_hover_text("Italic on or off for the selected characters").clicked() {
+                            if ui.button(egui::RichText::new("I").italics()).on_hover_text(i18n::tr("edittext.italic_hover")).clicked() {
                                 pick(CharFormat::Toggle(2));
                             }
-                            if ui.button(egui::RichText::new("U").underline()).on_hover_text("Underline on or off for the selected characters").clicked() {
+                            if ui.button(egui::RichText::new("U").underline()).on_hover_text(i18n::tr("edittext.underline_hover")).clicked() {
                                 pick(CharFormat::Toggle(4));
                             }
                             ui.add(egui::DragValue::new(&mut editor.range_pt).range(1.0..=400.0).speed(0.5).suffix(" pt"));
-                            if ui.button("Size").on_hover_text("Give the selected characters this size").clicked() {
+                            if ui.button(i18n::tr("edittext.size")).on_hover_text(i18n::tr("edittext.size_hover")).clicked() {
                                 pick(CharFormat::Size(editor.range_pt));
                             }
                             let mut rgb = [editor.range_colour.r(), editor.range_colour.g(), editor.range_colour.b()];
-                            if colourpicker::button(ui, &mut rgb, "Colour for the selected characters").changed() {
+                            if colourpicker::button(ui, &mut rgb, &i18n::tr("edittext.colour_name")).changed() {
                                 editor.range_colour = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
                             }
-                            if ui.button("Colour").on_hover_text("Give the selected characters this colour").clicked() {
+                            if ui.button(i18n::tr("edittext.colour")).on_hover_text(i18n::tr("edittext.colour_hover")).clicked() {
                                 let [r, g, b, _] = editor.range_colour.to_array();
                                 pick(CharFormat::Colour(format!("#{r:02x}{g:02x}{b:02x}")));
                             }
                             egui::ComboBox::from_id_salt("text-range-font")
-                                .selected_text(if editor.range_font.is_empty() { "Font" } else { editor.range_font.as_str() })
+                                .selected_text(if editor.range_font.is_empty() { i18n::tr("edittext.font") } else { editor.range_font.clone() })
                                 .width(120.0)
                                 .show_ui(ui, |ui| {
                                     for family in &families {
@@ -22540,11 +22540,11 @@ impl eframe::App for LayoutCraftApp {
                                     }
                                 })
                                 .response
-                                .on_hover_text("Give the selected characters this font");
+                                .on_hover_text(i18n::tr("edittext.font_hover"));
                         });
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Whole text:");
+                        ui.label(i18n::tr("edittext.whole"));
                         ui.toggle_value(&mut editor.bold, fonts::bold("B"));
                         ui.toggle_value(&mut editor.italic, egui::RichText::new("I").italics());
                         ui.toggle_value(&mut editor.underline, egui::RichText::new("U").underline());
@@ -22552,7 +22552,7 @@ impl eframe::App for LayoutCraftApp {
                     });
                     ui.horizontal(|ui| {
                         // F2 goes back from text editing to the selected shape, keeping the text
-                        let apply = ui.button("Apply").clicked()
+                        let apply = ui.button(i18n::tr("common.apply")).clicked()
                             || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F2))
                             || ui.input(|input| {
                                 input.modifiers.ctrl && input.key_pressed(egui::Key::Enter)
@@ -22575,7 +22575,7 @@ impl eframe::App for LayoutCraftApp {
                             let format = (!format.is_empty()).then(|| serde_json::Value::Object(format).to_string());
                             apply_text = Some((editor.visio_id.clone(), editor.text.clone(), format));
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(i18n::tr("common.cancel")).clicked() {
                             cancel_text = true;
                         }
                     });

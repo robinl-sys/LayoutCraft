@@ -197,6 +197,9 @@ commands. Added through 2026-12-21 and likewise not yet tried by hand: the Welco
 ghost outlines (layers and tree), Review window Before/After pictures and marks on the drawing, Spell Check, key tips,
 Page Overview, document tabs, Select > By type, hover connection points, the connector route-style choice, Add/Detach
 callout and Make list, insert shape on connector, page link and Back, PNG export options, and the docked Comments pane.
+Added 2026-12-22 and not yet tried by hand: Add to list, the template pictures for your own folders, the colour strips and
+Pick from the page, layers aligned on connectors, character formatting in Edit text, the Org chart stencil (also not yet
+opened in Visio) and the box and oval callouts.
 
 ## Working notes
 

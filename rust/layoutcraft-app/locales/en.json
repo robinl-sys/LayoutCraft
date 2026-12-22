@@ -333,5 +333,17 @@
   "welcome.open_hint": "Open an existing drawing with Ctrl+O or File > Open.",
   "whatsnew.title": "What's New",
   "whatsnew.heading": "What's new in this build",
-  "whatsnew.empty": "No notes for this build."
+  "whatsnew.empty": "No notes for this build.",
+  "mcp.title": "AI assistant (MCP)",
+  "mcp.intro": "An AI assistant (an MCP client such as Claude) can read and edit drawings through the LayoutCraft MCP server. The client starts the server itself; nothing listens on a network port. Put the configuration below into the client.",
+  "mcp.server_line": "Server: {path} (this program itself, started with --mcp; no node needed)",
+  "mcp.server_program": "Server program ({file})",
+  "mcp.drawings_folder": "Drawings folder",
+  "mcp.config_label": "Configuration for Claude Desktop and other clients that read a JSON file:",
+  "mcp.copy_config": "Copy configuration",
+  "mcp.copied_config": "Configuration copied.",
+  "mcp.command_label": "Command for Claude Code:",
+  "mcp.copy_command": "Copy command",
+  "mcp.copied_command": "Command copied.",
+  "mcp.warning": "A connected assistant can read and change the files below the drawings folder. Choose a folder that holds only drawings you are willing to let it edit."
 }

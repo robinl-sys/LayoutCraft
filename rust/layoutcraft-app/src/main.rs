@@ -23017,20 +23017,21 @@ impl eframe::App for LayoutCraftApp {
         if self.mcp_open {
             let mut open = true;
             let mut copy_text: Option<String> = None;
-            egui::Window::new("AI assistant (MCP)").open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
-                ui.add(egui::Label::new("An AI assistant (an MCP client such as Claude) can read and edit drawings through the LayoutCraft MCP server. The client starts the server itself; nothing listens on a network port. Put the configuration below into the client.").wrap());
+            egui::Window::new(i18n::tr("mcp.title")).open(&mut open).collapsible(false).default_width(520.0).show(&ctx, |ui| {
+                ui.add(egui::Label::new(i18n::tr("mcp.intro")).wrap());
                 ui.add_space(4.0);
                 let bundled = mcpinfo::bundled_server();
                 if let Some(exe) = &bundled {
-                    ui.add(egui::Label::new(egui::RichText::new(format!("Server: {} (this program itself, started with --mcp; no node needed)", exe.display())).small()).wrap());
+                    let path = exe.display().to_string();
+                    ui.add(egui::Label::new(egui::RichText::new(i18n::trf("mcp.server_line", &[("path", &path)])).small()).wrap());
                 }
                 egui::Grid::new("mcp-inputs").num_columns(2).show(ui, |ui| {
                     if bundled.is_none() {
-                        ui.label(format!("Server program ({})", mcpinfo::server_file_name()));
+                        ui.label(i18n::trf("mcp.server_program", &[("file", mcpinfo::server_file_name())]));
                         ui.add(egui::TextEdit::singleline(&mut self.mcp_server).desired_width(360.0));
                         ui.end_row();
                     }
-                    ui.label("Drawings folder");
+                    ui.label(i18n::tr("mcp.drawings_folder"));
                     ui.add(egui::TextEdit::singleline(&mut self.mcp_root).desired_width(360.0));
                     ui.end_row();
                 });
@@ -23040,25 +23041,25 @@ impl eframe::App for LayoutCraftApp {
                 };
                 // the bundled server is this program: it is the server when it gets `--mcp`
                 let config = mcpinfo::mcp_config_with(&server, if bundled.is_some() { &["--mcp"] } else { &[] }, self.mcp_root.trim(), "layoutcraft");
-                ui.label("Configuration for Claude Desktop and other clients that read a JSON file:");
+                ui.label(i18n::tr("mcp.config_label"));
                 let mut json = config.json.clone();
                 ui.add(egui::TextEdit::multiline(&mut json).font(egui::TextStyle::Monospace).desired_rows(9).desired_width(500.0).interactive(false));
-                if ui.button("Copy configuration").clicked() {
+                if ui.button(i18n::tr("mcp.copy_config")).clicked() {
                     copy_text = Some(config.json.clone());
-                    self.mcp_message = "Configuration copied.".to_string();
+                    self.mcp_message = i18n::tr("mcp.copied_config");
                 }
-                ui.label("Command for Claude Code:");
+                ui.label(i18n::tr("mcp.command_label"));
                 let mut command = config.claude_code.clone();
                 ui.add(egui::TextEdit::singleline(&mut command).font(egui::TextStyle::Monospace).desired_width(500.0).interactive(false));
-                if ui.button("Copy command").clicked() {
+                if ui.button(i18n::tr("mcp.copy_command")).clicked() {
                     copy_text = Some(config.claude_code.clone());
-                    self.mcp_message = "Command copied.".to_string();
+                    self.mcp_message = i18n::tr("mcp.copied_command");
                 }
                 if !self.mcp_message.is_empty() {
                     ui.label(&self.mcp_message);
                 }
                 ui.add_space(4.0);
-                ui.add(egui::Label::new(egui::RichText::new("A connected assistant can read and change the files below the drawings folder. Choose a folder that holds only drawings you are willing to let it edit.").small().weak()).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(i18n::tr("mcp.warning")).small().weak()).wrap());
             });
             if let Some(text) = copy_text {
                 ctx.copy_text(text);

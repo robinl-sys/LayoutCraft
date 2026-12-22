@@ -6,6 +6,7 @@
 //! there, and the dialog says so.
 use std::path::PathBuf;
 
+use super::i18n;
 use eframe::egui;
 
 /// The Print Preview: the page shown, its picture and the key (page, scale) it was drawn at.
@@ -446,7 +447,7 @@ impl super::LayoutCraftApp {
     /// File > Print (Ctrl+P): read the printers and show the dialog.
     pub(super) fn open_print(&mut self) {
         if self.engine.export().is_none() {
-            self.status = "Open a drawing to print it.".to_string();
+            self.status = i18n::tr("print.open_first");
             return;
         }
         self.print_printers = printers();
@@ -456,7 +457,7 @@ impl super::LayoutCraftApp {
     /// File > Print Preview: show the pages as they print.
     pub(super) fn open_print_preview(&mut self) {
         if self.engine.export().is_none() {
-            self.status = "Open a drawing to preview its print.".to_string();
+            self.status = i18n::tr("print.open_first_preview");
             return;
         }
         self.print_preview = Some(Preview { page: self.page_index, ..Default::default() });
@@ -475,7 +476,7 @@ impl super::LayoutCraftApp {
         let title = self.engine.document().and_then(|document| document.pages.first()).map_or_else(|| "Drawing".to_string(), |page| page.name.clone());
         let mut marks = self.print_marks.clone();
         marks.date = today();
-        egui::Window::new("Print Preview").open(&mut open).collapsible(false).resizable(true).default_width(680.0).show(ctx, |ui| {
+        egui::Window::new(i18n::tr("print.preview_title")).open(&mut open).collapsible(false).resizable(true).default_width(680.0).show(ctx, |ui| {
             let size: serde_json::Value = self
                 .engine
                 .page_size_json(chosen)
@@ -491,19 +492,19 @@ impl super::LayoutCraftApp {
                     let response = ui.add(egui::Image::new(egui::load::SizedTexture::new(texture.id(), texture_size)).fit_to_exact_size(texture_size));
                     draw_preview_marks(ui, response.rect, width, chosen + 1, count, &title, &marks);
                 } else {
-                    ui.label("Drawing the page...");
+                    ui.label(i18n::tr("print.drawing"));
                 }
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(chosen > 0, egui::Button::new("Previous page")).clicked() {
+                if ui.add_enabled(chosen > 0, egui::Button::new(i18n::tr("print.previous"))).clicked() {
                     next = Some(chosen - 1);
                 }
-                ui.label(format!("Page {} of {count}", chosen + 1));
-                if ui.add_enabled(chosen + 1 < count, egui::Button::new("Next page")).clicked() {
+                ui.label(i18n::trf("print.page_of", &[("page", &(chosen + 1).to_string()), ("count", &count.to_string())]));
+                if ui.add_enabled(chosen + 1 < count, egui::Button::new(i18n::tr("print.next"))).clicked() {
                     next = Some(chosen + 1);
                 }
             });
-            ui.label(egui::RichText::new("The print view; the PDF that File > Export makes is what goes to the printer.").small().weak());
+            ui.label(egui::RichText::new(i18n::tr("print.preview_note")).small().weak());
         });
         if let Some(page) = next {
             if let Some(preview) = self.print_preview.as_mut() {
@@ -529,7 +530,7 @@ impl super::LayoutCraftApp {
                     preview.key = Some(key);
                 }
             }
-            Err(error) => self.status = format!("Could not draw the print preview: {error}"),
+            Err(error) => self.status = i18n::trf("print.preview_failed", &[("error", &error.to_string())]),
         }
     }
 
@@ -540,19 +541,19 @@ impl super::LayoutCraftApp {
             return false;
         }
         let (mut go, mut cancel, mut preview, mut viewer) = (false, false, false, false);
-        ui.heading("Print");
+        ui.heading(i18n::tr("print.title"));
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(760.0);
             {
                 #[cfg(not(windows))]
-                ui.label("Every page of the drawing goes to the print queue, as the PDF that File > Export makes.");
+                ui.label(i18n::tr("print.queue_note"));
                 #[cfg(windows)]
-                ui.label("Every page of the drawing goes to the printer through the Windows print spooler, as a picture of the page (up to 300 dpi).");
+                ui.label(i18n::tr("print.spooler_note"));
                 egui::Grid::new("print-grid").num_columns(2).show(ui, |ui| {
-                    let label = ui.label("Printer");
+                    let label = ui.label(i18n::tr("print.printer"));
                     let default = match &self.print_printers.default {
-                        Some(name) => format!("Default printer ({name})"),
-                        None => "Default printer".to_string(),
+                        Some(name) => i18n::trf("print.default_named", &[("name", name.as_str())]),
+                        None => i18n::tr("print.default"),
                     };
                     let shown = self.print_choice.clone().unwrap_or_else(|| default.clone());
                     egui::ComboBox::from_id_salt("print-printer")
@@ -566,26 +567,27 @@ impl super::LayoutCraftApp {
                         .response
                         .labelled_by(label.id);
                     ui.end_row();
-                    let label = ui.label("Copies");
+                    let label = ui.label(i18n::tr("print.copies"));
                     ui.add(egui::DragValue::new(&mut self.print_copies).range(1..=99)).labelled_by(label.id);
                     ui.end_row();
                 });
                 if let Some(problem) = &self.print_printers.problem {
-                    ui.label(format!("No list of printers: {problem}. Print tries the default printer."));
+                    ui.label(i18n::trf("print.no_printers", &[("problem", &problem.to_string())]));
                 }
             }
             ui.separator();
-            ui.label("Header and footer (drawn in the preview and on every printed page, including picture pages). {title}, {date}, {page} and {pages} are filled in.");
+            ui.label(i18n::tr("print.marks_note"));
             egui::Grid::new("print-marks").num_columns(4).show(ui, |ui| {
                 ui.label("");
-                for heading in ["Left", "Centre", "Right"] {
-                    ui.label(heading);
+                for heading in ["print.left", "print.centre", "print.right"] {
+                    ui.label(i18n::tr(heading));
                 }
                 ui.end_row();
-                for (row, parts) in [("Header", &mut self.print_marks.header), ("Footer", &mut self.print_marks.footer)] {
-                    ui.label(row);
+                for (row, parts) in [("print.header", &mut self.print_marks.header), ("print.footer", &mut self.print_marks.footer)] {
+                    let row = i18n::tr(row);
+                    ui.label(&row);
                     for (place, part) in parts.iter_mut().enumerate() {
-                        let name = format!("{row}, {}", ["left", "centre", "right"][place]);
+                        let name = format!("{row}, {}", i18n::tr(["print.at_left", "print.at_centre", "print.at_right"][place]));
                         let field = ui.add(egui::TextEdit::singleline(part).desired_width(110.0));
                         ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(name));
                     }
@@ -593,13 +595,13 @@ impl super::LayoutCraftApp {
                 }
             });
             ui.horizontal(|ui| {
-                go = ui.button("Print").clicked();
+                go = ui.button(i18n::tr("print.print")).clicked();
                 #[cfg(windows)]
                 {
-                    viewer = ui.button("Open as PDF").on_hover_text("Open every page as a PDF in your PDF viewer, with the header and footer").clicked();
+                    viewer = ui.button(i18n::tr("print.as_pdf")).on_hover_text(i18n::tr("print.as_pdf_hover")).clicked();
                 }
-                preview = ui.button("Preview...").clicked();
-                cancel = ui.button("Cancel").clicked();
+                preview = ui.button(i18n::tr("print.preview")).clicked();
+                cancel = ui.button(i18n::tr("common.cancel")).clicked();
             });
         });
         if go {

@@ -150,7 +150,7 @@ mod tests {
         // texts asked for as tr("key") or trf("key", ..) anywhere in the app's sources
         let en = table("en").unwrap();
         // every source file that asks for a text is listed here
-        let sources: [(&str, &[u8]); 7] = [("colourpicker.rs", include_bytes!("colourpicker.rs")), ("filepage.rs", include_bytes!("filepage.rs")), ("i18n.rs", include_bytes!("i18n.rs")), ("main.rs", include_bytes!("main.rs")), ("print.rs", include_bytes!("print.rs")), ("stencilsave.rs", include_bytes!("stencilsave.rs")), ("styles.rs", include_bytes!("styles.rs"))];
+        let sources: [(&str, &[u8]); 8] = [("colourpicker.rs", include_bytes!("colourpicker.rs")), ("filepage.rs", include_bytes!("filepage.rs")), ("i18n.rs", include_bytes!("i18n.rs")), ("main.rs", include_bytes!("main.rs")), ("options.rs", include_bytes!("options.rs")), ("print.rs", include_bytes!("print.rs")), ("stencilsave.rs", include_bytes!("stencilsave.rs")), ("styles.rs", include_bytes!("styles.rs"))];
         for (name, bytes) in sources {
             let text = String::from_utf8_lossy(bytes);
             for call in ["i18n::tr(\"", "i18n::trf(\""] {

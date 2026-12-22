@@ -136,24 +136,24 @@ impl LayoutCraftApp {
         let before_route = self.engine.connector_route_style();
         let mut route_style = before_route;
         let has_drawing = self.engine.package.is_some();
-        ui.heading("Options");
+        ui.heading(i18n::tr("options.heading"));
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(760.0);
-            ui.heading("Ribbon and toolbar");
-            ui.label(egui::RichText::new("Quick access toolbar").strong());
-            ui.label("The commands above the ribbon, in this order.");
+            ui.heading(i18n::tr("options.ribbon_heading"));
+            ui.label(egui::RichText::new(i18n::tr("options.qat")).strong());
+            ui.label(i18n::tr("options.qat_note"));
             let count = self.qat_commands.len();
             for index in 0..count {
                 let id = self.qat_commands[index].clone();
                 ui.horizontal(|ui| {
                     ui.label(ribbon::label(&id));
-                    if ui.add_enabled(index > 0, egui::Button::new("Up")).clicked() {
+                    if ui.add_enabled(index > 0, egui::Button::new(i18n::tr("options.up"))).clicked() {
                         up = Some(index);
                     }
-                    if ui.add_enabled(index + 1 < count, egui::Button::new("Down")).clicked() {
+                    if ui.add_enabled(index + 1 < count, egui::Button::new(i18n::tr("options.down"))).clicked() {
                         down = Some(index);
                     }
-                    if ui.button("Remove").clicked() {
+                    if ui.button(i18n::tr("options.remove")).clicked() {
                         remove = Some(index);
                     }
                 });
@@ -174,8 +174,8 @@ impl LayoutCraftApp {
             available.sort_by_key(|(_, name)| name.to_lowercase());
             available.dedup_by(|a, b| a.0 == b.0);
             ui.horizontal(|ui| {
-                let label = ui.label("Add");
-                egui::ComboBox::from_id_salt("qat-add").selected_text("A command...").show_ui(ui, |ui| {
+                let label = ui.label(i18n::tr("options.add"));
+                egui::ComboBox::from_id_salt("qat-add").selected_text(i18n::tr("options.a_command")).show_ui(ui, |ui| {
                     egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
                         for (id, name) in &available {
                             if ui.button(name).clicked() {
@@ -188,17 +188,17 @@ impl LayoutCraftApp {
                 .response
                 .labelled_by(label.id);
             });
-            ui.label(egui::RichText::new("Ribbon").strong());
+            ui.label(egui::RichText::new(i18n::tr("options.ribbon")).strong());
             if ui
-                .checkbox(&mut self.ribbon_simplified, "Simplified ribbon (everyday commands only)")
-                .on_hover_text("Keeps about twenty everyday commands on the ribbon; clear it for the full ribbon")
+                .checkbox(&mut self.ribbon_simplified, i18n::tr("options.simplified"))
+                .on_hover_text(i18n::tr("options.simplified_hint"))
                 .changed()
             {
                 changed = true;
-                self.status = if self.ribbon_simplified { "Simplified ribbon: on".to_string() } else { "Full ribbon".to_string() };
+                self.status = if self.ribbon_simplified { i18n::tr("options.simplified_on") } else { i18n::tr("options.full_ribbon") };
             }
             ui.horizontal(|ui| {
-                let label = ui.label("Ribbon size").on_hover_text("The height of the ribbon's command area: Small leaves the most room for the drawing; Normal is the default");
+                let label = ui.label(i18n::tr("options.ribbon_size")).on_hover_text(i18n::tr("options.ribbon_size_hint"));
                 let before = self.ribbon_size;
                 egui::ComboBox::from_id_salt("options-ribbon-size").selected_text(self.ribbon_size.label()).show_ui(ui, |ui| {
                     for size in ribbon::RibbonSize::ALL {
@@ -209,12 +209,12 @@ impl LayoutCraftApp {
                 .labelled_by(label.id);
                 if self.ribbon_size != before {
                     changed = true;
-                    self.status = format!("Ribbon size: {}.", self.ribbon_size.label());
+                    self.status = i18n::trf("options.size_status", &[("size", self.ribbon_size.label())]);
                 }
             });
-            ui.label("Clear a command to leave it out of its tab.");
+            ui.label(i18n::tr("options.clear_note"));
             let all = ribbon::Ribbon::for_desktop();
-            egui::CollapsingHeader::new("Commands on the ribbon").default_open(false).show(ui, |ui| {
+            egui::CollapsingHeader::new(i18n::tr("options.commands")).default_open(false).show(ui, |ui| {
                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                     for tab in &all.tabs {
                         egui::CollapsingHeader::new(&tab.name).show(ui, |ui| {
@@ -239,16 +239,16 @@ impl LayoutCraftApp {
                     }
                 });
             });
-            if ui.button("Restore the defaults").clicked() {
+            if ui.button(i18n::tr("options.restore")).clicked() {
                 restore = true;
             }
             ui.separator();
 
             ui.separator();
 
-            ui.heading("Appearance and language");
+            ui.heading(i18n::tr("options.appearance"));
             ui.horizontal(|ui| {
-                let label = ui.label("UI color mode").on_hover_text("The colours of the application window; the drawing keeps its own colours (Design > Themes)");
+                let label = ui.label(i18n::tr("options.color_mode")).on_hover_text(i18n::tr("options.color_mode_hint"));
                 let current = ctx.options(|options| options.theme_preference);
                 let mut chosen = current;
                 egui::ComboBox::from_id_salt("options-color-mode").selected_text(appearance::shown_name(current)).show_ui(ui, |ui| {
@@ -263,7 +263,7 @@ impl LayoutCraftApp {
                 }
             });
             ui.horizontal(|ui| {
-                let label = ui.label("Language");
+                let label = ui.label(i18n::tr("options.language"));
                 let current = i18n::language();
                 let mut chosen = current.clone();
                 egui::ComboBox::from_id_salt("options-language").selected_text(i18n::language_name(&current)).show_ui(ui, |ui| {
@@ -277,17 +277,17 @@ impl LayoutCraftApp {
                     language_changed = Some(chosen);
                 }
                 if i18n::languages().len() < 2 {
-                    ui.label(egui::RichText::new("more come with a reviewed language").small().weak());
+                    ui.label(egui::RichText::new(i18n::tr("options.language_note")).small().weak());
                 }
             });
             ui.separator();
 
-            ui.heading("Files and folders");
+            ui.heading(i18n::tr("options.files"));
             let files_enabled = !cfg!(target_arch = "wasm32");
             ui.add_enabled_ui(files_enabled, |ui| {
                 if let Some(folder) = self.options_my_shapes.as_mut() {
                     ui.horizontal(|ui| {
-                        let label = ui.label("My Shapes folder");
+                        let label = ui.label(i18n::tr("options.shapes_folder"));
                         let hint = myshapes::default_folder().map(|folder| folder.display().to_string()).unwrap_or_else(|| "Documents\\My Shapes".to_string());
                         let edit = ui.add(egui::TextEdit::singleline(folder).hint_text(hint).desired_width(380.0)).labelled_by(label.id);
                         if edit.lost_focus() {
@@ -297,26 +297,26 @@ impl LayoutCraftApp {
                 }
                 if let Some(folder) = self.options_template_folder.as_mut() {
                     ui.horizontal(|ui| {
-                        let label = ui.label("Template folder");
-                        let edit = ui.add(egui::TextEdit::singleline(folder).hint_text("the usual Office template folders").desired_width(380.0)).labelled_by(label.id);
+                        let label = ui.label(i18n::tr("options.template_folder"));
+                        let edit = ui.add(egui::TextEdit::singleline(folder).hint_text(i18n::tr("options.template_folder_hint")).desired_width(380.0)).labelled_by(label.id);
                         if edit.lost_focus() {
                             apply_template_folder = true;
                         }
                     });
                 }
-                if ui.checkbox(&mut self.template_a4, "A4 paper for built-in templates (otherwise US Letter)").changed() {
+                if ui.checkbox(&mut self.template_a4, i18n::tr("options.a4")).changed() {
                     paper_changed = true;
                 }
-                if ui.button("Clear recent list").on_hover_text("Forget the drawings listed under Recent on the File page").clicked() {
+                if ui.button(i18n::tr("options.clear_recent")).on_hover_text(i18n::tr("options.clear_recent_hint")).clicked() {
                     clear_recent = true;
                 }
             });
             if !files_enabled {
-                ui.label("Choosing folders is not available in the browser.");
+                ui.label(i18n::tr("options.no_folders"));
             }
             ui.horizontal(|ui| {
                 let before = self.stencil_variant;
-                let label = ui.label("Stencil pairs (US units and metric)");
+                let label = ui.label(i18n::tr("options.pairs"));
                 egui::ComboBox::from_id_salt("stencil-variant")
                     .selected_text(self.stencil_variant.label())
                     .show_ui(ui, |ui| {
@@ -332,9 +332,9 @@ impl LayoutCraftApp {
             });
             ui.separator();
 
-            ui.heading("SVG files");
+            ui.heading(i18n::tr("options.svg"));
             ui.horizontal(|ui| {
-                let label = ui.label("Dropped SVG files").on_hover_text("Insert > Picture always asks; a remembered choice is for files dropped on the page");
+                let label = ui.label(i18n::tr("options.svg_dropped")).on_hover_text(i18n::tr("options.svg_hint"));
                 let current = svgimport::remembered_answer();
                 let mut chosen = current;
                 egui::ComboBox::from_id_salt("options-svg-choice").selected_text(svgimport::answer_label(chosen)).show_ui(ui, |ui| {
@@ -352,55 +352,55 @@ impl LayoutCraftApp {
             ui.separator();
 
             ui.horizontal(|ui| {
-                ui.heading("This drawing");
+                ui.heading(i18n::tr("options.drawing"));
                 ui.add_enabled_ui(has_drawing, |ui| {
-                    let label = ui.label("New connectors:");
+                    let label = ui.label(i18n::tr("options.new_connectors"));
                     let current = match route_style {
-                        layoutcraft_engine::ConnectorRouteStyle::RightAngle => "Right-angle elbows",
-                        layoutcraft_engine::ConnectorRouteStyle::Straight => "Straight lines",
+                        layoutcraft_engine::ConnectorRouteStyle::RightAngle => i18n::tr("options.elbows"),
+                        layoutcraft_engine::ConnectorRouteStyle::Straight => i18n::tr("options.straight"),
                     };
                     egui::ComboBox::from_id_salt("connector-route-style")
                         .selected_text(current)
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::RightAngle, "Right-angle elbows");
-                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::Straight, "Straight lines");
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::RightAngle, i18n::tr("options.elbows"));
+                            ui.selectable_value(&mut route_style, layoutcraft_engine::ConnectorRouteStyle::Straight, i18n::tr("options.straight"));
                         })
                         .response
                         .labelled_by(label.id)
-                        .on_hover_text("The route style connectors made from now on get, until the drawing is closed; not saved with the drawing");
+                        .on_hover_text(i18n::tr("options.route_hint"));
                 });
             });
             ui.add_enabled_ui(has_drawing, |ui| {
                 use layoutcraft_engine::gluesettings as bits;
                 let mut on = glue & bits::GLUE_OFF == 0;
-                ui.checkbox(&mut on, "Connector ends attach where they are dropped").on_hover_text("Off: a dropped end stays loose");
+                ui.checkbox(&mut on, i18n::tr("options.attach")).on_hover_text(i18n::tr("options.attach_hint"));
                 glue = if on { glue & !bits::GLUE_OFF } else { glue | bits::GLUE_OFF };
                 ui.add_enabled_ui(on, |ui| {
                     let mut points = glue & bits::GLUE_TO_CONNECTION_POINTS != 0;
-                    ui.checkbox(&mut points, "Connection points").on_hover_text("Off: an end attaches to the shape as a whole, never to a point");
+                    ui.checkbox(&mut points, i18n::tr("options.points")).on_hover_text(i18n::tr("options.points_hint"));
                     glue = if points { glue | bits::GLUE_TO_CONNECTION_POINTS } else { glue & !bits::GLUE_TO_CONNECTION_POINTS };
-                    for (bit, name) in [(bits::GLUE_TO_GUIDES, "Ruler guides"), (bits::GLUE_TO_HANDLES, "Shape handles"), (bits::GLUE_TO_VERTICES, "Shape vertices"), (bits::GLUE_TO_GEOMETRY, "Shape outlines")] {
+                    for (bit, name) in [(bits::GLUE_TO_GUIDES, i18n::tr("options.guides")), (bits::GLUE_TO_HANDLES, i18n::tr("options.handles")), (bits::GLUE_TO_VERTICES, i18n::tr("options.vertices")), (bits::GLUE_TO_GEOMETRY, i18n::tr("options.outlines"))] {
                         let mut set = glue & bit != 0;
-                        ui.checkbox(&mut set, format!("{name} (kept in the file; not used here yet)")).on_hover_text("Saved with the drawing for other programs; LayoutCraft attaches only to connection points and whole shapes");
+                        ui.checkbox(&mut set, i18n::trf("options.glue_unused", &[("name", &name)])).on_hover_text(i18n::tr("options.unused_hint"));
                         glue = if set { glue | bit } else { glue & !bit };
                     }
                 });
-                ui.checkbox(&mut avoid, "Route connectors around other shapes").on_hover_text("Off by default: a connector routed again after a glued shape moves may pass through other shapes. On: it keeps clear of them (worked out when a shape moves; until the drawing is closed)");
+                ui.checkbox(&mut avoid, i18n::tr("options.avoid")).on_hover_text(i18n::tr("options.avoid_hint"));
             });
             if !has_drawing {
-                ui.label("No drawing is open.");
+                ui.label(i18n::tr("options.no_drawing"));
             }
             ui.separator();
 
-            ui.heading("AutoRecover");
+            ui.heading(i18n::tr("options.autorecover"));
             ui.horizontal(|ui| {
                 let before = self.autorecover;
-                ui.checkbox(&mut self.autorecover.on, "Keep a copy of unsaved changes every");
+                ui.checkbox(&mut self.autorecover.on, i18n::tr("options.autorecover_keep"));
                 egui::ComboBox::from_id_salt("autorecover-minutes")
-                    .selected_text(format!("{} min", self.autorecover.minutes))
+                    .selected_text(i18n::trf("options.minutes", &[("count", &self.autorecover.minutes.to_string())]))
                     .show_ui(ui, |ui| {
                         for minutes in autorecover::MINUTES {
-                            ui.selectable_value(&mut self.autorecover.minutes, minutes, format!("{minutes} min"));
+                            ui.selectable_value(&mut self.autorecover.minutes, minutes, i18n::trf("options.minutes", &[("count", &minutes.to_string())]));
                         }
                     });
                 if before != self.autorecover {
@@ -409,8 +409,8 @@ impl LayoutCraftApp {
             });
             ui.separator();
 
-            ui.heading("Keyboard shortcuts");
-            ui.label("Choose Change and press the new keys (Ctrl or Alt with one key); Esc cancels. The Tools, Arrange, Text and View keys below can be changed; the editing keys (Ctrl+C, Ctrl+V, Ctrl+Z, F2 ...) stay fixed.");
+            ui.heading(i18n::tr("options.shortcuts"));
+            ui.label(i18n::tr("options.shortcuts_note"));
             let capturing = self.shortcut_capture.is_some();
             for (group, rows) in shortcuts::groups() {
                 egui::CollapsingHeader::new(group).default_open(true).show(ui, |ui| {
@@ -419,16 +419,16 @@ impl LayoutCraftApp {
                             ui.label(shortcut.label);
                             ui.monospace(self.key_bindings.binding(shortcut.id).map(|binding| binding.display()).unwrap_or_default());
                             if self.shortcut_capture.as_deref() == Some(shortcut.id) {
-                                ui.label(egui::RichText::new("Press keys (Esc cancels)...").strong());
+                                ui.label(egui::RichText::new(i18n::tr("options.press_keys")).strong());
                             } else {
-                                let change = ui.add_enabled(!capturing, egui::Button::new("Change"));
-                                ui.ctx().accesskit_node_builder(change.id, |node| node.set_label(format!("Change {}", shortcut.label)));
+                                let change = ui.add_enabled(!capturing, egui::Button::new(i18n::tr("options.change")));
+                                ui.ctx().accesskit_node_builder(change.id, |node| node.set_label(i18n::trf("options.change_named", &[("name", shortcut.label)])));
                                 if change.clicked() {
                                     shortcut_capture = Some(shortcut.id.to_string());
                                 }
                             }
-                            let reset = ui.add_enabled(self.key_bindings.is_custom(shortcut.id) && !capturing, egui::Button::new("Reset"));
-                            ui.ctx().accesskit_node_builder(reset.id, |node| node.set_label(format!("Reset {} to its default", shortcut.label)));
+                            let reset = ui.add_enabled(self.key_bindings.is_custom(shortcut.id) && !capturing, egui::Button::new(i18n::tr("options.reset")));
+                            ui.ctx().accesskit_node_builder(reset.id, |node| node.set_label(i18n::trf("options.reset_named", &[("name", shortcut.label)])));
                             if reset.clicked() {
                                 reset_shortcut = Some(shortcut.id.to_string());
                             }
@@ -440,7 +440,7 @@ impl LayoutCraftApp {
             if !self.shortcut_message.is_empty() {
                 ui.label(egui::RichText::new(&self.shortcut_message).strong());
             }
-            if ui.button("Reset all shortcuts").clicked() {
+            if ui.button(i18n::tr("options.reset_all")).clicked() {
                 reset_all_shortcuts = true;
             }
         });
@@ -477,9 +477,9 @@ impl LayoutCraftApp {
             ctx.set_theme(preference);
             let stored = appearance::stored_name(preference);
             self.status = match self.remember_setting("appearance.txt", stored) {
-                Ok(()) => format!("UI color mode: {}", appearance::shown_name(preference)),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => format!("UI color mode: {} (it will not be remembered: no settings folder)", appearance::shown_name(preference)),
-                Err(error) => format!("UI color mode: {} (it could not be saved: {error})", appearance::shown_name(preference)),
+                Ok(()) => i18n::trf("options.mode_status", &[("mode", appearance::shown_name(preference))]),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => i18n::trf("options.mode_forgotten", &[("mode", appearance::shown_name(preference))]),
+                Err(error) => i18n::trf("options.mode_unsaved", &[("mode", appearance::shown_name(preference)), ("error", &error.to_string())]),
             };
         }
         if apply_my_shapes {
@@ -489,12 +489,12 @@ impl LayoutCraftApp {
                     Ok(()) => {
                         self.my_shapes = None;
                         if folder.is_empty() {
-                            "My Shapes folder: the default folder.".to_string()
+                            i18n::tr("options.shapes_folder_default")
                         } else {
-                            format!("My Shapes folder: {folder}")
+                            i18n::trf("options.shapes_folder_status", &[("folder", &folder)])
                         }
                     }
-                    Err(error) => format!("Could not keep the My Shapes folder: {error}"),
+                    Err(error) => i18n::trf("options.shapes_folder_failed", &[("error", &error.to_string())]),
                 };
             }
         }
@@ -504,48 +504,48 @@ impl LayoutCraftApp {
                 self.status = match self.remember_setting("template-folder.txt", &format!("{folder}\n")) {
                     Ok(()) => {
                         if folder.is_empty() {
-                            "Template folder: the usual Office template folders.".to_string()
+                            i18n::tr("options.template_folder_default")
                         } else {
-                            format!("Template folder: {folder}")
+                            i18n::trf("options.template_folder_status", &[("folder", &folder)])
                         }
                     }
-                    Err(error) => format!("Could not keep the template folder: {error}"),
+                    Err(error) => i18n::trf("options.template_folder_failed", &[("error", &error.to_string())]),
                 };
             }
         }
         if paper_changed {
             templates::remember_builtin_paper_a4(self.template_a4);
-            self.status = if self.template_a4 { "Built-in templates: A4 paper.".to_string() } else { "Built-in templates: US Letter paper.".to_string() };
+            self.status = if self.template_a4 { i18n::tr("options.a4_on") } else { i18n::tr("options.letter_on") };
         }
         if clear_recent {
             let _ = self.remember_setting("recent.txt", "");
             self.recent_dates.clear();
-            self.status = "Recent list cleared.".to_string();
+            self.status = i18n::tr("options.recent_cleared");
         }
         if let Some(code) = language_changed {
             i18n::set_language(&code);
             match self.remember_setting("language.txt", &code) {
-                Ok(()) => self.status = format!("Language: {}", i18n::language_name(&code)),
-                Err(error) => self.status = format!("Language: {} (it could not be saved: {error})", i18n::language_name(&code)),
+                Ok(()) => self.status = i18n::trf("options.language_status", &[("language", &i18n::language_name(&code))]),
+                Err(error) => self.status = i18n::trf("options.language_unsaved", &[("language", &i18n::language_name(&code)), ("error", &error.to_string())]),
             }
         }
         if let Some(answer) = svg_changed {
             svgimport::set_remembered(answer);
-            self.status = format!("SVG files dropped on the page: {}", svgimport::answer_label(answer));
+            self.status = i18n::trf("options.svg_status", &[("answer", &svgimport::answer_label(answer))]);
         }
         if glue != before_glue {
             let result = self.engine.set_glue_settings(glue);
-            self.finish_edit(&ctx, result, "Changed what connector ends attach to", self.selected.clone());
+            self.finish_edit(&ctx, result, &i18n::tr("options.glue_done"), self.selected.clone());
         }
         if avoid != before_avoid {
             self.engine.set_avoid_shapes(avoid);
-            self.status = if avoid { "Connectors route around other shapes (until the drawing is closed)." } else { "Connectors route between their shapes only." }.to_string();
+            self.status = i18n::tr(if avoid { "options.avoid_on" } else { "options.avoid_off" });
         }
         if route_style != before_route {
             self.engine.set_connector_route_style(route_style);
             self.status = match route_style {
-                layoutcraft_engine::ConnectorRouteStyle::RightAngle => "New connectors: right-angle elbows (until the drawing is closed).".to_string(),
-                layoutcraft_engine::ConnectorRouteStyle::Straight => "New connectors: straight lines (until the drawing is closed).".to_string(),
+                layoutcraft_engine::ConnectorRouteStyle::RightAngle => i18n::tr("options.route_elbows"),
+                layoutcraft_engine::ConnectorRouteStyle::Straight => i18n::tr("options.route_straight"),
             };
         }
         if let Some(id) = shortcut_capture {
@@ -555,14 +555,14 @@ impl LayoutCraftApp {
         if let Some(id) = reset_shortcut {
             self.key_bindings.reset(&id);
             if let Some(shortcut) = shortcuts::find(&id) {
-                self.shortcut_message = format!("{}: back to {}.", shortcut.label, self.key_bindings.binding(&id).map(|binding| binding.display()).unwrap_or_default());
+                self.shortcut_message = i18n::trf("options.back_to", &[("name", shortcut.label), ("keys", &self.key_bindings.binding(&id).map(|binding| binding.display()).unwrap_or_default())]);
             }
             self.save_shortcuts();
         }
         if reset_all_shortcuts {
             self.key_bindings.reset_all();
             self.shortcut_capture = None;
-            self.shortcut_message = "Every listed shortcut is back to its default.".to_string();
+            self.shortcut_message = i18n::tr("options.all_reset");
             self.save_shortcuts();
         }
     }

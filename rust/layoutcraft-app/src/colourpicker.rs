@@ -250,7 +250,7 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
         let recents = recent_colours(ui.ctx());
         if !recents.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Recent");
+                ui.label(super::i18n::tr("colour.recent"));
                 for colour in recents {
                     let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
                     ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(colour[0], colour[1], colour[2]));
@@ -338,7 +338,7 @@ pub(crate) fn button(ui: &mut Ui, rgb: &mut [u8; 3], name: &str) -> egui::Respon
             response.mark_changed();
         }
         ui.horizontal(|ui| {
-            let label = ui.label("Colour code");
+            let label = ui.label(super::i18n::tr("colour.code"));
             let mut text = hex_of(*rgb);
             let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(80.0)).labelled_by(label.id);
             if field.changed() {

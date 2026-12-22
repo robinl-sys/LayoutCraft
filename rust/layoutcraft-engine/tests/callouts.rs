@@ -74,3 +74,25 @@ fn a_callout_has_one_target_and_can_be_let_go() {
     assert_eq!(engine.callouts_json(0).unwrap(), "[]");
     assert!(engine.callout_detach(0, &callout).is_err());
 }
+
+#[test]
+fn a_callout_can_be_a_box_or_an_oval_and_an_unknown_outline_changes_nothing() {
+    let (mut engine, _, target) = two_shapes();
+    let depth = engine.undo_depth();
+    assert!(engine.callout_add_outlined(0, &target, "no", 1.5, 0.5, "star").is_err());
+    assert_eq!(engine.undo_depth(), depth, "nothing was drawn");
+    // the geometry rows written for a shape say what its outline is
+    let rows = |engine: &Engine, id: &str| {
+        let package = engine.package.as_ref().unwrap();
+        let part = package.pages().unwrap()[0].part.clone();
+        let xml = package.text(&part).unwrap().to_string();
+        let at = xml.find(&format!("<Shape ID='{id}'")).unwrap();
+        let shape = &xml[at..at + xml[at..].find("</Shape>").unwrap()];
+        (shape.contains("Ellipse"), shape.contains("Rounding"))
+    };
+    let made: Vec<String> = ["rounded", "box", "oval"].iter().map(|name| engine.callout_add_outlined(0, &target, name, 1.5, 0.5, name).unwrap()).collect();
+    assert_eq!(engine.undo_depth(), depth + 3, "one undo step each");
+    let (rounded, plain, oval) = (rows(&engine, &made[0]), rows(&engine, &made[1]), rows(&engine, &made[2]));
+    assert!(oval.0 && !rounded.0 && !plain.0, "only the oval is an ellipse: {rounded:?} {plain:?} {oval:?}");
+    assert!(rounded.1 && !plain.1, "only the rounded one has rounded corners: {rounded:?} {plain:?}");
+}

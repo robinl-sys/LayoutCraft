@@ -1594,7 +1594,8 @@ impl Server {
             "add_callout" => {
                 let p = self.page(a)?;
                 let target = required_text(a, "target")?;
-                let id = self.engine.callout_add(p, &target, &required_text(a, "text")?, num(a, "width").unwrap_or(1.5), num(a, "height").unwrap_or(0.5))?;
+                let outline = a.get("shape").map(|value| value.as_str().ok_or("shape is rounded, box or oval")).transpose()?.unwrap_or("rounded");
+                let id = self.engine.callout_add_outlined(p, &target, &required_text(a, "text")?, num(a, "width").unwrap_or(1.5), num(a, "height").unwrap_or(0.5), outline)?;
                 Ok(pretty(&json!({ "id": id })))
             }
             "attach_callout" => {

@@ -17252,13 +17252,13 @@ impl LayoutCraftApp {
         self.finish_edit(ctx, result, "Deleted the point", Some(id));
     }
 
-    /// Add a rounded callout with the text "Callout" attached to the selected shape (engine `callout_add`: one undo step) and select it.
-    fn add_callout(&mut self, ctx: &egui::Context) {
+    /// Add a callout with the text "Callout" attached to the selected shape (engine `callout_add_outlined`: one undo step) and select it.
+    fn add_callout(&mut self, ctx: &egui::Context, outline: &str) {
         let Some(id) = self.selected.clone().filter(|_| self.extra_selected.is_empty()) else {
             self.status = "Select one shape to add a callout to.".to_string();
             return;
         };
-        let made = self.engine.callout_add(self.page_index, &id, "Callout", 1.5, 0.5);
+        let made = self.engine.callout_add_outlined(self.page_index, &id, "Callout", 1.5, 0.5, outline);
         let result = made.as_ref().map(|_| ()).map_err(|error| error.clone());
         self.finish_edit(ctx, result, "Added a callout", made.ok());
     }
@@ -21702,6 +21702,8 @@ impl eframe::App for LayoutCraftApp {
                             pick(ui, "Edit text", true, Action::EditText);
                             if single_shape.is_some() && !connector_selected {
                                 pick(ui, "Add callout", true, Action::AddCallout);
+                                pick(ui, "Add box callout", true, Action::AddCalloutAs("box"));
+                                pick(ui, "Add oval callout", true, Action::AddCalloutAs("oval"));
                             }
                             if callout_selected {
                                 pick(ui, "Detach callout", true, Action::DetachCallout);
@@ -24194,7 +24196,8 @@ impl LayoutCraftApp {
                 };
                 self.finish_edit(&ctx, result, if pin { "Kept the route of the connector" } else { "The connector is routed automatically" }, selected);
             }
-            Some(Action::AddCallout) => self.add_callout(&ctx),
+            Some(Action::AddCallout) => self.add_callout(&ctx, "rounded"),
+            Some(Action::AddCalloutAs(outline)) => self.add_callout(&ctx, outline),
             Some(Action::DetachCallout) => self.detach_callout(&ctx),
             Some(Action::MakeList(direction)) => self.make_list(&ctx, direction),
             Some(Action::AddToList) => self.add_to_list(&ctx),
@@ -24607,6 +24610,8 @@ enum Action {
     InsertOnConnector(i32),
     /// Add a callout attached to the selected shape (right-click menu).
     AddCallout,
+    /// Add a callout with this outline (`Engine::callout_add_outlined`).
+    AddCalloutAs(&'static str),
     /// Let the selected callout go from its target, staying on the page.
     DetachCallout,
     /// Put the selected shapes into a new list in this direction (0 left to right, 1 right to left, 2 top to bottom, 3 bottom to top).

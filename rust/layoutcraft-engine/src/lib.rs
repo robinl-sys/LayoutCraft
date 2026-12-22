@@ -1362,6 +1362,17 @@ impl Engine {
     /// Placed as Visio places a callout dropped on a target: its left edge 0.554 in right of the target's left edge and its bottom 0.252 in above
     /// the target's top (see `docs/45-containers.md`). `width` and `height` are kept between 0.2 and 20 in.
     pub fn callout_add(&mut self, page: usize, target: &str, text: &str, width: f64, height: f64) -> Result<String, String> {
+        self.callout_add_outlined(page, target, text, width, height, "rounded")
+    }
+
+    /// [`Engine::callout_add`] with the outline chosen: `rounded` (rounded rectangle), `box` (rectangle) or `oval` (ellipse).
+    pub fn callout_add_outlined(&mut self, page: usize, target: &str, text: &str, width: f64, height: f64, outline: &str) -> Result<String, String> {
+        let kind = match outline {
+            "rounded" => 1,
+            "box" => 0,
+            "oval" => 2,
+            _ => return Err(format!("no callout outline {outline}: rounded, box or oval")),
+        };
         let target = target.trim();
         let b = self.boxes(page).get(target).copied().ok_or_else(|| format!("no shape {target}"))?;
         let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
@@ -1371,7 +1382,7 @@ impl Engine {
         let (w, h) = (width.clamp(0.2, 20.0), height.clamp(0.2, 20.0));
         let (x0, y0) = (left + 0.554, top + 0.252);
         let depth = self.undo_depth();
-        let id = self.draw(page, 1, x0, y0, x0 + w, y0 + h)?;
+        let id = self.draw(page, kind, x0, y0, x0 + w, y0 + h)?;
         let made = (|| -> Result<(), String> {
             self.edit(page, 8, &format!("{id}\n{text}"), 0.0, 0.0, 0.0, 0.0, 0)?;
             self.callout_attach(page, &id, target)?;

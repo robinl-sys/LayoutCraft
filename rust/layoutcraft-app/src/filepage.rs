@@ -8,10 +8,10 @@ use super::{iso_from_unix, name_control, read_recent, recent_file, ribbon, Actio
 /// The empty drawings offered: name, paper, page width and height in inches, and whether it measures in millimetres.
 /// The first is what "New" makes.
 const BLANK_PAGES: [(&str, &str, f64, f64, bool); 4] = [
-    ("Blank drawing", "Letter, landscape", 11.0, 8.5, false),
-    ("Letter portrait", "8.5 \u{d7} 11 in", 8.5, 11.0, false),
-    ("A4 landscape", "297 \u{d7} 210 mm", 297.0 / 25.4, 210.0 / 25.4, true),
-    ("A4 portrait", "210 \u{d7} 297 mm", 210.0 / 25.4, 297.0 / 25.4, true),
+    ("file.tile_blank", "file.tile_letter_landscape", 11.0, 8.5, false),
+    ("file.tile_letter_portrait", "8.5 \u{d7} 11 in", 8.5, 11.0, false),
+    ("file.tile_a4_landscape", "297 \u{d7} 210 mm", 297.0 / 25.4, 210.0 / 25.4, true),
+    ("file.tile_a4_portrait", "210 \u{d7} 297 mm", 210.0 / 25.4, 297.0 / 25.4, true),
 ];
 
 /// A button showing an empty page of the given shape (width over height) with the name and paper under it.
@@ -339,7 +339,9 @@ impl LayoutCraftApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
                     for (name, paper, width, height, metric) in BLANK_PAGES {
-                        if page_tile(ui, name, paper, (width / height) as f32).clicked() {
+                        // a paper size in figures is the same in every language
+                        let paper = if paper.starts_with("file.") { i18n::tr(paper) } else { paper.to_string() };
+                        if page_tile(ui, &i18n::tr(name), &paper, (width / height) as f32).clicked() {
                             action = Some(Action::NewSized(width, height, metric));
                         }
                     }

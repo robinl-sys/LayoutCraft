@@ -647,5 +647,10 @@
   "file.load": "Load",
   "file.no_recent": "No drawings opened yet.",
   "file.choose": "Choose a file...",
-  "file.browser_note": "A drawing can also be dropped onto the window. The browser build keeps no list of recent files."
+  "file.browser_note": "A drawing can also be dropped onto the window. The browser build keeps no list of recent files.",
+  "file.tile_blank": "Blank drawing",
+  "file.tile_letter_landscape": "Letter, landscape",
+  "file.tile_letter_portrait": "Letter portrait",
+  "file.tile_a4_landscape": "A4 landscape",
+  "file.tile_a4_portrait": "A4 portrait"
 }

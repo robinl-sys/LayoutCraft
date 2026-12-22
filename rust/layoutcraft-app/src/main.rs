@@ -16898,8 +16898,9 @@ impl LayoutCraftApp {
                         _ => egui::RichText::new(label).underline(),
                     };
                     let button = ui.add_enabled(enabled, egui::Button::new(text).selected(on).min_size(egui::vec2(24.0, 0.0)));
-                    name_control(ui, &button, ["Bold", "Italic", "Underline"][usize::from(key == "italic") + 2 * usize::from(key == "underline")]);
-                    if button.on_hover_text(key).clicked() {
+                    let name = i18n::tr(["textfmt.bold", "textfmt.italic", "textfmt.underline"][usize::from(key == "italic") + 2 * usize::from(key == "underline")]);
+                    name_control(ui, &button, &name);
+                    if button.on_hover_text(name).clicked() {
                         *action = Some(Action::StyleSelected(serde_json::json!({ key: !on }).to_string()));
                     }
                 }
@@ -16907,38 +16908,39 @@ impl LayoutCraftApp {
             "p:strike" => {
                 let [struck, capitals, raised, lowered, small] = self.selection_text_flags();
                 let on = enabled && struck;
-                let button = ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(if short { "S" } else { "Strike" }).strikethrough()).selected(on).min_size(egui::vec2(24.0, 0.0)));
-                name_control(ui, &button, "Strikethrough");
-                if button.on_hover_text("Strikethrough of the whole text").clicked() {
+                let button = ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(i18n::tr(if short { "textfmt.strike_short" } else { "textfmt.strike" })).strikethrough()).selected(on).min_size(egui::vec2(24.0, 0.0)));
+                name_control(ui, &button, &i18n::tr("textfmt.strikethrough"));
+                if button.on_hover_text(i18n::tr("textfmt.strikethrough_hint")).clicked() {
                     *action = Some(Action::FormatText(serde_json::json!({ "cells": { "Strikethru": if on { "0" } else { "1" } } })));
                 }
                 let on = enabled && capitals;
-                let button = ui.add_enabled(enabled, egui::Button::new(if short { "AA" } else { "Caps" }).selected(on));
-                name_control(ui, &button, "All capitals");
-                if button.on_hover_text("All capitals for the whole text").clicked() {
+                let button = ui.add_enabled(enabled, egui::Button::new(i18n::tr(if short { "textfmt.caps_short" } else { "textfmt.caps" })).selected(on));
+                name_control(ui, &button, &i18n::tr("textfmt.all_capitals"));
+                if button.on_hover_text(i18n::tr("textfmt.all_capitals_hint")).clicked() {
                     *action = Some(Action::FormatText(serde_json::json!({ "cells": { "Case": if on { "0" } else { "1" } } })));
                 }
                 // raised and lowered text (one or the other), and small capitals
                 for (long, brief, name, on, spec) in [
-                    ("Superscript", "x\u{b2}", "Superscript", raised, serde_json::json!({ "cells": { "Pos": if raised && enabled { "0" } else { "1" } } })),
-                    ("Subscript", "x\u{2082}", "Subscript", lowered, serde_json::json!({ "cells": { "Pos": if lowered && enabled { "0" } else { "2" } } })),
-                    ("Small caps", "aA", "Small capitals", small, if small && enabled { serde_json::json!({ "clear": SMALL_CAPITALS }) } else { serde_json::json!({ "set": SMALL_CAPITALS }) }),
+                    ("textfmt.superscript", "textfmt.superscript_short", "textfmt.superscript", raised, serde_json::json!({ "cells": { "Pos": if raised && enabled { "0" } else { "1" } } })),
+                    ("textfmt.subscript", "textfmt.subscript_short", "textfmt.subscript", lowered, serde_json::json!({ "cells": { "Pos": if lowered && enabled { "0" } else { "2" } } })),
+                    ("textfmt.small_caps", "textfmt.small_caps_short", "textfmt.small_capitals", small, if small && enabled { serde_json::json!({ "clear": SMALL_CAPITALS }) } else { serde_json::json!({ "set": SMALL_CAPITALS }) }),
                 ] {
-                    let button = ui.add_enabled(enabled, egui::Button::new(if short { brief } else { long }).selected(enabled && on).min_size(egui::vec2(24.0, 0.0)));
-                    name_control(ui, &button, name);
-                    if button.on_hover_text(format!("{name}, for the whole text")).clicked() {
+                    let button = ui.add_enabled(enabled, egui::Button::new(i18n::tr(if short { brief } else { long })).selected(enabled && on).min_size(egui::vec2(24.0, 0.0)));
+                    let name = i18n::tr(name);
+                    name_control(ui, &button, &name);
+                    if button.on_hover_text(i18n::trf("textfmt.whole_hint", &[("name", &name)])).clicked() {
                         *action = Some(Action::FormatText(spec));
                     }
                 }
                 // in the ribbon: a letter over a bar of the colour the text has now
                 let colour = primary.as_ref().and_then(|shape| shape.text_color.as_deref()).and_then(typed_colour);
-                let button = ui.add_enabled(enabled, egui::Button::new(if short { "A" } else { "Text colour..." }).min_size(egui::vec2(24.0, 0.0)));
-                name_control(ui, &button, "Text colour");
+                let button = ui.add_enabled(enabled, egui::Button::new(i18n::tr(if short { "textfmt.colour_short" } else { "textfmt.colour_more" })).min_size(egui::vec2(24.0, 0.0)));
+                name_control(ui, &button, &i18n::tr("textfmt.colour"));
                 if let (true, Some([r, g, b])) = (short, colour) {
                     let bar = egui::Rect::from_min_max(button.rect.left_bottom() + egui::vec2(4.0, -5.0), button.rect.right_bottom() + egui::vec2(-4.0, -2.0));
                     ui.painter().rect(bar, 0.0, egui::Color32::from_rgb(r, g, b), egui::Stroke::new(1.0, ui.visuals().weak_text_color()), egui::StrokeKind::Outside);
                 }
-                if button.on_hover_text("Colour of the text of the selected shapes").clicked() {
+                if button.on_hover_text(i18n::tr("textfmt.colour_hint")).clicked() {
                     *action = Some(Action::ColourDialog("textColor"));
                     if !short {
                         ui.close();
@@ -16947,17 +16949,18 @@ impl LayoutCraftApp {
             }
             "p:alignL" => {
                 let current = primary.as_ref().and_then(|shape| shape.align.clone());
-                for (label, model, cell, tip) in [("Left", "left", "0", "Align text left"), ("Centre", "center", "1", "Centre text"), ("Right", "right", "2", "Align text right"), ("Justify", "justify", "3", "Justify text")] {
+                for (label, model, cell, tip) in [("textfmt.left", "left", "0", "textfmt.left_tip"), ("textfmt.centre", "center", "1", "textfmt.centre_tip"), ("textfmt.right", "right", "2", "textfmt.right_tip"), ("textfmt.justify", "justify", "3", "textfmt.justify_tip")] {
                     let chosen = current.as_deref() == Some(model);
-                    let button = if short { align_button(ui, model, tip, enabled, chosen) } else { ui.add_enabled(enabled, egui::Button::new(label).selected(chosen)) };
-                    if button.on_hover_text(tip).clicked() {
+                    let tip = i18n::tr(tip);
+                    let button = if short { align_button(ui, model, &tip, enabled, chosen) } else { ui.add_enabled(enabled, egui::Button::new(i18n::tr(label)).selected(chosen)) };
+                    if button.on_hover_text(&tip).clicked() {
                         *action = Some(Action::FormatText(serde_json::json!({ "para": { "HorzAlign": cell } })));
                     }
                 }
             }
             "p:indLeft" => {
                 ui.add_enabled_ui(enabled, |ui| {
-                    ui.menu_button("Indent \u{25be}", |ui| {
+                    ui.menu_button(i18n::tr("textfmt.indent"), |ui| {
                         for inches in INDENTS_IN {
                             if ui.button(format!("{inches} in")).clicked() {
                                 *action = Some(Action::FormatText(indent_spec(inches)));
@@ -16966,12 +16969,12 @@ impl LayoutCraftApp {
                         }
                     })
                     .response
-                    .on_hover_text("Left indent of the whole text");
+                    .on_hover_text(i18n::tr("textfmt.indent_hint"));
                 });
             }
             "p:lineSp" => {
                 ui.add_enabled_ui(enabled, |ui| {
-                    ui.menu_button(if short { "Spacing \u{25be}" } else { "Line spacing \u{25be}" }, |ui| {
+                    ui.menu_button(i18n::tr(if short { "textfmt.spacing" } else { "textfmt.line_spacing" }), |ui| {
                         for multiple in LINE_SPACINGS {
                             if ui.button(format!("{multiple}")).clicked() {
                                 *action = Some(Action::FormatText(line_spacing_spec(multiple)));
@@ -16980,40 +16983,41 @@ impl LayoutCraftApp {
                         }
                     })
                     .response
-                    .on_hover_text("Line spacing of the whole text, in lines");
+                    .on_hover_text(i18n::tr("textfmt.line_spacing_hint"));
                 });
                 // and from top to bottom, in the shape's text block
                 ui.separator();
                 let place = primary.as_ref().and_then(|shape| shape.v_align.clone());
-                for (label, model, tip) in [("Top", "top", "Align text to the top"), ("Middle", "middle", "Align text to the middle"), ("Bottom", "bottom", "Align text to the bottom")] {
+                for (label, model, tip) in [("textfmt.top", "top", "textfmt.top_tip"), ("textfmt.middle", "middle", "textfmt.middle_tip"), ("textfmt.bottom", "bottom", "textfmt.bottom_tip")] {
                     let chosen = place.as_deref() == Some(model);
-                    let button = if short { v_align_button(ui, model, tip, enabled, chosen) } else { ui.add_enabled(enabled, egui::Button::new(label).selected(chosen)) };
-                    if button.on_hover_text(tip).clicked() {
+                    let tip = i18n::tr(tip);
+                    let button = if short { v_align_button(ui, model, &tip, enabled, chosen) } else { ui.add_enabled(enabled, egui::Button::new(i18n::tr(label)).selected(chosen)) };
+                    if button.on_hover_text(&tip).clicked() {
                         *action = Some(Action::StyleSelected(serde_json::json!({ "vAlign": model }).to_string()));
                     }
                 }
             }
             "p:shadow" => {
                 let on = primary.as_ref().is_some_and(|shape| shape.shadow.is_some());
-                if ui.add_enabled(enabled, egui::Button::new("Shadow").selected(on)).on_hover_text("Shadow of the selected shapes").clicked() {
+                if ui.add_enabled(enabled, egui::Button::new(i18n::tr("textfmt.shadow")).selected(on)).on_hover_text(i18n::tr("textfmt.shadow_hint")).clicked() {
                     *action = Some(Action::StyleSelected(shadow_style(!on)));
                 }
                 // the other effects, each a check box that shows what the shape has
                 let has = |pick: fn(&Shape) -> bool| primary.as_ref().is_some_and(pick);
                 for (name, tip, on, style) in [
-                    ("Glow", "A soft coloured edge round the selected shapes", has(|shape| shape.glow.is_some()), serde_json::json!({ "glowPx": 8, "glowColor": "#5b9bd5" })),
-                    ("Soft edges", "Edges that fade out", has(|shape| shape.soft_edge.is_some()), serde_json::json!({ "softEdgesPx": 4 })),
-                    ("Reflection", "A mirror image under the selected shapes", has(|shape| shape.reflection.is_some()), serde_json::json!({ "reflection": true })),
+                    ("textfmt.glow", "textfmt.glow_tip", has(|shape| shape.glow.is_some()), serde_json::json!({ "glowPx": 8, "glowColor": "#5b9bd5" })),
+                    ("textfmt.soft", "textfmt.soft_tip", has(|shape| shape.soft_edge.is_some()), serde_json::json!({ "softEdgesPx": 4 })),
+                    ("textfmt.reflection", "textfmt.reflection_tip", has(|shape| shape.reflection.is_some()), serde_json::json!({ "reflection": true })),
                 ] {
                     let mut ticked = on;
-                    if ui.add_enabled(enabled, egui::Checkbox::new(&mut ticked, name)).on_hover_text(tip).changed() {
+                    if ui.add_enabled(enabled, egui::Checkbox::new(&mut ticked, i18n::tr(name))).on_hover_text(i18n::tr(tip)).changed() {
                         *action = Some(Action::StyleSelected(effect_style(style, ticked).to_string()));
                     }
                 }
             }
             "p:fontFamily" => {
                 let (name, replaced) = self.selected_font().unwrap_or_default();
-                let mut label = if name.is_empty() { "Font family".to_string() } else { name.clone() };
+                let mut label = if name.is_empty() { i18n::tr("textfmt.family") } else { name.clone() };
                 // in the ribbon a long name is cut, so that the group keeps its width
                 if short && label.chars().count() > 14 {
                     label = format!("{}\u{2026}", label.chars().take(13).collect::<String>());
@@ -17023,14 +17027,14 @@ impl LayoutCraftApp {
                     title = title.color(appearance::chrome(ui.visuals().dark_mode).error);
                 }
                 let tip = match &replaced {
-                    Some(found) => format!("{} is not installed here: {} is drawn instead. The file keeps {}.", found.requested, found.used, found.requested),
-                    None => "Font family of the selected shapes".to_string(),
+                    Some(found) => i18n::trf("textfmt.replaced", &[("requested", &found.requested), ("used", &found.used)]),
+                    None => i18n::tr("textfmt.family_hint"),
                 };
                 let families = self.font_list.get_or_insert_with(installed_font_families).clone();
                 let filter = &mut self.font_filter;
                 ui.add_enabled_ui(enabled, |ui| {
                     ui.menu_button(title, |ui| {
-                        ui.add(egui::TextEdit::singleline(filter).hint_text("Search fonts").desired_width(200.0));
+                        ui.add(egui::TextEdit::singleline(filter).hint_text(i18n::tr("textfmt.search_fonts")).desired_width(200.0));
                         let needle = filter.to_lowercase();
                         let shown: Vec<&String> = families.iter().filter(|family| needle.is_empty() || family.to_lowercase().contains(&needle)).collect();
                         egui::ScrollArea::vertical().max_height(280.0).show_rows(ui, 20.0, shown.len(), |ui, rows| {
@@ -17043,7 +17047,7 @@ impl LayoutCraftApp {
                             }
                         });
                         if shown.is_empty() {
-                            ui.label("No installed font matches.");
+                            ui.label(i18n::tr("textfmt.no_font"));
                         }
                     })
                     .response
@@ -17056,7 +17060,7 @@ impl LayoutCraftApp {
                 let in_points = |px: Option<f64>| px.map_or(12.0, |px| (px * 72.0 / 96.0 * 10.0).round() / 10.0);
                 let points = in_points(px);
                 let step = |ui: &mut egui::Ui, label: &str, delta: f64, action: &mut Option<Action>| {
-                    if ui.add_enabled(enabled, egui::Button::new(label)).on_hover_text(format!("Font size {points} pt")).clicked() {
+                    if ui.add_enabled(enabled, egui::Button::new(label)).on_hover_text(i18n::trf("textfmt.size_hint", &[("points", &points.to_string())])).clicked() {
                         *action = Some(Action::StyleSelected(serde_json::json!({ "fontPt": stepped_font_size(px, delta) }).to_string()));
                     }
                 };
@@ -17069,14 +17073,14 @@ impl LayoutCraftApp {
                 let mut typed = shown;
                 let field = ui
                     .add_enabled(enabled, egui::DragValue::new(&mut typed).speed(0.0).custom_formatter(|points, _| points.to_string()).suffix(" pt").update_while_editing(false))
-                    .on_hover_text("Font size: click and type");
-                ui.ctx().accesskit_node_builder(field.id, |node| node.set_label("Font size in points"));
+                    .on_hover_text(i18n::tr("textfmt.type_hint"));
+                ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(i18n::tr("textfmt.size_label")));
                 if field.changed() && typed != shown {
                     if FONT_SIZES.contains(&typed) {
                         let target = held.unwrap_or_else(|| self.all_selected());
                         *action = Some(Action::StyleShapes(target, serde_json::json!({ "fontPt": typed }).to_string()));
                     } else {
-                        *action = Some(Action::Say(format!("Type a font size from {} to {} points.", FONT_SIZES.start(), FONT_SIZES.end())));
+                        *action = Some(Action::Say(i18n::trf("textfmt.size_range", &[("from", &FONT_SIZES.start().to_string()), ("to", &FONT_SIZES.end().to_string())])));
                     }
                 }
                 if !field.has_focus() {
@@ -17087,9 +17091,9 @@ impl LayoutCraftApp {
                 step(ui, "A+", 1.0, action);
             }
             _ => {
-                let (label, key) = if id == "p:fillColor" { ("Fill", "fill") } else { ("Line", "line") };
+                let (label, key) = if id == "p:fillColor" { (i18n::tr("textfmt.fill"), "fill") } else { (i18n::tr("textfmt.line"), "line") };
                 // a menu inside a menu draws its own arrow; the drop-down arrow is only for the one on the ribbon
-                let label = if egui::containers::menu::is_in_menu(ui) { label.to_string() } else { format!("{label} \u{25be}") };
+                let label = if egui::containers::menu::is_in_menu(ui) { label.clone() } else { format!("{label} \u{25be}") };
                 // a connector has a line (and line ends) but no fill
                 let enabled = enabled || (key == "line" && self.can_set_line_ends());
                 ui.add_enabled_ui(enabled, |ui| {
@@ -17107,12 +17111,12 @@ impl LayoutCraftApp {
                                     ui.close();
                                 }
                             }
-                            if ui.button("none").clicked() {
+                            if ui.button(i18n::tr("textfmt.none")).clicked() {
                                 *action = Some(Action::StyleSelected(serde_json::json!({ key: "none" }).to_string()));
                                 ui.close();
                             }
                         });
-                        if ui.button("More colours...").clicked() {
+                        if ui.button(i18n::tr("textfmt.more_colours")).clicked() {
                             *action = Some(Action::ColourDialog(key));
                             ui.close();
                         }

@@ -15765,16 +15765,16 @@ impl LayoutCraftApp {
         if !self.quit_ask {
             return;
         }
-        let name = self.loaded_path.as_ref().and_then(|path| path.file_name()).and_then(|name| name.to_str()).unwrap_or("this drawing").to_string();
+        let name = self.loaded_path.as_ref().and_then(|path| path.file_name()).and_then(|name| name.to_str()).map_or_else(|| i18n::tr("quit.this_drawing"), str::to_string);
         let (mut save, mut quit, mut cancel) = (false, false, false);
         let modal = egui::Modal::new(egui::Id::new("quit-question")).show(ctx, |ui| {
             ui.set_width(340.0);
-            ui.heading("Do you really want to quit?");
-            ui.label(format!("{name} has changes that are not saved."));
+            ui.heading(i18n::tr("quit.title"));
+            ui.label(i18n::trf("quit.unsaved", &[("name", name.as_str())]));
             ui.horizontal(|ui| {
-                save = ui.button("Save and quit").clicked();
-                quit = ui.button("Quit without saving").clicked();
-                cancel = ui.button("Cancel").clicked();
+                save = ui.button(i18n::tr("quit.save")).clicked();
+                quit = ui.button(i18n::tr("quit.without")).clicked();
+                cancel = ui.button(i18n::tr("common.cancel")).clicked();
             });
         });
         if save {
@@ -20808,11 +20808,11 @@ impl eframe::App for LayoutCraftApp {
         if self.pending_open.is_some() {
             egui::Panel::top("pending").show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.colored_label(appearance::chrome(ui.visuals().dark_mode).warning, "Unsaved changes.");
-                    if ui.button("Discard and continue").clicked() {
+                    ui.colored_label(appearance::chrome(ui.visuals().dark_mode).warning, i18n::tr("discard.unsaved"));
+                    if ui.button(i18n::tr("discard.confirm")).clicked() {
                         action = Some(Action::ConfirmDiscard);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(i18n::tr("common.cancel")).clicked() {
                         action = Some(Action::CancelDiscard);
                     }
                 });

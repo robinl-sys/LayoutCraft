@@ -453,5 +453,12 @@
   "shortcuts.search": "Search shortcuts",
   "shortcuts.search_hint": "Keys or action, e.g. zoom or Ctrl+",
   "shortcuts.count": "{count} shortcuts",
-  "shortcuts.no_match": "No shortcut matches \"{query}\"."
+  "shortcuts.no_match": "No shortcut matches \"{query}\".",
+  "quit.title": "Do you really want to quit?",
+  "quit.unsaved": "{name} has changes that are not saved.",
+  "quit.this_drawing": "this drawing",
+  "quit.save": "Save and quit",
+  "quit.without": "Quit without saving",
+  "discard.unsaved": "Unsaved changes.",
+  "discard.confirm": "Discard and continue"
 }

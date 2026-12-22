@@ -323,6 +323,24 @@ fn process_documentation_lists_processes_elements_lanes_and_the_diagram() {
     let back = layoutcraft_engine::workbook::workbook_csv(&doc.xlsx, Some("Elements")).expect("a workbook");
     assert_eq!(back.lines().count(), doc.csv.lines().count(), "{back}");
     assert!(back.starts_with("Name,Type,Pool / lane,Documentation") && back.contains("Check order,User task,"), "{back}");
+    // and as a Word document: the picture, the table and no markup from the model
+    let docx = engine.bpmn_documentation_docx(0).expect("a document");
+    let mut package = zip::ZipArchive::new(std::io::Cursor::new(docx)).expect("a package");
+    let mut body = String::new();
+    std::io::Read::read_to_string(&mut package.by_name("word/document.xml").expect("the body"), &mut body).unwrap();
+    assert!(body.contains("Check order") && body.contains("Shop / Warehouse") && body.contains("r:embed") && body.contains("tblHeader"), "{body:.300}");
+    assert!(package.by_name("word/media/diagram.png").is_ok(), "the diagram picture");
+    // every XML part is well formed
+    for i in 0..package.len() {
+        let mut part = package.by_index(i).unwrap();
+        let name = part.name().unwrap().to_string();
+        if name.ends_with(".png") {
+            continue;
+        }
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut part, &mut text).unwrap();
+        roxmltree::Document::parse(&text).unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
     // text from the model is escaped, and the documentation of a task is in its row
     let xml = br#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="urn:t">
   <process id="P" name="Escaped &amp; process">

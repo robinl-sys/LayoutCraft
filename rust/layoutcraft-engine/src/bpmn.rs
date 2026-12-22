@@ -1054,6 +1054,9 @@ pub struct BpmnDocumentation {
     pub csv: String,
     /// The elements table as an Excel workbook.
     pub xlsx: Vec<u8>,
+    /// The page's name, and the table's rows, for `bpmn_documentation_docx`.
+    title: String,
+    rows: Vec<ElementRow>,
     /// What the page cannot say as BPMN, carried over from the export.
     pub notes: Vec<String>,
 }
@@ -1112,9 +1115,8 @@ fn elements_to_csv(rows: &[ElementRow]) -> String {
 
 /// The elements table as an Excel workbook (`.xlsx`, one sheet "Elements", text cells only, so nothing in it is a formula).
 fn elements_to_xlsx(rows: &[ElementRow]) -> Result<Vec<u8>, String> {
-    use std::io::Write;
-    // XML 1.0 has no other control characters; a cell holds at most 32767 characters
-    let escape = |text: &str| escape_html(&text.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}'))).take(32_767).collect::<String>());
+    // a cell holds at most 32767 characters
+    let escape = |text: &str| escape_html(&xml_text(text).chars().take(32_767).collect::<String>());
     let mut table = vec![["Name", "Type", "Pool / lane", "Documentation"].map(str::to_string)];
     table.extend(rows.iter().map(|row| [row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")]));
     let mut sheet = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols><col min=\"1\" max=\"1\" width=\"32\" customWidth=\"1\"/><col min=\"2\" max=\"3\" width=\"24\" customWidth=\"1\"/><col min=\"4\" max=\"4\" width=\"60\" customWidth=\"1\"/></cols><sheetData>");
@@ -1135,16 +1137,81 @@ fn elements_to_xlsx(rows: &[ElementRow]) -> Result<Vec<u8>, String> {
         ("xl/_rels/workbook.xml.rels", format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{RELS}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>")),
         ("xl/worksheets/sheet1.xml", sheet),
     ];
+    zip_parts(parts.iter().map(|(name, text)| (*name, text.as_bytes())))
+}
+
+/// `text` without the control characters XML 1.0 cannot hold.
+fn xml_text(text: &str) -> String {
+    text.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}'))).collect()
+}
+
+/// A ZIP package (an Office file) of the named parts.
+fn zip_parts<'a>(parts: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<Vec<u8>, String> {
+    use std::io::Write;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for (name, text) in &parts {
-        zip.start_file(*name, options).map_err(|e| e.to_string())?;
-        zip.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    for (name, bytes) in parts {
+        zip.start_file(name, options).map_err(|e| e.to_string())?;
+        zip.write_all(bytes).map_err(|e| e.to_string())?;
     }
     Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
+/// The process documentation as a Word document (`.docx`): the title, the picture of the page, the elements table and the notes.
+/// `picture` is a PNG with its size in pixels.
+fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), rows: &[ElementRow], notes: &[String]) -> Result<Vec<u8>, String> {
+    // lines of a text become line breaks inside one run
+    let run = |text: &str, bold: bool| {
+        let body = xml_text(text).split('\n').map(|line| format!("<w:t xml:space=\"preserve\">{}</w:t>", escape_html(line))).collect::<Vec<_>>().join("<w:br/>");
+        format!("<w:r>{}{body}</w:r>", if bold { "<w:rPr><w:b/></w:rPr>" } else { "" })
+    };
+    let paragraph = |style: &str, text: &str| {
+        let style = if style.is_empty() { String::new() } else { format!("<w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>") };
+        format!("<w:p>{style}{}</w:p>", run(text, false))
+    };
+    let mut body = paragraph("Title", title);
+    body.push_str(&paragraph("", "Process documentation made by LayoutCraft from the drawing, based on BPMN 2.0. It describes the diagram; it is not an executable process and not a conformance claim."));
+    body.push_str(&paragraph("Heading1", "Diagram"));
+    // at most 6.5 by 8 inches, at 96 pixels per inch, in EMU
+    let (width, height) = (f64::from(picture.1) / 96.0, f64::from(picture.2) / 96.0);
+    let shrink = (6.5 / width).min(8.0 / height).min(1.0);
+    let (cx, cy) = ((width * shrink * 914_400.0).round() as i64, (height * shrink * 914_400.0).round() as i64);
+    body.push_str(&format!("<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"1\" name=\"Diagram\" descr=\"The process diagram; its elements are listed in the table below\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"diagram.png\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId2\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"));
+    body.push_str(&paragraph("Heading1", "Elements"));
+    let borders: String = ["top", "left", "bottom", "right", "insideH", "insideV"].iter().map(|side| format!("<w:{side} w:val=\"single\" w:sz=\"4\" w:color=\"808080\"/>")).collect();
+    body.push_str(&format!("<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders>{borders}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"2300\"/><w:gridCol w:w=\"1800\"/><w:gridCol w:w=\"1800\"/><w:gridCol w:w=\"3460\"/></w:tblGrid>"));
+    let cells = |texts: [&str; 4], head: bool| {
+        let cells: String = texts.iter().map(|text| format!("<w:tc><w:p>{}</w:p></w:tc>", run(text, head))).collect();
+        format!("<w:tr>{}{cells}</w:tr>", if head { "<w:trPr><w:tblHeader/></w:trPr>" } else { "" })
+    };
+    body.push_str(&cells(["Name", "Type", "Pool / lane", "Documentation"], true));
+    for row in rows {
+        body.push_str(&cells([&row.name, &row.kind, &row.place, &row.documentation.join("\n")], false));
+    }
+    body.push_str("</w:tbl>");
+    if !notes.is_empty() {
+        body.push_str(&paragraph("Heading1", "Notes about this drawing"));
+        for note in notes {
+            body.push_str(&paragraph("", note));
+        }
+    }
+    const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+    const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let style = |id: &str, name: &str, size: u32| format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"{size}\"/></w:rPr></w:style>");
+    let parts = [
+        ("[Content_Types].xml", format!("{HEAD}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>").into_bytes()),
+        ("_rels/.rels", format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{RELS}/officeDocument\" Target=\"word/document.xml\"/></Relationships>").into_bytes()),
+        ("word/_rels/document.xml.rels", format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{RELS}/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId2\" Type=\"{RELS}/image\" Target=\"media/diagram.png\"/></Relationships>").into_bytes()),
+        ("word/styles.xml", format!("{HEAD}<w:styles xmlns:w=\"{W}\">{}{}</w:styles>", style("Title", "Title", 40), style("Heading1", "heading 1", 28)).into_bytes()),
+        ("word/document.xml", format!("{HEAD}<w:document xmlns:w=\"{W}\" xmlns:r=\"{RELS}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\"/></w:sectPr></w:body></w:document>").into_bytes()),
+        ("word/media/diagram.png", picture.0.to_vec()),
+    ];
+    zip_parts(parts.iter().map(|(name, bytes)| (*name, bytes.as_slice())))
+}
+
 /// One row of the elements table: a flow node or a sequence flow, in plain text (not escaped).
+#[derive(Debug, Clone, PartialEq)]
 struct ElementRow {
     name: String,
     kind: String,
@@ -1727,7 +1794,17 @@ impl Engine {
             html.push_str(&format!("<dt><strong>{}</strong></dt><dd>{}</dd>\n", escape_html(term), escape_html(meaning)));
         }
         html.push_str("</dl>\n</body>\n</html>\n");
-        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows), xlsx: elements_to_xlsx(&rows)?, notes: exported.notes })
+        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows), xlsx: elements_to_xlsx(&rows)?, notes: exported.notes, title, rows })
+    }
+
+    /// The process documentation of `page` as a Word document (`.docx`): title, a picture of the page, the elements table and the
+    /// notes. The picture and the table say what `bpmn_documentation` says; the list of processes and the glossary are not in it.
+    pub fn bpmn_documentation_docx(&self, page: usize) -> Result<Vec<u8>, String> {
+        let made = self.bpmn_documentation(page)?;
+        let png = self.png_with_options(page, 2.0, false).ok_or_else(|| format!("no page {page}"))??;
+        // the size stands at a fixed place in a PNG; the picture is twice the page's pixels
+        let side = |at: usize| png.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).ok_or("the page picture has no size");
+        documentation_to_docx(&made.title, (&png, side(16)? / 2, side(20)? / 2), &made.rows, &made.notes)
     }
 
     /// Check the process `page` shows (what `export_bpmn` would write) and say what is wrong, in words, with the shape each finding is about.

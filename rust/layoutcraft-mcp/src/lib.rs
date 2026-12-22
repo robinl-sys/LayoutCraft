@@ -516,15 +516,15 @@ impl Server {
                     craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
                     return Ok(format!("wrote {shown} ({} bytes): one slide per page, each a picture of the page, not editable shapes", bytes.len()));
                 }
-                if format == "bpmn-xlsx" {
-                    let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("an xlsx export needs a path")?;
+                if format == "bpmn-xlsx" || format == "bpmn-docx" {
+                    let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("an xlsx or docx export needs a path")?;
                     let full = self.inside(Some(&json!(shown)))?;
-                    let bytes = self.engine.bpmn_documentation(p)?.xlsx;
+                    let bytes = if format == "bpmn-docx" { self.engine.bpmn_documentation_docx(p)? } else { self.engine.bpmn_documentation(p)?.xlsx };
                     if let Some(dir) = full.parent() {
                         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                     }
                     craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
-                    return Ok(format!("wrote {shown} ({} bytes): the elements table as an Excel workbook", bytes.len()));
+                    return Ok(format!("wrote {shown} ({} bytes): {}", bytes.len(), if format == "bpmn-docx" { "the process documentation as a Word document" } else { "the elements table as an Excel workbook" }));
                 }
                 let text = match format {
                     "svg" => self.engine.svg_described(p, false).ok_or("no document")??,
@@ -537,7 +537,7 @@ impl Server {
                     "graphml" => self.engine.export_graphml(p)?.text,
                     "bpmn-doc" => self.engine.bpmn_documentation(p)?.html,
                     "bpmn-csv" => self.engine.bpmn_documentation(p)?.csv,
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, dot, graphml, bpmn-doc, bpmn-csv, bpmn-xlsx or share".into()),
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, dot, graphml, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -2052,6 +2052,9 @@ mod tests {
         let (err, out) = call(&mut s, "export", json!({"format":"bpmn-xlsx","page":0,"path":"out/elements.xlsx"}));
         assert!(!err && std::fs::read(dir.join("out/elements.xlsx")).unwrap().starts_with(b"PK"), "{out}");
         assert!(call(&mut s, "export", json!({"format":"bpmn-xlsx","page":0})).0, "a workbook needs a path");
+        let (err, out) = call(&mut s, "export", json!({"format":"bpmn-docx","page":0,"path":"out/process.docx"}));
+        assert!(!err && std::fs::read(dir.join("out/process.docx")).unwrap().starts_with(b"PK"), "{out}");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-docx","path":"../p.docx"})).0, "outside the root is refused");
         assert!(call(&mut s, "export", json!({"format":"bpmn-xlsx","path":"../e.xlsx"})).0, "outside the root is refused");
         std::fs::remove_dir_all(&dir).ok();
     }

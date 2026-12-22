@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- BPMN: process documentation can be exported as a Word document (`.docx`) with the diagram picture and the elements table, in File > Export and MCP `export` `bpmn-docx` (#354).
 - BPMN: the process elements table can be exported as an Excel workbook (`.xlsx`), in File > Export and MCP `export` `bpmn-xlsx` (#354).
 - Browser build: the File page offers a file chooser in place of the desktop's Path box and Recent list, which did not work there (#354).
 - A built-in Callouts stencil with ten shapes; dropping one onto a shape attaches it as that shape's callout (#354).

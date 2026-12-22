@@ -23104,13 +23104,13 @@ impl eframe::App for LayoutCraftApp {
         self.draw_data_pane(&ctx);
         if self.help_shortcuts_open {
             let mut open = true;
-            egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).resizable(true).default_width(900.0).default_height(600.0).show(&ctx, |ui| {
+            egui::Window::new(i18n::tr("shortcuts.title")).open(&mut open).collapsible(false).resizable(true).default_width(900.0).default_height(600.0).show(&ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let label = ui.label("Search shortcuts");
-                    ui.add(egui::TextEdit::singleline(&mut self.shortcut_search).desired_width(280.0).hint_text("Keys or action, e.g. zoom or Ctrl+")).labelled_by(label.id);
+                    let label = ui.label(i18n::tr("shortcuts.search"));
+                    ui.add(egui::TextEdit::singleline(&mut self.shortcut_search).desired_width(280.0).hint_text(i18n::tr("shortcuts.search_hint"))).labelled_by(label.id);
                     let count: usize = help::SHORTCUTS.iter().map(|(_, rows)| rows.len()).sum();
                     if self.shortcut_search.trim().is_empty() {
-                        ui.label(egui::RichText::new(format!("{count} shortcuts")).small().weak());
+                        ui.label(egui::RichText::new(i18n::trf("shortcuts.count", &[("count", &count.to_string())])).small().weak());
                     }
                 });
                 ui.separator();
@@ -23142,7 +23142,7 @@ impl eframe::App for LayoutCraftApp {
                         }
                     });
                     if shown == 0 {
-                        ui.label(format!("No shortcut matches \"{}\".", self.shortcut_search.trim()));
+                        ui.label(i18n::trf("shortcuts.no_match", &[("query", self.shortcut_search.trim())]));
                     }
                 });
             });

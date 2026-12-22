@@ -448,5 +448,10 @@
   "fields.label_hover": "The field's label; the name formulas use stays",
   "fields.hidden": "Hidden",
   "fields.hidden_hover": "A hidden field is marked in the file for programs not to show it; it stays listed here, marked as hidden",
-  "fields.save": "Save field"
+  "fields.save": "Save field",
+  "shortcuts.title": "Keyboard shortcuts",
+  "shortcuts.search": "Search shortcuts",
+  "shortcuts.search_hint": "Keys or action, e.g. zoom or Ctrl+",
+  "shortcuts.count": "{count} shortcuts",
+  "shortcuts.no_match": "No shortcut matches \"{query}\"."
 }

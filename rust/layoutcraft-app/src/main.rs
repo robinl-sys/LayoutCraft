@@ -21201,7 +21201,7 @@ impl eframe::App for LayoutCraftApp {
         // minimised, the panel is a narrow column with the button that brings it back
         if self.shapes_open && self.shapes_minimised && !self.full_screen {
             egui::Panel::left("shapes-minimised").resizable(false).default_size(80.0).show(ui, |ui| {
-                if ui.button("Shapes \u{bb}").on_hover_text("Show the Shapes panel").clicked() {
+                if ui.button(i18n::tr("pane.show")).on_hover_text(i18n::tr("pane.show_hint")).clicked() {
                     self.shapes_minimised = false;
                 }
             });
@@ -21218,31 +21218,31 @@ impl eframe::App for LayoutCraftApp {
             let can_replace = self.selected.is_some();
             let pane = egui::Panel::left("shapes").default_size(250.0).resizable(true).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading("Shapes");
+                    ui.heading(i18n::tr("pane.title"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let narrow = ui.small_button("\u{ab}");
-                        name_control(ui, &narrow, "Minimise the Shapes panel");
-                        if narrow.on_hover_text("Narrow the Shapes panel to a column").clicked() {
+                        name_control(ui, &narrow, &i18n::tr("pane.minimise"));
+                        if narrow.on_hover_text(i18n::tr("pane.minimise_hint")).clicked() {
                             self.shapes_minimised = true;
                         }
                     });
                 });
-                let search = ui.add(egui::TextEdit::singleline(&mut self.shape_search).hint_text("Search shapes").desired_width(f32::INFINITY));
-                ui.ctx().accesskit_node_builder(search.id, |node| node.set_label("Search shapes"));
-                ui.menu_button("More shapes \u{25b8}", |ui| {
-                    if ui.button("Open stencil file\u{2026}").clicked() {
+                let search = ui.add(egui::TextEdit::singleline(&mut self.shape_search).hint_text(i18n::tr("pane.search_shapes")).desired_width(f32::INFINITY));
+                ui.ctx().accesskit_node_builder(search.id, |node| node.set_label(i18n::tr("pane.search_shapes")));
+                ui.menu_button(i18n::tr("pane.more_shapes"), |ui| {
+                    if ui.button(i18n::tr("pane.open_stencil")).clicked() {
                         open_stencil = true;
                         ui.close();
                     }
-                    if ui.button("New stencil").clicked() {
+                    if ui.button(i18n::tr("pane.new_stencil")).clicked() {
                         new_stencil = true;
                         ui.close();
                     }
-                    if ui.button("New stencil from SVG files\u{2026}").clicked() {
+                    if ui.button(i18n::tr("pane.new_from_svg")).clicked() {
                         new_from_svg = true;
                         ui.close();
                     }
-                    ui.menu_button("Built-in stencils", |ui| {
+                    ui.menu_button(i18n::tr("pane.built_in"), |ui| {
                         for name in self.engine.bundled_stencil_names() {
                             if ui.button(name.as_str()).clicked() {
                                 bundled = Some(name);
@@ -21560,9 +21560,9 @@ impl eframe::App for LayoutCraftApp {
                 let visible_page = image_rect.intersect(viewport);
                 if empty_page && visible_page.width() >= 420.0 && visible_page.height() >= 150.0 {
                     let at = visible_page.center();
-                    painter.text(at - egui::vec2(0.0, 18.0), egui::Align2::CENTER_CENTER, "This page is empty", egui::FontId::proportional(20.0), appearance::mark::HINT_TITLE);
-                    painter.text(at + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "Drop a shape from the Shapes panel, or pick one on the Draw tab.", egui::FontId::proportional(14.0), appearance::mark::HINT_TEXT);
-                    painter.text(at + egui::vec2(0.0, 34.0), egui::Align2::CENTER_CENTER, "Connect shapes with the Connector tool. Save with Ctrl+S.", egui::FontId::proportional(14.0), appearance::mark::HINT_TEXT);
+                    painter.text(at - egui::vec2(0.0, 18.0), egui::Align2::CENTER_CENTER, i18n::tr("page.empty"), egui::FontId::proportional(20.0), appearance::mark::HINT_TITLE);
+                    painter.text(at + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, i18n::tr("page.empty_drop"), egui::FontId::proportional(14.0), appearance::mark::HINT_TEXT);
+                    painter.text(at + egui::vec2(0.0, 34.0), egui::Align2::CENTER_CENTER, i18n::tr("page.empty_connect"), egui::FontId::proportional(14.0), appearance::mark::HINT_TEXT);
                 }
                 if rulers {
                     self.draw_rulers(ui, area, viewport, image_rect);

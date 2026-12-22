@@ -1000,5 +1000,19 @@
   "inspector.align_bottom": "Align bottom edges",
   "inspector.spread": "Spread",
   "inspector.layers": "Layers",
-  "inspector.help": "Drag a shape to move. Drag a corner handle to resize.\nCtrl+Z undo, Ctrl+Shift+Z redo, Ctrl+S save a copy.\nWheel scrolls, Ctrl+wheel zooms; drag empty canvas to pan."
+  "inspector.help": "Drag a shape to move. Drag a corner handle to resize.\nCtrl+Z undo, Ctrl+Shift+Z redo, Ctrl+S save a copy.\nWheel scrolls, Ctrl+wheel zooms; drag empty canvas to pan.",
+  "pane.show": "Shapes »",
+  "pane.show_hint": "Show the Shapes panel",
+  "pane.title": "Shapes",
+  "pane.minimise": "Minimise the Shapes panel",
+  "pane.minimise_hint": "Narrow the Shapes panel to a column",
+  "pane.search_shapes": "Search shapes",
+  "pane.more_shapes": "More shapes ▸",
+  "pane.open_stencil": "Open stencil file…",
+  "pane.new_stencil": "New stencil",
+  "pane.new_from_svg": "New stencil from SVG files…",
+  "pane.built_in": "Built-in stencils",
+  "page.empty": "This page is empty",
+  "page.empty_drop": "Drop a shape from the Shapes panel, or pick one on the Draw tab.",
+  "page.empty_connect": "Connect shapes with the Connector tool. Save with Ctrl+S."
 }

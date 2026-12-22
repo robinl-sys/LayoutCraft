@@ -2792,7 +2792,7 @@ mod tests {
     /// The package check reads only below the root, changes nothing, and tells a healthy file from a damaged one.
     #[test]
     fn import_mermaid_draws_a_new_page_reports_losses_and_stays_below_the_root() {
-        let dir = std::env::temp_dir().join(format!("lc-mcp-mermaid-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lc-mcp-mermaid-import-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f.mmd"), "flowchart LR\nA[One] --> B{Two}\nstyle A fill:#f00").unwrap();
         let mut s = Server::new(dir.clone());

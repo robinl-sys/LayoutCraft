@@ -1183,11 +1183,7 @@ mod tests {
                 }
             }
         }
-        need_none(&missing);
-    }
-
-    fn need_none(missing: &std::collections::BTreeMap<String, String>) {
-        assert!(missing.is_empty(), "add to locales/en.json:\n{}", missing.iter().map(|(k, v)| format!("  {}: {},", serde_json::json!(k), serde_json::json!(v))).collect::<Vec<_>>().join("\n"));
+        crate::i18n::assert_english_has(missing);
     }
 
     #[test]

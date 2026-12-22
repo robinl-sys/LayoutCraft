@@ -12747,15 +12747,15 @@ impl LayoutCraftApp {
         let Some(id) = self.shortcut_capture.take() else {
             return;
         };
-        let label = shortcuts::find(&id).map_or(id.as_str(), |shortcut| shortcut.label);
+        let label = shortcuts::find(&id).map_or_else(|| id.clone(), |shortcut| shortcut.name());
         match shortcuts::captured_binding(modifiers, key) {
             Err(problem) => self.shortcut_message = problem,
             Ok(binding) => {
                 if let Some(other) = self.key_bindings.conflict(&id, &binding) {
-                    self.shortcut_message = format!("{} is already used by {other}. {label} stays {}.", binding.display(), self.key_bindings.binding(&id).map(|b| b.display()).unwrap_or_default());
+                    self.shortcut_message = i18n::trf("shortcuts.taken", &[("keys", &binding.display()), ("other", &other), ("name", &label), ("current", &self.key_bindings.binding(&id).map(|b| b.display()).unwrap_or_default())]);
                 } else {
                     self.key_bindings.set(&id, binding.clone());
-                    self.shortcut_message = format!("{label}: {}.", binding.display());
+                    self.shortcut_message = i18n::trf("shortcuts.set", &[("name", &label), ("keys", &binding.display())]);
                     self.save_shortcuts();
                 }
             }
@@ -23191,16 +23191,18 @@ impl eframe::App for LayoutCraftApp {
                     egui::Grid::new("shortcuts-table").num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
                         for (group, rows) in help::SHORTCUTS {
                             let group_matches = query.is_empty() || group.to_lowercase().contains(&query);
-                            let matching: Vec<&(&str, &str)> = rows.iter().filter(|(keys, what)| group_matches || keys.to_lowercase().contains(&query) || what.to_lowercase().contains(&query)).collect();
+                            let group_matches = group_matches || i18n::named("helpgroup", group, group).to_lowercase().contains(&query);
+                            let shown_rows = rows.iter().map(|(keys, what)| (i18n::named("helpkeys", keys, keys), i18n::named("help", what, what)));
+                            let matching: Vec<(String, String)> = shown_rows.filter(|(keys, what)| group_matches || keys.to_lowercase().contains(&query) || what.to_lowercase().contains(&query)).collect();
                             if matching.is_empty() {
                                 continue;
                             }
-                            ui.strong(*group);
+                            ui.strong(i18n::named("helpgroup", group, group));
                             ui.label("");
                             ui.end_row();
                             for (keys, what) in matching {
-                                ui.monospace(*keys);
-                                ui.label(*what);
+                                ui.monospace(keys);
+                                ui.label(what);
                                 ui.end_row();
                                 shown += 1;
                             }

@@ -413,22 +413,22 @@ impl LayoutCraftApp {
             ui.label(i18n::tr("options.shortcuts_note"));
             let capturing = self.shortcut_capture.is_some();
             for (group, rows) in shortcuts::groups() {
-                egui::CollapsingHeader::new(group).default_open(true).show(ui, |ui| {
+                egui::CollapsingHeader::new(shortcuts::group_title(group)).id_salt(group).default_open(true).show(ui, |ui| {
                     egui::Grid::new(format!("shortcut-editor-{group}")).num_columns(4).show(ui, |ui| {
                         for shortcut in rows {
-                            ui.label(shortcut.label);
+                            ui.label(shortcut.name());
                             ui.monospace(self.key_bindings.binding(shortcut.id).map(|binding| binding.display()).unwrap_or_default());
                             if self.shortcut_capture.as_deref() == Some(shortcut.id) {
                                 ui.label(egui::RichText::new(i18n::tr("options.press_keys")).strong());
                             } else {
                                 let change = ui.add_enabled(!capturing, egui::Button::new(i18n::tr("options.change")));
-                                ui.ctx().accesskit_node_builder(change.id, |node| node.set_label(i18n::trf("options.change_named", &[("name", shortcut.label)])));
+                                ui.ctx().accesskit_node_builder(change.id, |node| node.set_label(i18n::trf("options.change_named", &[("name", &shortcut.name())])));
                                 if change.clicked() {
                                     shortcut_capture = Some(shortcut.id.to_string());
                                 }
                             }
                             let reset = ui.add_enabled(self.key_bindings.is_custom(shortcut.id) && !capturing, egui::Button::new(i18n::tr("options.reset")));
-                            ui.ctx().accesskit_node_builder(reset.id, |node| node.set_label(i18n::trf("options.reset_named", &[("name", shortcut.label)])));
+                            ui.ctx().accesskit_node_builder(reset.id, |node| node.set_label(i18n::trf("options.reset_named", &[("name", &shortcut.name())])));
                             if reset.clicked() {
                                 reset_shortcut = Some(shortcut.id.to_string());
                             }
@@ -555,7 +555,7 @@ impl LayoutCraftApp {
         if let Some(id) = reset_shortcut {
             self.key_bindings.reset(&id);
             if let Some(shortcut) = shortcuts::find(&id) {
-                self.shortcut_message = i18n::trf("options.back_to", &[("name", shortcut.label), ("keys", &self.key_bindings.binding(&id).map(|binding| binding.display()).unwrap_or_default())]);
+                self.shortcut_message = i18n::trf("options.back_to", &[("name", &shortcut.name()), ("keys", &self.key_bindings.binding(&id).map(|binding| binding.display()).unwrap_or_default())]);
             }
             self.save_shortcuts();
         }

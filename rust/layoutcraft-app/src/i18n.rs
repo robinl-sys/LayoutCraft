@@ -79,6 +79,13 @@ pub(crate) fn named(prefix: &str, id: &str, english: &str) -> String {
 
 /// Whether English has `key` with exactly this text (for the tests that keep the table complete).
 #[cfg(test)]
+pub(crate) fn assert_english_has(wanted: impl IntoIterator<Item = (String, String)>) {
+    let missing: BTreeMap<String, String> = wanted.into_iter().filter(|(key, text)| !english_is(key, text)).collect();
+    let lines: Vec<String> = missing.iter().map(|(k, v)| format!("  {}: {},", serde_json::json!(k), serde_json::json!(v))).collect();
+    assert!(missing.is_empty(), "add to locales/en.json:\n{}", lines.join("\n"));
+}
+
+#[cfg(test)]
 pub(crate) fn english_is(key: &str, text: &str) -> bool {
     table("en").is_some_and(|t| t.get(key).is_some_and(|have| have == text))
 }

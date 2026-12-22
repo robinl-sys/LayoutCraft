@@ -41,6 +41,7 @@ mod settings;
 mod shortcuts;
 mod staging;
 mod templates;
+mod textlook;
 mod stencilhandles;
 mod stencilsave;
 mod svgimport;
@@ -5520,6 +5521,30 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(2);
         assert!(!driver.app.command_key_tips && !driver.app.key_tips);
         assert!(driver.app.tool == super::Tool::Connector, "nothing else ran");
+    }
+
+    #[test]
+    fn the_text_editor_shows_bold_italic_and_colour_of_the_characters() {
+        let (mut driver, ids) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let text = "Hello brave world";
+        driver.app.engine.edit(0, 8, &format!("{}\n{text}", ids[0]), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        crate::format_characters(&mut driver.app.engine, 0, &ids[0], text, (0, 5), &crate::CharFormat::Toggle(2)).unwrap();
+        crate::format_characters(&mut driver.app.engine, 0, &ids[0], text, (12, 17), &crate::CharFormat::Colour("#c00000".to_string())).unwrap();
+        driver.app.build_page(&ctx, false);
+        driver.app.selected = Some(ids[0].clone());
+        driver.app.open_text_editor();
+        driver.frames(4);
+        let shown = driver.drawn.iter().find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shown) if shown.galley.job.text == text && shown.galley.job.sections.len() > 1 => Some(shown.galley.job.clone()),
+            _ => None,
+        });
+        let job = shown.expect("the editor lays the text out in runs");
+        let pieces = |wanted: &dyn Fn(&egui::TextFormat) -> bool| -> String {
+            job.sections.iter().filter(|section| wanted(&section.format)).map(|section| &job.text[section.byte_range.start.0..section.byte_range.end.0]).collect()
+        };
+        assert_eq!(pieces(&|format| format.italics), "Hello");
+        assert_eq!(pieces(&|format| format.color == egui::Color32::from_rgb(0xc0, 0, 0)), "world");
     }
 
     #[test]
@@ -22333,6 +22358,8 @@ impl eframe::App for LayoutCraftApp {
                 editor.spell_ranges = ranges;
             }
         }
+        // how the characters of the shape's drawn text look, shown in the editor as they are on the page
+        let drawn_looks = self.text_editor.as_ref().and_then(|editor| self.scene_shape(&editor.visio_id)).and_then(|shape| shape.text.as_ref()).map(textlook::of_block);
         if let Some(editor) = &mut self.text_editor {
             egui::Window::new("Edit text")
                 .collapsible(false)
@@ -22350,26 +22377,51 @@ impl eframe::App for LayoutCraftApp {
                         let line_height = row_height + ui.spacing().extra_text_line_spacing;
                         let mut plain = egui::text::TextFormat::simple(font_id, colour);
                         plain.line_height = Some(line_height);
-                        let mut marked = plain.clone();
-                        marked.underline = egui::Stroke::new(1.5, ui.visuals().error_fg_color);
+                        let error = ui.visuals().error_fg_color;
+                        let background = ui.visuals().text_edit_bg_color();
+                        let looks = drawn_looks.as_ref().map_or_else(Vec::new, |(before, looks)| textlook::carried(before, looks, text));
                         let mut job = egui::text::LayoutJob::default();
                         job.wrap.max_width = wrap_width;
                         job.halign = egui::Align::LEFT;
                         job.keep_trailing_whitespace = true;
-                        let mut at = 0usize;
-                        for &(start, end) in &ranges {
-                            let (start, end) = (start.min(text.len()), end.min(text.len()));
-                            if start < at || end <= start || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
-                                continue;
+                        let format_of = |look: textlook::Look, marked: bool| {
+                            let mut format = plain.clone();
+                            // a colour that could not be read on the field (under 3:1) is left out
+                            if let Some(own) = look.colour.filter(|own| textlook::contrast(*own, background) >= 3.0) {
+                                format.color = own;
                             }
-                            if start > at {
-                                job.append(&text[at..start], 0.0, plain.clone());
+                            if look.bold {
+                                format.font_id.family = fonts::bold_family();
                             }
-                            job.append(&text[start..end], 0.0, marked.clone());
-                            at = end;
+                            format.italics = look.italic;
+                            if look.underline {
+                                format.underline = egui::Stroke::new(1.0, format.color);
+                            }
+                            if look.strike {
+                                format.strikethrough = egui::Stroke::new(1.0, format.color);
+                            }
+                            if marked {
+                                format.underline = egui::Stroke::new(1.5, error);
+                            }
+                            format
+                        };
+                        // runs of characters that look the same and are all misspelled or all not
+                        let mut run: Option<(usize, textlook::Look, bool)> = None;
+                        for (index, (at, _)) in text.char_indices().enumerate() {
+                            let kind = (looks.get(index).copied().unwrap_or_default(), ranges.iter().any(|&(start, end)| start <= at && at < end));
+                            match run {
+                                Some((_, look, marked)) if (look, marked) == kind => {}
+                                _ => {
+                                    if let Some((from, look, marked)) = run {
+                                        job.append(&text[from..at], 0.0, format_of(look, marked));
+                                    }
+                                    run = Some((at, kind.0, kind.1));
+                                }
+                            }
                         }
-                        if at < text.len() || text.is_empty() {
-                            job.append(&text[at..], 0.0, plain);
+                        match run {
+                            Some((from, look, marked)) => job.append(&text[from..], 0.0, format_of(look, marked)),
+                            None => job.append("", 0.0, plain.clone()),
                         }
                         ui.fonts_mut(|fonts| fonts.layout_job(job))
                     };

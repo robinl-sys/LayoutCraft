@@ -19,7 +19,7 @@ const FAMILIES: &[&str] = if cfg!(windows) {
     &["Inter", "Noto Sans", "Ubuntu", "DejaVu Sans", "Liberation Sans"]
 };
 
-fn bold_family() -> FontFamily {
+pub(super) fn bold_family() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 

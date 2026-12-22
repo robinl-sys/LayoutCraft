@@ -109,7 +109,8 @@ commands exist; a new button changes those lists, so say so in the pull request.
   the shadow is on) and the bevel's size (`bevelPx`, from `BevelTopWidth`).
 - Shape effects are one preset each, without settings.
 - Container style: one plain look.
-- The text window formats selected characters but shows plain text: the format of the text appears on the canvas only.
+- The text window shows bold, italic, underline, strike-through and a character's own colour (a colour under 3:1 against the
+  field is left out) since 2026-12-22, carried along while typing; size and font are still seen on the canvas only.
 
 ## Open decisions for the maintainer
 

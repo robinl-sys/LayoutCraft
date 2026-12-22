@@ -32,7 +32,7 @@ the GitHub releases page.
   one undo step (#354).
 - `large_drawing_bench --json` prints the raw measurement document instead of the Markdown table: platform, flags, and for each size
   every run's samples (ms) and medians, for keeping raw performance data beside a write-up (#354).
-- Languages: the message table (`locales/en.json`) now covers 44 windows besides the file-changed pilot: New from template, Zoom, Ruler The File > Options pane, the Comments panel and the ribbon's text formatting, effect, font and fill controls, and the Export and Document properties views, and the stencil naming and saving dialogs, the status bar and Inspector, the Shapes panel header, the empty-page hint, the zoom menu and the page tabs followed.
+- Languages: the message table (`locales/en.json`) now covers 44 windows besides the file-changed pilot: New from template, Zoom, Ruler The File > Options pane, the Comments panel and the ribbon's text formatting, effect, font and fill controls, and the Export and Document properties views, and the stencil naming and saving dialogs, the status bar and Inspector, the Shapes panel header, the empty-page hint, the zoom menu, the page tabs and the theme and page size menus followed.
   and Grid, Background page, Paper colour, Container, Snap and Attach, Link to page, Page Overview, Outline, Hyperlinks, Borders & Titles,
   Shape Formulas, Page setup, Undo history, Recovered drawings, Version history, Diagram from a table, Check Drawing, Check Process, Compare
   Documents, Inventory report, Link data to shapes, Check a file, Open and Repair, Rename page, Lay out the page, Insert table, Review

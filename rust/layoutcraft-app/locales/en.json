@@ -1023,5 +1023,17 @@
   "zoommenu.zoom": "Zoom",
   "pagetabs.back": "Back",
   "pagetabs.back_hint": "Go back to the page you came from (Alt+Left)",
-  "pagetabs.add_hint": "Add a page"
+  "pagetabs.add_hint": "Add a page",
+  "themes.variants": "Variants ▾",
+  "themes.themes": "Themes ▾",
+  "themes.unreadable": "The themes cannot be read.",
+  "themes.all_pages": "Apply to all pages",
+  "themes.apply_first": "Apply a theme first (Design > Themes).",
+  "themes.variant": "Variant {number}",
+  "themes.changed": "Changed the theme",
+  "pagemenu.size": "Size ▾",
+  "pagemenu.orientation": "Orientation ▾",
+  "pagemenu.unreadable": "The page size cannot be read.",
+  "pagemenu.portrait": "Portrait",
+  "pagemenu.landscape": "Landscape"
 }

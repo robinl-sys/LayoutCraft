@@ -18422,13 +18422,13 @@ impl LayoutCraftApp {
     fn ribbon_themes(&mut self, ui: &mut egui::Ui, variants: bool, action: &mut Option<Action>) {
         let enabled = self.texture.is_some();
         ui.add_enabled_ui(enabled, |ui| {
-            ui.menu_button(if variants { "Variants \u{25be}" } else { "Themes \u{25be}" }, |ui| {
+            ui.menu_button(i18n::tr(if variants { "themes.variants" } else { "themes.themes" }), |ui| {
                 let Some(info) = self.theme_info() else {
-                    ui.label("The themes cannot be read.");
+                    ui.label(i18n::tr("themes.unreadable"));
                     return;
                 };
                 let (current, variant) = current_theme(&info, self.page_index);
-                ui.checkbox(&mut self.theme_all_pages, "Apply to all pages");
+                ui.checkbox(&mut self.theme_all_pages, i18n::tr("themes.all_pages"));
                 let op = theme_op(variants, self.theme_all_pages);
                 if !variants {
                     for theme in info["themes"].as_array().into_iter().flatten() {
@@ -18447,7 +18447,7 @@ impl LayoutCraftApp {
                         }
                     }
                 } else if current.is_none() {
-                    ui.label("Apply a theme first (Design > Themes).");
+                    ui.label(i18n::tr("themes.apply_first"));
                 } else {
                     // each variant of the shown theme by its first two colours
                     let shown = info["themes"].as_array().into_iter().flatten().find(|theme| theme["name"].as_str() == current.as_deref());
@@ -18457,7 +18457,7 @@ impl LayoutCraftApp {
                             .horizontal(|ui| {
                                 theme_swatches(ui, &colours);
                                 ui.add_space(4.0);
-                                ui.selectable_label(choice == variant, format!("Variant {}", choice + 1)).clicked()
+                                ui.selectable_label(choice == variant, i18n::trf("themes.variant", &[("number", &(choice + 1).to_string())])).clicked()
                             })
                             .inner;
                         if chosen {
@@ -18475,23 +18475,23 @@ impl LayoutCraftApp {
         let page = self.page_index;
         let result = self.engine.page_op(op, page, 0, value).map(|_| ());
         let selected = self.selected.clone();
-        self.finish_edit(ctx, result, "Changed the theme", selected);
+        self.finish_edit(ctx, result, &i18n::tr("themes.changed"), selected);
     }
 
     /// The Design tab's Orientation and Size menus; the current choice is marked.
     fn ribbon_page_shape(&mut self, ui: &mut egui::Ui, id: &str, action: &mut Option<Action>) {
         let (engine, page, enabled) = (&self.engine, self.page_index, self.texture.is_some());
-        let title = if id == "designSize" { "Size \u{25be}" } else { "Orientation \u{25be}" };
+        let title = i18n::tr(if id == "designSize" { "pagemenu.size" } else { "pagemenu.orientation" });
         ui.add_enabled_ui(enabled, |ui| {
             ribbon_menu_button(ui, title, self.ribbon_width, |ui| {
                 let Some(current) = page_dimensions(engine, page) else {
-                    ui.label("The page size cannot be read.");
+                    ui.label(i18n::tr("pagemenu.unreadable"));
                     return;
                 };
-                let choices: Vec<(&str, Option<(f64, f64)>, Option<bool>)> = if id == "designSize" {
-                    PAGE_SIZES.iter().map(|(name, short, long)| (*name, Some((*short, *long)), None)).collect()
+                let choices: Vec<(String, Option<(f64, f64)>, Option<bool>)> = if id == "designSize" {
+                    PAGE_SIZES.iter().map(|(name, short, long)| (name.to_string(), Some((*short, *long)), None)).collect()
                 } else {
-                    vec![("Portrait", None, Some(true)), ("Landscape", None, Some(false))]
+                    vec![(i18n::tr("pagemenu.portrait"), None, Some(true)), (i18n::tr("pagemenu.landscape"), None, Some(false))]
                 };
                 for (name, paper, portrait) in choices {
                     let next = shaped_page(current, paper, portrait);

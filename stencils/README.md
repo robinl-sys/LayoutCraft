@@ -11,8 +11,8 @@ generic pictograms (a server is a stack of boxes, a cloud is a cloud); they foll
 
 **BPMN (2026-12-17).** `stencils/src/bpmn` (139 masters: events with their signs, gateways, typed and repeating activities, sub-processes, data, annotation, group, pools and lanes) is written by `tools/make-bpmn-stencil-sources.py` from plain geometry (circles, polygons, rectangles, lines), by Claude Code (Claude Sonnet 5.5) at the maintainers' request, from the textbook description of the notation. Nothing is traced or copied from any tool's artwork or from the figures of the specification. The master names are the contract with `layoutcraft-bpmn/src/notation.rs` (a test compares the two). Built as `BPMN.vssx`; licence `MIT OR Apache-2.0`.
 
-**Org chart (2026-12-22).** `stencils/src/org chart` (8 masters: Executive, Manager, Position, Assistant, Staff with picture,
-Consultant, Team, Department) is plain geometry (rectangles, polygons, lines, a circle) written by Claude Code (Claude Sonnet 5.6) at the
+**Org chart (2026-12-22).** `stencils/src/org chart` (10 masters: Executive, Manager, Position, Assistant, Staff with picture,
+Consultant, Team, Department, Vacancy, Committee) is plain geometry (rectangles, polygons, lines, a circle) written by Claude Code (Claude Sonnet 5.6) at the
 maintainers' request; nothing is traced or copied from any product. Built as `Org chart.vssx`; licence `MIT OR Apache-2.0`.
 
 **Build.** From `rust/`:

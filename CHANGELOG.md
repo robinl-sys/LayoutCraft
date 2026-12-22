@@ -12,7 +12,7 @@ the GitHub releases page.
 - A new callout can be a rounded rectangle, a box or an oval: shape menu **Add box callout** / **Add oval callout**, and `shape` on MCP `add_callout` (#354).
 - Desktop app: the fill, line and text colour windows have **Pick from the page**, an eyedropper (#354).
 - MCP: `new_from_template` now lists the `bpmn` template, which it could already draw (#354).
-- A new built-in stencil, **Org chart**: eight boxes of our own for people, teams and departments (#354).
+- A new built-in stencil, **Org chart**: ten boxes of our own for people, teams and departments (#354).
 - Desktop app: the Edit text window shows bold, italic, underline, strike-through and colour of the characters (#354).
 - Lay out the page (layers) lines shapes up with the shapes they are connected to, so more connectors run straight (#354).
 - The colour picker shows, under each slider, the colours that moving it would give (#354).

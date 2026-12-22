@@ -180,8 +180,8 @@ the page came back dark after a reload.
 from the chooser is saved by download only, so "Save" downloads again instead of writing over something, and there is no way to put a
 name on the open drawing elsewhere; a chosen file while the open drawing has unsaved changes is refused (no discard prompt yet); the
 File System Access API (writing back to a chosen file in Chromium) is not used; the other opens (Check a file, Open and Repair,
-Compare, pictures, SVG files, stencils from My Shapes) answer "nothing chosen" with no message of their own yet (rule 7: they should say
-"not available in the browser"); IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
+Compare, pictures, SVG files) are not available in the browser and, since stage 5 (below), say so in the status line (rule 7); stencils
+read from the My Shapes folder stay silent when there is no folder; IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
 state is per browser profile and per address. The filename a browser gives a download (for example "public-connectors (1).vsdx") is the
 browser's business.
 

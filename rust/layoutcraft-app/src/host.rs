@@ -43,6 +43,8 @@ pub(crate) enum Pick {
     Check,
     /// A drawing file to open a repaired copy of (File > Open and Repair).
     Repair,
+    /// A drawing to compare the open one with (Review > Compare File).
+    Compare,
 }
 
 impl Pick {
@@ -56,6 +58,7 @@ impl Pick {
             Pick::Picture => ".png,.jpg,.jpeg,.gif,.bmp,.svg",
             Pick::Table | Pick::LinkTable => ".csv,.tsv,.txt,.xlsx,.xlsm,.xltx,.xltm,.xlsb",
             Pick::Check | Pick::Repair => ".vsdx,.vstx,.vsdm,.vstm,.vssx",
+            Pick::Compare => ".vsdx,.vstx,.vsdm,.vstm,.vsd,.vdx",
         }
     }
 }

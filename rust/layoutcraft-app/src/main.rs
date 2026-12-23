@@ -7664,6 +7664,8 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: String::new(), id_column: 1, label_column: 1, parent_column: 0, has_header: true, note: String::new() });
         driver.app.take_read(&ctx, read(crate::host::Pick::Table, "people.csv", b"id,name\n1,Ada"));
         assert!(driver.app.table_window.as_ref().is_some_and(|window| window.text.contains("Ada") && window.path == "people.csv"));
+        driver.app.take_read(&ctx, read(crate::host::Pick::Compare, "old.vsdx", &drawing));
+        assert!(page(&driver) == before && driver.app.compare_open && driver.app.compare_name == "old.vsdx", "{}", driver.app.status);
         driver.app.dirty = true;
         driver.app.take_read(&ctx, read(crate::host::Pick::Repair, "chosen.vsdx", &drawing));
         assert!(driver.app.pending_open.is_some() && page(&driver) == before, "asks before it replaces unsaved changes");
@@ -15877,6 +15879,11 @@ impl LayoutCraftApp {
     /// A file read for a window or for a File command, not as the drawing to open.
     fn take_side_file(&mut self, ctx: &egui::Context, kind: host::Pick, name: &Path, bytes: Result<Vec<u8>, String>) {
         let shown = name.display().to_string();
+        if kind == host::Pick::Compare {
+            let name = name.file_name().map_or(shown, |name| name.to_string_lossy().into_owned());
+            self.compare_bytes(name, bytes);
+            return;
+        }
         let bytes = match bytes {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -15914,7 +15921,7 @@ impl LayoutCraftApp {
     /// Use a file the browser has read: a stencil opens at once; a drawing over unsaved changes asks first, as on the desktop.
     fn take_read(&mut self, ctx: &egui::Context, read: host::Read) {
         let name = read.name;
-        if matches!(read.kind, host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair) {
+        if matches!(read.kind, host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair | host::Pick::Compare) {
             self.take_side_file(ctx, read.kind, &name, read.bytes);
             return;
         }
@@ -15930,7 +15937,7 @@ impl LayoutCraftApp {
         }
         match (read.kind, read.bytes) {
             (host::Pick::Stencil, bytes) => self.open_stencil_bytes(name, bytes),
-            (host::Pick::Picture | host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair, _) => {}
+            (host::Pick::Picture | host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair | host::Pick::Compare, _) => {}
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) if self.dirty => self.pending_open = Some(PendingOpen::Bytes(name, bytes)),
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) => self.load_bytes(ctx, &name, bytes),
             (host::Pick::Drawing | host::Pick::Model, Err(error)) => self.status = i18n::trf("app.could_not_read", &[("name", &name.display().to_string()), ("error", &error.to_string())]),
@@ -17709,12 +17716,20 @@ impl LayoutCraftApp {
     }
 
     /// Review > Compare File: choose a drawing, compare it with the open one (the open drawing is "new", the file "old") and show the list.
-    fn compare_dialog(&mut self) {
+    fn compare_dialog(&mut self, ctx: &egui::Context) {
+        if !host::has_file_paths() {
+            host::request_pick(ctx, host::Pick::Compare);
+            return;
+        }
         let Some(path) = file_dialog::open() else {
             return;
         };
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let result = fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| {
+        self.compare_bytes(name, fs::read(&path).map_err(|e| e.to_string()));
+    }
+
+    fn compare_bytes(&mut self, name: String, bytes: Result<Vec<u8>, String>) {
+        let result = bytes.and_then(|bytes| {
             let mut other = layoutcraft_engine::Engine::new();
             other.open(bytes).map_err(|e| e.to_string())?;
             self.engine.compare_with(&other)
@@ -24638,7 +24653,7 @@ impl LayoutCraftApp {
                 self.page_setup_open = true;
             }
             Some(Action::Comments) => self.comments_open = true,
-            Some(Action::Compare) => self.compare_dialog(),
+            Some(Action::Compare) => self.compare_dialog(&ctx),
             Some(Action::ShapesPane) => {
                 self.shapes_open = !self.shapes_open;
                 if self.shapes_open && self.stencils.is_empty() {

@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Browser version: Open in new tab, choosing a template file and making a stencil from an SVG file work (#355).
 - German and Spanish can be chosen in Options. Both are machine translations, not yet read by a native speaker, and now include the engine's errors and notes (#355).
 - Browser version: Check a file, Open and Repair, Compare File and choosing a table file (CSV or workbook) work (#355).
 - Browser version: Insert > Picture works, and picture or SVG files dropped on an open drawing are put on the page (#355).

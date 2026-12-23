@@ -45,6 +45,12 @@ pub(crate) enum Pick {
     Repair,
     /// A drawing to compare the open one with (Review > Compare File).
     Compare,
+    /// A drawing to open in a new tab.
+    NewTab,
+    /// A template file to start a new drawing from.
+    Template,
+    /// An SVG file to make a new stencil from.
+    StencilSvg,
 }
 
 impl Pick {
@@ -59,6 +65,9 @@ impl Pick {
             Pick::Table | Pick::LinkTable => ".csv,.tsv,.txt,.xlsx,.xlsm,.xltx,.xltm,.xlsb",
             Pick::Check | Pick::Repair => ".vsdx,.vstx,.vsdm,.vstm,.vssx",
             Pick::Compare => ".vsdx,.vstx,.vsdm,.vstm,.vsd,.vdx",
+            Pick::NewTab => Pick::Drawing.accept(),
+            Pick::Template => ".vstx,.vst,.vtx,.vsdx",
+            Pick::StencilSvg => ".svg",
         }
     }
 }

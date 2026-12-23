@@ -7675,6 +7675,32 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.app.loaded_path.is_none(), "the repaired copy has no file to write over");
     }
 
+    /// The browser's answers for a new tab, a template file and a stencil from SVG.
+    #[test]
+    fn files_the_browser_read_open_a_tab_start_from_a_template_and_make_a_stencil() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let mut maker = layoutcraft_engine::Engine::new();
+        maker.new_blank(5.0, 4.0, false, "Chosen").unwrap();
+        let drawing = maker.export().unwrap().to_vec();
+        let read = |kind, name: &str, bytes: &[u8]| crate::host::Read { kind, name: name.into(), bytes: Ok(bytes.to_vec()) };
+        let page = |driver: &Driver| driver.app.engine.document().unwrap().pages[0].name.clone();
+        let before = page(&driver);
+        driver.app.take_read(&ctx, read(crate::host::Pick::NewTab, "chosen.vsdx", &drawing));
+        assert!(driver.app.tabs.len() == 2 && page(&driver) == "Chosen", "{}", driver.app.status);
+        driver.app.switch_tab(&ctx, 0);
+        assert_eq!(page(&driver), before, "the first tab is as it was");
+        driver.app.dirty = true;
+        driver.app.take_read(&ctx, read(crate::host::Pick::Template, "chosen.vstx", &drawing));
+        assert!(driver.app.pending_open.is_some() && page(&driver) == before, "asks before it replaces unsaved changes");
+        driver.app.run_action(&ctx, None, Some(crate::Action::ConfirmDiscard));
+        assert!(page(&driver) == "Chosen" && driver.app.loaded_path.is_none(), "{}", driver.app.status);
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="80" height="60" fill="#3366cc"/></svg>"##;
+        let stencils = driver.app.stencils.len();
+        driver.app.take_read(&ctx, read(crate::host::Pick::StencilSvg, "box.svg", svg));
+        assert_eq!(driver.app.stencils.len(), stencils + 1, "{}", driver.app.status);
+    }
+
     /// A drawing the browser read while the open one has unsaved changes waits for the discard question.
     #[test]
     fn a_chosen_file_over_unsaved_changes_asks_before_it_replaces_the_drawing() {
@@ -11612,6 +11638,8 @@ enum PendingOpen {
     Bytes(PathBuf, Vec<u8>),
     /// A file to open a repaired copy of, already read (the browser build).
     RepairBytes(PathBuf, Vec<u8>),
+    /// A template file to start a new drawing from, already read (the browser build).
+    TemplateBytes(PathBuf, Vec<u8>),
 }
 
 /// The style values the inspector edits for the selected shape; "Apply style" writes the ones that changed (one undo step).
@@ -13174,10 +13202,8 @@ impl LayoutCraftApp {
     }
 
     fn open_in_new_tab_dialog(&mut self, ctx: &egui::Context) {
-        if cfg!(target_arch = "wasm32") {
-            #[cfg(target_arch = "wasm32")]
-            host::unavailable(&crate::i18n::tr("app.opening_in_a_new_tab_here"));
-            self.file_page_cancel();
+        if !host::has_file_paths() {
+            host::request_pick(ctx, host::Pick::NewTab);
             return;
         }
         let Some(path) = file_dialog::open() else {
@@ -13189,16 +13215,16 @@ impl LayoutCraftApp {
 
     /// Open the drawing file at `path` in a new tab, leaving the shown tab as it is.
     fn open_path_in_new_tab(&mut self, ctx: &egui::Context, path: &Path) {
+        match fs::read(path) {
+            Ok(bytes) => self.open_bytes_in_new_tab(ctx, path, bytes),
+            Err(error) => self.status = i18n::trf("app.could_not_read_2", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
+        }
+    }
+
+    fn open_bytes_in_new_tab(&mut self, ctx: &egui::Context, path: &Path, bytes: Vec<u8>) {
         if self.master_view_blocks() {
             return;
         }
-        let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.status = i18n::trf("app.could_not_read_2", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
-                return;
-            }
-        };
         let previous = self.active_tab;
         self.park_active();
         let index = self.tabs.len();
@@ -13406,14 +13432,20 @@ impl LayoutCraftApp {
             self.show_new_drawing(ctx, i18n::trf("app.new_drawing_from_the_built_in", &[("name", &name.to_string())]));
             return;
         }
-        let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
-        let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
+        match fs::read(path) {
+            Ok(bytes) => self.new_from_template_bytes(ctx, path, bytes),
             Err(error) => {
+                let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
                 self.status = i18n::trf("app.could_not_read_the_template", &[("name", &name.to_string()), ("error", &error.to_string())]);
-                return;
             }
-        };
+        }
+    }
+
+    fn new_from_template_bytes(&mut self, ctx: &egui::Context, path: &Path, bytes: Vec<u8>) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
         if let Err(error) = self.engine.new_from_template(bytes) {
             self.status = i18n::trf("app.could_not_start_from_the_template", &[("name", &name.to_string()), ("error", &error.to_string())]);
             return;
@@ -15870,6 +15902,7 @@ impl LayoutCraftApp {
             PendingOpen::Template(path) => self.new_from_template(ctx, Path::new(&path)),
             PendingOpen::Bytes(name, bytes) => self.load_bytes(ctx, &name, bytes),
             PendingOpen::RepairBytes(name, bytes) => self.load_repaired_bytes(ctx, &name, bytes),
+            PendingOpen::TemplateBytes(name, bytes) => self.new_from_template_bytes(ctx, &name, bytes),
         }
     }
 
@@ -15893,6 +15926,10 @@ impl LayoutCraftApp {
             }
         };
         match kind {
+            host::Pick::NewTab => self.open_bytes_in_new_tab(ctx, name, bytes),
+            host::Pick::Template if self.dirty => self.pending_open = Some(PendingOpen::TemplateBytes(name.to_path_buf(), bytes)),
+            host::Pick::Template => self.new_from_template_bytes(ctx, name, bytes),
+            host::Pick::StencilSvg => self.add_svgs_to_stencil(&[(name.to_path_buf(), bytes)], true),
             host::Pick::Check => self.check_package(shown, &bytes),
             host::Pick::Repair if self.dirty => self.pending_open = Some(PendingOpen::RepairBytes(name.to_path_buf(), bytes)),
             host::Pick::Repair => self.load_repaired_bytes(ctx, name, bytes),
@@ -15922,7 +15959,7 @@ impl LayoutCraftApp {
     /// Use a file the browser has read: a stencil opens at once; a drawing over unsaved changes asks first, as on the desktop.
     fn take_read(&mut self, ctx: &egui::Context, read: host::Read) {
         let name = read.name;
-        if matches!(read.kind, host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair | host::Pick::Compare) {
+        if matches!(read.kind, host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair | host::Pick::Compare | host::Pick::NewTab | host::Pick::Template | host::Pick::StencilSvg) {
             self.take_side_file(ctx, read.kind, &name, read.bytes);
             return;
         }
@@ -15938,7 +15975,7 @@ impl LayoutCraftApp {
         }
         match (read.kind, read.bytes) {
             (host::Pick::Stencil, bytes) => self.open_stencil_bytes(name, bytes),
-            (host::Pick::Picture | host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair | host::Pick::Compare, _) => {}
+            (host::Pick::Picture | host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair | host::Pick::Compare | host::Pick::NewTab | host::Pick::Template | host::Pick::StencilSvg, _) => {}
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) if self.dirty => self.pending_open = Some(PendingOpen::Bytes(name, bytes)),
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) => self.load_bytes(ctx, &name, bytes),
             (host::Pick::Drawing | host::Pick::Model, Err(error)) => self.status = i18n::trf("app.could_not_read", &[("name", &name.display().to_string()), ("error", &error.to_string())]),
@@ -21624,8 +21661,12 @@ impl eframe::App for LayoutCraftApp {
                 self.new_stencil();
             }
             if new_from_svg {
-                let chosen = file_dialog::open_svg_files();
-                self.add_svg_files_to_stencil(&chosen, true);
+                if host::has_file_paths() {
+                    let chosen = file_dialog::open_svg_files();
+                    self.add_svg_files_to_stencil(&chosen, true);
+                } else {
+                    host::request_pick(ui.ctx(), host::Pick::StencilSvg);
+                }
             }
             if open_stencil {
                 self.open_stencil_dialog(&ui.ctx().clone());
@@ -23567,7 +23608,9 @@ impl eframe::App for LayoutCraftApp {
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button(i18n::tr("template.choose_file")).clicked() {
-                            if let Some(path) = file_dialog::open_package() {
+                            if !host::has_file_paths() {
+                                host::request_pick(ui.ctx(), host::Pick::Template);
+                            } else if let Some(path) = file_dialog::open_package() {
                                 chosen = Some(path.display().to_string());
                             }
                         }

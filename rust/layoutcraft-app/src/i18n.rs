@@ -4,8 +4,8 @@
 //! the tables: every language has every key of English and no more, and each text keeps the same `{placeholders}`.
 //!
 //! Adding a language: copy `locales/en.json` to `locales/<code>.json`, translate the values (keep the `{placeholders}`), add one line to `TABLES`, and
-//! note the reviewer in `docs/52`. Until a language has been read through by a native speaker it is not offered in Options.
-//! Not from the table: unit symbols, product and format names, and messages that come from the engine.
+//! note the reviewer (or that it is a machine translation) in `docs/52`, and add it to `OFFERED`.
+//! Not from the table: unit symbols, product and format names. Messages of the engine are translated by `enginetext.rs`.
 use std::collections::BTreeMap;
 use std::sync::{OnceLock, RwLock};
 
@@ -13,9 +13,9 @@ use std::sync::{OnceLock, RwLock};
 const TABLES: &[(&str, &str)] =
     &[("en", include_str!("../locales/en.json")), ("de", include_str!("../locales/de.json")), ("es", include_str!("../locales/es.json"))];
 
-/// The languages a native speaker has read through (see docs/52): the ones Options offers. The others are built in and can be
-/// chosen in `language.txt` to be read.
-const REVIEWED: &[&str] = &["en"];
+/// The languages Options offers. German and Spanish are machine translations that no native speaker has read through (docs/52);
+/// their names in the list say so.
+const OFFERED: &[&str] = &["en", "de", "es"];
 
 static CURRENT: RwLock<String> = RwLock::new(String::new());
 
@@ -24,17 +24,17 @@ pub(crate) fn languages() -> Vec<&'static str> {
     TABLES.iter().map(|(code, _)| *code).collect()
 }
 
-/// The languages Options offers: the reviewed ones.
+/// The languages Options offers.
 pub(crate) fn offered() -> &'static [&'static str] {
-    REVIEWED
+    OFFERED
 }
 
 /// The name of a language in its own words, for the language choice.
 pub(crate) fn language_name(code: &str) -> &'static str {
     match code {
         "en" => "English",
-        "de" => "Deutsch",
-        "es" => "Español",
+        "de" => "Deutsch (maschinell übersetzt)",
+        "es" => "Español (traducción automática)",
         _ => "Unknown",
     }
 }
@@ -72,9 +72,19 @@ pub(crate) fn tr(key: &str) -> String {
     text_in(&language(), key)
 }
 
-/// `tr` with each `{name}` replaced by its value.
+/// `tr` with each `{name}` replaced by its value. A value that is an error or a note of the engine is put in the language too.
 pub(crate) fn trf(key: &str, values: &[(&str, &str)]) -> String {
-    fill(&tr(key), values)
+    let code = language();
+    if code == "en" {
+        return fill(&tr(key), values);
+    }
+    let values: Vec<(&str, String)> = values.iter().map(|(name, value)| (*name, crate::enginetext::translate(&code, value))).collect();
+    fill(&tr(key), &values.iter().map(|(name, value)| (*name, value.as_str())).collect::<Vec<_>>())
+}
+
+/// A text the engine wrote (an error, a note), in the language in use.
+pub(crate) fn engine(text: &str) -> String {
+    crate::enginetext::translate(&language(), text)
 }
 
 /// `text` with its `{name}` marks filled in one pass, so that a value that itself holds braces stays as it is.

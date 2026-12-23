@@ -21,6 +21,7 @@ mod colourpicker;
 mod versions;
 mod connectors;
 mod connpoints;
+mod enginetext;
 mod filepage;
 mod filewatch;
 mod i18n;
@@ -11795,7 +11796,7 @@ fn diagram_import_notice(kind: &str, made: &layoutcraft_engine::mermaid::Import)
     let mut said = i18n::trf("app.drew_nodes_and_connections_from_the", &[("nodes", &made.nodes.to_string()), ("connectors", &made.connectors.to_string()), ("kind", &kind.to_string())]);
     if !made.losses.is_empty() {
         said.push_str(". ");
-        said.push_str(&made.losses.join(" "));
+        said.push_str(&i18n::engine(&made.losses.join(" ")));
     }
     said
 }
@@ -11837,7 +11838,7 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
         })
     } else if ext == "bpmn" {
         engine.export_bpmn(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.text.into_bytes(), i18n::trf("app.the_page_as_a_bpmn_2", &[("notes", &notes.to_string())]))
         })
     } else if ext == "pptx" {
@@ -11847,7 +11848,7 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
         })
     } else if ext == "mmd" {
         engine.export_mermaid(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.text.into_bytes(), i18n::trf("app.node_s_link_s_in_a", &[("nodes", &made.nodes.to_string()), ("links", &made.links.to_string()), ("notes", &notes.to_string())]))
         })
     } else if ext == "dot" {
@@ -11856,29 +11857,29 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
         engine.export_graphml(page).map(|graph| (graph.text.into_bytes(), i18n::trf("app.the_page_as_graphml_node_s", &[("nodes", &graph.nodes.to_string()), ("edges", &graph.edges.to_string())])))
     } else if ext == "html-doc" {
         engine.bpmn_documentation(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.html.into_bytes(), i18n::trf("app.the_page_as_bpmn_process_documentation", &[("notes", &notes.to_string())]))
         })
     } else if ext == "mmd-seq" {
         engine.export_mermaid_sequence(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.text.into_bytes(), i18n::trf("app.participant_s_message_s_in_a", &[("nodes", &made.nodes.to_string()), ("links", &made.links.to_string()), ("notes", &notes.to_string())]))
         })
     } else if ext == "mmd-class" {
         engine.export_mermaid_classes(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.text.into_bytes(), i18n::trf("app.class_es_relation_s_in_a", &[("nodes", &made.nodes.to_string()), ("links", &made.links.to_string()), ("notes", &notes.to_string())]))
         })
     } else if ext == "docx-doc" {
         engine.bpmn_documentation_docx(page).map(|bytes| (bytes, i18n::tr("app.the_page_as_a_word_document")))
     } else if ext == "xlsx-doc" {
         engine.bpmn_documentation(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.xlsx, i18n::trf("app.the_page_s_bpmn_elements_as_2", &[("notes", &notes.to_string())]))
         })
     } else if ext == "csv-doc" {
         engine.bpmn_documentation(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.csv.into_bytes(), i18n::trf("app.the_page_s_bpmn_elements_as", &[("notes", &notes.to_string())]))
         })
     } else if ext == "png" {
@@ -18829,7 +18830,7 @@ impl LayoutCraftApp {
                 draft.links.push(blank_link());
             }
             if !draft.error.is_empty() {
-                ui.label(&draft.error);
+                ui.label(i18n::engine(&draft.error));
             }
             ui.horizontal(|ui| {
                 save = ui.button(i18n::tr("common.ok")).clicked();
@@ -21082,7 +21083,7 @@ impl eframe::App for LayoutCraftApp {
                         node.set_label(spoken);
                     });
                 } else {
-                    ui.label(&self.status);
+                    ui.label(i18n::engine(&self.status));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add_enabled(self.texture.is_some(), egui::Button::new(i18n::tr("statusbar.fit"))).on_hover_text(i18n::tr("statusbar.fit_hint")).clicked() {
@@ -23109,7 +23110,7 @@ impl eframe::App for LayoutCraftApp {
                 });
                 ui.separator();
                 if let Some(error) = &self.check_bpmn_error {
-                    ui.label(error);
+                    ui.label(i18n::engine(error));
                 } else if self.check_bpmn_issues.is_empty() {
                     ui.label(i18n::tr("checkprocess.ok"));
                 } else {
@@ -23135,7 +23136,7 @@ impl eframe::App for LayoutCraftApp {
                             });
                             ui.horizontal_wrapped(|ui| {
                                 ui.add_space(12.0);
-                                ui.label(&issue.message);
+                                ui.label(i18n::engine(&issue.message));
                             });
                         }
                     });
@@ -23858,7 +23859,7 @@ impl eframe::App for LayoutCraftApp {
                         ui.add(egui::Label::new(i18n::tr("review.marks_note")).wrap());
                     }
                     if !self.review_error.is_empty() {
-                        ui.colored_label(ui.visuals().error_fg_color, &self.review_error);
+                        ui.colored_label(ui.visuals().error_fg_color, i18n::engine(&self.review_error));
                     }
                     ui.add(egui::Label::new(i18n::tr("review.hint")).wrap());
                     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
@@ -24014,7 +24015,7 @@ impl eframe::App for LayoutCraftApp {
                     });
                     ui.separator();
                     if window.text.trim().is_empty() {
-                        ui.label(if window.note.is_empty() { i18n::tr("table.nothing") } else { window.note.clone() });
+                        ui.label(if window.note.is_empty() { i18n::tr("table.nothing") } else { i18n::engine(&window.note) });
                     } else {
                         match table_engine.table_preview_on_page(table_page, &window.text, &window.spec()) {
                             Ok(preview) => {
@@ -24275,7 +24276,7 @@ impl eframe::App for LayoutCraftApp {
                             link = ui.button(i18n::tr("link.link_button")).clicked();
                         }
                         Ok(_) => {
-                            ui.label(if window.note.is_empty() { i18n::tr("link.nothing") } else { window.note.clone() });
+                            ui.label(if window.note.is_empty() { i18n::tr("link.nothing") } else { i18n::engine(&window.note) });
                         }
                         Err(error) => {
                             let error = error.to_string();
@@ -24332,7 +24333,7 @@ impl eframe::App for LayoutCraftApp {
                         .map(|row| {
                             let text = |key: &str| row[key].as_str().unwrap_or("").to_string();
                             let place = if text("part").is_empty() { String::new() } else { format!(" [{}]", text("part")) };
-                            format!("{}: {}{place}: {}", text("severity"), text("rule"), text("message"))
+                            format!("{}: {}{place}: {}", text("severity"), text("rule"), i18n::engine(&text("message")))
                         })
                         .collect();
                     if lines.is_empty() {

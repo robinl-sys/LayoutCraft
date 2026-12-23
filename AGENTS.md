@@ -103,8 +103,9 @@ Where the shared Craft standards meet this repository:
 - `AGENTS.md` is maintained here and has no managed block from another repository, so the house-rules workflow that protects such a
   block does not apply. Do not overwrite these rules with another application's copy.
 - The product has no database and calls no external service; the tests run offline. Rules about stubbed providers or guarded
-  database tests have nothing to guard here. The only network access is in the optional repository checks (`cargo xtask craft-libs`
-  and `cargo xtask artcraft`), which run in their weekly workflows, never in the product and never on a pull request.
+  database tests have nothing to guard here. The only network access is in the optional repository checks (`cargo xtask craft-libs`,
+  `cargo xtask artcraft` and the download of the BPMN schemas), which run in their weekly workflows, never in the product and
+  never on a pull request.
 - The UI is Rust with egui on both desktop and wasm, not Tauri with a TypeScript frontend, so rules about a Tauri bridge, IPC
   names or a JavaScript build do not apply. `web-host/` holds no hand-written script (rule 10).
 - Packaging uses the scripts in `tools/packaging` and `tools/installer` (portable zip, MSI, tar.gz, deb, rpm, AppImage). There is no
@@ -119,7 +120,8 @@ CI runs, and what it does not run:
   `cargo xtask notices --check` and `cargo deny check`.
 - `docs-check.yml` runs `cargo xtask provenance` for Markdown and licence changes; `release.yml` dry-runs the packaging for
   changes to the workflow, packaging files or `web-host` page; `codeql.yml` scans the Rust code; `craft-libs.yml` and
-  `artcraft.yml` run their upstream checks weekly as reminders, never on a pull request.
+  `artcraft.yml` run their upstream checks weekly as reminders, never on a pull request. `bpmn-schema.yml` validates the written
+  BPMN files against the standard's schemas weekly (the schemas are downloaded, not kept here).
 - CI does not run the private-corpus gate (`test/corpus`), the Visio COM probes, the private MCP oracle tests, a real printer, a
   real screen reader or the manual check of the app. A maintainer runs the full gate for engine, vsdx, render and wasm changes.
 

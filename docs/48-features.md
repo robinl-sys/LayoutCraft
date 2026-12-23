@@ -108,8 +108,8 @@ The browser build is the same egui app compiled to WebAssembly ([71](71-browser-
 shell and no separate ribbon. File > Open, a dropped drawing, File > New tab, Save as a download, the export formats as
 downloads and File > Open model JSON work; palette, quick access toolbar, Quick Shapes counts, the metric/US choice and
 language are kept in the browser's local storage. Not available yet: printing (it says to export a PDF), opening a second
-file (Open in new tab), Check a file, Open and Repair, Compare File, the template chooser (built-in templates work),
-Insert Picture and adding SVG files; those say "not available in the browser yet" in the status line. Folder-backed
+file (Open in new tab), the template chooser (built-in templates work)
+and adding SVG files to a stencil; those say "not available in the browser yet" in the status line (Check a file, Open and Repair, Compare File, Insert Picture and table files use the browser's chooser since 2026-12-23, not tried in a browser). Folder-backed
 settings (recent list, opened stencils, My Shapes, template folder), AutoRecover and version history remember nothing there.
 Commands the app lacks are left out of the ribbon on both hosts (`ribbon::is_built`).
 

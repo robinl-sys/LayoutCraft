@@ -191,7 +191,8 @@ names the download): a drawing opened from the chooser is saved by download only
 something; a chosen file while the open drawing has unsaved changes asks first (Discard and continue, since 2026-12-22; not tried by hand in a
 browser); the
 File System Access API (writing back to a chosen file in Chromium) is not used; the other opens (Check a file, Open and Repair,
-Compare, pictures, SVG files) are not available in the browser and, since stage 5 (below), say so in the status line (rule 7); stencils
+Compare, pictures, SVG files) were not available in the browser then and, since stage 5 (below), said so in the status line (rule 7;
+all four have a chooser since 2026-12-23, above); stencils
 read from the My Shapes folder cannot be listed, and the menu says so (since 2026-12-22); IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
 state is per browser profile and per address. The filename a browser gives a download (for example "public-connectors (1).vsdx") is the
 browser's business.

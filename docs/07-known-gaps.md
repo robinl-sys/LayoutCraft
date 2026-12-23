@@ -95,7 +95,6 @@ setup are not carried over; connectors keep only their current route; the theme 
 
 | Gap | Status | Notes |
 | --- | --- | --- |
-| Compare File is not available in the browser | Code | Desktop Compare uses the open picker (all formats the engine opens); in the wasm build `compare_dialog` calls the stub that answers "Opening a second file here is not available in the browser yet" (`docs/71`); MCP `compare_files` reads `.vsdx`, `.drawio`, `.excalidraw` and `.dxf` |
 | Browser settings are a few local-storage entries; folder-backed ones remember nothing | Code | The wasm build keeps palette, quick access toolbar/ribbon, Quick Shapes counts, metric/US choice and language in `localStorage` (per browser profile and origin). The recent list, opened stencils, My Shapes and template folders, AutoRecover, version history and the remembered SVG choice go through `settings::file`, which has no folder in the browser; IndexedDB is not used (`docs/71` stage 3) |
 | No service worker or offline install | Code | |
 | Supported browsers beyond Chrome and Edge | Unverified | |

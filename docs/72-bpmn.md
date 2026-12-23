@@ -68,7 +68,7 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 The file layer and Phase 1 are built (below). Not built yet: Save as `.bpmn` as the normal save, a picker for the
 reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, compensation
 and ad-hoc markers on every activity, data associations as such, and the Phase 2 items of the BPMN checklist (XSD
-validation in CI, process documentation beyond the engine's HTML page, localised labels). The coverage table
+validation in CI, localised labels). The coverage table
 lists, per element of the vocabulary, whether it is read, written, kept as written, drawn, validated and tested.
 
 ## Phase 1: pages (2026-12-17)
@@ -92,6 +92,8 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
   imported one) gets a page link to that page: Ctrl+click follows it and Back returns. No page is made for content without a diagram.
 - **Diagram-interchange limits.** A black-box pool (no process) is drawn as an empty pool, also when the file has no diagram, and message
   flows may end on it. Participant bands belong to choreography diagrams, which are kept as written and not drawn.
+- **Documentation as PDF.** There is no separate PDF writer for the documentation: the HTML page has print styles (the diagram scales to
+  the paper, table headers repeat), so "print to PDF" in a browser gives it. The printed result has not been checked by hand.
 - **Kept from the file.** A drawing made by `import_bpmn` remembers the model of its file (`BpmnSource`, dropped when another document is opened). An
   export merges back, by element id, what the page cannot say: conditions, default flows, timer values and message references of event definitions,
   call targets, loop details, documentation and extension content, the ids of processes and the collaboration, and the root elements the page has

@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use layoutcraft_bpmn::model::*;
 use layoutcraft_bpmn::notation::{self, DataKind, Spec};
+use layoutcraft_bpmn::xml::Element;
 use layoutcraft_bpmn::{FindingKind, Report};
 use serde_json::{json, Value};
 
@@ -489,6 +490,21 @@ fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&st
         .iter()
         .filter_map(|item| if let DiItem::Shape(shape) = item { shape.bpmn_element.as_deref().map(|element| (shape.id.as_str(), element)) } else { None })
         .collect();
+    // a data association's ends are declared on its activity; the diagram edge usually does not repeat them
+    let mut data_ends: HashMap<&str, (&str, &str)> = HashMap::new();
+    for (&activity_id, node) in &index.nodes {
+        let Some(activity) = node.kind.activity() else { continue };
+        for input in &activity.data_inputs {
+            if let (Some(id), Some(source)) = (input.id.as_deref(), input.sources.first()) {
+                data_ends.insert(id, (source.as_str(), activity_id));
+            }
+        }
+        for output in &activity.data_outputs {
+            if let (Some(id), Some(target)) = (output.id.as_deref(), output.target.as_deref()) {
+                data_ends.insert(id, (activity_id, target));
+            }
+        }
+    }
     let mut seen: HashSet<&str> = HashSet::new();
     for item in &diagram.plane.items {
         let DiItem::Edge(edge) = item else { continue };
@@ -500,8 +516,10 @@ fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&st
             Some((LinkKind::Message, ends(&flow.source_ref, &flow.target_ref), flow.name.clone().unwrap_or_default()))
         } else if let Some(Artifact::Association { source_ref, target_ref, .. }) = index.artifacts.get(target) {
             Some((LinkKind::Association, ends(source_ref, target_ref), String::new()))
+        } else if let Some(&(from, to)) = data_ends.get(target) {
+            Some((LinkKind::DataAssociation, ends(from, to), String::new()))
         } else {
-            // a data association (or a conversation or choreography link): its ends are the diagram shapes the edge names
+            // a data association of an event (or a conversation or choreography link): its ends are the diagram shapes the edge names
             let from = edge.source_element.as_deref().and_then(|id| shape_element.get(id)).copied();
             let to = edge.target_element.as_deref().and_then(|id| shape_element.get(id)).copied();
             match (from, to) {
@@ -1403,11 +1421,30 @@ fn kinds_of(definitions: &[EventDefinition]) -> Vec<std::mem::Discriminant<Event
     definitions.iter().map(|d| std::mem::discriminant(&d.kind)).collect()
 }
 
-fn merge_activity(activity: &mut Activity, from: &Activity) {
+/// The page says which data associations an activity has, the file knows their details. Those the page never drew as a connector
+/// stay; one that was drawn and is no longer on the page is gone.
+fn merge_data(now: &mut Vec<DataAssociation>, old: &[DataAssociation], drawn: &HashSet<String>) {
+    for association in now.iter_mut() {
+        if let Some(known) = old.iter().find(|known| known.id == association.id) {
+            *association = known.clone();
+        }
+    }
+    let kept: Vec<DataAssociation> = old.iter().filter(|known| !known.id.as_ref().is_some_and(|id| drawn.contains(id)) && !now.iter().any(|a| a.id == known.id)).cloned().collect();
+    now.extend(kept);
+}
+
+fn merge_activity(activity: &mut Activity, from: &Activity, drawn: &HashSet<String>) {
     activity.default_flow = from.default_flow.clone();
+    merge_data(&mut activity.data_inputs, &from.data_inputs, drawn);
+    merge_data(&mut activity.data_outputs, &from.data_outputs, drawn);
+    // the file's own properties, and any the page's new inputs need
+    let added: Vec<Element> = activity.io.iter().filter(|p| activity.data_inputs.iter().any(|a| a.target.as_deref().is_some_and(|t| p.attr("id") == Some(t)))).cloned().collect();
     activity.io = from.io.clone();
-    activity.data_inputs = from.data_inputs.clone();
-    activity.data_outputs = from.data_outputs.clone();
+    for property in added {
+        if !activity.io.iter().any(|known| known.attr("id") == property.attr("id")) {
+            activity.io.push(property);
+        }
+    }
     activity.resources = from.resources.clone();
     // the page shows the kind of repetition; the file knows its details (cardinality, completion condition)
     if let (Some(new), Some(old)) = (&activity.loop_characteristics, &from.loop_characteristics) {
@@ -1417,14 +1454,14 @@ fn merge_activity(activity: &mut Activity, from: &Activity) {
     }
 }
 
-fn merge_node(node: &mut FlowNode, from: &FlowNode) {
+fn merge_node(node: &mut FlowNode, from: &FlowNode, drawn: &HashSet<String>) {
     node.common = from.common.clone();
     match (&mut node.kind, &from.kind) {
-        (NodeKind::Task(_, activity), NodeKind::Task(_, old)) => merge_activity(activity, old),
-        (NodeKind::SubProcess(sub), NodeKind::SubProcess(old)) => merge_activity(&mut sub.activity, &old.activity),
+        (NodeKind::Task(_, activity), NodeKind::Task(_, old)) => merge_activity(activity, old, drawn),
+        (NodeKind::SubProcess(sub), NodeKind::SubProcess(old)) => merge_activity(&mut sub.activity, &old.activity, drawn),
         (NodeKind::CallActivity { called_element, activity }, NodeKind::CallActivity { called_element: old_called, activity: old }) => {
             *called_element = old_called.clone();
-            merge_activity(activity, old);
+            merge_activity(activity, old, drawn);
         }
         (NodeKind::Event(event), NodeKind::Event(old)) => {
             event.io = old.io.clone();
@@ -1454,7 +1491,7 @@ fn merge_content(content: &mut FlowContent, from: Option<&FlowContent>, index: &
             FlowItem::Node(node) => {
                 let old = index.nodes.get(node.id.as_str()).copied();
                 if let Some(old) = old {
-                    merge_node(node, old);
+                    merge_node(node, old, drawn);
                 }
                 if let NodeKind::SubProcess(sub) = &mut node.kind {
                     let old_content = old.and_then(|o| if let NodeKind::SubProcess(s) = &o.kind { Some(&s.content) } else { None });
@@ -2159,6 +2196,42 @@ impl Engine {
                 node.incoming.push(out.id.clone());
             }
         }
+        // a connector between data and an activity is that activity's input or output, by its direction
+        let mut on_activity: HashSet<usize> = HashSet::new();
+        for (n, out) in outs.iter().enumerate() {
+            if out.kind != LinkKind::DataAssociation {
+                continue;
+            }
+            let is_data = |k: usize| matches!(drawn[k].spec, Spec::Data { .. } | Spec::DataStore);
+            let input = is_data(out.from);
+            let (data, other) = if input { (out.from, out.to) } else { (out.to, out.from) };
+            if !is_data(data) || is_data(other) {
+                continue;
+            }
+            let data_id = drawn[data].id.clone();
+            let Some(node) = flow_nodes.get_mut(&other) else { continue };
+            let activity = match &mut node.kind {
+                NodeKind::Task(_, activity) | NodeKind::CallActivity { activity, .. } => activity,
+                NodeKind::SubProcess(sub) => &mut sub.activity,
+                _ => continue,
+            };
+            let mut association = DataAssociation { id: Some(out.id.clone()), sources: Vec::new(), target: None, common: Common::default() };
+            if input {
+                // an input needs something on the activity to point at; a property that stands for it
+                let property = format!("Property_{}", out.id);
+                let mut element = Element::new("http://www.omg.org/spec/BPMN/20100524/MODEL", "property");
+                element.set_attr("id", &property);
+                element.set_attr("name", "__targetRef_placeholder");
+                activity.io.push(element);
+                association.sources.push(data_id);
+                association.target = Some(property);
+                activity.data_inputs.push(association);
+            } else {
+                association.target = Some(data_id);
+                activity.data_outputs.push(association);
+            }
+            on_activity.insert(n);
+        }
         let mut keyed: Vec<(usize, FlowItem)> = Vec::new();
         for (k, d) in drawn.iter().enumerate() {
             if !node_process.contains_key(&k) {
@@ -2194,12 +2267,15 @@ impl Engine {
             add_item(out.from, FlowItem::Flow(flow), &mut processes, &mut sub_content);
         }
         let mut collaboration = Collaboration { id: "Collaboration_1".into(), name: None, participants: Vec::new(), message_flows: Vec::new(), artifacts: Vec::new(), rest: Vec::new(), common: Common::default() };
-        for out in &outs {
+        for (n, out) in outs.iter().enumerate() {
+            if on_activity.contains(&n) {
+                continue;
+            }
             match out.kind {
                 LinkKind::Message => collaboration.message_flows.push(MessageFlow { id: out.id.clone(), name: (!out.name.is_empty()).then(|| out.name.clone()), source_ref: drawn[out.from].id.clone(), target_ref: drawn[out.to].id.clone(), message_ref: None, common: Common::default() }),
                 LinkKind::Association | LinkKind::DataAssociation => {
                     if out.kind == LinkKind::DataAssociation {
-                        notes.push(format!("The data association {} is written as an association: the page does not say which input or output it feeds.", out.id));
+                        notes.push(format!("The data association {} is written as an association: it does not join data to a task, sub-process or call activity.", out.id));
                     }
                     let artifact = Artifact::Association { id: out.id.clone(), source_ref: drawn[out.from].id.clone(), target_ref: drawn[out.to].id.clone(), direction: Some(if out.kind == LinkKind::DataAssociation { AssociationDirection::One } else { AssociationDirection::None }), common: Common::default() };
                     match node_process.get(&out.from) {

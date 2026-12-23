@@ -71,7 +71,7 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 
 The file layer and Phase 1 are built (below). Not built yet: Save as `.bpmn` as the normal save, a picker for the
 reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, compensation
-and ad-hoc markers on every activity, data associations as such, and localised shape names (a Phase 2 item of the BPMN
+and ad-hoc markers on every activity, data associations of events, and localised shape names (a Phase 2 item of the BPMN
 checklist; XSD validation runs weekly in CI since 2026-12-23). The coverage table
 lists, per element of the vocabulary, whether it is read, written, kept as written, drawn, validated and tested.
 
@@ -137,7 +137,9 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
   picker for the references (the root elements are not listed on the page), and the details of elements other than these.
 - **Sub-processes without a diagram.** The automatic layout draws a sub-process that holds elements open, as big as what it holds (the columns of
   its content inside it, nested sub-processes the same way), and the export writes the content back inside it. Not done yet: compensation and
-  ad-hoc markers on every activity, data associations as such (a data association is drawn as a dotted link and written as an association).
+  ad-hoc markers on every activity, data associations as such (a data association is drawn as a dotted link; since 2026-12-23 one between data and a task, sub-process or call activity is
+  written as that activity's `dataInputAssociation` or `dataOutputAssociation` by the connector's direction, and is drawn on import
+  also when the diagram edge does not name its ends; test `tests/bpmn_data.rs`).
 
 ## Bizagi `.bpm` import (2026-12-18)
 

@@ -9,7 +9,7 @@ XSD="${BPMN_XSD:-$ROOT/examples/standards/bpmn/schema/BPMN20.xsd}"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 (cd "$ROOT/rust" && LAYOUTCRAFT_BPMN_DUMP="$OUT" cargo test --offline --release -p layoutcraft-bpmn --test roundtrip >/dev/null)
-(cd "$ROOT/rust" && LAYOUTCRAFT_BPMN_DUMP="$OUT" cargo test --offline --release -p layoutcraft-engine --test bpmn_imports >/dev/null)
+(cd "$ROOT/rust" && LAYOUTCRAFT_BPMN_DUMP="$OUT" cargo test --offline --release -p layoutcraft-engine --test bpmn_imports --test bpmn_data >/dev/null)
 # the pages of the reference files written back by the engine (about two and a half minutes; only with the reference files)
 if [ -d "$ROOT/.cache/miwg-bpmn" ]; then
   # a failing reference test must not stop the validation of what was written; it still fails this script

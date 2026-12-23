@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- BPMN: a message, signal, error or escalation name typed for an event is written as a proper root element and reference, not as a broken reference (#355).
 - BPMN data associations of activities are drawn when a file is opened (they were usually left out) and are written back as data input and output associations (#355).
 - GraphML import places the nodes by their `x` and `y` values when every node has them (#355).
 - DOT import reads HTML-like labels as text (such files were refused) and shows a record label one field per line (#355).

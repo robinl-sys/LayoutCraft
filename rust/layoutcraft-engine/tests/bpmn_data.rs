@@ -52,3 +52,22 @@ fn dump(name: &str, text: &str) {
         std::fs::write(std::path::Path::new(&folder).join(format!("{name}.bpmn")), text).unwrap();
     }
 }
+
+#[test]
+fn a_name_typed_as_a_reference_becomes_a_root_element() {
+    let mut engine = Engine::new();
+    engine.new_blank(8.0, 6.0, false, "Hand").unwrap();
+    let opened: serde_json::Value = serde_json::from_str(&engine.stencil_bundled("BPMN").unwrap()).unwrap();
+    let index = opened["index"].as_u64().unwrap() as usize;
+    let master = opened["masters"].as_array().unwrap().iter().find(|m| m["name"] == "Start event message").unwrap()["id"].as_str().unwrap().to_string();
+    for y in [4.0, 2.0] {
+        let event = engine.stencil_drop(0, index, &master, 2.0, y).unwrap();
+        let row = serde_json::json!({"name":"BPMN_Ref","label":"BPMN_Ref","value":"Order received","type":0,"invisible":true});
+        engine.edit(0, 17, &format!("{event}\n{row}"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    }
+    let written = engine.export_bpmn(0).unwrap().text;
+    assert_eq!(written.matches("name=\"Order received\"").count(), 1, "one message for both events: {written}");
+    assert_eq!(written.matches("messageRef=\"message_1\"").count(), 2, "{written}");
+    assert!(written.contains("<bpmn:message id=\"message_1\""), "{written}");
+    dump("named-reference", &written);
+}

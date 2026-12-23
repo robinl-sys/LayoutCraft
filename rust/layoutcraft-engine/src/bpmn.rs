@@ -223,6 +223,76 @@ fn expression(text: &str) -> Option<Expression> {
     (!text.is_empty()).then(|| Expression { text: text.to_string(), language: None, formal: true })
 }
 
+/// A person may type the NAME of a message, signal, error or escalation in the `BPMN_Ref` row: the reference must be the id of a root
+/// element, so it becomes the one with that name, or a new one. A qualified name (with ':', of another file) stays as typed.
+fn name_references(defs: &mut Definitions, rows: &HashMap<String, HashMap<String, String>>, notes: &mut Vec<String>) {
+    fn walk(content: &mut FlowContent, rows: &HashMap<String, HashMap<String, String>>, roots: &mut Vec<Root>, taken: &mut HashSet<String>, notes: &mut Vec<String>) {
+        for item in &mut content.items {
+            let FlowItem::Node(node) = item else { continue };
+            match &mut node.kind {
+                NodeKind::SubProcess(sub) => walk(&mut sub.content, rows, roots, taken, notes),
+                NodeKind::Event(event) if event.definitions.len() == 1 && rows.get(&node.id).is_some_and(|r| r.contains_key("BPMN_Ref")) => {
+                    let (kind, target) = match &mut event.definitions[0].kind {
+                        EventDefinitionKind::Message { message_ref } => (SimpleKind::Message, message_ref),
+                        EventDefinitionKind::Error { error_ref } => (SimpleKind::Error, error_ref),
+                        EventDefinitionKind::Escalation { escalation_ref } => (SimpleKind::Escalation, escalation_ref),
+                        EventDefinitionKind::Signal { signal_ref } => (SimpleKind::Signal, signal_ref),
+                        _ => continue,
+                    };
+                    let Some(typed) = target.clone().filter(|typed| !typed.contains(':')) else { continue };
+                    let of_kind = |root: &Root| match root {
+                        Root::Simple(k, simple) if *k == kind => Some(simple.clone()),
+                        _ => None,
+                    };
+                    if roots.iter().filter_map(of_kind).any(|simple| simple.id == typed) {
+                        continue;
+                    }
+                    if let Some(named) = roots.iter().filter_map(of_kind).find(|simple| simple.name.as_deref() == Some(typed.as_str())) {
+                        *target = Some(named.id);
+                        continue;
+                    }
+                    let mut number = 1;
+                    let id = loop {
+                        let id = format!("{}_{number}", kind.xml_name());
+                        if taken.insert(id.clone()) {
+                            break id;
+                        }
+                        number += 1;
+                    };
+                    notes.push(format!("A {} named \"{typed}\" was added for the reference typed on the page.", kind.xml_name()));
+                    roots.push(Root::Simple(kind, Simple { id: id.clone(), name: Some(typed), common: Common::default() }));
+                    *target = Some(id);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut taken: HashSet<String> = defs
+        .roots
+        .iter()
+        .filter_map(|root| match root {
+            Root::Simple(_, simple) => Some(simple.id.clone()),
+            Root::Other(element) => element.attr("id").map(str::to_string),
+            _ => None,
+        })
+        .collect();
+    let mut roots = std::mem::take(&mut defs.roots);
+    let mut added = Vec::new();
+    for root in &roots {
+        if matches!(root, Root::Simple(..)) {
+            added.push(root.clone());
+        }
+    }
+    let known = added.len();
+    for root in &mut roots {
+        if let Root::Process(process) = root {
+            walk(&mut process.content, rows, &mut added, &mut taken, notes);
+        }
+    }
+    roots.extend(added.into_iter().skip(known));
+    defs.roots = roots;
+}
+
 /// Put what a person typed in the Shape Data rows into the model (`rows`: BPMN id to row name to value, only the `BPMN_` rows of the page).
 fn apply_details(defs: &mut Definitions, rows: &HashMap<String, HashMap<String, String>>) {
     fn flows_of(content: &FlowContent, out: &mut Vec<(String, String)>) {
@@ -2322,6 +2392,7 @@ impl Engine {
             merge_source(&mut defs, &source.defs, &source.drawn, &mut notes);
         }
         apply_details(&mut defs, &detail_rows);
+        name_references(&mut defs, &detail_rows, &mut notes);
         // the diagram: shapes in the order of the page, then the edges
         let mut items: Vec<DiItem> = Vec::new();
         for d in &drawn {

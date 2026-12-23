@@ -71,8 +71,9 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 
 The file layer and Phase 1 are built (below). Not built yet: Save as `.bpmn` as the normal save, a picker for the
 reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, compensation
-and ad-hoc markers on every activity, data associations of events, and localised shape names (a Phase 2 item of the BPMN
-checklist; XSD validation runs weekly in CI since 2026-12-23). The coverage table
+and ad-hoc markers on every activity, and data associations of events (shape names are German and Spanish since 2026-12-23,
+not reviewed by a native speaker; XSD validation runs weekly in CI since 2026-12-23). A message, signal, error or escalation
+name typed in the `BPMN_Ref` row is written as a reference to the root element of that name, added if there is none. The coverage table
 lists, per element of the vocabulary, whether it is read, written, kept as written, drawn, validated and tested.
 
 ## Phase 1: pages (2026-12-17)

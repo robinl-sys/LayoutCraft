@@ -348,7 +348,8 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - **German and Spanish (2026-12-23):** `locales/de.json` and `locales/es.json` translate every key (formal "Sie" and "usted"). They were written by
   an AI agent and **no native speaker has read them**, so Options does not offer them: write `de` or `es` into `language.txt` to try one. To
   release a language, have it read, add its code to `REVIEWED` in `i18n.rs` and record the reviewer here. Not checked: whether the longer texts
-  fit their windows and ribbon. Engine messages stay English.
+  fit their windows and ribbon. Engine messages stay English. The built-in BPMN shapes are translated where the Shapes panel shows them
+  (`bpmnshape.*`; search finds either name); files, the engine and the other stencils keep their English names.
 - **The check** (a unit test, so `cargo test -p layoutcraft-app` in CI runs it): every language has every key of English and no more, each text keeps
   the same `{placeholders}` (in any order), and every `i18n::tr("key")` or `trf("key", ..)` in any app source file names a key English has; a second test fails when words are written straight into a widget
   or the status line. Names the program also compares (ribbon tabs, groups and commands, shortcuts, help rows, arrowheads, colour modes) are translated where shown

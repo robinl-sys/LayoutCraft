@@ -199,6 +199,18 @@ mod tests {
     }
 
     #[test]
+    fn every_built_in_bpmn_shape_has_a_name_to_translate() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../stencils/src/bpmn");
+        let names = std::fs::read_dir(folder).unwrap().filter_map(|entry| {
+            let path = entry.unwrap().path();
+            (path.extension()? == "svg").then(|| path.file_stem().unwrap().to_string_lossy().into_owned())
+        });
+        assert_english_has(names.map(|name| (format!("bpmnshape.{name}"), name)));
+        assert_eq!(text_in("de", "bpmnshape.Task"), "Aufgabe");
+        assert_eq!(text_in("es", "bpmnshape.Task"), "Tarea");
+    }
+
+    #[test]
     fn a_filled_in_value_is_not_read_as_a_mark() {
         assert_eq!(fill("{a} and {b} {c}", &[("a", "{b}"), ("b", "two")]), "{b} and two {c}");
     }

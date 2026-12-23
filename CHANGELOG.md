@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- The Shapes panel shows the BPMN shape names in German and Spanish when that language is chosen; search finds either name (#355).
 - German and Spanish texts are built in for review (`de` or `es` in `language.txt`); Options offers them once a native speaker has read them (#354).
 - Browser build: the File page has a "File name" box for the name the drawing is downloaded under (#354).
 - DOT clusters and GraphML nested graphs are drawn as titled frames when imported, instead of flat (#354).

@@ -11369,6 +11369,13 @@ fn stencil_memory_file() -> Option<std::path::PathBuf> {
 }
 
 /// Whether a master name matches the pane's search text (case-insensitive substring; empty matches all).
+/// The name a shape of stencil `index` is shown by. The built-in BPMN shapes are translated; the engine, the files and what is
+/// remembered between sessions keep the English name.
+fn shown_master_name(stencils: &[StencilEntry], index: usize, name: &str) -> String {
+    let bpmn = stencils.iter().any(|stencil| stencil.index == index && stencil.path.is_none() && stencil.name == "BPMN");
+    if bpmn { i18n::named("bpmnshape", name, name) } else { name.to_string() }
+}
+
 fn master_matches(name: &str, search: &str) -> bool {
     let needle = search.trim().to_lowercase();
     needle.is_empty() || name.to_lowercase().contains(&needle)
@@ -21385,7 +21392,7 @@ impl eframe::App for LayoutCraftApp {
                         if !searching && self.open_stencil_shown != Some(stencil.index) && !self.also_shown.contains(&stencil.index) {
                             continue;
                         }
-                        let masters: Vec<(usize, String, String)> = stencil.masters.iter().filter(|(_, mname)| master_matches(mname, &self.shape_search)).map(|(id, mname)| (stencil.index, id.clone(), mname.clone())).collect();
+                        let masters: Vec<(usize, String, String)> = stencil.masters.iter().filter(|(_, mname)| master_matches(mname, &self.shape_search) || master_matches(&shown_master_name(&self.stencils, stencil.index, mname), &self.shape_search)).map(|(id, mname)| (stencil.index, id.clone(), mname.clone())).collect();
                         if !masters.is_empty() {
                             let heading = (searching || several || !lists.is_empty()).then(|| stencil.name.clone());
                             lists.push((heading, masters));
@@ -21400,13 +21407,14 @@ impl eframe::App for LayoutCraftApp {
                             let side = tile_side(ui.available_width());
                             for (index, id, mname) in &masters {
                                 let index = *index;
+                                let shown = shown_master_name(&self.stencils, index, mname);
                                 let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click_and_drag());
-                                name_control(ui, &response, mname);
+                                name_control(ui, &response, &shown);
                                 let armed = self.armed_master.as_ref().is_some_and(|(i, m, _)| *i == index && m == id);
                                 ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(armed));
                                 if ui.is_rect_visible(rect) {
                                     let picture = self.stencil_thumb_texture(&ctx, index, id);
-                                    shape_tile(ui, rect, &response, picture.as_ref(), mname, armed);
+                                    shape_tile(ui, rect, &response, picture.as_ref(), &shown, armed);
                                 }
                                 let writable = self.engine.stencil_writable(index);
                                 if writable && response.has_focus() {
@@ -21414,16 +21422,16 @@ impl eframe::App for LayoutCraftApp {
                                         manage = Some((index, id.clone(), op));
                                     }
                                 }
-                                let response = response.on_hover_text(if writable { i18n::trf("app.ctrl_e_edits_f2_renames_ctrl", &[("mname", &mname.to_string())]) } else { mname.clone() });
+                                let response = response.on_hover_text(if writable { i18n::trf("app.ctrl_e_edits_f2_renames_ctrl", &[("mname", &shown)]) } else { shown.clone() });
                                 if response.clicked() && self.change_shape {
                                     replace = Some((index, id.clone(), mname.clone()));
                                 } else if response.clicked() {
                                     self.armed_master = Some((index, id.clone(), mname.clone()));
-                                    self.status = i18n::trf("app.click_on_the_page_to_place", &[("mname", &mname.to_string())]);
+                                    self.status = i18n::trf("app.click_on_the_page_to_place", &[("mname", &shown)]);
                                 }
                                 // drag a master onto the page: the drop is placed by the canvas block (it knows the page rectangle)
                                 if response.drag_started() {
-                                    self.pane_drag = Some(mname.clone());
+                                    self.pane_drag = Some(shown.clone());
                                 }
                                 if response.drag_stopped() {
                                     self.pane_drag = None;
@@ -21909,11 +21917,11 @@ impl eframe::App for LayoutCraftApp {
                         let (x, y) = (at.x as f64 / self.ppi(), self.page_height_in - at.y as f64 / self.ppi());
                         match self.engine.stencil_drop(page, index, &master, x, y) {
                             Ok(id) => {
-                                self.finish_edit(&ctx, Ok(()), &i18n::trf("app.placed", &[("name", &name.to_string())]), Some(id));
+                                self.finish_edit(&ctx, Ok(()), &i18n::trf("app.placed", &[("name", &shown_master_name(&self.stencils, index, &name))]), Some(id));
                                 self.remember_master(index, &master);
                                 self.refresh_document_stencil(false);
                             }
-                            Err(error) => self.status = i18n::trf("app.could_not_place", &[("name", &name.to_string()), ("error", &error.to_string())]),
+                            Err(error) => self.status = i18n::trf("app.could_not_place", &[("name", &shown_master_name(&self.stencils, index, &name)), ("error", &error.to_string())]),
                         }
                         self.armed_master = None;
                         dropped_now = true;
@@ -21929,11 +21937,11 @@ impl eframe::App for LayoutCraftApp {
                                 let (x, y) = (at.x as f64 / self.ppi(), self.page_height_in - at.y as f64 / self.ppi());
                                 match self.engine.stencil_drop(page, index, &master, x, y) {
                                     Ok(id) => {
-                                        self.finish_edit(&ctx, Ok(()), &i18n::trf("app.placed", &[("name", &name.to_string())]), Some(id));
+                                        self.finish_edit(&ctx, Ok(()), &i18n::trf("app.placed", &[("name", &shown_master_name(&self.stencils, index, &name))]), Some(id));
                                         self.remember_master(index, &master);
                                 self.refresh_document_stencil(false);
                                     }
-                                    Err(error) => self.status = i18n::trf("app.could_not_place", &[("name", &name.to_string()), ("error", &error.to_string())]),
+                                    Err(error) => self.status = i18n::trf("app.could_not_place", &[("name", &shown_master_name(&self.stencils, index, &name)), ("error", &error.to_string())]),
                                 }
                                 dropped_now = true;
                             }

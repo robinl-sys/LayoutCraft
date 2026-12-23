@@ -68,7 +68,7 @@ impl Logo {
         if response.clicked() {
             self.click(ui.input(|input| input.time));
         }
-        let name = if self.extra { "Sheep".to_string() } else { format!("{PRODUCT} logo") };
+        let name = if self.extra { "Sheep".to_string() } else { crate::i18n::trf("about.logo", &[("product", PRODUCT)]) };
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(name));
         if self.texture.is_none() {
             if let Some(image) = if self.extra { extra_picture() } else { logo_picture() } {

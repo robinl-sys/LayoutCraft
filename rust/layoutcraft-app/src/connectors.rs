@@ -104,7 +104,7 @@ impl LayoutCraftApp {
             Some(shape) => EndTarget::Glue(shape.clone(), target.as_ref().and_then(|(_, _, site)| *site)),
             None => loose(self.snapped_point(end)),
         };
-        let words = |shape: Option<&str>| shape.map_or(crate::i18n::tr("connectors.the_page"), |id| format!("shape {id}"));
+        let words = |shape: Option<&str>| shape.map_or(crate::i18n::tr("connectors.the_page"), |id| crate::i18n::trf("connectors.shape_id", &[("id", &id.to_string())]));
         let done = crate::i18n::trf("connectors.drew_a_connector_from_to", &[("from", &(words((!from.is_empty()).then_some(from))).to_string()), ("as_deref", &(words(to.as_deref())).to_string())]);
         match self.engine.add_connector_between(self.page_index, &begin, &finish) {
             Ok(id) => {

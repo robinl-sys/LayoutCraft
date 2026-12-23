@@ -40,7 +40,7 @@ fn recent_row(ui: &mut egui::Ui, path: &std::path::Path, changed: &str) -> egui:
     let folder = path.parent().map(|folder| folder.display().to_string()).unwrap_or_default();
     let width = ui.available_width().min(900.0);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 38.0), egui::Sense::click());
-    name_control(ui, &response, &format!("{name}, in {folder}, changed {changed}"));
+    name_control(ui, &response, &crate::i18n::trf("file.recent_named", &[("name", &name.to_string()), ("folder", &folder.to_string()), ("changed", &changed.to_string())]));
     let visuals = ui.visuals();
     let (strong, text, accent, hover) = (visuals.strong_text_color(), visuals.text_color(), visuals.selection.stroke.color, visuals.widgets.hovered.weak_bg_fill);
     if response.hovered() {

@@ -2081,5 +2081,8 @@
   "app.choosing_a_table_file": "Choosing a table file",
   "app.opening_in_a_new_tab_here": "Opening in a new tab here",
   "size.connector": "A connector is edited by its ends.",
-  "app.automatic": "automatic"
+  "app.automatic": "automatic",
+  "connectors.shape_id": "shape {id}",
+  "file.recent_named": "{name}, in {folder}, changed {changed}",
+  "about.logo": "{product} logo"
 }

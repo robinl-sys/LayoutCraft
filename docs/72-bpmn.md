@@ -67,8 +67,8 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 
 The file layer and Phase 1 are built (below). Not built yet: Save as `.bpmn` as the normal save, a picker for the
 reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, compensation
-and ad-hoc markers on every activity, data associations as such, and the Phase 2 items of the BPMN checklist (multi-file imports, XSD
-validation in CI, process documentation beyond the engine's HTML page, sub-process drill-down, localised labels). The coverage table
+and ad-hoc markers on every activity, data associations as such, and the Phase 2 items of the BPMN checklist (XSD
+validation in CI, process documentation beyond the engine's HTML page, localised labels). The coverage table
 lists, per element of the vocabulary, whether it is read, written, kept as written, drawn, validated and tested.
 
 ## Phase 1: pages (2026-12-17)
@@ -83,6 +83,13 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
   take the nodes whose centre they hold, an expanded sub-process holds what lies inside it, a boundary event is attached to the activity whose border
   it sits on, glued connectors become sequence flows, message flows (between pools), associations. What a drawing cannot say (the message a flow carries,
   a condition, a timer value, extension content) is not invented by the page itself.
+- **Imported files (2026-12-23).** A `definitions` `import` of another BPMN file is followed by the desktop app and MCP `import_bpmn`
+  (`Engine::import_bpmn_linked`; `layoutcraft-bpmn/src/imports.rs`): only locations beside or below the opened file, at most 32 files. Their
+  root elements and diagram pages are added, prefixed references into them (`processRef`, `calledElement`, the diagram's elements) are
+  resolved, and the export writes one file without those imports. A part whose ids the drawing already has is left out, and every file
+  read, refused or missing is named in the losses. The browser build does not read imported files and says so.
+- **Drill-down (2026-12-23).** A drawn sub-process or call activity whose content has a diagram page of its own (in this file or an
+  imported one) gets a page link to that page: Ctrl+click follows it and Back returns. No page is made for content without a diagram.
 - **Kept from the file.** A drawing made by `import_bpmn` remembers the model of its file (`BpmnSource`, dropped when another document is opened). An
   export merges back, by element id, what the page cannot say: conditions, default flows, timer values and message references of event definitions,
   call targets, loop details, documentation and extension content, the ids of processes and the collaboration, and the root elements the page has

@@ -13246,7 +13246,14 @@ impl LayoutCraftApp {
             self.engine.import_drawio(&bytes).map(|summary| import_notice = summary.losses())
         } else if is_bpmn {
             let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "BPMN".to_string());
-            self.engine.import_bpmn(&bytes, &name).map(|made| import_notice = Some(i18n::trf("app.drew_shapes_and_connections_from_the", &[("shapes", &made.shapes.to_string()), ("connectors", &made.connectors.to_string()), ("join", &made.losses.join(" ").to_string())])))
+            let made = if host::has_file_paths() {
+                // files the drawing imports are read beside or below it
+                let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                self.engine.import_bpmn_linked(&bytes, &name, &mut |location| std::fs::read(folder.join(location)).map_err(|error| error.to_string()))
+            } else {
+                self.engine.import_bpmn(&bytes, &name)
+            };
+            made.map(|made| import_notice = Some(i18n::trf("app.drew_shapes_and_connections_from_the", &[("shapes", &made.shapes.to_string()), ("connectors", &made.connectors.to_string()), ("join", &made.losses.join(" ").to_string())])))
         } else if is_dxf {
             self.engine.import_dxf(&bytes).map(|summary| import_notice = Some(summary.notice()))
         } else if is_excalidraw {

@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- BPMN: a sub-process or call activity with a diagram page of its own links to it (Ctrl+click opens it, Back returns) (#354).
+- BPMN: a file that imports other BPMN files beside or below it is opened with their content, in the desktop app and MCP `import_bpmn` (#354).
 - Export a page with UML classes as a Mermaid class diagram, in File > Export and MCP `export` `mermaid-classes` (#354).
 - Export a page with UML lifelines as a Mermaid sequence diagram, in File > Export and MCP `export` `mermaid-sequence` (#354).
 - BPMN: process documentation can be exported as a Word document (`.docx`) with the diagram picture and the elements table, in File > Export and MCP `export` `bpmn-docx` (#354).

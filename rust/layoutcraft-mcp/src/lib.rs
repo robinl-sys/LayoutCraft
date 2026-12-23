@@ -1112,7 +1112,10 @@ impl Server {
                 let bytes = std::fs::read(&full).map_err(|e| format!("could not read the file: {e}"))?;
                 let stem = full.file_stem().and_then(|x| x.to_str()).unwrap_or("BPMN");
                 let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or(stem);
-                Ok(pretty(&self.engine.import_bpmn(&bytes, name)?.to_json()))
+                // files the drawing imports are read beside or below it (the engine refuses any other location), so below the root too
+                let folder = full.parent().map(Path::to_path_buf).unwrap_or_default();
+                let mut load = |location: &str| std::fs::read(folder.join(location)).map_err(|e| e.to_string());
+                Ok(pretty(&self.engine.import_bpmn_linked(&bytes, name, &mut load)?.to_json()))
             }
             "check_bpmn" => {
                 let issues = self.engine.check_bpmn(self.page(a)?)?;

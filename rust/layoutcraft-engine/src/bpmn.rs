@@ -71,8 +71,31 @@ struct Link {
     name: String,
 }
 
+/// Where the elements and diagrams of an import landed: element id to (page, shape), shown element id to (page, page name).
+#[derive(Default)]
+struct Landed {
+    shapes: HashMap<String, (usize, String)>,
+    pages: HashMap<String, (usize, String)>,
+}
+
+/// (element, what it leads to) for every sub-process (its own content) and call activity (the process it calls).
+fn drill_targets(content: &FlowContent, leads: &mut Vec<(String, String)>) {
+    for node in content.nodes() {
+        match &node.kind {
+            NodeKind::SubProcess(sub) => {
+                leads.push((node.id.clone(), node.id.clone()));
+                drill_targets(&sub.content, leads);
+            }
+            NodeKind::CallActivity { called_element: Some(called), .. } => leads.push((node.id.clone(), called.clone())),
+            _ => {}
+        }
+    }
+}
+
 #[derive(Default)]
 struct Plan {
+    /// The element the diagram page shows (`BPMNPlane` `bpmnElement`).
+    shows: Option<String>,
     items: Vec<Item>,
     links: Vec<Link>,
     notes: Vec<String>,
@@ -401,7 +424,7 @@ fn spec_name(spec: &Spec) -> String {
 
 /// The drawing of a file with a diagram: the shapes in the order of the diagram, each at its bounds.
 fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&str, &str>, diagram: &Diagram) -> Plan {
-    let mut plan = Plan::default();
+    let mut plan = Plan { shows: diagram.plane.bpmn_element.clone(), ..Plan::default() };
     let mut drawn: HashSet<String> = HashSet::new();
     for item in &diagram.plane.items {
         let DiItem::Shape(shape) = item else { continue };
@@ -756,20 +779,30 @@ impl Engine {
     /// A Bizagi `.bpm` file is recognised by its content (a ZIP with ModelInfo.xml and a `.diag` archive) and read with the read-only
     /// `.bpm` reader into the same model, so it is drawn and exported as `.bpmn` like any BPMN file; no `.bpm` is ever written.
     pub fn import_bpmn(&mut self, bytes: &[u8], name: &str) -> Result<BpmnImport, String> {
-        self.import_bpmn_with(bytes, name, None)
+        self.import_bpmn_with(bytes, name, None, None)
+    }
+
+    /// `import_bpmn` for a file that imports others (`definitions` `import`): `load` reads one of them by its location relative
+    /// to the folder of the opened file, only ever beside or below it, and their content is drawn and kept with the rest.
+    pub fn import_bpmn_linked(&mut self, bytes: &[u8], name: &str, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>) -> Result<BpmnImport, String> {
+        self.import_bpmn_with(bytes, name, None, Some(load))
     }
 
     /// Draw our own BPMN starter (a built-in template) on the blank page 0 the template already made, with that page's own size and units:
     /// the same reader, notation and Shape Data rows as `import_bpmn`, only the page is kept instead of being made to fit the file.
     pub(crate) fn import_bpmn_template(&mut self, bytes: &[u8], name: &str, width: f64, height: f64) -> Result<BpmnImport, String> {
-        self.import_bpmn_with(bytes, name, Some((width, height)))
+        self.import_bpmn_with(bytes, name, Some((width, height)), None)
     }
 
-    fn import_bpmn_with(&mut self, bytes: &[u8], name: &str, template_page: Option<(f64, f64)>) -> Result<BpmnImport, String> {
-        let (defs, report) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
+    fn import_bpmn_with(&mut self, bytes: &[u8], name: &str, template_page: Option<(f64, f64)>, load: Option<&mut dyn FnMut(&str) -> Result<Vec<u8>, String>>) -> Result<BpmnImport, String> {
+        let (mut defs, report) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
             layoutcraft_bpmn::bizagi::read_bpm(bytes).map_err(|e| e.to_string())?
         } else {
             layoutcraft_bpmn::read(bytes).map_err(|e| e.to_string())?
+        };
+        let mut import_notes = match load {
+            Some(load) => layoutcraft_bpmn::imports::resolve(&mut defs, load),
+            None => defs.imports.iter().map(|import| format!("The imported file \"{}\" was not read.", import.location)).collect(),
         };
         let mut index = Index::default();
         let mut process_of: HashMap<&str, &str> = HashMap::new();
@@ -784,6 +817,7 @@ impl Engine {
         let details = details_of(&defs);
         let shape_data = properties_of(&defs);
         let mut base_losses = report_lines(&report);
+        base_losses.append(&mut import_notes);
         let multiple = defs.diagrams.len() > 1;
         let plans: Vec<(String, Plan)> = if defs.diagrams.is_empty() {
             let mut plan = plan_without_diagram(&defs);
@@ -821,6 +855,7 @@ impl Engine {
         let mut connectors = 0usize;
         let mut made_pages = 0usize;
         let mut losses = Vec::new();
+        let mut placed = Landed::default();
         for (page_index, (page_name, plan)) in plans.iter().enumerate() {
             drawn.extend(plan.items.iter().map(|item| item.id.clone()));
             drawn.extend(plan.links.iter().map(|link| link.id.clone()));
@@ -828,17 +863,43 @@ impl Engine {
             let page_name = if made_pages == 0 { page_name.clone() } else { self.unique_page_name(page_name) };
             let page_notes: Vec<String> = if multiple { plan.notes.iter().map(|note| format!("Page \"{page_name}\": {note}")).collect() } else { plan.notes.clone() };
             page_losses.extend(page_notes);
-            let (_, page_shapes, page_connectors) = self.draw_plan(plan, &page_name, &mut page_losses, made_pages == 0, if page_index == 0 { template_page } else { None })?;
+            let (_, page_shapes, page_connectors) = self.draw_plan(plan, &page_name, &mut page_losses, made_pages == 0, if page_index == 0 { template_page } else { None }, &mut placed)?;
             shapes += page_shapes;
             connectors += page_connectors;
             losses.extend(page_losses);
             made_pages += 1;
         }
+        self.link_drill_down(&defs, &placed, &mut losses)?;
         if made_pages > 1 {
             losses.push(format!("The file has {made_pages} diagram pages; each was drawn on its own page."));
         }
         self.bpmn_source = Some(BpmnSource { defs, drawn });
         Ok(BpmnImport { page: 0, pages: made_pages, shapes, connectors, losses })
+    }
+
+    /// A sub-process or call activity whose content has a diagram page of its own gets a page link to it (drill-down).
+    fn link_drill_down(&mut self, defs: &Definitions, placed: &Landed, losses: &mut Vec<String>) -> Result<(), String> {
+        let mut leads: Vec<(String, String)> = Vec::new();
+        for process in defs.processes() {
+            drill_targets(&process.content, &mut leads);
+        }
+        for (element, target) in leads {
+            let Some((page, shape)) = placed.shapes.get(&element) else { continue };
+            // the page of the element itself, or of the pool diagram that shows the process
+            let shown = placed.pages.get(&target).or_else(|| {
+                let collaboration = defs.collaborations().find(|c| c.participants.iter().any(|p| p.process_ref.as_deref() == Some(target.as_str())))?;
+                placed.pages.get(&collaboration.id)
+            });
+            let Some((to, name)) = shown else { continue };
+            if to == page {
+                continue;
+            }
+            let link = serde_json::json!([{ "subAddress": name, "default": true }]);
+            if let Err(error) = self.page_op(19, *page, 0, &format!("{shape}|{link}")) {
+                losses.push(format!("The page link of \"{element}\" could not be set: {error}"));
+            }
+        }
+        Ok(())
     }
 
     fn unique_page_name(&self, base: &str) -> String {
@@ -861,7 +922,7 @@ impl Engine {
         base.to_string()
     }
 
-    fn draw_plan(&mut self, plan: &Plan, name: &str, losses: &mut Vec<String>, first_page: bool, template_page: Option<(f64, f64)>) -> Result<(usize, usize, usize), String> {
+    fn draw_plan(&mut self, plan: &Plan, name: &str, losses: &mut Vec<String>, first_page: bool, template_page: Option<(f64, f64)>, placed: &mut Landed) -> Result<(usize, usize, usize), String> {
         let (mut right, mut bottom) = (0.0f64, 0.0f64);
         let (mut left, mut top) = (f64::MAX, f64::MAX);
         for item in &plan.items {
@@ -1011,6 +1072,11 @@ impl Engine {
         if connectors > 0 {
             losses.push("The routes of the connections are not taken from the file: each connection is routed again.".to_string());
         }
+        if let Some(shows) = &plan.shows {
+            let shown = self.page_names_json().ok().and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok()).and_then(|names| names.get(page).cloned());
+            placed.pages.entry(shows.clone()).or_insert((page, shown.unwrap_or_else(|| name.to_string())));
+        }
+        placed.shapes.extend(drawn.iter().map(|(element, shape)| (element.clone(), (page, shape.clone()))));
         Ok((page, shapes, connectors))
     }
 

@@ -5,6 +5,7 @@
 //! "BPMN 2.0" is used as the standard asks (docs/72): the project says what it is based on until a conformance class is met in full.
 pub mod bizagi;
 pub mod check;
+pub mod imports;
 pub mod model;
 pub mod notation;
 mod read;

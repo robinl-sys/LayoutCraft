@@ -73,3 +73,17 @@ fn numbers_that_are_not_numbers_do_not_poison_the_diagram() {
     let shape = defs.diagrams[0].plane.items.iter().find_map(|item| if let layoutcraft_bpmn::model::DiItem::Shape(shape) = item { Some(shape) } else { None }).expect("the shape");
     assert!(shape.bounds.x.is_finite() && shape.bounds.y.is_finite() && shape.bounds.width.is_finite() && shape.bounds.height.is_finite());
 }
+
+#[test]
+fn coordinates_far_beyond_any_diagram_are_not_kept() {
+    let source = r#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" targetNamespace="urn:t">
+  <process id="p"><task id="t"/></process>
+  <bpmndi:BPMNDiagram id="d"><bpmndi:BPMNPlane bpmnElement="p"><bpmndi:BPMNShape id="s" bpmnElement="t"><dc:Bounds x="1e300" y="-9e12" width="5e9" height="80"/></bpmndi:BPMNShape></bpmndi:BPMNPlane></bpmndi:BPMNDiagram>
+</definitions>"#;
+    let (defs, report) = read(source.as_bytes()).expect("the file is still read");
+    let layoutcraft_bpmn::model::DiItem::Shape(shape) = &defs.diagrams[0].plane.items[0] else { panic!("a shape") };
+    let bounds = shape.bounds;
+    assert!([bounds.x, bounds.y, bounds.width].iter().all(|value| *value == 0.0), "{bounds:?}");
+    assert_eq!(bounds.height, 80.0, "an ordinary value stays");
+    assert!(format!("{report:?}").contains("beyond"), "the person is told: {report:?}");
+}

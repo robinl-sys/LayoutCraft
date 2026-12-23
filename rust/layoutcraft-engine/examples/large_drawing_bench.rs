@@ -3,7 +3,9 @@
 //! process. `--pictures` measures generated picture-heavy drawings instead: a grid of embedded SVG pictures (each an SVG of 60 plain
 //! shapes, drawn by this generator), timed for build, save, open, SVG and PNG at 0.5x, 1x and 2x, and peak memory.
 //!
-//! usage: cargo run --release -p layoutcraft-engine --example large_drawing_bench -- [--runs N] [--commands] [--pictures] [--write DIR] [sizes...]
+//! usage: cargo run --release -p layoutcraft-engine --example large_drawing_bench -- [--runs N] [--commands] [--pictures] [--json] [--write DIR] [sizes...]
+//! `--json` prints one JSON object instead of the Markdown table: the platform, the flags, and for each size every run's sample (ms) and the
+//! median, for keeping raw measurement data beside a write-up (docs/75-artcraft-practices.md, docs/07-known-gaps.md).
 //! The drawing is built inside one page batch (`begin_batch`/`end_batch`, one undo step); `--commands` builds it one
 //! command at a time instead. `--write DIR` writes the generated drawings as `.vsdx` files (our own writer) into DIR
 //! and exits without timing, so the same public fixtures can be used with other programs or measurements.
@@ -14,6 +16,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use layoutcraft_engine::{Engine, EndTarget};
+use serde_json::{json, Value};
 
 fn median(mut values: Vec<f64>) -> f64 {
     values.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -101,6 +104,7 @@ fn main() {
     let mut sizes = Vec::new();
     let mut commands = false;
     let mut pictures = false;
+    let mut json_out = false;
     let mut write_dir: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -110,6 +114,8 @@ fn main() {
             commands = true;
         } else if arg == "--pictures" {
             pictures = true;
+        } else if arg == "--json" {
+            json_out = true;
         } else if arg == "--write" {
             write_dir = args.next().map(PathBuf::from);
         } else if let Ok(n) = arg.parse::<usize>() {
@@ -142,8 +148,11 @@ fn main() {
         return;
     }
     if pictures {
-        println!("| pictures | build s | save ms | open ms | svg ms | png 0.5x ms | png 1x ms | png 2x ms | peak MB |");
-        println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+        if !json_out {
+            println!("| pictures | build s | save ms | open ms | svg ms | png 0.5x ms | png 1x ms | png 2x ms | peak MB |");
+            println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+        }
+        let mut results: Vec<Value> = Vec::new();
         let picture = picture_svg();
         for count in sizes {
             let start = Instant::now();
@@ -175,15 +184,34 @@ fn main() {
                     engine.png(0, 2.0).unwrap().unwrap();
                 }));
             }
-            println!(
-                "| {count} | {build_s:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
-                median(save), median(open), median(svg), median(half), median(one), median(two), peak_memory_mb()
-            );
+            let peak = peak_memory_mb();
+            let record = json!({
+                "kind": "pictures",
+                "count": count,
+                "build_s": build_s,
+                "samples_ms": {"save": save, "open": open, "svg": svg, "png_half": half, "png_one": one, "png_two": two},
+                "medians_ms": {"save": median(save.clone()), "open": median(open.clone()), "svg": median(svg.clone()), "png_half": median(half.clone()), "png_one": median(one.clone()), "png_two": median(two.clone())},
+                "peak_mb": peak,
+            });
+            if json_out {
+                results.push(record);
+            } else {
+                println!(
+                    "| {count} | {build_s:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
+                    median(save), median(open), median(svg), median(half), median(one), median(two), peak
+                );
+            }
+        }
+        if json_out {
+            println!("{}", raw_json(true, commands, runs, results));
         }
         return;
     }
-    println!("| shapes | build s | save ms | open ms | svg ms | png 0.5x ms | png 1x ms | png 2x ms | move 10 ms | undo ms | peak MB |");
-    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    if !json_out {
+        println!("| shapes | build s | save ms | open ms | svg ms | png 0.5x ms | png 1x ms | png 2x ms | move 10 ms | undo ms | peak MB |");
+        println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    }
+    let mut results: Vec<Value> = Vec::new();
     for count in sizes {
         let start = Instant::now();
         let mut engine = build(count, commands);
@@ -219,9 +247,66 @@ fn main() {
                 engine.undo().unwrap();
             }));
         }
-        println!(
-            "| {count} | {build_s:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
-            median(save), median(open), median(svg), median(half), median(one), median(two), median(moved), median(undo), peak_memory_mb()
-        );
+        let peak = peak_memory_mb();
+        let record = json!({
+            "kind": "shapes",
+            "count": count,
+            "build_s": build_s,
+            "samples_ms": {"save": save, "open": open, "svg": svg, "png_half": half, "png_one": one, "png_two": two, "move_10": moved, "undo": undo},
+            "medians_ms": {"save": median(save.clone()), "open": median(open.clone()), "svg": median(svg.clone()), "png_half": median(half.clone()), "png_one": median(one.clone()), "png_two": median(two.clone()), "move_10": median(moved.clone()), "undo": median(undo.clone())},
+            "peak_mb": peak,
+        });
+        if json_out {
+            results.push(record);
+        } else {
+            println!(
+                "| {count} | {build_s:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
+                median(save), median(open), median(svg), median(half), median(one), median(two), median(moved), median(undo), peak
+            );
+        }
+    }
+    if json_out {
+        println!("{}", raw_json(false, commands, runs, results));
+    }
+}
+
+/// The raw measurement document printed by `--json`: the platform, the flags and every recorded size's samples and medians.
+fn raw_json(pictures: bool, commands: bool, runs: usize, results: Vec<Value>) -> String {
+    let document = json!({
+        "bench": "large_drawing_bench",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "pictures": pictures,
+        "commands": commands,
+        "runs": runs,
+        "results": results,
+    });
+    serde_json::to_string_pretty(&document).unwrap_or_else(|_| "{}".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_raw_json_keeps_every_sample_and_the_median_of_each_step() {
+        let samples = vec![1.0, 3.0, 2.0];
+        let results = vec![json!({
+            "kind": "shapes",
+            "count": 10,
+            "samples_ms": {"save": samples.clone()},
+            "medians_ms": {"save": median(samples.clone())},
+        })];
+        let parsed: Value = serde_json::from_str(&raw_json(false, false, 3, results)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parsed["bench"], "large_drawing_bench");
+        assert_eq!(parsed["os"], std::env::consts::OS);
+        assert_eq!(parsed["pictures"], json!(false));
+        assert_eq!(parsed["runs"], json!(3));
+        assert_eq!(parsed["results"][0]["samples_ms"]["save"].as_array().map(Vec::len), Some(3));
+        assert_eq!(parsed["results"][0]["medians_ms"]["save"], json!(2.0));
+        let pictures = vec![json!({"kind": "pictures", "count": 100, "samples_ms": {"png_one": [4.0, 5.0, 6.0]}, "medians_ms": {"png_one": 5.0}})];
+        let parsed: Value = serde_json::from_str(&raw_json(true, true, 3, pictures)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((parsed["pictures"].clone(), parsed["commands"].clone()), (json!(true), json!(true)));
+        assert_eq!(parsed["results"][0]["medians_ms"]["png_one"], json!(5.0));
     }
 }

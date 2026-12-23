@@ -27,7 +27,7 @@ impl LayoutCraftApp {
     /// `true`, with a word about it, while a master is edited: for what must wait until that is finished.
     pub(super) fn master_view_blocks(&mut self) -> bool {
         if self.master_view.is_some() {
-            self.status = "Finish editing the stencil shape first: Save to stencil, or Back.".to_string();
+            self.status = crate::i18n::tr("masteredit.finish_editing_the_stencil_shape_first");
         }
         self.master_view.is_some()
     }
@@ -39,7 +39,7 @@ impl LayoutCraftApp {
         }
         let name = self.stencils.iter().find(|s| s.index == index).and_then(|s| s.masters.iter().find(|(one, _)| one == id)).map(|(_, name)| name.clone()).unwrap_or_default();
         if let Err(error) = self.engine.begin_master_edit(index, id) {
-            self.status = format!("Could not open \"{name}\": {error}");
+            self.status = crate::i18n::trf("masteredit.could_not_open", &[("name", &name.to_string()), ("error", &error.to_string())]);
             return;
         }
         let kept = Box::new(Kept {
@@ -51,7 +51,7 @@ impl LayoutCraftApp {
         });
         self.master_view = Some(MasterView { stencil: index, name: name.clone(), sure: false, kept });
         self.show_drawing(ctx, 0, false);
-        self.status = format!("Editing \"{name}\". Shapes already placed from it stay as they are.");
+        self.status = crate::i18n::trf("masteredit.editing_shapes_already_placed_from_it", &[("name", &name.to_string())]);
     }
 
     /// Back to the drawing; `save` first puts the master back into its stencil, and stays when that fails.
@@ -59,13 +59,13 @@ impl LayoutCraftApp {
         let Some(view) = self.master_view.as_ref() else { return };
         let (index, name) = (view.stencil, view.name.clone());
         if save && self.text_editor.is_some() {
-            self.status = "Finish the text first, then save to the stencil.".to_string();
+            self.status = crate::i18n::tr("masteredit.finish_the_text_first_then_save");
             return;
         }
         let done = match self.engine.end_master_edit(save) {
             Ok(done) => done,
             Err(error) => {
-                self.status = format!("Could not save \"{name}\": {error}");
+                self.status = crate::i18n::trf("masteredit.could_not_save", &[("name", &name.to_string()), ("error", &error.to_string())]);
                 return;
             }
         };
@@ -77,9 +77,9 @@ impl LayoutCraftApp {
         self.show_drawing(ctx, kept.page_index, kept.dirty);
         self.status = if save {
             self.after_stencil_change(index, Ok(done), String::new());
-            format!("Saved \"{name}\" to the stencil. Save the stencil to keep it.")
+            crate::i18n::trf("masteredit.saved_to_the_stencil_save_the", &[("name", &name.to_string())])
         } else {
-            format!("Left \"{name}\" unchanged.")
+            crate::i18n::trf("masteredit.left_unchanged", &[("name", &name.to_string())])
         };
     }
 
@@ -112,9 +112,9 @@ impl LayoutCraftApp {
         let (mut save, mut back) = (false, false);
         egui::Panel::top("master-view").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.strong(format!("Editing the stencil shape \"{}\"", view.name));
-                save = ui.button("Save to stencil").clicked();
-                let label = if view.sure { "Discard the changes" } else { "Back" };
+                ui.strong(crate::i18n::trf("masteredit.editing_the_stencil_shape", &[("name", &view.name.to_string())]));
+                save = ui.button(crate::i18n::tr("masteredit.save_to_stencil")).clicked();
+                let label = if view.sure { crate::i18n::tr("masteredit.discard_the_changes") } else { crate::i18n::tr("masteredit.back") };
                 if ui.button(label).clicked() {
                     back = view.sure || !dirty;
                     view.sure = true;

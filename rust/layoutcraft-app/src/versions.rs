@@ -90,10 +90,10 @@ pub(crate) fn list(root: &Path, original: &Path) -> Vec<Version> {
 pub(crate) fn age(saved: SystemTime, now: SystemTime) -> String {
     let seconds = now.duration_since(saved).map_or(0, |d| d.as_secs());
     match seconds {
-        0..=59 => "just now".to_string(),
-        60..=3599 => format!("{} min ago", seconds / 60),
-        3600..=86399 => format!("{} h ago", seconds / 3600),
-        _ => format!("{} days ago", seconds / 86400),
+        0..=59 => crate::i18n::tr("versions.just_now"),
+        60..=3599 => crate::i18n::trf("versions.min_ago", &[("seconds", &(seconds / 60).to_string())]),
+        3600..=86399 => crate::i18n::trf("versions.h_ago", &[("seconds", &(seconds / 3600).to_string())]),
+        _ => crate::i18n::trf("versions.days_ago", &[("seconds", &(seconds / 86400).to_string())]),
     }
 }
 

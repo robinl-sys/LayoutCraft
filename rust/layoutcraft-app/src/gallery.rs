@@ -132,7 +132,7 @@ impl LayoutCraftApp {
             Err(error) => {
                 self.theme_preview = None;
                 self.theme_resting = Some((choice, f64::INFINITY));
-                self.status = format!("Could not preview: {error}");
+                self.status = crate::i18n::trf("gallery.could_not_preview", &[("error", &error.to_string())]);
             }
         }
     }
@@ -159,19 +159,19 @@ impl LayoutCraftApp {
         ui.add_enabled_ui(self.texture.is_some(), |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if ui.add_enabled(self.theme_first > 0, egui::Button::new("\u{2039}").min_size(egui::vec2(16.0, TILE.y))).on_hover_text("Earlier themes").clicked() {
+                if ui.add_enabled(self.theme_first > 0, egui::Button::new("\u{2039}").min_size(egui::vec2(16.0, TILE.y))).on_hover_text(crate::i18n::tr("gallery.earlier_themes")).clicked() {
                     self.theme_first = stepped(self.theme_first, -1, shown, names.len());
                 }
                 for name in names.iter().skip(self.theme_first).take(shown) {
                     let picture = self.theme_picture(ctx, name, 0, &mut budget);
                     let chosen = current.as_deref() == Some(name.as_str());
-                    let response = self.theme_tile(ui, picture, &format!("Theme {name}"), chosen);
+                    let response = self.theme_tile(ui, picture, &crate::i18n::trf("gallery.theme", &[("name", &name.to_string())]), chosen);
                     self.look_at(&response, chosen, op, name);
                     if response.clicked() {
                         *action = Some(Action::Theme(op, name.clone()));
                     }
                 }
-                if ui.add_enabled(self.theme_first + shown < names.len(), egui::Button::new("\u{203a}").min_size(egui::vec2(16.0, TILE.y))).on_hover_text("More themes").clicked() {
+                if ui.add_enabled(self.theme_first + shown < names.len(), egui::Button::new("\u{203a}").min_size(egui::vec2(16.0, TILE.y))).on_hover_text(crate::i18n::tr("gallery.more_themes")).clicked() {
                     self.theme_first = stepped(self.theme_first, 1, shown, names.len());
                 }
             });
@@ -183,7 +183,7 @@ impl LayoutCraftApp {
         let Some(info) = self.theme_info() else { return };
         let (current, variant) = current_theme(&info, self.page_index);
         let Some(theme) = current else {
-            ui.label(egui::RichText::new("Choose a theme to see its variants.").weak());
+            ui.label(egui::RichText::new(crate::i18n::tr("gallery.choose_a_theme_to_see_its")).weak());
             return;
         };
         let op = theme_op(true, self.theme_all_pages);
@@ -194,7 +194,7 @@ impl LayoutCraftApp {
                 for choice in 0..4u32 {
                     let picture = self.theme_picture(ctx, &theme, choice, &mut budget);
                     let chosen = u64::from(choice) == variant;
-                    let response = self.theme_tile(ui, picture, &format!("Variant {} of {theme}", choice + 1), chosen);
+                    let response = self.theme_tile(ui, picture, &crate::i18n::trf("gallery.variant_of", &[("choice", &(choice + 1).to_string()), ("theme", &theme.to_string())]), chosen);
                     self.look_at(&response, chosen, op, &choice.to_string());
                     if response.clicked() {
                         *action = Some(Action::Theme(op, choice.to_string()));

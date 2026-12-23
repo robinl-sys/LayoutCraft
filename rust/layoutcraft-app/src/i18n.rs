@@ -5,12 +5,17 @@
 //!
 //! Adding a language: copy `locales/en.json` to `locales/<code>.json`, translate the values (keep the `{placeholders}`), add one line to `TABLES`, and
 //! note the reviewer in `docs/52`. Until a language has been read through by a native speaker it is not offered in Options.
-//! Not yet moved into the table: most of the app's texts (the pilot is the "file changed on disk" window).
+//! Not from the table: unit symbols, product and format names, and messages that come from the engine.
 use std::collections::BTreeMap;
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 
 /// The languages built in: code and file text. English first.
-const TABLES: &[(&str, &str)] = &[("en", include_str!("../locales/en.json"))];
+const TABLES: &[(&str, &str)] =
+    &[("en", include_str!("../locales/en.json")), ("de", include_str!("../locales/de.json")), ("es", include_str!("../locales/es.json"))];
+
+/// The languages a native speaker has read through (see docs/52): the ones Options offers. The others are built in and can be
+/// chosen in `language.txt` to be read.
+const REVIEWED: &[&str] = &["en"];
 
 static CURRENT: RwLock<String> = RwLock::new(String::new());
 
@@ -19,17 +24,25 @@ pub(crate) fn languages() -> Vec<&'static str> {
     TABLES.iter().map(|(code, _)| *code).collect()
 }
 
+/// The languages Options offers: the reviewed ones.
+pub(crate) fn offered() -> &'static [&'static str] {
+    REVIEWED
+}
+
 /// The name of a language in its own words, for the language choice.
 pub(crate) fn language_name(code: &str) -> &'static str {
     match code {
         "en" => "English",
+        "de" => "Deutsch",
+        "es" => "Español",
         _ => "Unknown",
     }
 }
 
-fn table(code: &str) -> Option<BTreeMap<String, String>> {
-    let (_, text) = TABLES.iter().find(|(c, _)| *c == code)?;
-    serde_json::from_str(text).ok()
+/// The table of a built-in language, read once: texts are asked for many times in every frame.
+fn table(code: &str) -> Option<&'static BTreeMap<String, String>> {
+    static READ: OnceLock<BTreeMap<&'static str, BTreeMap<String, String>>> = OnceLock::new();
+    READ.get_or_init(|| TABLES.iter().filter_map(|(code, text)| Some((*code, serde_json::from_str(text).ok()?))).collect()).get(code)
 }
 
 /// Use language `code` from now on (an unknown code leaves English).
@@ -40,8 +53,8 @@ pub(crate) fn set_language(code: &str) {
     }
 }
 
-/// Read the language the person chose (`language.txt` in the settings folder: one language code; hand-written until Options offers a second
-/// language). Not read in tests. No file, or a code that is not built in: English.
+/// Read the language the person chose (`language.txt` in the settings folder: one language code; hand-written for a language Options does not
+/// offer yet). Not read in tests. No file, or a code that is not built in: English.
 pub(crate) fn init() {
     #[cfg(not(test))]
     if let Some(code) = crate::settings::read_text("language.txt") {
@@ -61,11 +74,51 @@ pub(crate) fn tr(key: &str) -> String {
 
 /// `tr` with each `{name}` replaced by its value.
 pub(crate) fn trf(key: &str, values: &[(&str, &str)]) -> String {
-    let mut text = tr(key);
-    for (name, value) in values {
-        text = text.replace(&format!("{{{name}}}"), value);
+    fill(&tr(key), values)
+}
+
+/// `text` with its `{name}` marks filled in one pass, so that a value that itself holds braces stays as it is.
+fn fill(text: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('{') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let found = values.iter().find(|(name, _)| rest[1..].strip_prefix(name).is_some_and(|after| after.starts_with('}')));
+        match found {
+            Some((name, value)) => {
+                out.push_str(value);
+                rest = &rest[name.len() + 2..];
+            }
+            None => {
+                out.push('{');
+                rest = &rest[1..];
+            }
+        }
     }
-    text
+    out.push_str(rest);
+    out
+}
+
+/// The shown text of a name the program also uses as an identifier (a ribbon tab, group or command): `prefix.id` in the
+/// language in use, else `english`.
+pub(crate) fn named(prefix: &str, id: &str, english: &str) -> String {
+    let key = format!("{prefix}.{id}");
+    let text = tr(&key);
+    if text == key { english.to_string() } else { text }
+}
+
+/// Whether English has `key` with exactly this text (for the tests that keep the table complete).
+#[cfg(test)]
+pub(crate) fn assert_english_has(wanted: impl IntoIterator<Item = (String, String)>) {
+    let missing: BTreeMap<String, String> = wanted.into_iter().filter(|(key, text)| !english_is(key, text)).collect();
+    let lines: Vec<String> = missing.iter().map(|(k, v)| format!("  {}: {},", serde_json::json!(k), serde_json::json!(v))).collect();
+    assert!(missing.is_empty(), "add to locales/en.json:\n{}", lines.join("\n"));
+}
+
+#[cfg(test)]
+pub(crate) fn english_is(key: &str, text: &str) -> bool {
+    table("en").is_some_and(|t| t.get(key).is_some_and(|have| have == text))
 }
 
 fn text_in(code: &str, key: &str) -> String {
@@ -139,19 +192,31 @@ mod tests {
     #[test]
     fn an_untranslated_key_falls_back_to_english_and_an_unknown_one_to_itself() {
         assert_eq!(trf("disk.gone", &[("name", "plan.vsdx")]), "plan.vsdx is not there any more: it was moved, renamed or deleted.");
-        assert_eq!(text_in("de", "disk.title"), "The file changed on disk", "no German table: English");
+        assert_eq!(text_in("fr", "disk.title"), "The file changed on disk", "no French table: English");
         assert_eq!(tr("no.such.key"), "no.such.key");
         set_language("xx");
         assert_eq!(language(), "en", "an unknown language leaves English");
     }
 
     #[test]
+    fn a_filled_in_value_is_not_read_as_a_mark() {
+        assert_eq!(fill("{a} and {b} {c}", &[("a", "{b}"), ("b", "two")]), "{b} and two {c}");
+    }
+
+    #[test]
     fn every_key_the_source_asks_for_is_in_english() {
         // texts asked for as tr("key") or trf("key", ..) anywhere in the app's sources
         let en = table("en").unwrap();
-        let sources: [(&str, &[u8]); 2] = [("main.rs", include_bytes!("main.rs")), ("i18n.rs", include_bytes!("i18n.rs"))];
-        for (name, bytes) in sources {
-            let text = String::from_utf8_lossy(bytes);
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut read = 0;
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            read += 1;
+            let (name, bytes) = (path.display(), std::fs::read(&path).unwrap());
+            let text = String::from_utf8_lossy(&bytes);
             for call in ["i18n::tr(\"", "i18n::trf(\""] {
                 let mut rest: &str = &text;
                 while let Some(at) = rest.find(call) {
@@ -161,5 +226,39 @@ mod tests {
                 }
             }
         }
+        assert!(read > 8, "the sources were read");
+    }
+    /// Words written straight into a widget or the status line would never reach a translator: they belong in `locales/en.json`.
+    #[test]
+    fn no_widget_or_status_line_is_given_words_of_its_own() {
+        const CALLS: [&str; 16] = [
+            ".label(", ".button(", ".heading(", ".small_button(", ".menu_button(", ".on_hover_text(", ".on_disabled_hover_text(", ".hint_text(", ".strong(", ".weak(",
+            ".selected_text(", "Window::new(", "RichText::new(", "Button::new(", "CollapsingHeader::new(", "status = ",
+        ];
+        // marks that are the same in every language: unit symbols and the form of a colour code
+        const MARKS: [&str; 6] = ["in", "pt", "px", "dpi", "mm", "#rrggbb"];
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "rs") || path.ends_with("i18n.rs") {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            for call in CALLS {
+                for (at, _) in text.match_indices(call) {
+                    let mut rest = text[at + call.len()..].trim_start();
+                    rest = rest.strip_prefix("format!(").map_or(rest, str::trim_start);
+                    let Some(words) = rest.strip_prefix('"').and_then(|rest| rest.split('"').next()) else { continue };
+                    // what the program puts in between braces is not a word of ours
+                    let own: String = words.split('{').map(|part| part.split_once('}').map_or(part, |(_, after)| after)).collect();
+                    let own = own.replace("\\u", " ");
+                    let has_words = own.split(|c: char| !c.is_ascii_alphabetic()).any(|word| word.len() > 1);
+                    if has_words && !MARKS.contains(&own.trim()) {
+                        found.push(format!("{}: {call}\"{words}\"", path.file_name().unwrap().to_string_lossy()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "move these to locales/en.json and ask with i18n::tr:\n{}", found.join("\n"));
     }
 }

@@ -68,7 +68,7 @@ impl Logo {
         if response.clicked() {
             self.click(ui.input(|input| input.time));
         }
-        let name = if self.extra { "Sheep".to_string() } else { format!("{PRODUCT} logo") };
+        let name = if self.extra { "Sheep".to_string() } else { crate::i18n::trf("about.logo", &[("product", PRODUCT)]) };
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(name));
         if self.texture.is_none() {
             if let Some(image) = if self.extra { extra_picture() } else { logo_picture() } {
@@ -104,6 +104,11 @@ fn extra_picture() -> Option<egui::ColorImage> {
 }
 
 pub fn about_text() -> String {
+    crate::i18n::trf("about.text", &[("version", env!("CARGO_PKG_VERSION"))])
+}
+
+#[cfg(test)]
+fn about_english() -> String {
     format!(
         "A viewer and editor for drawings in the .vsdx format used by Visio. LayoutCraft is an independent project and is not affiliated with or endorsed by Microsoft. The drawing core is written in Rust; this is the native desktop application (version {}).\n\nFiles are opened and saved on your computer; the drawing is never uploaded.",
         env!("CARGO_PKG_VERSION")
@@ -142,6 +147,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Shift+F / Ctrl+Shift+B", "Bring to front / send to back"),
             ("Ctrl+L / Ctrl+R", "Turn left / right"),
             ("Ctrl+H / Ctrl+J", "Flip horizontally / vertically"),
+            ("Ctrl+Shift+M", "Lay out the page (opens the Lay out the page window)"),
         ],
     ),
     (
@@ -160,6 +166,16 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_help_table_and_the_about_text_are_in_the_english_table() {
+        let rows = SHORTCUTS.iter().flat_map(|(group, rows)| {
+            let rows = rows.iter().flat_map(|(keys, what)| [(format!("helpkeys.{keys}"), keys.to_string()), (format!("help.{what}"), what.to_string())]);
+            rows.chain([(format!("helpgroup.{group}"), group.to_string())])
+        });
+        let about = about_english().replace(env!("CARGO_PKG_VERSION"), "{version}");
+        crate::i18n::assert_english_has(rows.chain([("about.text".to_string(), about)]));
+    }
 
     #[test]
     fn the_table_lists_every_shortcut_the_app_handles() {

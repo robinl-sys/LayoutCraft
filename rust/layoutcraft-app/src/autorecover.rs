@@ -85,7 +85,7 @@ pub(crate) struct Found {
 impl Found {
     /// What the offer calls it: the original's file name, or "Untitled drawing".
     pub(crate) fn name(&self) -> String {
-        self.original.as_ref().and_then(|path| path.file_name()).map_or_else(|| "Untitled drawing".to_string(), |name| name.to_string_lossy().into_owned())
+        self.original.as_ref().and_then(|path| path.file_name()).map_or_else(|| crate::i18n::tr("autorecover.untitled_drawing"), |name| name.to_string_lossy().into_owned())
     }
 }
 

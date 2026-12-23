@@ -489,6 +489,22 @@ impl Engine {
         }
     }
 
+    /// A token for the drawing's current state: 16 lowercase hex digits of a stable FNV-1a hash of the package bytes.
+    /// The same contents give the same token, so undoing an edit returns to the token before it, and every edit, redo,
+    /// open or new drawing gives a new one. `None` when no document is open. The MCP server hands this to assistants as
+    /// `document_revision` and checks it against `expectedRevision` (`docs/32-mcp.md`).
+    pub fn revision(&self) -> Option<String> {
+        if self.bytes.is_empty() {
+            return None;
+        }
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in &self.bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Some(format!("{hash:016x}"))
+    }
+
     pub fn document(&self) -> Option<&Document> {
         self.document.as_ref()
     }
@@ -1346,6 +1362,17 @@ impl Engine {
     /// Placed as Visio places a callout dropped on a target: its left edge 0.554 in right of the target's left edge and its bottom 0.252 in above
     /// the target's top (see `docs/45-containers.md`). `width` and `height` are kept between 0.2 and 20 in.
     pub fn callout_add(&mut self, page: usize, target: &str, text: &str, width: f64, height: f64) -> Result<String, String> {
+        self.callout_add_outlined(page, target, text, width, height, "rounded")
+    }
+
+    /// [`Engine::callout_add`] with the outline chosen: `rounded` (rounded rectangle), `box` (rectangle) or `oval` (ellipse).
+    pub fn callout_add_outlined(&mut self, page: usize, target: &str, text: &str, width: f64, height: f64, outline: &str) -> Result<String, String> {
+        let kind = match outline {
+            "rounded" => 1,
+            "box" => 0,
+            "oval" => 2,
+            _ => return Err(format!("no callout outline {outline}: rounded, box or oval")),
+        };
         let target = target.trim();
         let b = self.boxes(page).get(target).copied().ok_or_else(|| format!("no shape {target}"))?;
         let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
@@ -1355,7 +1382,7 @@ impl Engine {
         let (w, h) = (width.clamp(0.2, 20.0), height.clamp(0.2, 20.0));
         let (x0, y0) = (left + 0.554, top + 0.252);
         let depth = self.undo_depth();
-        let id = self.draw(page, 1, x0, y0, x0 + w, y0 + h)?;
+        let id = self.draw(page, kind, x0, y0, x0 + w, y0 + h)?;
         let made = (|| -> Result<(), String> {
             self.edit(page, 8, &format!("{id}\n{text}"), 0.0, 0.0, 0.0, 0.0, 0)?;
             self.callout_attach(page, &id, target)?;
@@ -2246,6 +2273,123 @@ impl Engine {
         let bytes = patch_page_cells(&package, page, &patches).map_err(|e| e.to_string())?;
         self.commit(bytes)?;
         Ok(list)
+    }
+
+    /// Add the page shape `item` to the existing list `list` of `page` at position `index` (0 = first; `None` = the end),
+    /// ONE undo step. The items take their places again from the list's corner in its direction with the 1.5 mm gap (the
+    /// measured `DropIntoList`: an item inserted before others moves them one place on and the list grows to hold all);
+    /// the new item names the list and the list names it in its `Relationships` (docs/45-containers.md). Refused for a
+    /// shape that is not a page-level plain shape or already belongs to a list or a container, an index past the end, or
+    /// a shape that is not a list.
+    pub fn list_add_item(&mut self, page: usize, list: &str, item: &str, index: Option<usize>) -> Result<(), String> {
+        use layoutcraft_vsdx::containers::{list_info, set_list_items, LIST_GAP};
+        if list == item {
+            return Err("a list cannot hold itself".to_string());
+        }
+        let package = self.package.as_ref().ok_or("no document")?;
+        let part = package.pages().map_err(|e| e.to_string())?.get(page).ok_or("no such page")?.part.clone();
+        let page_xml = package.text(&part).map_err(|e| e.to_string())?;
+        let (mut items, direction) = list_info(page_xml, list).ok_or_else(|| format!("shape {list} is not a list"))?;
+        let at = index.unwrap_or(items.len());
+        if at > items.len() {
+            return Err(format!("index {at} is past the end of the list: the list has {} item(s) (0 to {})", items.len(), items.len()));
+        }
+        if items.iter().any(|existing| existing == item) {
+            return Err(format!("shape {item} is already in the list"));
+        }
+        let page_shapes = self.document.as_ref().ok_or("no document")?.pages.get(page).ok_or("no such page")?;
+        let shape = page_shapes.shapes.iter().find(|shape| shape.visio_id.as_deref() == Some(item)).ok_or_else(|| format!("shape {item} is not on the page"))?;
+        if shape.group.is_some() {
+            return Err(format!("shape {item} is inside a group"));
+        }
+        if !shape.list_of.is_empty() || !shape.containers.is_empty() {
+            return Err(format!("shape {item} already belongs to a list or a container"));
+        }
+        let boxes = self.boxes(page);
+        let height = self.page_height_in(page)?;
+        // scene pixels (96 to the inch, y down) to page inches (y up): boxes as (left, bottom, right, top)
+        let to_page = |b: &Bounds| (b.0 / 96.0, height - b.3 / 96.0, b.2 / 96.0, height - b.1 / 96.0);
+        let list_box = boxes.get(list).map(to_page).ok_or_else(|| format!("shape {list} is not on the page"))?;
+        let item_box = boxes.get(item).map(to_page).ok_or_else(|| format!("shape {item} is not on the page"))?;
+        items.insert(at, item.to_string());
+        let size_of = |id: &str| -> Result<(f64, f64), String> {
+            let b = if id == item { item_box } else { boxes.get(id).map(to_page).ok_or_else(|| format!("a list item {id} is not on the page"))? };
+            Ok((b.2 - b.0, b.3 - b.1))
+        };
+        let (left, bottom, right, top) = list_box;
+        let mut placed: Vec<(String, (f64, f64, f64, f64))> = Vec::new();
+        match direction {
+            0 => {
+                let mut x = left;
+                for id in &items {
+                    let (w, h) = size_of(id)?;
+                    let rect = (x, top - h, x + w, top);
+                    x = rect.2 + LIST_GAP;
+                    placed.push((id.clone(), rect));
+                }
+            }
+            1 => {
+                let mut x = right;
+                for id in &items {
+                    let (w, h) = size_of(id)?;
+                    let rect = (x - w, top - h, x, top);
+                    x = rect.0 - LIST_GAP;
+                    placed.push((id.clone(), rect));
+                }
+            }
+            2 => {
+                let mut y = top;
+                for id in &items {
+                    let (w, h) = size_of(id)?;
+                    let rect = (left, y - h, left + w, y);
+                    y = rect.1 - LIST_GAP;
+                    placed.push((id.clone(), rect));
+                }
+            }
+            _ => {
+                let mut y = bottom;
+                for id in &items {
+                    let (w, h) = size_of(id)?;
+                    let rect = (left, y, left + w, y + h);
+                    y = rect.3 + LIST_GAP;
+                    placed.push((id.clone(), rect));
+                }
+            }
+        }
+        let all = placed.iter().map(|(_, r)| *r).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))).ok_or("no items")?;
+        let bytes = set_list_items(package, page, list, &items, item).map_err(|e| e.to_string())?;
+        let package = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let mut patches: Vec<layoutcraft_vsdx::writer::ShapeCellPatch> = placed
+            .iter()
+            .map(|(id, r)| layoutcraft_vsdx::writer::ShapeCellPatch::new(id.clone()).set_cached("PinX", format!("{}", (r.0 + r.2) / 2.0)).set_cached("PinY", format!("{}", (r.1 + r.3) / 2.0)))
+            .collect();
+        patches.push(
+            layoutcraft_vsdx::writer::ShapeCellPatch::new(list)
+                .set_cached("PinX", format!("{}", (all.0 + all.2) / 2.0))
+                .set_cached("PinY", format!("{}", (all.1 + all.3) / 2.0))
+                .set_cached("Width", format!("{}", all.2 - all.0))
+                .set_cached("Height", format!("{}", all.3 - all.1)),
+        );
+        let bytes = patch_page_cells(&package, page, &patches).map_err(|e| e.to_string())?;
+        self.commit(bytes)
+    }
+
+    /// Add the page shapes `items`, in this order, at the end of the list `list` of `page`, ONE undo step (see
+    /// [`Engine::list_add_item`]). When one of them is refused, none is added.
+    pub fn list_add_items(&mut self, page: usize, list: &str, items: &[String]) -> Result<(), String> {
+        if items.is_empty() {
+            return Err("select the shapes to add to the list".to_string());
+        }
+        let depth = self.undo_depth();
+        let result = items.iter().try_for_each(|item| self.list_add_item(page, list, item, None));
+        self.one_step_or_nothing(depth, result)
+    }
+
+    /// Whether the shape `id` of `page` is a list.
+    pub fn is_list(&self, page: usize, id: &str) -> bool {
+        let Some(package) = self.package.as_ref() else { return false };
+        let Some(part) = package.pages().ok().and_then(|pages| pages.get(page).map(|page| page.part.clone())) else { return false };
+        package.text(&part).ok().is_some_and(|xml| layoutcraft_vsdx::containers::list_info(xml, id).is_some())
     }
 
     /// Whether the container `id` of `page` says so itself (it has the cells of a container, not only members), and if so
@@ -3506,13 +3650,51 @@ impl Engine {
         if index == DOCUMENT_STENCIL {
             return self.add_master(page, master, x, y);
         }
+        // a shape of the shipped Callouts stencil dropped onto a shape becomes that shape's callout
+        let target = (self.bundled_stencils.get("Callouts") == Some(&index)).then(|| self.shape_under(page, x, y)).flatten();
         let package = self.package_ref()?;
         let stencil = self.stencils.get(index).and_then(|s| s.as_ref()).ok_or("no such stencil")?;
         let (with_master, new_master) = layoutcraft_vsdx::stencil::import_master(package, stencil, master).map_err(|e| e.to_string())?;
         let with_master = Package::from_reader(Cursor::new(with_master)).map_err(|e| e.to_string())?;
         let (bytes, shape) = layoutcraft_vsdx::writer::add_master_instance(&with_master, page, &new_master, x, y).map_err(|e| e.to_string())?;
+        let depth = self.undo_depth();
         self.commit(bytes)?;
+        if let Some(target) = target {
+            if let Err(error) = self.stand_as_callout(page, &shape, &target) {
+                while self.undo_depth() > depth {
+                    let _ = self.undo();
+                }
+                return Err(error);
+            }
+            self.collapse_history(depth);
+        }
         Ok(shape)
+    }
+
+    /// The smallest shape of `page` whose box holds the point (`x`, `y`), in page inches: not one inside a group, and not a
+    /// container or a list (a callout dropped inside one is meant to stay there).
+    fn shape_under(&self, page: usize, x: f64, y: f64) -> Option<String> {
+        let size: serde_json::Value = serde_json::from_str(&self.page_size_json(page).ok()?).ok()?;
+        let (px, py) = (x * 96.0, (size["h"].as_f64()? - y) * 96.0);
+        let shown = self.document.as_ref()?.pages.get(page)?;
+        let holds = |s: &layoutcraft_model::Shape| shown.containers.iter().any(|record| record["visioId"].as_str() == s.visio_id.as_deref());
+        shown
+            .shapes
+            .iter()
+            .filter(|s| s.group.is_none() && !holds(s) && px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h)
+            .min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
+            .and_then(|s| s.visio_id.clone())
+    }
+
+    /// Move the new shape `callout` to where a callout of `target` is placed (as `callout_add` does) and attach it.
+    fn stand_as_callout(&mut self, page: usize, callout: &str, target: &str) -> Result<(), String> {
+        let boxes = self.boxes(page);
+        let (from, to) = (boxes.get(callout).copied().ok_or("no callout")?, boxes.get(target).copied().ok_or("no target")?);
+        // boxes are scene pixels (left, top, right, bottom, y down); the move is in inches with y up
+        let dx = (to.0 - from.0) / 96.0 + 0.554;
+        let dy = (from.3 - to.1) / 96.0 + 0.252;
+        self.apply_layout_moves(page, vec![layout::LayoutMove { id: callout.to_string(), dx, dy }])?;
+        self.callout_attach(page, callout, target)
     }
 
     /// `bytes` (the drawing after the route of connector `id` changed) with the hops of the connectors around it brought up to date: see

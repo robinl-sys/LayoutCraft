@@ -2,9 +2,12 @@
 //! on graphviz.org); no Graphviz code is used. A subset: `graph` / `digraph`, node statements with `label` and `shape`, edge statements (chains
 //! `a -> b -> c`, groups `a -> {b c}`) with `label`, `rankdir`, quoted and unquoted ids, comments. Whatever is read but not drawn is reported in
 //! `Import::losses`. The drawing is the layered one of the Mermaid reader (`Engine::draw_flowchart`).
-use crate::mermaid::{Edge, Flowchart, Import, Node, Shape, MAX_BYTES, MAX_NODES};
+use crate::mermaid::{Edge, Flowchart, Import, Node, Shape, Subgraph, MAX_BYTES, MAX_NODES};
 use crate::Engine;
 use std::collections::HashMap;
+
+/// The deepest nesting of clusters that is read.
+const MAX_DEPTH: usize = 32;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Tok {
@@ -99,6 +102,9 @@ struct Reader {
     edges: Vec<Edge>,
     losses: Vec<String>,
     direction: String,
+    /// The clusters, and the ones whose `{ }` is being read (innermost last).
+    clusters: Vec<Subgraph>,
+    open: Vec<usize>,
 }
 
 impl Reader {
@@ -123,6 +129,14 @@ impl Reader {
         self.nodes.push(Node { id: id.to_string(), label: id.to_string(), shape: Shape::Rect });
         self.index.insert(id.to_string(), self.nodes.len() - 1);
         Ok(self.nodes.len() - 1)
+    }
+    /// A node named inside a cluster belongs to it (to the first one, when several name it).
+    fn joins(&mut self, node: usize) {
+        if let Some(&cluster) = self.open.last() {
+            if !self.clusters.iter().any(|c| c.members.contains(&node)) {
+                self.clusters[cluster].members.push(node);
+            }
+        }
     }
     /// `[a=b, c=d]` lists (more than one in a row are joined).
     fn attributes(&mut self) -> Result<Vec<(String, String)>, String> {
@@ -187,14 +201,31 @@ impl Reader {
         match self.peek().cloned() {
             Some(Tok::Id(word)) if word == "subgraph" => {
                 self.at += 1;
-                if matches!(self.peek(), Some(Tok::Id(_))) {
+                let mut cluster = false;
+                if let Some(Tok::Id(name)) = self.peek() {
+                    // Graphviz frames only the subgraphs whose name starts with "cluster"
+                    cluster = name.starts_with("cluster");
                     self.at += 1;
                 }
-                self.lose("subgraphs and clusters are not drawn as groups; their nodes are drawn".to_string());
-                if self.peek() == Some(&Tok::Punct('{')) {
+                if self.peek() != Some(&Tok::Punct('{')) {
+                    return Ok(Vec::new());
+                }
+                if !cluster {
                     return self.group();
                 }
-                Ok(Vec::new())
+                if self.open.len() >= MAX_DEPTH {
+                    return Err(format!("line {}: clusters are nested more than {MAX_DEPTH} deep", self.line()));
+                }
+                let at = self.clusters.len();
+                let parent = self.open.last().copied();
+                self.clusters.push(Subgraph { title: String::new(), parent, members: Vec::new(), children: Vec::new() });
+                if let Some(parent) = parent {
+                    self.clusters[parent].children.push(at);
+                }
+                self.open.push(at);
+                let members = self.group();
+                self.open.pop();
+                members
             }
             Some(Tok::Punct('{')) => self.group(),
             Some(Tok::Id(id)) => {
@@ -204,7 +235,9 @@ impl Reader {
                     self.at += 2;
                     self.lose("ports are not read; the whole node is joined".to_string());
                 }
-                Ok(vec![self.node(&id)?])
+                let node = self.node(&id)?;
+                self.joins(node);
+                Ok(vec![node])
             }
             _ => Err(format!("line {}: a node name is expected", self.line())),
         }
@@ -289,6 +322,13 @@ impl Reader {
     }
     fn graph_attrs(&mut self, attrs: &[(String, String)]) {
         for (key, value) in attrs {
+            // inside a cluster these belong to it
+            if let Some(&cluster) = self.open.last() {
+                if key == "label" {
+                    self.clusters[cluster].title = value.replace("\\n", "\n");
+                }
+                continue;
+            }
             if key == "rankdir" {
                 self.direction = match value.as_str() {
                     "LR" => "LR",
@@ -312,7 +352,7 @@ pub fn parse(text: &str) -> Result<Flowchart, String> {
         return Err("the text does not start with digraph or graph: this is not DOT".to_string());
     }
     let toks = lex(text)?;
-    let mut reader = Reader { toks, at: 0, nodes: Vec::new(), index: HashMap::new(), edges: Vec::new(), losses: Vec::new(), direction: "TD".to_string() };
+    let mut reader = Reader { toks, at: 0, nodes: Vec::new(), index: HashMap::new(), edges: Vec::new(), losses: Vec::new(), direction: "TD".to_string(), clusters: Vec::new(), open: Vec::new() };
     let mut directed = true;
     if matches!(reader.peek(), Some(Tok::Id(word)) if word == "strict") {
         reader.at += 1;
@@ -347,7 +387,9 @@ pub fn parse(text: &str) -> Result<Flowchart, String> {
     if !directed {
         reader.lose("an undirected graph is drawn with arrows from the first node to the second".to_string());
     }
-    Ok(Flowchart::from_parts(&reader.direction, reader.nodes, reader.edges, reader.losses))
+    let mut chart = Flowchart::from_parts(&reader.direction, reader.nodes, reader.edges, reader.losses);
+    chart.subgraphs = reader.clusters;
+    Ok(chart)
 }
 
 impl Engine {
@@ -371,10 +413,19 @@ mod tests {
     }
 
     #[test]
+    fn clusters_become_titled_frames_and_other_subgraphs_do_not() {
+        let chart = parse("digraph { subgraph cluster_a { label=\"Outer\"; x; subgraph cluster_b { graph [label=\"Inner\"]; y } } subgraph same { z; w } x -> z }").unwrap();
+        let frames: Vec<_> = chart.subgraphs.iter().map(|s| (s.title.as_str(), s.members.clone(), s.parent)).collect();
+        assert_eq!(frames, [("Outer", vec![0], None), ("Inner", vec![1], Some(0))]);
+        assert_eq!(chart.node_count(), 4);
+    }
+
+    #[test]
     fn what_is_not_drawn_is_reported_and_bad_text_is_refused_with_the_line() {
         let chart = parse("graph { subgraph cluster_0 { a; b } a -- b [color=red]; node [shape=box] }").unwrap();
         let said = chart.losses.join(" | ");
-        for wanted in ["subgraphs", "undirected", "colours", "default"] {
+        assert_eq!(chart.subgraphs.len(), 1, "the cluster is a frame");
+        for wanted in ["undirected", "colours", "default"] {
             assert!(said.contains(wanted), "{wanted}: {said}");
         }
         assert!(parse("flowchart TD\nA-->B").unwrap_err().contains("not DOT"));

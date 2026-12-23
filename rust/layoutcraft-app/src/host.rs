@@ -119,7 +119,7 @@ pub(crate) fn request_pick(ctx: &eframe::egui::Context, kind: Pick) {
                 let name = PathBuf::from(file.name());
                 let bytes = match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
                     Ok(buffer) => Ok(js_sys::Uint8Array::new(&buffer).to_vec()),
-                    Err(_) => Err("the browser could not read the file".to_string()),
+                    Err(_) => Err(crate::i18n::tr("host.the_browser_could_not_read_the")),
                 };
                 READY.with(|ready| ready.borrow_mut().push(Read { kind, name, bytes }));
                 ctx.request_repaint();
@@ -146,7 +146,7 @@ pub(crate) fn write_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Resul
     {
         use wasm_bindgen::JsCast;
         let name = path.file_name().map_or_else(|| "drawing".to_string(), |name| name.to_string_lossy().to_string());
-        let failed = |what: &str| std::io::Error::other(format!("the browser could not start the download ({what})"));
+        let failed = |what: &str| std::io::Error::other(crate::i18n::trf("host.the_browser_could_not_start_the", &[("what", &what.to_string())]));
         let parts = js_sys::Array::new();
         parts.push(&js_sys::Uint8Array::from(bytes));
         let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).map_err(|_| failed("blob"))?;
@@ -183,17 +183,27 @@ mod tests {
 }
 
 std::thread_local! {
-    static UNAVAILABLE: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
+    static UNAVAILABLE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// A command asked for something the browser build cannot do yet (a file dialog other than the drawing and stencil choosers). The words
 /// name the command; the app shows them in the status line through `take_unavailable` (AGENTS rule 7: no silent "nothing chosen").
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn unavailable(what: &'static str) {
-    UNAVAILABLE.with(|slot| *slot.borrow_mut() = Some(what));
+pub(crate) fn unavailable(what: &str) {
+    UNAVAILABLE.with(|slot| *slot.borrow_mut() = Some(what.to_string()));
+}
+
+/// Whether files are named by paths that can be typed, listed and opened again: not in the browser.
+pub(crate) fn has_file_paths() -> bool {
+    !cfg!(target_arch = "wasm32")
+}
+
+/// What to say where a list read from a folder is empty because this host has no folders to read; `None` on the desktop.
+pub(crate) fn no_folders_note() -> Option<String> {
+    cfg!(target_arch = "wasm32").then_some(crate::i18n::tr("host.my_shapes_folders_are_not_available"))
 }
 
 /// The command that could not be served since the last call, if any.
-pub(crate) fn take_unavailable() -> Option<&'static str> {
+pub(crate) fn take_unavailable() -> Option<String> {
     UNAVAILABLE.with(|slot| slot.borrow_mut().take())
 }

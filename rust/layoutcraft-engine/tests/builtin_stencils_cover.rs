@@ -10,7 +10,7 @@ fn masters(engine: &mut Engine, name: &str) -> Vec<String> {
 #[test]
 fn the_built_in_stencils_cover_basic_flowchart_arrows_and_annotation() {
     let mut engine = Engine::new();
-    assert_eq!(engine.bundled_stencil_names(), ["Basic shapes", "BPMN", "Flowchart", "General", "Network", "UML"]);
+    assert_eq!(engine.bundled_stencil_names(), ["Basic shapes", "BPMN", "Callouts", "Flowchart", "General", "Network", "Org chart", "UML"]);
     let basic = masters(&mut engine, "Basic shapes");
     for wanted in ["Rectangle", "Rounded rectangle", "Ellipse", "Triangle", "Decision", "Process", "Terminator"] {
         assert!(basic.iter().any(|name| name == wanted), "Basic shapes has {wanted}: {basic:?}");

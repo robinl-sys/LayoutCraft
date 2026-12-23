@@ -128,6 +128,10 @@ The run found three things that compile for wasm and fail there, all fixed:
    that compile for wasm (engine, vsdx, render, model) were not checked for clock use at run time; the page opened and drew without a panic.
 3. The native-only start-up work (staging sweep thread, installed-font search) is left out of the browser build.
 
+**Measured again (2026-12-23):** the public release build writes a 29.4 MB `layoutcraft-app_bg.wasm` (9.8 MB with `gzip -9`), still with no
+`wasm-opt` pass. Node 24 compiles the module in about 50 ms on the maintainers' Windows machine; that is not the time to a first picture in a
+browser, which was not measured.
+
 **Measured (a rough first look, not a benchmark):** `layoutcraft-app_bg.wasm` is 25 MB as the build writes it (7.7 MB gzipped), with no
 `wasm-opt` pass yet; a first build of the same app measured 13 MB and the difference is not explained yet. In headless Edge with software GL
 the first frame came about 0.7 s after the module started. The page was not tried in a browser with a real GPU or on a phone.
@@ -176,12 +180,13 @@ file, the accept list set) and the chosen fixture opened and drew; File > Save a
 byte for byte the file that was opened, as nothing was changed); changing the palette to Dark wrote `layoutcraft:appearance.txt` = `dark` and
 the page came back dark after a reload.
 
-**Limits of stage 3:** the File page still shows the desktop's "Path" box and a Recent list (both useless in the browser); a drawing opened
-from the chooser is saved by download only, so "Save" downloads again instead of writing over something, and there is no way to put a
-name on the open drawing elsewhere; a chosen file while the open drawing has unsaved changes is refused (no discard prompt yet); the
+**Limits of stage 3** (the File page hides the desktop's "Path" box and Recent list in the browser; since 2026-12-23 a "File name" box there
+names the download): a drawing opened from the chooser is saved by download only, so "Save" downloads again instead of writing over
+something; a chosen file while the open drawing has unsaved changes asks first (Discard and continue, since 2026-12-22; not tried by hand in a
+browser); the
 File System Access API (writing back to a chosen file in Chromium) is not used; the other opens (Check a file, Open and Repair,
-Compare, pictures, SVG files, stencils from My Shapes) answer "nothing chosen" with no message of their own yet (rule 7: they should say
-"not available in the browser"); IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
+Compare, pictures, SVG files) are not available in the browser and, since stage 5 (below), say so in the status line (rule 7); stencils
+read from the My Shapes folder cannot be listed, and the menu says so (since 2026-12-22); IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
 state is per browser profile and per address. The filename a browser gives a download (for example "public-connectors (1).vsdx") is the
 browser's business.
 
@@ -233,7 +238,10 @@ Checked in headless Edge: File > Check a file... showed "Choosing a package file
   `layoutcraft-render` examples build the public font-metrics table from them. They move to a folder that is not `web/` (with the SIL OFL licence
   texts) and those paths are updated; they must not be deleted with the shell.
 
-**Not done in this stage:** the File page's desktop "Path" box and Recent list, the discard prompt for a chosen file, and a native
+Since 2026-12-22 the File page in the browser shows **Choose a file...** in place of the desktop's Path box and Recent list (not tried by
+hand in a browser).
+
+**Not done in this stage:** a native
 "not available" message for stencil actions that read My Shapes or templates from folders (these stay silent when the folder is missing).
 
 ### Stage 6: the JavaScript shell is deleted

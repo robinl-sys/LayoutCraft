@@ -87,6 +87,18 @@ pub struct Shortcut {
     pub default: Binding,
 }
 
+impl Shortcut {
+    /// What it does, as shown.
+    pub fn name(&self) -> String {
+        crate::i18n::named("shortcut", self.id, self.label)
+    }
+}
+
+/// A group of shortcuts as shown.
+pub fn group_title(group: &str) -> String {
+    crate::i18n::named("shortcutgroup", group, group)
+}
+
 /// The editable shortcuts, in the order the groups are listed. Key names follow egui's `Key::name` (Num1, PageDown, Period ...).
 pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { id: "tool.select", group: "Tools", label: "Pointer tool", default: Binding::new(true, false, false, egui::Key::Num1) },
@@ -108,6 +120,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { id: "arrange.rotateRight", group: "Arrange", label: "Rotate right", default: Binding::new(true, false, false, egui::Key::R) },
     Shortcut { id: "arrange.flipH", group: "Arrange", label: "Flip horizontally", default: Binding::new(true, false, false, egui::Key::H) },
     Shortcut { id: "arrange.flipV", group: "Arrange", label: "Flip vertically", default: Binding::new(true, false, false, egui::Key::J) },
+    Shortcut { id: "arrange.autoLayout", group: "Arrange", label: "Auto layout of the page", default: Binding::new(true, true, false, egui::Key::M) },
     Shortcut { id: "text.bold", group: "Text", label: "Bold", default: Binding::new(true, false, false, egui::Key::B) },
     Shortcut { id: "text.italic", group: "Text", label: "Italic", default: Binding::new(true, false, false, egui::Key::I) },
     Shortcut { id: "text.underline", group: "Text", label: "Underline", default: Binding::new(true, false, false, egui::Key::U) },
@@ -199,8 +212,8 @@ impl ShortcutMap {
     }
 
     /// The label of another shortcut in the list that already uses `binding`, if any.
-    pub fn conflict(&self, id: &str, binding: &Binding) -> Option<&'static str> {
-        SHORTCUTS.iter().find(|other| other.id != id && self.binding(other.id).as_ref() == Some(binding)).map(|other| other.label)
+    pub fn conflict(&self, id: &str, binding: &Binding) -> Option<String> {
+        SHORTCUTS.iter().find(|other| other.id != id && self.binding(other.id).as_ref() == Some(binding)).map(Shortcut::name)
     }
 
     /// The changes as the lines of `shortcuts.txt`: `id=keys`, one per changed shortcut, in list order.
@@ -267,7 +280,7 @@ mod tests {
         let mut map = ShortcutMap::default();
         let custom = Binding::new(true, false, false, egui::Key::W);
         assert_eq!(map.conflict("view.fit", &Binding::new(true, true, false, egui::Key::W)), None, "its own binding is no conflict");
-        assert_eq!(map.conflict("view.fit", &Binding::new(true, false, false, egui::Key::F)), Some("Find text on the page"));
+        assert_eq!(map.conflict("view.fit", &Binding::new(true, false, false, egui::Key::F)), Some("Find text on the page".to_string()));
         map.set("view.fit", custom.clone());
         assert!(map.is_custom("view.fit") && map.binding("view.fit") == Some(custom.clone()));
         let text = map.save_text();
@@ -293,5 +306,12 @@ mod tests {
         assert_eq!(binding, Binding::new(true, false, false, egui::Key::K));
         let binding = captured_binding(egui::Modifiers::ALT | egui::Modifiers::SHIFT, egui::Key::F6).unwrap();
         assert_eq!(binding.display(), "Alt+Shift+F6");
+    }
+
+    #[test]
+    fn every_shortcut_name_is_in_the_english_table() {
+        crate::i18n::assert_english_has(SHORTCUTS.iter().flat_map(|shortcut| {
+            [(format!("shortcut.{}", shortcut.id), shortcut.label.to_string()), (format!("shortcutgroup.{}", shortcut.group), shortcut.group.to_string())]
+        }));
     }
 }

@@ -151,7 +151,8 @@ automation (the application's drag was not measured; as for containers, automati
 - Deleting a target leaves its callouts (the delete already takes the references out). Pasting keeps a link only among the pasted shapes.
 - Not done: Visio keeps cached geometry rows with the leader's end point and does not recalculate on load, so a tail drawn by a shape's master
   geometry is stale in Visio until the shape is edited there (our own drawing recalculates). Duplicating a target does not duplicate its
-  callouts (Visio does). No callout masters of our own and no menu entry in the desktop app yet.
+  callouts (Visio does). A choice of outline (rounded, box, oval; `Engine::callout_add_outlined`, MCP `add_callout` `shape`, shape menu **Add box callout** / **Add oval callout**) exists since
+  2026-12-22; no callout masters in a stencil yet (the desktop app has **Add callout** in the shape menu and on the Insert tab).
 - MCP (2026-12-16): `list_callouts`, `add_callout` (draws a plain rectangle with the text 0.554 in right of the target's left edge and 0.252 in above its top, the measured offsets, and attaches it), `attach_callout`, `detach_callout`; the tool list has 89 tools. The shape drawn is our own rectangle, not a Visio callout shape: it has no speech-bubble outline, only the tail.
 
 ### Lists
@@ -179,8 +180,13 @@ automation (the application's drag was not measured; as for containers, automati
 - `Engine::list_create(page, ids, direction)` (0 right, 1 left, 2 down, 3 up) lays the items out as measured: the first stays, each next follows with
   the 1.5 mm gap, items are lined up on the first one's left edge (vertical) or top edge (horizontal), the list is the box round them with no margin.
   One undo step. MCP: `create_list` (tool 90).
-- Not built: adding an item at an index to an existing list, closing up after a delete, growing the list when an item changes, the guarded width of
-  an item, a menu entry in the desktop app, and the swimlane measurement.
+- Adding an item at an index to an existing list exists since 2026-12-21 (PR #354): `Engine::list_add_item(page, list, item, index)` and MCP
+  `add_list_item`; the items take their places again from the list's corner in its direction (measured `DropIntoList`: the new item is at the
+  index, the others move on one place, the list grows by the item and a gap), and the list and item name each other. One undo step. The desktop
+  app has **Add to list** in the right-click menu when exactly one list and at least one other shape are selected
+  (`Engine::list_add_items`: all join at the end as one undo step, or none). Not built:
+  closing up after a delete, growing the list when an item changes, the guarded width of an item, adding by drag or at a chosen place on the desktop, and the swimlane
+  measurement.
 
 Not established: the application's own drag of an item into or within a list (reordering), what the application does on deleting an item, a
 horizontal list's treatment of items of unequal height, and swimlanes.
@@ -193,7 +199,7 @@ A table in a Visio drawing is therefore ordinary shapes. LayoutCraft draws a tab
 rows x columns rectangles, one per cell, each with its text, a pale bold first row when asked, and groups them, in one undo step. A file with such a
 table opens in Visio as a group of rectangles that can be edited there.
 
-Not built: add or delete a row or column, merge cells, drag a boundary, banded styling, a desktop menu entry, and keeping the cells' sizes in step
+Not built: add or delete a row or column, merge cells, drag a boundary, banded styling, and keeping the cells' sizes in step
 when one is resized (every cell is its own shape).
 
 ## Not established
@@ -206,3 +212,12 @@ when one is resized (every cell is its own shape).
 - Copy and paste: pasting after copying a selection of only the container through automation gave one shape whose term held
   unresolved references. What the application's own copy does was not measured.
 - Swimlanes; the application's drag of callouts and list items (see the section above for the automation measurements).
+
+## The Callouts stencil (2026-12-22)
+
+The built-in **Callouts** stencil holds ten callout shapes of our own (`stencils/README.md`). Dropping one onto a shape places it above
+and to the right of that shape, as **Add callout** does, and attaches it, in one undo step; with several shapes under the point the
+smallest wins, and shapes inside a group, containers and lists are not targets. Dropped beside every shape it is an ordinary shape. The rule is in
+`Engine::stencil_drop`, so the app, the browser build and MCP behave the same. Test `layoutcraft-engine/tests/callout_stencil.rs`.
+The masters do not carry `msvStructureType` "Callout", and nothing was checked in Visio.
+

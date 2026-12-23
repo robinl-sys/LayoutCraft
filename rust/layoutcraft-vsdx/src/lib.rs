@@ -78,8 +78,8 @@ pub use shapes::{
 pub use styles::{DocumentStyles, StyleSheet, Theme};
 pub use writer::{
     part_style_patch, patch_page, patch_page_cells, patch_page_with_connectors,
-    patch_page_with_media, GeometryRow, NewConnector, NewPicture, NewShape, PartStyle,
-    ShapeCellPatch,
+    patch_page_with_media, merge_review_edits, GeometryRow, NewConnector, NewPicture, NewShape,
+    PartStyle, ReviewEdit, ShapeCellPatch,
 };
 
 #[derive(Debug)]

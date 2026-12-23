@@ -5,7 +5,8 @@
 //! 1. an arrow that closes a loop is set aside (a depth first walk from the shapes nothing points to, in place order),
 //! 2. each shape goes into the layer after the last shape that points to it (the longest path),
 //! 3. inside a layer the shapes are ordered by the average place of the shapes they are connected to (two sweeps), which keeps crossings few,
-//! 4. the layers are laid out one after the other with a gap, each centred on the middle of the shapes' old box.
+//! 4. the layers are laid out one after the other with a gap, and inside its layer each shape moves as near the shapes it is connected to
+//!    as the order and the gap allow (so connectors run straight where they can); the whole is centred on the middle of the shapes' old box.
 //!
 //! Locked shapes (position locked) and shapes inside a group stay where they are and are left out of the layers. `layout_plan` only computes the
 //! moves (the preview); `layout_apply` makes them, ONE undo step. Inches, y up.
@@ -23,6 +24,7 @@ pub struct LayoutMove {
     pub dy: f64,
 }
 
+#[derive(Clone)]
 struct Node {
     id: String,
     /// Centre and size in inches, y up.
@@ -47,6 +49,32 @@ fn uf_union(parent: &mut BTreeMap<String, String>, a: &str, b: &str) {
     if ra != rb {
         parent.insert(ra, rb);
     }
+}
+
+/// The places closest (least squares) to `wanted` that keep the given order, neighbours `apart[k]` or more from centre to
+/// centre: neighbours that would come closer are moved as one block (pool adjacent violators).
+fn spread(wanted: &[f64], apart: &[f64]) -> Vec<f64> {
+    let mut offset = 0.0;
+    // blocks of (sum, count) of the wanted places less the room taken before each shape; their means must not decrease
+    let mut blocks: Vec<(f64, usize)> = Vec::new();
+    let mut offsets = Vec::with_capacity(wanted.len());
+    for (k, &place) in wanted.iter().enumerate() {
+        if k > 0 {
+            offset += apart[k - 1];
+        }
+        offsets.push(offset);
+        let mut block = (place - offset, 1);
+        while let Some(&(sum, count)) = blocks.last() {
+            if sum / (count as f64) < block.0 / (block.1 as f64) {
+                break;
+            }
+            blocks.pop();
+            block = (block.0 + sum, block.1 + count);
+        }
+        blocks.push(block);
+    }
+    let means = blocks.iter().flat_map(|&(sum, count)| std::iter::repeat_n(sum / count as f64, count));
+    means.zip(offsets).map(|(mean, offset)| mean + offset).collect()
 }
 
 /// The moves that lay `nodes` out along `edges` (indices into `nodes`), `down` for layers from top to bottom, else from left to right.
@@ -121,33 +149,64 @@ fn plan(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64) -> Vec<L
         }
     }
     let depth = layer.iter().copied().max().unwrap_or(0) + 1;
-    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); depth];
-    for &i in &order {
-        rows[layer[i]].push(i);
+    // 3. ordering with few crossings: two sweeps of the average place of the neighbours in the layer before (down) and after
+    // (up). A connector that spans more than one layer gets a zero-size dummy in every layer it crosses, so it takes its place
+    // in the ordering (and a gap in the placement) and is not left out of the crossing reduction.
+    let mut aug: Vec<Node> = nodes.to_vec();
+    let mut aug_layer: Vec<usize> = layer.clone();
+    let mut steps: Vec<(usize, usize)> = Vec::new();
+    for (a, list) in kept.iter().enumerate() {
+        for &b in list {
+            let (la, lb) = (layer[a], layer[b]);
+            if lb <= la {
+                continue;
+            }
+            let mut previous = a;
+            for step in (la + 1)..lb {
+                let dummy = aug.len();
+                let t = (step - la) as f64 / (lb - la) as f64;
+                let (cx, cy) = (nodes[a].cx + (nodes[b].cx - nodes[a].cx) * t, nodes[a].cy + (nodes[b].cy - nodes[a].cy) * t);
+                aug.push(Node { id: format!("\u{0}{dummy}"), cx, cy, w: 0.0, h: 0.0 });
+                aug_layer.push(step);
+                steps.push((previous, dummy));
+                previous = dummy;
+            }
+            steps.push((previous, b));
+        }
     }
-    // 3. two sweeps of the average place of the neighbours in the layer before (down) and after (up)
-    let mut place = vec![0.0f64; n];
+    let total_nodes = aug.len();
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); depth];
+    for i in 0..total_nodes {
+        rows[aug_layer[i]].push(i);
+    }
+    for row in &mut rows {
+        row.sort_by(|a, b| {
+            let across = |i: usize| if down { aug[i].cx } else { -aug[i].cy };
+            (across(*a), &aug[*a].id).partial_cmp(&(across(*b), &aug[*b].id)).unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+    let mut place = vec![0.0f64; total_nodes];
     for row in &rows {
         for (k, &i) in row.iter().enumerate() {
             place[i] = k as f64;
         }
     }
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (a, list) in kept.iter().enumerate() {
-        for &b in list {
-            preds[b].push(a);
-        }
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); total_nodes];
+    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); total_nodes];
+    for &(a, b) in &steps {
+        preds[b].push(a);
+        succs[a].push(b);
     }
     for sweep in 0..2 {
         let layers: Vec<usize> = if sweep == 0 { (1..depth).collect() } else { (0..depth.saturating_sub(1)).rev().collect() };
         for l in layers {
-            let near = |i: usize| if sweep == 0 { &preds[i] } else { &kept[i] };
             let mut keyed: Vec<(f64, f64, String, usize)> = rows[l]
                 .iter()
                 .map(|&i| {
-                    let list = near(i);
+                    let list = if sweep == 0 { &preds[i] } else { &succs[i] };
                     let average = if list.is_empty() { place[i] } else { list.iter().map(|&j| place[j]).sum::<f64>() / list.len() as f64 };
-                    (average, across(i), nodes[i].id.clone(), i)
+                    let across = if down { aug[i].cx } else { -aug[i].cy };
+                    (average, across, aug[i].id.clone(), i)
                 })
                 .collect();
             keyed.sort_by(|a, b| (a.0, a.1, &a.2).partial_cmp(&(b.0, b.1, &b.2)).unwrap_or(std::cmp::Ordering::Equal));
@@ -157,17 +216,20 @@ fn plan(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64) -> Vec<L
             }
         }
     }
-    // 4. coordinates: layers one after the other from the old box's start, each layer centred on the old box's middle across
-    let (extent_along, extent_across): (Box<dyn Fn(usize) -> f64>, Box<dyn Fn(usize) -> f64>) =
-        if down { (Box::new(|i| nodes[i].h), Box::new(|i| nodes[i].w)) } else { (Box::new(|i| nodes[i].w), Box::new(|i| nodes[i].h)) };
-    let start = order.iter().map(|&i| along(i) - extent_along(i) / 2.0).fold(f64::MAX, f64::min);
+    // 4. coordinates: layers one after the other from the old box's start, each layer centred on the old box's middle across;
+    // a dummy takes no width but keeps its gap, leaving room for the connector that crosses the layer.
+    let aug_along = |i: usize| if down { -aug[i].cy } else { aug[i].cx };
+    let aug_across = |i: usize| if down { aug[i].cx } else { -aug[i].cy };
+    let extent_along = |i: usize| if down { aug[i].h } else { aug[i].w };
+    let extent_across = |i: usize| if down { aug[i].w } else { aug[i].h };
+    let start = (0..n).map(|i| aug_along(i) - extent_along(i) / 2.0).fold(f64::MAX, f64::min);
     let (lo, hi) = (
-        (0..n).map(|i| across(i) - extent_across(i) / 2.0).fold(f64::MAX, f64::min),
-        (0..n).map(|i| across(i) + extent_across(i) / 2.0).fold(f64::MIN, f64::max),
+        (0..n).map(|i| aug_across(i) - extent_across(i) / 2.0).fold(f64::MAX, f64::min),
+        (0..n).map(|i| aug_across(i) + extent_across(i) / 2.0).fold(f64::MIN, f64::max),
     );
     let middle = (lo + hi) / 2.0;
-    let mut new_along = vec![0.0; n];
-    let mut new_across = vec![0.0; n];
+    let mut new_along = vec![0.0; total_nodes];
+    let mut new_across = vec![0.0; total_nodes];
     let mut cursor = start;
     for row in &rows {
         if row.is_empty() {
@@ -182,6 +244,34 @@ fn plan(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64) -> Vec<L
             at += extent_across(i) + gap;
         }
         cursor += thick + gap * 1.5;
+    }
+    // line the layers up on the connectors: down, up and down again, each shape goes as near the middle of the shapes it is
+    // connected to in the layer before (or after) as the order and the gap in its own layer allow
+    for sweep in 0..3 {
+        let layers: Vec<usize> = if sweep == 1 { (0..depth.saturating_sub(1)).rev().collect() } else { (1..depth).collect() };
+        for l in layers {
+            let row = &rows[l];
+            let wanted: Vec<f64> = row
+                .iter()
+                .map(|&i| {
+                    let list = if sweep == 1 { &succs[i] } else { &preds[i] };
+                    if list.is_empty() { new_across[i] } else { list.iter().map(|&j| new_across[j]).sum::<f64>() / list.len() as f64 }
+                })
+                .collect();
+            let apart: Vec<f64> = row.windows(2).map(|pair| (extent_across(pair[0]) + extent_across(pair[1])) / 2.0 + gap).collect();
+            for (&i, at) in row.iter().zip(spread(&wanted, &apart)) {
+                new_across[i] = at;
+            }
+        }
+    }
+    // the shapes stay centred on the old box's middle
+    let (left, right) = (
+        (0..n).map(|i| new_across[i] - extent_across(i) / 2.0).fold(f64::MAX, f64::min),
+        (0..n).map(|i| new_across[i] + extent_across(i) / 2.0).fold(f64::MIN, f64::max),
+    );
+    let shift = middle - (left + right) / 2.0;
+    for at in &mut new_across {
+        *at += shift;
     }
     let mut moves = Vec::new();
     for i in 0..n {
@@ -214,7 +304,7 @@ fn place_tree_node(node: usize, level: usize, children: &[Vec<usize>], nodes: &[
 /// The moves a tree (org-chart) layout makes: parent above children (or left of them), each parent centred over its children,
 /// leaves side by side; a node has one parent (the first connector into it), a loop edge is dropped, and `root` makes that node
 /// the root (edges into it are dropped).
-fn plan_tree(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64, root: Option<usize>) -> Vec<LayoutMove> {
+fn plan_tree(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64, root: Option<usize>, chosen_parents: &[(usize, usize)]) -> Vec<LayoutMove> {
     let n = nodes.len();
     if n == 0 {
         return Vec::new();
@@ -249,6 +339,10 @@ fn plan_tree(nodes: &[Node], edges: &[(usize, usize)], down: bool, gap: f64, roo
                 }
             }
         }
+    }
+    // chosen parents go first, so that the connectors below cannot take those shapes (the caller has checked them)
+    for &(child, chosen) in chosen_parents {
+        parent[child] = Some(chosen);
     }
     for &(a, b) in edges {
         if a == b || Some(b) == root || parent[b].is_some() {
@@ -463,13 +557,54 @@ impl Engine {
     /// shape not connected to the root becomes another tree from the shapes nothing points to. `ids`, `spacing`, locked shapes
     /// and shapes in groups are as in `layout_plan`.
     pub fn layout_tree_plan(&self, page: usize, ids: &[String], down: bool, spacing: usize, root: Option<&str>) -> Result<Vec<LayoutMove>, String> {
+        self.layout_tree_plan_with(page, ids, down, spacing, root, &[])
+    }
+
+    /// The shapes of a tree layout that have connectors from more than one shape, each with those shapes: the places where
+    /// `layout_tree_plan_with` can be told which one is the parent.
+    pub fn layout_tree_choices(&self, page: usize, ids: &[String]) -> Result<Vec<(String, Vec<String>)>, String> {
+        let (nodes, edges) = self.layout_graph(page, ids)?;
+        let mut from: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); nodes.len()];
+        for &(a, b) in &edges {
+            if a != b {
+                from[b].insert(a);
+            }
+        }
+        Ok(from.iter().enumerate().filter(|(_, list)| list.len() > 1).map(|(child, list)| (nodes[child].id.clone(), list.iter().map(|&p| nodes[p].id.clone()).collect())).collect())
+    }
+
+    /// `layout_tree_plan` with the parent chosen for some shapes: each pair is (shape, parent), and a connector must run from the
+    /// parent to the shape. Not together with `root`, which decides every parent itself.
+    pub fn layout_tree_plan_with(&self, page: usize, ids: &[String], down: bool, spacing: usize, root: Option<&str>, parents: &[(String, String)]) -> Result<Vec<LayoutMove>, String> {
         let gap = SPACING_PRESETS.get(spacing).ok_or("spacing is 0 (tight), 1 (normal) or 2 (loose)")?.1;
         let (nodes, edges) = self.layout_graph(page, ids)?;
+        if root.is_some() && !parents.is_empty() {
+            return Err("chosen parents cannot be used with a chosen root".to_string());
+        }
+        let index = |id: &str| nodes.iter().position(|node| node.id == id).ok_or_else(|| format!("shape {id} is not one of the shapes to lay out"));
+        let mut chosen: BTreeMap<usize, usize> = BTreeMap::new();
+        for (child, parent) in parents {
+            let (c, p) = (index(child)?, index(parent)?);
+            if c == p || !edges.contains(&(p, c)) {
+                return Err(format!("no connector runs from shape {parent} to shape {child}"));
+            }
+            chosen.insert(c, p);
+        }
+        for &start in chosen.keys() {
+            let mut cursor = chosen.get(&start);
+            for _ in 0..chosen.len() {
+                if cursor == Some(&start) {
+                    return Err("the chosen parents make a loop".to_string());
+                }
+                cursor = cursor.and_then(|at| chosen.get(at));
+            }
+        }
+        let chosen: Vec<(usize, usize)> = chosen.into_iter().collect();
         let root_index = match root {
             None => None,
             Some(id) => Some(nodes.iter().position(|node| node.id == id).ok_or_else(|| format!("shape {id} is not one of the shapes to lay out (locked shapes and shapes in groups are not laid out)"))?),
         };
-        Ok(plan_tree(&nodes, &edges, down, gap, root_index))
+        Ok(plan_tree(&nodes, &edges, down, gap, root_index, &chosen))
     }
 
     /// Lay `page` out (see `layout_plan`), ONE undo step; returns the number of shapes moved. Nothing is changed (and no undo step made) when
@@ -482,11 +617,16 @@ impl Engine {
     /// Lay `page` out as a tree (see `layout_tree_plan`), ONE undo step; returns the number of shapes moved. Nothing is changed
     /// (and no undo step made) when everything is in its place already.
     pub fn layout_tree_apply(&mut self, page: usize, ids: &[String], down: bool, spacing: usize, root: Option<&str>) -> Result<usize, String> {
-        let moves = self.layout_tree_plan(page, ids, down, spacing, root)?;
+        self.layout_tree_apply_with(page, ids, down, spacing, root, &[])
+    }
+
+    /// `layout_tree_apply` with chosen parents (see `layout_tree_plan_with`).
+    pub fn layout_tree_apply_with(&mut self, page: usize, ids: &[String], down: bool, spacing: usize, root: Option<&str>, parents: &[(String, String)]) -> Result<usize, String> {
+        let moves = self.layout_tree_plan_with(page, ids, down, spacing, root, parents)?;
         self.apply_layout_moves(page, moves)
     }
 
-    fn apply_layout_moves(&mut self, page: usize, moves: Vec<LayoutMove>) -> Result<usize, String> {
+    pub(crate) fn apply_layout_moves(&mut self, page: usize, moves: Vec<LayoutMove>) -> Result<usize, String> {
         if moves.is_empty() {
             return Ok(0);
         }
@@ -504,3 +644,4 @@ impl Engine {
         Ok(moves.len())
     }
 }
+

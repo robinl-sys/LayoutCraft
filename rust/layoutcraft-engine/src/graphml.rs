@@ -6,12 +6,14 @@
 //! Whatever is read but not drawn is reported in `Import::losses`.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::mermaid::{Edge, Flowchart, Import, Node, Shape, MAX_BYTES, MAX_NODES};
+use crate::mermaid::{Edge, Flowchart, Import, Node, Shape, Subgraph, MAX_BYTES, MAX_NODES};
 use crate::Engine;
 
 const GRAPHML_NS: &str = "http://graphml.graphdrawing.org/xmlns";
 /// The most XML nodes the reader accepts (the text is at most `MAX_BYTES`).
 const MAX_XML_NODES: u32 = 200_000;
+/// The deepest nesting of graphs that is read.
+const MAX_DEPTH: usize = 32;
 
 fn is_standard(node: roxmltree::Node, local: &str) -> bool {
     node.is_element() && node.tag_name().name() == local && matches!(node.tag_name().namespace(), Some(GRAPHML_NS) | None)
@@ -38,6 +40,11 @@ struct Reader {
     unknown_keys: BTreeSet<String>,
     extensions: BTreeSet<String>,
     graphs: usize,
+    /// Nodes that hold a graph of their own: (the node, the group around it).
+    groups: Vec<(usize, Option<usize>)>,
+    /// The group each node is in.
+    member_of: Vec<Option<usize>>,
+    open: Vec<usize>,
     nested: bool,
     ports: bool,
     undirected: bool,
@@ -61,6 +68,9 @@ impl Reader {
             unknown_keys: BTreeSet::new(),
             extensions: BTreeSet::new(),
             graphs: 0,
+            groups: Vec::new(),
+            member_of: Vec::new(),
+            open: Vec::new(),
             nested: false,
             ports: false,
             undirected: false,
@@ -168,12 +178,21 @@ impl Reader {
         let label = self.value_of(&values, &self.node_label_keys).unwrap_or_else(|| id.to_string());
         let shape = self.shape_of(&values);
         self.nodes.push(Node { id: id.to_string(), label, shape });
-        self.index.insert(id.to_string(), self.nodes.len() - 1);
+        let at = self.nodes.len() - 1;
+        self.index.insert(id.to_string(), at);
+        self.member_of.push(self.open.last().copied());
         for child in node.children().filter(|c| c.is_element()) {
             if is_standard(child, "port") {
                 self.ports = true;
             } else if is_standard(child, "graph") {
-                self.walk_graph(child, false)?;
+                if self.open.len() >= MAX_DEPTH {
+                    return Err(format!("graphs are nested more than {MAX_DEPTH} deep"));
+                }
+                self.groups.push((at, self.open.last().copied()));
+                self.open.push(self.groups.len() - 1);
+                let walked = self.walk_graph(child, false);
+                self.open.pop();
+                walked?;
             } else if is_standard(child, "desc") {
                 self.descriptions = true;
             } else if is_standard(child, "data") {
@@ -269,9 +288,7 @@ impl Reader {
         if self.graphs > 1 {
             self.lose(format!("the file has {} graphs; they are drawn together on one page", self.graphs));
         }
-        if self.nested {
-            self.lose("nested graphs (subgraphs) are drawn flat; group frames are not".to_string());
-        }
+        let subgraphs = self.frames();
         if self.undirected {
             self.lose("an undirected graph or edge is drawn with arrows from the source node to the target".to_string());
         }
@@ -296,7 +313,53 @@ impl Reader {
             let names: Vec<&str> = self.extensions.iter().map(String::as_str).collect();
             self.lose(format!("other vocabularies inside data are not read: {}", names.join(", ")));
         }
-        Ok(Flowchart::from_parts("TD", self.nodes, self.edges, self.losses))
+        let mut chart = Flowchart::from_parts("TD", self.nodes, self.edges, self.losses);
+        chart.subgraphs = subgraphs;
+        Ok(chart)
+    }
+
+    /// A node that holds a graph becomes a titled frame round what it holds and is no shape of its own. One that a connector
+    /// ends on (or that holds nothing) stays a node, and what it holds is drawn in the frame around it, if any.
+    fn frames(&mut self) -> Vec<Subgraph> {
+        let joined: BTreeSet<usize> = self.edges.iter().flat_map(|edge| [edge.from, edge.to]).collect();
+        let held: BTreeSet<usize> = self.member_of.iter().flatten().copied().collect();
+        let framed: Vec<bool> = self.groups.iter().enumerate().map(|(group, (node, _))| !joined.contains(node) && held.contains(&group)).collect();
+        if self.nested && framed.iter().zip(&self.groups).any(|(framed, (node, _))| !framed && joined.contains(node)) {
+            self.lose("nested graphs (subgraphs) whose node a connector ends on are drawn without a frame".to_string());
+        }
+        // the nearest framed group at or around `group`
+        let framed_at = |mut group: Option<usize>| loop {
+            match group {
+                Some(at) if !framed[at] => group = self.groups[at].1,
+                other => break other,
+            }
+        };
+        let frame_of: Vec<Option<usize>> = (0..self.groups.len()).map(|group| framed[group].then(|| framed[..group].iter().filter(|f| **f).count())).collect();
+        let mut frames: Vec<Subgraph> = Vec::new();
+        for (group, (node, parent)) in self.groups.iter().enumerate() {
+            if framed[group] {
+                let parent = framed_at(*parent).and_then(|at| frame_of[at]);
+                if let Some(parent) = parent {
+                    let at = frames.len();
+                    frames[parent].children.push(at);
+                }
+                frames.push(Subgraph { title: self.nodes[*node].label.clone(), parent, members: Vec::new(), children: Vec::new() });
+            }
+        }
+        let gone: BTreeSet<usize> = self.groups.iter().zip(&framed).filter(|(_, framed)| **framed).map(|((node, _), _)| *node).collect();
+        let place = |node: usize| node - gone.range(..node).count();
+        for (node, group) in self.member_of.iter().enumerate() {
+            if let Some(frame) = framed_at(*group).and_then(|at| frame_of[at]) {
+                if !gone.contains(&node) {
+                    frames[frame].members.push(place(node));
+                }
+            }
+        }
+        for edge in &mut self.edges {
+            (edge.from, edge.to) = (place(edge.from), place(edge.to));
+        }
+        self.nodes = std::mem::take(&mut self.nodes).into_iter().enumerate().filter(|(at, _)| !gone.contains(at)).map(|(_, node)| node).collect();
+        frames
     }
 }
 
@@ -416,6 +479,22 @@ mod tests {
         for wanted in ["subgraphs", "undirected", "ports", "names a node that is not in the file", "unknown keys", "ShapeNode", "hyperedges"] {
             assert!(said.contains(wanted), "{wanted}: {said}");
         }
+    }
+
+    #[test]
+    fn a_node_with_a_graph_of_its_own_becomes_a_frame_and_connectors_keep_their_ends() {
+        let text = r#"<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+  <key id="d0" for="node" attr.name="label"/>
+  <graph id="G" edgedefault="directed">
+    <node id="g"><data key="d0">Team</data><graph id="g:" edgedefault="directed"><node id="a"><data key="d0">A</data></node><node id="b"><data key="d0">B</data></node></graph></node>
+    <node id="c"><data key="d0">C</data></node>
+    <edge source="b" target="c"/>
+  </graph>
+</graphml>"#;
+        let chart = parse(text).unwrap();
+        assert_eq!((chart.node_count(), chart.edge_count()), (3, 1), "the group node is the frame");
+        assert_eq!((chart.subgraphs[0].title.as_str(), chart.subgraphs[0].members.clone()), ("Team", vec![0, 1]));
+        assert_eq!((chart.edges()[0].from, chart.edges()[0].to), (1, 2), "from B to C");
     }
 
     #[test]

@@ -31,10 +31,10 @@ pub(crate) fn choose(program_dir: Option<&Path>, per_user: Option<PathBuf>) -> P
         Ok(()) => Place { folder: Some(data), notice: None },
         Err(error) => {
             let instead = match &per_user {
-                Some(folder) => format!("settings are kept in {} instead", folder.display()),
-                None => "settings are not kept".to_string(),
+                Some(folder) => crate::i18n::trf("settings.settings_are_kept_in_instead", &[("folder", &folder.display().to_string())]),
+                None => crate::i18n::tr("settings.settings_are_not_kept"),
             };
-            let notice = format!("Portable mode: {} cannot be written ({error}); {instead}.", data.display());
+            let notice = crate::i18n::trf("settings.portable_mode_cannot_be_written", &[("data", &data.display().to_string()), ("error", &error.to_string()), ("instead", &instead.to_string())]);
             Place { folder: per_user, notice: Some(notice) }
         }
     }

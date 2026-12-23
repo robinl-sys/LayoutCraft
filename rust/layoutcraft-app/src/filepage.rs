@@ -1,5 +1,6 @@
 //! The File tab: a page over the whole window with the file commands at the side and, in the middle, a new drawing, a path
 //! to open and the drawings opened lately. Choosing something, Back or Esc return to the tab that was shown before.
+use super::i18n;
 use eframe::egui;
 
 use super::{iso_from_unix, name_control, read_recent, recent_file, ribbon, Action, LayoutCraftApp};
@@ -7,10 +8,10 @@ use super::{iso_from_unix, name_control, read_recent, recent_file, ribbon, Actio
 /// The empty drawings offered: name, paper, page width and height in inches, and whether it measures in millimetres.
 /// The first is what "New" makes.
 const BLANK_PAGES: [(&str, &str, f64, f64, bool); 4] = [
-    ("Blank drawing", "Letter, landscape", 11.0, 8.5, false),
-    ("Letter portrait", "8.5 \u{d7} 11 in", 8.5, 11.0, false),
-    ("A4 landscape", "297 \u{d7} 210 mm", 297.0 / 25.4, 210.0 / 25.4, true),
-    ("A4 portrait", "210 \u{d7} 297 mm", 210.0 / 25.4, 297.0 / 25.4, true),
+    ("file.tile_blank", "file.tile_letter_landscape", 11.0, 8.5, false),
+    ("file.tile_letter_portrait", "8.5 \u{d7} 11 in", 8.5, 11.0, false),
+    ("file.tile_a4_landscape", "297 \u{d7} 210 mm", 297.0 / 25.4, 210.0 / 25.4, true),
+    ("file.tile_a4_portrait", "210 \u{d7} 297 mm", 210.0 / 25.4, 297.0 / 25.4, true),
 ];
 
 /// A button showing an empty page of the given shape (width over height) with the name and paper under it.
@@ -39,7 +40,7 @@ fn recent_row(ui: &mut egui::Ui, path: &std::path::Path, changed: &str) -> egui:
     let folder = path.parent().map(|folder| folder.display().to_string()).unwrap_or_default();
     let width = ui.available_width().min(900.0);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 38.0), egui::Sense::click());
-    name_control(ui, &response, &format!("{name}, in {folder}, changed {changed}"));
+    name_control(ui, &response, &crate::i18n::trf("file.recent_named", &[("name", &name.to_string()), ("folder", &folder.to_string()), ("changed", &changed.to_string())]));
     let visuals = ui.visuals();
     let (strong, text, accent, hover) = (visuals.strong_text_color(), visuals.text_color(), visuals.selection.stroke.color, visuals.widgets.hovered.weak_bg_fill);
     if response.hovered() {
@@ -63,11 +64,11 @@ fn recent_row(ui: &mut egui::Ui, path: &std::path::Path, changed: &str) -> egui:
 fn age_text(changed: std::time::SystemTime, now: std::time::SystemTime) -> String {
     let age = now.duration_since(changed).map_or(0, |age| age.as_secs());
     match age {
-        0..=59 => "just now".to_string(),
-        60..=3_599 => format!("{} min ago", age / 60),
-        3_600..=86_399 => format!("{} h ago", age / 3_600),
-        86_400..=172_799 => "1 day ago".to_string(),
-        172_800..=2_591_999 => format!("{} days ago", age / 86_400),
+        0..=59 => crate::i18n::tr("filepage.just_now"),
+        60..=3_599 => crate::i18n::trf("filepage.min_ago", &[("age", &(age / 60).to_string())]),
+        3_600..=86_399 => crate::i18n::trf("filepage.h_ago", &[("_600", &(age / 3_600).to_string())]),
+        86_400..=172_799 => crate::i18n::tr("filepage.1_day_ago"),
+        172_800..=2_591_999 => crate::i18n::trf("filepage.days_ago", &[("_400", &(age / 86_400).to_string())]),
         _ => {
             let seconds = changed.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
             iso_from_unix(seconds).chars().take(10).collect()
@@ -94,32 +95,32 @@ mod tests {
 }
 
 /// The command entries of the File page's left column: enabled, label and action.
-pub(crate) fn file_page_commands(open: bool, saved: bool) -> Vec<(bool, &'static str, Action)> {
+pub(crate) fn file_page_commands(open: bool, saved: bool) -> Vec<(bool, String, Action)> {
     vec![
-        (true, "New", Action::NewDrawing),
-        (true, "New tab", Action::NewTab),
-        (true, "New from template...", Action::NewFromTemplate),
-        (true, "Diagram from a table...", Action::DiagramFromTable),
-        (true, "Link data to shapes...", Action::LinkData),
-        (true, "Review changes...", Action::ReviewChanges),
-        (true, "Undo history...", Action::UndoHistory),
-        (true, "Version history...", Action::VersionHistory),
-        (true, "Open...", Action::OpenDialog),
-        (true, "Open in new tab...", Action::OpenInNewTab),
-        (true, "Open model JSON...", Action::OpenModelJson),
-        (true, "Check a file...", Action::CheckFile),
-        (true, "Open and Repair...", Action::OpenRepaired),
-        (saved, "Reload", Action::Reload),
-        (open, "Save", Action::Save),
-        (saved, "Save a copy", Action::SaveCopy),
-        (open, "Save as...", Action::SaveAs),
-        (open, "Save model JSON...", Action::SaveModelJson),
-        (open, "Export...", Action::Export),
-        (open, "Print...", Action::Print),
-        (open, "Print Preview...", Action::PrintPreview),
-        (open, "Copy as Picture", Action::CopyPicture),
-        (open, "Document Properties", Action::DocProps),
-        (true, "Options...", Action::Options),
+        (true, i18n::tr("file.new"), Action::NewDrawing),
+        (true, i18n::tr("file.new_tab"), Action::NewTab),
+        (true, i18n::tr("file.new_from_template_more"), Action::NewFromTemplate),
+        (true, i18n::tr("file.diagram_from_a_table_more"), Action::DiagramFromTable),
+        (true, i18n::tr("file.link_data_to_shapes_more"), Action::LinkData),
+        (true, i18n::tr("file.review_changes_more"), Action::ReviewChanges),
+        (true, i18n::tr("file.undo_history_more"), Action::UndoHistory),
+        (true, i18n::tr("file.version_history_more"), Action::VersionHistory),
+        (true, i18n::tr("file.open_more"), Action::OpenDialog),
+        (true, i18n::tr("file.open_in_new_tab_more"), Action::OpenInNewTab),
+        (true, i18n::tr("file.open_model_json_more"), Action::OpenModelJson),
+        (true, i18n::tr("file.check_a_file_more"), Action::CheckFile),
+        (true, i18n::tr("file.open_and_repair_more"), Action::OpenRepaired),
+        (saved, i18n::tr("file.reload"), Action::Reload),
+        (open, i18n::tr("file.save"), Action::Save),
+        (saved, i18n::tr("file.save_a_copy"), Action::SaveCopy),
+        (open, i18n::tr("file.save_as_more"), Action::SaveAs),
+        (open, i18n::tr("file.save_model_json_more"), Action::SaveModelJson),
+        (open, i18n::tr("file.export_more"), Action::Export),
+        (open, i18n::tr("file.print_more"), Action::Print),
+        (open, i18n::tr("file.print_preview_more"), Action::PrintPreview),
+        (open, i18n::tr("file.copy_as_picture"), Action::CopyPicture),
+        (open, i18n::tr("file.document_properties"), Action::DocProps),
+        (true, i18n::tr("file.options_more"), Action::Options),
     ]
 }
 
@@ -142,7 +143,7 @@ impl LayoutCraftApp {
         let (open, saved) = (self.engine.export().is_some(), self.loaded_path.is_some());
         let entries = file_page_commands(open, saved);
         let mut labels: Vec<&str> = vec!["\u{2190} Back"];
-        labels.extend(entries.iter().map(|(_, label, _)| *label));
+        labels.extend(entries.iter().map(|(_, label, _)| label.as_str()));
         let letters = ribbon::label_key_tip_letters(&labels);
         // a shortcut being recorded in the Options pane takes the next key press (Esc cancels it and does not leave the page)
         let mut capture_consumed = false;
@@ -164,7 +165,7 @@ impl LayoutCraftApp {
             if cancel || taken.is_some() {
                 if cancel {
                     self.shortcut_capture = None;
-                    self.shortcut_message = "Shortcut change cancelled.".to_string();
+                    self.shortcut_message = crate::i18n::tr("filepage.shortcut_change_cancelled");
                 } else if let Some((key, modifiers)) = taken {
                     self.finish_shortcut_capture(key, modifiers);
                 }
@@ -245,16 +246,13 @@ impl LayoutCraftApp {
                 }
                 if self.key_tips {
                     // the letters for a screen reader (a live status region that changes when the tips open)
-                    let spoken = format!(
-                        "Key tips: {}. Press a letter, Escape closes them.",
-                        labels
+                    let spoken = crate::i18n::trf("filepage.key_tips_press_a_letter_escape", &[("join", &(labels
                             .iter()
                             .zip(&letters)
                             .map(|(label, letter)| format!("{letter} {}", label.trim_start_matches("\u{2190} ")))
                             .collect::<Vec<_>>()
-                            .join(", ")
-                    );
-                    let response = ui.label(egui::RichText::new("Key tips: press a letter (Esc closes).").small().strong());
+                            .join(", ")).to_string())]);
+                    let response = ui.label(egui::RichText::new(crate::i18n::tr("filepage.key_tips_press_a_letter_esc")).small().strong());
                     ui.ctx().accesskit_node_builder(response.id, |node| {
                         node.set_role(egui::Role::Status);
                         node.set_live(egui::accesskit::Live::Polite);
@@ -334,31 +332,50 @@ impl LayoutCraftApp {
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(8.0);
-                ui.heading("New");
+                ui.heading(i18n::tr("file.heading_new"));
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
                     for (name, paper, width, height, metric) in BLANK_PAGES {
-                        if page_tile(ui, name, paper, (width / height) as f32).clicked() {
+                        // a paper size in figures is the same in every language
+                        let paper = if paper.starts_with("file.") { i18n::tr(paper) } else { paper.to_string() };
+                        if page_tile(ui, &i18n::tr(name), &paper, (width / height) as f32).clicked() {
                             action = Some(Action::NewSized(width, height, metric));
                         }
                     }
                 });
                 ui.add_space(18.0);
-                ui.heading("Open");
+                ui.heading(i18n::tr("file.heading_open"));
+                if !crate::host::has_file_paths() {
+                    // the browser has no paths to type and keeps no list of them: the chooser is the way in
+                    if ui.button(i18n::tr("file.choose")).clicked() {
+                        action = Some(Action::OpenDialog);
+                    }
+                    ui.label(i18n::tr("file.browser_note"));
+                    if self.engine.document().is_some() {
+                        ui.horizontal(|ui| {
+                            let label = ui.label(i18n::tr("file.download_name"));
+                            let field = ui.add(egui::TextEdit::singleline(&mut self.path_input).desired_width(280.0)).labelled_by(label.id);
+                            if field.lost_focus() {
+                                self.name_download();
+                            }
+                        });
+                    }
+                    return;
+                }
                 ui.horizontal(|ui| {
-                    let label = ui.label("Path");
+                    let label = ui.label(i18n::tr("file.path"));
                     let width = (ui.available_width() - 90.0).clamp(120.0, 520.0);
                     let field = ui.add(egui::TextEdit::singleline(&mut self.path_input).hint_text(r"path\to\drawing.vsdx or drawing.layoutcraft.json").desired_width(width)).labelled_by(label.id);
                     let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                    if ui.button("Load").clicked() || entered {
+                    if ui.button(i18n::tr("file.load")).clicked() || entered {
                         action = Some(Action::Load);
                     }
                 });
                 ui.add_space(18.0);
-                ui.heading("Recent");
+                ui.heading(i18n::tr("file.heading_recent"));
                 let recent = recent_file().map(|file| read_recent(&file)).unwrap_or_default();
                 if recent.is_empty() {
-                    ui.label("No drawings opened yet.");
+                    ui.label(i18n::tr("file.no_recent"));
                 }
                 if self.recent_dates.iter().map(|(path, _)| path).ne(recent.iter()) {
                     let now = crate::host::now();
@@ -391,5 +408,35 @@ impl LayoutCraftApp {
             self.recent_dates.clear();
         }
         action
+    }
+
+    /// The browser build has no folders: the name in the File page's box is the name the drawing is downloaded under. A path
+    /// typed there keeps only its last part, and an empty box keeps the old name.
+    fn name_download(&mut self) {
+        let typed = self.path_input.rsplit(['/', '\\']).next().unwrap_or_default().trim().to_string();
+        if typed.is_empty() {
+            self.path_input = self.loaded_path.as_ref().map(|path| path.display().to_string()).unwrap_or_default();
+            return;
+        }
+        // a name without a drawing's ending gets one (dots inside a name stay)
+        let ending = std::path::Path::new(&typed).extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase);
+        let known = ending.is_some_and(|ending| ["vsdx", "vsdm", "vstx", "vstm", "vssx", "vssm", "vsd", "vss", "vst", "vdx", "vsx", "vtx"].contains(&ending.as_str()));
+        let typed = if known { typed } else { format!("{typed}.vsdx") };
+        let path = crate::vsdx_name(std::path::Path::new(&typed));
+        self.path_input = path.display().to_string();
+        self.loaded_path = Some(path);
+    }
+}
+
+#[cfg(test)]
+mod download_name_tests {
+    #[test]
+    fn a_typed_name_becomes_a_drawing_file_name() {
+        let mut app = crate::LayoutCraftApp::new(&eframe::CreationContext::_new_kittest(eframe::egui::Context::default()), None);
+        for (typed, wanted) in [("plan", "plan.vsdx"), ("C:\\x\\Plan v1.2", "Plan v1.2.vsdx"), ("old.vsd", "old.vsdx"), ("  ", "old.vsdx")] {
+            app.path_input = typed.to_string();
+            app.name_download();
+            assert_eq!(app.loaded_path.as_deref(), Some(std::path::Path::new(wanted)), "{typed}");
+        }
     }
 }

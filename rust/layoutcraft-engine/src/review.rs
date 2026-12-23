@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::compare::Diff;
 use crate::Engine;
+use layoutcraft_vsdx::Package;
 
 /// The drawing as it was when the review began, and how deep the undo history was then.
 #[derive(Debug, Clone)]
@@ -129,6 +130,68 @@ impl Engine {
         self.collapse_history(state.depth);
         self.review = None;
         Ok(made)
+    }
+
+    /// Keep only the differences at the positions in `keep` (positions in the `diffs` of [`Engine::review_changes`]):
+    /// the drawing goes back to Before with those differences applied from the drawing as it is now, and every other
+    /// difference is undone. Like rejecting, the batch is merged into one undo step and the partial keep is one more, so a
+    /// single Undo brings the whole batch back. Returns how many differences were kept. A page added, removed or renamed, a
+    /// picture shape (its media is not copied) and a bad position are refused and leave the review going; keeping every
+    /// difference is the same as [`Engine::review_accept`], keeping none the same as [`Engine::review_reject`].
+    pub fn review_accept_partial(&mut self, keep: &[usize]) -> Result<usize, String> {
+        let state = self.review_state()?;
+        let before = self.review_before()?;
+        let diffs = self.compare_with(&before)?;
+        let mut chosen = std::collections::BTreeSet::new();
+        for &index in keep {
+            if index >= diffs.len() {
+                return Err(format!("difference {index} is out of range: the review has {} difference(s) (numbered from 0)", diffs.len()));
+            }
+            chosen.insert(index);
+        }
+        if diffs.iter().any(|d| d.what == "page") {
+            return Err("the review adds, removes or renames a page; a partial keep is for shapes and connectors on existing pages: keep or reject the whole batch".to_string());
+        }
+        if chosen.is_empty() {
+            self.review_reject()?;
+            return Ok(0);
+        }
+        if chosen.len() == diffs.len() {
+            let kept = diffs.len();
+            self.review_accept()?;
+            return Ok(kept);
+        }
+        let before_package = Package::from_bytes(&state.before).map_err(|e| e.to_string())?;
+        let after_package = self.package.as_ref().ok_or("no document")?;
+        let before_pages = before_package.pages().map_err(|e| e.to_string())?;
+        let after_pages = after_package.pages().map_err(|e| e.to_string())?;
+        if before_pages.iter().map(|p| p.name.as_str()).ne(after_pages.iter().map(|p| p.name.as_str())) {
+            return Err("pages were added, removed or reordered; a partial keep is for shapes and connectors on existing pages: keep or reject the whole batch".to_string());
+        }
+        let mut by_page: std::collections::BTreeMap<usize, Vec<layoutcraft_vsdx::ReviewEdit>> = std::collections::BTreeMap::new();
+        for &index in &chosen {
+            let d = &diffs[index];
+            if d.page < 0 || d.page as usize >= after_pages.len() {
+                return Err(format!("difference {index} is on a page that is not in the drawing; keep or reject the whole batch"));
+            }
+            let edit = match d.kind.as_str() {
+                "added" => layoutcraft_vsdx::ReviewEdit::Added { what: d.what.clone(), id: d.id.clone() },
+                "changed" => layoutcraft_vsdx::ReviewEdit::Changed { what: d.what.clone(), id: d.id.clone() },
+                "removed" => layoutcraft_vsdx::ReviewEdit::Removed { what: d.what.clone(), id: d.id.clone() },
+                other => return Err(format!("difference {index} has an unknown kind {other}")),
+            };
+            by_page.entry(d.page as usize).or_default().push(edit);
+        }
+        let mut bytes = state.before.clone();
+        for (page, edits) in &by_page {
+            let work = Package::from_bytes(&bytes).map_err(|e| e.to_string())?;
+            bytes = layoutcraft_vsdx::merge_review_edits(&work, after_package, *page, edits).map_err(|e| e.to_string())?;
+        }
+        Package::from_written_bytes(&bytes).map_err(|e| e.to_string())?;
+        self.collapse_history(state.depth);
+        self.commit(bytes)?;
+        self.review = None;
+        Ok(chosen.len())
     }
 
     /// Reject the changes: the drawing goes back to Before. The batch is merged into one undo step and the return is one more, so a single Undo brings

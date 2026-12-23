@@ -88,11 +88,11 @@ pub(crate) enum Variant {
 impl Variant {
     pub(crate) const ALL: [Variant; 3] = [Variant::AsChosen, Variant::Us, Variant::Metric];
 
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> String {
         match self {
-            Variant::AsChosen => "The file I choose",
-            Variant::Us => "US units when there is a pair",
-            Variant::Metric => "Metric when there is a pair",
+            Variant::AsChosen => crate::i18n::tr("quickshapes.the_file_i_choose"),
+            Variant::Us => crate::i18n::tr("quickshapes.us_units_when_there_is_a"),
+            Variant::Metric => crate::i18n::tr("quickshapes.metric_when_there_is_a_pair"),
         }
     }
 

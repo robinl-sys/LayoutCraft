@@ -9,6 +9,98 @@ the GitHub releases page.
 
 ## Not released yet
 
+- German and Spanish texts are built in for review (`de` or `es` in `language.txt`); Options offers them once a native speaker has read them (#354).
+- Browser build: the File page has a "File name" box for the name the drawing is downloaded under (#354).
+- DOT clusters and GraphML nested graphs are drawn as titled frames when imported, instead of flat (#354).
+- BPMN: the process documentation page prints cleanly (the diagram scales to the paper, table headers repeat), so a browser can save it as PDF (#354).
+- BPMN: a file without a diagram now draws its black-box pools and the message flows to them (#354).
+- BPMN: a sub-process or call activity with a diagram page of its own links to it (Ctrl+click opens it, Back returns) (#354).
+- BPMN: a file that imports other BPMN files beside or below it is opened with their content, in the desktop app and MCP `import_bpmn` (#354).
+- Export a page with UML classes as a Mermaid class diagram, in File > Export and MCP `export` `mermaid-classes` (#354).
+- Export a page with UML lifelines as a Mermaid sequence diagram, in File > Export and MCP `export` `mermaid-sequence` (#354).
+- BPMN: process documentation can be exported as a Word document (`.docx`) with the diagram picture and the elements table, in File > Export and MCP `export` `bpmn-docx` (#354).
+- BPMN: the process elements table can be exported as an Excel workbook (`.xlsx`), in File > Export and MCP `export` `bpmn-xlsx` (#354).
+- Browser build: the File page offers a file chooser in place of the desktop's Path box and Recent list, which did not work there (#354).
+- A built-in Callouts stencil with ten shapes; dropping one onto a shape attaches it as that shape's callout (#354).
+- Tree layout: a shape with connectors from several shapes can be given the parent it hangs under, in the Lay out window and in MCP `layout_page` `parents` (#354).
+- BPMN: the process elements table (name, type, pool/lane, documentation) can be exported as CSV, in File > Export and MCP `export` `bpmn-csv` (#354).
+- Browser build: choosing a file while the open drawing has unsaved changes now asks whether to discard them, instead of refusing (#354).
+- Opening a `.bpmn` file with absurdly large diagram coordinates no longer asks for a page of that size: such values become 0 and are
+  reported (#354).
+- A new callout can be a rounded rectangle, a box or an oval: shape menu **Add box callout** / **Add oval callout**, and `shape` on MCP `add_callout` (#354).
+- Desktop app: the fill, line and text colour windows have **Pick from the page**, an eyedropper (#354).
+- MCP: `new_from_template` now lists the `bpmn` template, which it could already draw (#354).
+- A new built-in stencil, **Org chart**: ten boxes of our own for people, teams and departments (#354).
+- Desktop app: the Edit text window shows bold, italic, underline, strike-through and colour of the characters (#354).
+- Lay out the page (layers) lines shapes up with the shapes they are connected to, so more connectors run straight (#354).
+- The colour picker shows, under each slider, the colours that moving it would give (#354).
+- Desktop app: New from template shows a small picture beside each template file in your folders (#354).
+- Desktop app: with a list and other shapes selected, the right-click menu has **Add to list**; the shapes join the end of the list in
+  one undo step (#354).
+- `large_drawing_bench --json` prints the raw measurement document instead of the Markdown table: platform, flags, and for each size
+  every run's samples (ms) and medians, for keeping raw performance data beside a write-up (#354).
+- Languages: the message table (`locales/en.json`) now covers 44 windows besides the file-changed pilot: New from template, Zoom, Ruler The File > Options pane, the Comments panel and the ribbon's text formatting, effect, font and fill controls, and the Export and Document properties views, and the stencil naming and saving dialogs, the status bar and Inspector, the Shapes panel header, the empty-page hint, the zoom menu, the page tabs and the theme and page size menus followed. The ribbon's tab, group, menu and command names are in it too, and the table is now read once instead of on every lookup (#354). The app's remaining screen text (shortcut and help lists, status messages, dialogs, menus, tooltips) followed, and a test fails when new words are written straight into a widget; there is still no second language (#354).
+  and Grid, Background page, Paper colour, Container, Snap and Attach, Link to page, Page Overview, Outline, Hyperlinks, Borders & Titles,
+  Shape Formulas, Page setup, Undo history, Recovered drawings, Version history, Diagram from a table, Check Drawing, Check Process, Compare
+  Documents, Inventory report, Link data to shapes, Check a file, Open and Repair, Rename page, Lay out the page, Insert table, Review
+  changes, About, Welcome, What's New, AI assistant (MCP), Spell Check, Find, Edit text, Layers, Shape Fields, Named styles, Print and Print Preview, the frame of Keyboard shortcuts, the unsaved-changes and quit questions, the right-click menus of the page, the page tabs and the stencils, the stencil pane, the File page's commands and New and Open views and the colour window, with shared `common.apply` / `common.cancel` /
+  `common.ok`; the key check
+  test covers every key (#354).
+- File > New from template shows a preview picture of every built-in template above its button, drawn by the engine and our own renderer
+  on US Letter or A4 (redrawn when the A4 choice changes); the `.vstx` folder list stays names only (#354).
+- BPMN process documentation (engine): `Engine::bpmn_documentation(page)` makes a standalone HTML page from the drawing's BPMN
+  export with its processes and pools, the diagram as inline SVG, a table of elements (name, type, pool/lane, documentation), the export's
+  notes and a glossary, with all model text escaped; MCP `export` format `bpmn-doc` returns it or writes it below the root, and desktop
+  File > Export has Process documentation (HTML) for the current page. No Word/Excel exports yet (#354).
+- `cargo xtask bpmn-miwg` draws, renders, checks and writes back every file of the local BPMN MIWG reference set and prints a pass,
+  partial and fail table (saved in `docs/77-bpmn-miwg.md`; test ids and counts only, the reference files stay uncommitted) (#354).
+- New from template: a built-in **BPMN diagram** starter of our own on US Letter or A4: one pool with Sales and Warehouse lanes, an order
+  received, checked, approved or rejected at a gateway, packed and shipped, drawn with the BPMN stencil's own masters so the page passes the
+  process checks and exports as `.bpmn` (#354).
+- GraphML export writes containers and lists as their node with a nested `<graph>` holding the shapes inside (nested ones
+  flattened into the outer graph and noted); the GraphML reader already draws them flat (#354).
+- Graphviz DOT export writes containers and lists as `subgraph cluster_...` blocks with their shapes inside (the container or
+  list text is the cluster label; nested ones go inside the outer cluster) (#354).
+- Quick access toolbar: the Undo and Redo buttons have small arrows (Undo steps / Redo steps) that list the steps; picking one
+  undoes or redoes through it (#354).
+- Automatic layout gives a connector that spans several layers dummy points in the layers it crosses: it takes its place in the
+  ordering and leaves a gap for itself in the layers it skips (#354).
+- Colour picker recent colours: up to 12 recently chosen colours appear in a Recent row of swatches; a click picks one, a drag
+  records the colour it ends on, and an open swatch pop-up records the colour it closes with (#354).
+- Copy Format now copies the shadow's colour, offset, blur, transparency, kind, scale and angle and the bevel's size too
+  (when the source has them; a shape without a shadow stays without one) (#354).
+- Version history: each kept version has a Compare version with the drawing button that opens Compare Documents against that version
+  (the open drawing is not changed) (#354).
+- Undo history lists the undone steps for Redo as well: pick one to redo it and the steps before it; the names follow the engine's redo
+  stack and per-tab parking, and a new edit drops the redo list (#354).
+- Lay out the page from the ribbon: the Insert tab's Layout group has an **Auto Layout** button (with a hand-drawn layout icon) that
+  opens the same window as right-clicking the page, with layers or tree layout; Ctrl+Shift+M does the same (editable in Options >
+  Keyboard shortcuts) (#354).
+- Link data to shapes: after linking, the window stays open and lists the shapes with no row and the table rows with no shape (and
+  says when all found their partner), with a Close button; a failed link says why in the window (#354).
+- Linking data remembers the values its table wrote (a `User` row `LCDataLink` on the shape): linking the same table again updates an older
+  table value (new `refreshed` count in the engine report, MCP `link_data` and the app status) instead of treating it as typed by hand; a
+  value changed by hand is still kept unless `overwrite` is on (#354).
+- Add an item to an existing list at an index: engine `Engine::list_add_item` and MCP `add_list_item` (index 0 = first, default
+  the end) move the items into their places in the list's direction, grow the list and name the new item in it, as one undo step;
+  Visio's measured list relationships are updated (craft-vsdx `list_info` / `set_list_items`). The tool list is 116 tools (#354).
+- Insert a table from the desktop app: the page right-click menu has **Insert table...** (rows, columns, cell width and height,
+  header row), which puts a group of rectangles in the middle of the page as one undo step (engine `table_create`; cells are
+  edited as rectangles, there is no native table object yet) (#354). The Insert tab's Diagram Parts group also has **Table**,
+  **Callout** and **List** buttons (List is left to right, one undo step; its new table icon is drawn for this project) (#354).
+- Accessibility round 2: the control-name test now opens the shape context menu, the Styles and Select ribbon drop-downs and the page
+  tab context menu (all named); the text alignment and vertical alignment buttons draw a 2 px focus outline and a 2 px selected border
+  (#354).
+- Printed header and footer marks now go on pages the PDF carries as pictures too (drawn as text over the picture; `PdfExport::marks_skipped`
+  stays empty for callers) and Print Preview draws them over the page picture where the PDF puts them (#354).
+- Review partial keep: `Engine::review_accept_partial` keeps only chosen differences of a review batch (the drawing goes back to
+  Before with those applied; one undo brings the whole batch back; pages added/removed and pictures are refused and leave the review
+  going), `layoutcraft_vsdx::merge_review_edits` merges shape/connector XML and glue rows, and MCP `review_accept` takes an optional
+  `keep` list of difference positions (#354). The Review window ticks each difference and has Keep selected differences; a refused
+  partial keep says why in the window and leaves the review open.
+- MCP revision checks: the new `document_revision` tool returns a token of the drawing's current state (engine `Engine::revision`),
+  and every MCP tool accepts an optional `expectedRevision`; a call whose revision is stale is refused before it runs, names both
+  revisions and changes nothing. Edits, undo, redo, open and new drawings change the token; undo returns to the earlier one (#354).
 - Excel workbooks in tables: File > "Diagram from a table..." and File > "Link data to shapes..." (and the MCP tools `import_table`
   and `link_data`, with an optional `sheet`) now read `.xlsx`, `.xlsm`, `.xltx`, `.xltm` and `.xlsb` workbooks through the vendored
   `craft-xlsx` from craft-libs, besides CSV, TSV and text: the first visible worksheet (or the named one) becomes the table text, with

@@ -1,8 +1,9 @@
 # 73. BPMN 2.0 coverage
 
 Element names only; no specification text. "Typed" means the element has its own place in the model (`rust/layoutcraft-bpmn/src/model.rs`)
-and the reader and writer handle its attributes. "Kept" means it is read and written back as written but not interpreted. "Drawn" and
-"Validated" are not built yet (phase 0 is the file layer), so those columns are all "no". Tested is by `tests/roundtrip.rs` unless noted.
+and the reader and writer handle its attributes. "Kept" means it is read and written back as written but not interpreted. This table is the
+file layer (phase 0); the notation, page mapping, import/export and the check rules are described in `docs/72-bpmn.md` and
+`layoutcraft-bpmn/src/notation.rs` / `check.rs`. Tested is by `tests/roundtrip.rs` unless noted.
 
 | Area | Elements | Read and written | Notes |
 |---|---|---|---|

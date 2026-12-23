@@ -20,8 +20,8 @@ const LINE_ENDS: [(u32, &str); 9] = [
 const LINE_END_SIZES: [&str; 7] = ["Very small", "Small", "Medium", "Large", "Extra large", "Jumbo", "Colossal"];
 
 /// The name of a `BeginArrow` / `EndArrow` number, for the status line.
-pub(super) fn line_end_name(number: u32) -> &'static str {
-    LINE_ENDS.iter().find(|(value, _)| *value == number).map_or("that arrowhead", |(_, name)| name)
+pub(super) fn line_end_name(number: u32) -> String {
+    LINE_ENDS.iter().find(|(value, _)| *value == number).map_or_else(|| crate::i18n::tr("connectors.that_arrowhead"), |(_, name)| crate::i18n::named("lineend", name, name))
 }
 
 /// How far outside a shape's edge its connect arrows sit (screen px).
@@ -73,12 +73,12 @@ fn arrow_area(rect: egui::Rect, over_rotate: bool, turn: f32) -> egui::Rect {
     arrow_places(rect, over_rotate, turn).iter().fold(rect, |area, (_, at)| area.union(egui::Rect::from_center_size(*at, egui::Vec2::splat(2.0 * ARROW_HIT))))
 }
 
-fn direction_words(direction: Direction) -> &'static str {
+fn direction_words(direction: Direction) -> String {
     match direction {
-        Direction::Right => "to the right",
-        Direction::Left => "to the left",
-        Direction::Up => "above",
-        Direction::Down => "below",
+        Direction::Right => crate::i18n::tr("connectors.to_the_right"),
+        Direction::Left => crate::i18n::tr("connectors.to_the_left"),
+        Direction::Up => crate::i18n::tr("connectors.above"),
+        Direction::Down => crate::i18n::tr("connectors.below"),
     }
 }
 
@@ -90,11 +90,11 @@ impl LayoutCraftApp {
         let target = self.connect_target(end);
         let to = target.as_ref().map(|(id, _, _)| id.clone());
         if !from.is_empty() && to.as_deref() == Some(from) {
-            self.status = "Release on a different shape, or on the empty page.".to_string();
+            self.status = crate::i18n::tr("connectors.release_on_a_different_shape_or");
             return;
         }
         if (from.is_empty() || to.is_none()) && (end - start).length() < MIN_SHAPE_PX {
-            self.status = "Drag a longer line.".to_string();
+            self.status = crate::i18n::tr("connectors.drag_a_longer_line");
             return;
         }
         let page_height = self.page_height_in;
@@ -104,14 +104,14 @@ impl LayoutCraftApp {
             Some(shape) => EndTarget::Glue(shape.clone(), target.as_ref().and_then(|(_, _, site)| *site)),
             None => loose(self.snapped_point(end)),
         };
-        let words = |shape: Option<&str>| shape.map_or("the page".to_string(), |id| format!("shape {id}"));
-        let done = format!("Drew a connector from {} to {}", words((!from.is_empty()).then_some(from)), words(to.as_deref()));
+        let words = |shape: Option<&str>| shape.map_or(crate::i18n::tr("connectors.the_page"), |id| crate::i18n::trf("connectors.shape_id", &[("id", &id.to_string())]));
+        let done = crate::i18n::trf("connectors.drew_a_connector_from_to", &[("from", &(words((!from.is_empty()).then_some(from))).to_string()), ("as_deref", &(words(to.as_deref())).to_string())]);
         match self.engine.add_connector_between(self.page_index, &begin, &finish) {
             Ok(id) => {
                 self.tool = Tool::Select;
                 self.finish_edit(ctx, Ok(()), &done, Some(id));
             }
-            Err(error) => self.status = format!("Could not connect: {error}"),
+            Err(error) => self.status = crate::i18n::trf("connectors.could_not_connect", &[("error", &error.to_string())]),
         }
     }
 
@@ -186,7 +186,7 @@ impl LayoutCraftApp {
         let start = egui::Rect::from_min_size(at, egui::Vec2::ZERO);
         self.drag = Some(DragState { visio_id: id, mode: DragMode::Connect, start_pointer: at, end_pointer: at, start_rect: start });
         self.preview = Some(start);
-        self.status = "Release on a shape to connect to it, or on the empty page to leave the end loose.".to_string();
+        self.status = crate::i18n::tr("connectors.release_on_a_shape_to_connect");
         true
     }
 
@@ -205,12 +205,12 @@ impl LayoutCraftApp {
             Ok(made) => {
                 self.arrow_shape = None;
                 self.arrow_picker = None;
-                self.finish_edit(ctx, Ok(()), &format!("Placed a shape {} and connected it", direction_words(direction)), Some(made));
+                self.finish_edit(ctx, Ok(()), &crate::i18n::trf("connectors.placed_a_shape_and_connected_it", &[("direction", &direction_words(direction).to_string())]), Some(made));
                 if let Some((stencil, master)) = pick {
                     self.remember_master(stencil, master);
                 }
             }
-            Err(error) => self.status = format!("Could not add a connected shape: {error}"),
+            Err(error) => self.status = crate::i18n::trf("connectors.could_not_add_a_connected_shape", &[("error", &error.to_string())]),
         }
     }
 
@@ -272,10 +272,10 @@ impl LayoutCraftApp {
             painter.add(egui::Shape::convex_polygon(points, colour, egui::Stroke::new(1.5, egui::Color32::WHITE)));
             if hot {
                 response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                let what = if self.armed_master.is_some() { "place the picked shape" } else { "copy this shape" };
+                let what = if self.armed_master.is_some() { crate::i18n::tr("connectors.place_the_picked_shape") } else { crate::i18n::tr("connectors.copy_this_shape") };
                 // the list of shapes takes the place of the hint, which would cover it
                 if shapes.is_empty() && self.pane_drag.is_none() {
-                    response.clone().on_hover_text_at_pointer(format!("Click to {what} {} and connect them; drag to connect to a shape or to the page", direction_words(direction)));
+                    response.clone().on_hover_text_at_pointer(crate::i18n::trf("connectors.click_to_and_connect_them_drag", &[("what", &what.to_string()), ("direction", &direction_words(direction).to_string())]));
                 }
             }
         }
@@ -294,7 +294,7 @@ impl LayoutCraftApp {
         let list = egui::Area::new(egui::Id::unique("quick-shapes")).order(egui::Order::Foreground).pivot(pivot).fixed_pos(at + turned(screen_step(direction), turn) * PICKER_GAP).constrain(false).show(&response.ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 for (stencil, master, name) in &shapes {
-                    let hint = format!("Place {name} {} and connect it", direction_words(direction));
+                    let hint = crate::i18n::trf("connectors.place_and_connect_it", &[("name", &name.to_string()), ("direction", &direction_words(direction).to_string())]);
                     if ui.add(egui::Button::new(name).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(hint).clicked() {
                         chosen = Some((*stencil, master.clone()));
                     }
@@ -322,7 +322,7 @@ impl LayoutCraftApp {
     pub(super) fn reverse_selected_ends(&mut self, ctx: &egui::Context) {
         let connectors = self.selected_connectors();
         if connectors.is_empty() {
-            self.status = "Select a connector first.".to_string();
+            self.status = crate::i18n::tr("connectors.select_a_connector_first");
             return;
         }
         let depth = self.engine.undo_depth();
@@ -331,7 +331,7 @@ impl LayoutCraftApp {
             self.engine.collapse_history(depth);
         }
         let primary = self.selected.clone();
-        self.finish_edit(ctx, result, "Reversed the ends", primary);
+        self.finish_edit(ctx, result, &crate::i18n::tr("connectors.reversed_the_ends"), primary);
     }
 
     /// Whether a canvas item can carry line ends: anything selected that is on the page.
@@ -358,25 +358,25 @@ impl LayoutCraftApp {
         let enabled = self.texture.is_some() && (defaults || self.can_set_line_ends());
         ui.add_enabled_ui(enabled, |ui| {
             // a menu inside a menu draws its own arrow; the drop-down arrow is only for the one on the ribbon
-            let title = if egui::containers::menu::is_in_menu(ui) { "Line ends" } else { "Line ends \u{25be}" };
+            let title = if egui::containers::menu::is_in_menu(ui) { crate::i18n::tr("connectors.line_ends_2") } else { crate::i18n::tr("connectors.line_ends") };
             ui.menu_button(title, |ui| {
                 if defaults {
-                    ui.label("Arrowheads that new connectors get");
+                    ui.label(crate::i18n::tr("connectors.arrowheads_that_new_connectors_get"));
                     ui.separator();
                 }
                 let current = if defaults { self.default_line_ends() } else { self.current_line_ends() };
-                for (title, style_key, size_key) in [("Start", "beginArrow", "beginArrowSize"), ("End", "endArrow", "endArrowSize")] {
-                    ui.menu_button(format!("{title} arrowhead"), |ui| {
+                for (title, style_key, size_key) in [(crate::i18n::tr("connectors.start"), "beginArrow", "beginArrowSize"), (crate::i18n::tr("connectors.end"), "endArrow", "endArrowSize")] {
+                    ui.menu_button(crate::i18n::trf("connectors.title_arrowhead", &[("title", &title)]), |ui| {
                         for (number, name) in LINE_ENDS {
-                            if ui.radio(current[style_key].as_f64() == Some(f64::from(number)), name).clicked() {
+                            if ui.radio(current[style_key].as_f64() == Some(f64::from(number)), crate::i18n::named("lineend", name, name)).clicked() {
                                 *action = Some(Self::line_ends_action(defaults, serde_json::json!({ style_key: number })));
                                 ui.close();
                             }
                         }
                     });
-                    ui.menu_button(format!("{title} size"), |ui| {
+                    ui.menu_button(crate::i18n::trf("connectors.title_size", &[("title", &title)]), |ui| {
                         for (number, name) in LINE_END_SIZES.iter().enumerate() {
-                            if ui.radio(current[size_key].as_f64() == Some(number as f64), *name).clicked() {
+                            if ui.radio(current[size_key].as_f64() == Some(number as f64), crate::i18n::named("linesize", name, name)).clicked() {
                                 *action = Some(Self::line_ends_action(defaults, serde_json::json!({ size_key: number })));
                                 ui.close();
                             }
@@ -387,7 +387,7 @@ impl LayoutCraftApp {
                     let standard = Self::ends_json(ConnectorEnds::default());
                     if current != standard {
                         ui.separator();
-                        if ui.button("Back to the default ends").clicked() {
+                        if ui.button(crate::i18n::tr("connectors.back_to_the_default_ends")).clicked() {
                             *action = Some(Action::ResetDefaultLineEnds);
                             ui.close();
                         }
@@ -395,7 +395,7 @@ impl LayoutCraftApp {
                 }
             })
             .response
-            .on_hover_text(if defaults { "Arrowheads that new connectors get" } else { "Arrowheads at the start and end of the selected lines" });
+            .on_hover_text(if defaults { crate::i18n::tr("connectors.arrowheads_that_new_connectors_get") } else { crate::i18n::tr("connectors.arrowheads_at_the_start_and_end") });
         });
     }
 
@@ -440,6 +440,14 @@ mod tests {
 
     /// Every arrow lies outside its shape, on its own side, clear of the resize handles, and inside the area that keeps them shown;
     /// the top arrow of the selected shape is clear of the rotate handle.
+    #[test]
+    fn every_arrowhead_and_colour_mode_name_is_in_the_english_table() {
+        let ends = LINE_ENDS.iter().map(|(_, name)| (format!("lineend.{name}"), name.to_string()));
+        let sizes = LINE_END_SIZES.iter().map(|name| (format!("linesize.{name}"), name.to_string()));
+        let modes = crate::appearance::PALETTES.iter().map(|(_, name, _)| (format!("colourmode.{name}"), name.to_string()));
+        crate::i18n::assert_english_has(ends.chain(sizes).chain(modes));
+    }
+
     #[test]
     fn connect_arrows_sit_outside_the_shape_and_stay_reachable() {
         for size in [vec2(8.0, 6.0), vec2(120.0, 60.0)] {

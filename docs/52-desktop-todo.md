@@ -37,8 +37,10 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
 
 ## Waiting on a decision
 
-- Layout: connector route-style choice (straight / right-angle / curved) is still not built. Automatic layout was approved
-  on 2026-12-16 and built on 2026-12-17 (engine, desktop command and MCP `layout_page`: see "Automatic layout" below).
+- Layout: curved connector routing is still not built; straight and right-angle are a session default since 2026-12-21
+  (Options > This drawing and Snap and Attach, MCP `set_connector_route_style`). Curved routing waits on a measured router
+  (docs/66: curved connectors are only drawn from imported geometry). Automatic layout was approved on 2026-12-16 and built
+  on 2026-12-17 (engine, desktop command and MCP `layout_page`: see "Automatic layout" below).
 
 ## Waiting on a Visio measurement
 
@@ -48,8 +50,11 @@ rolling desktop-parity pull request; the first unchecked item is the next one to
   callout relationship, its tail and attach/detach, and `create_list`, are built in the engine and MCP (2026-12-16). Since
   2026-12-21 a shape's right-click menu has **Add callout** (rounded callout with text "Callout", placed like a dropped
   callout and attached, one undo step; engine `callout_add`), a callout's menu has **Detach callout**, and the selection's
-  menu has **Make list** in four directions (engine `list_create`, one undo step). Still no desktop way to create a table
-  (engine/MCP `table_create` only). Swimlanes and the application's own drag of callouts and list items are still
+  menu has **Make list** in four directions (engine `list_create`, one undo step); MCP `add_list_item` adds a shape to an existing list
+  at an index (2026-12-21, engine `list_add_item`); the desktop app has **Add to list** (at the end, 2026-12-22) but no drag. Since 2026-12-21 the page's right-click menu has **Insert table...** (rows, columns, cell size, header row: a group of rectangles,
+  one undo step, engine `table_create`), and the Insert tab's Diagram Parts group has Table, Callout and List buttons (List is left to
+  right; the shape menu has all four directions). There is still no native table object or cell grid editor. Swimlanes and
+  the application's own drag of callouts and list items are still
   unmeasured.
 
 ## Missing in the desktop app
@@ -96,14 +101,16 @@ commands exist; a new button changes those lists, so say so in the pull request.
 ## Partly there (P0 and P1)
 
 - Dynamic grid and AutoConnect: simpler than described in 43.
-- Task panes menu, comments pane (replies since T3-12 step 1; not docked), Shape Data window (one shape at a time, not docked; the right-hand Inspector panel also lists the selected shape's visible fields in sort order, with a Shape Fields... button to edit them, since 2026-12-20: test `the_inspector_shows_the_selected_shape_data_in_order_and_hides_hidden_fields`), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
+- Task panes menu, comments pane (replies since T3-12 step 1, resolve/reopen and author editing since 2026-12-21, docked at the right side of the window since 2026-12-21), Shape Data window (one shape at a time, not docked; the right-hand Inspector panel also lists the selected shape's visible fields in sort order, with a Shape Fields... button to edit them, since 2026-12-20: test `the_inspector_shows_the_selected_shape_data_in_order_and_hides_hidden_fields`), New (a blank page, or File > New from template: [New from template](#new-from-template)), help
   pane, snap and glue settings (glue only to connection points and whole shapes; guides, handles, vertices and outlines
   are kept in the file but not glued to).
 - Copy Format gives the format once; it copies only cells the source shape holds itself (not what its style or theme
-  gives it), and not the shadow's colour and offset or the bevel's size.
+  gives it). Since 2026-12-21 it also copies the shadow's details (colour, offset, blur, transparency, kind, scale and angle; when
+  the shadow is on) and the bevel's size (`bevelPx`, from `BevelTopWidth`).
 - Shape effects are one preset each, without settings.
 - Container style: one plain look.
-- The text window formats selected characters but shows plain text: the format of the text appears on the canvas only.
+- The text window shows bold, italic, underline, strike-through and a character's own colour (a colour under 3:1 against the
+  field is left out) since 2026-12-22, carried along while typing; size and font are still seen on the canvas only.
 
 ## Open decisions for the maintainer
 
@@ -123,16 +130,19 @@ lists above when it is picked.
   tagged and drawn but not rebound or regenerated ([07](07-known-gaps.md) section 2). Linking a table to shapes by key
   (File > Link data to shapes..., MCP `link_data`, 2026-12-17) is built, and since 2026-12-21 CSV text and Excel workbooks
   (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`, first visible or named worksheet; `layoutcraft-engine/src/workbook.rs`)
-  are read for both the table import and the link; there is no live source, no record of which values came from the table,
-  and no refresh command beyond running the link again. Old `.xls` and `.ods` workbooks are not read yet.
-- Layout: connector route-style choice (P2): under "Waiting on a decision" above. Automatic layout (layers along
+  are read for both the table import and the link; since 2026-12-21 the shape records the values the table wrote (`User.LCDataLink`)
+  so linking again refreshes an older table value and keeps a value typed by hand (unless overwrite). There is no live source and no
+  separate refresh command beyond running the link again. Old `.xls` and `.ods` workbooks are not read yet.
+- Layout: connector route-style choice (P2): straight/right-angle built 2026-12-21 (session default); curved waits on a measured
+  router under "Waiting on a decision" above. Automatic layout (layers along
   connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); since 2026-12-21
   also tree (org-chart) layout with a root choice, ghost outline preview on the page, and containers/lists as units
-  (2026-12-21). Not built: long edges skipping layers, more than one parent per shape, dummy points; Auto Align of
+  (2026-12-21). Layers are aligned on their connectors since 2026-12-22. Not built: a tree with more than one parent per shape; Auto Align of
   connector lines (P3).
 - Callouts and lists (P2): the relationship, tail, attach/detach and `create_list` exist in the engine and MCP; the desktop
-  shape right-click menu has Add callout (with Detach callout on a callout) and Make list (2026-12-21); none is on a ribbon
-  and there is no desktop table command (engine/MCP `table_create` only).
+  shape right-click menu has Add callout (with Detach callout on a callout) and Make list (2026-12-21), and the Insert tab's
+  Diagram Parts group has Table, Callout and List buttons (2026-12-21; List is left to right). The page right-click menu has
+  **Insert table...** (a group of rectangles, no native table object or row/column editing).
 - Process: sub-processes, import and export of a workflow (P3).
 - Review: tracked markup, language (P3). Spelling is built (Review > Proofing > Spelling or F7; see below).
 - Insert: icons (would need our own set), fields and symbols in text, picture crop (P3).
@@ -174,7 +184,7 @@ Two notes for the people who change the hosts:
 
 - The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
   `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
-- The MCP server has 114 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
+- The MCP server has 116 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
   version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 
@@ -183,7 +193,16 @@ Two notes for the people who change the hosts:
 The automated tests cover these, but nobody has used them in the running app: theme and variant pictures, the File page,
 the Shapes panel layout, command search, text raised / lowered / small capitals, glow / soft edges / reflection, vertical
 text alignment, lasso and Select menu, picture drop and Insert > Picture, Copy Format, Tidy Spacing, the container
-commands.
+commands. Added through 2026-12-21 and likewise not yet tried by hand: the Welcome guide, Outline window, Lay out the page
+ghost outlines (layers and tree), Review window Before/After pictures and marks on the drawing, Spell Check, key tips,
+Page Overview, document tabs, Select > By type, hover connection points, the connector route-style choice, Add/Detach
+callout and Make list, insert shape on connector, page link and Back, PNG export options, and the docked Comments pane.
+Added 2026-12-22 and not yet tried by hand: Add to list, the template pictures for your own folders, the colour strips and
+Pick from the page, layers aligned on connectors, character formatting in Edit text, the Org chart stencil (also not yet
+opened in Visio) and the box and oval callouts.
+Also untried since then: the Parent of choice in the tree layout, the Callouts stencil (drop onto a shape; not opened in Visio), the
+BPMN elements CSV and Excel exports and the Word process documentation (neither Office file opened in Excel or Word), and in the
+browser the discard question for a chosen file and the File page's file chooser.
 
 ## Working notes
 
@@ -201,7 +220,7 @@ Added 2026-12-16 (todo T2-02). File > New from template... opens a window with a
 - A macro-enabled template (`.vstm`) is refused in plain words (its macros would not be run or kept); a stencil is refused as not a template; a plain drawing is accepted as a model. Old-format templates (`.vst`) are converted as when opening them.
 - Unsaved changes: the usual question is asked first.
 - Tests: `layoutcraft-vsdx/tests/template.rs` and `layoutcraft-engine/tests/new_from_template.rs` (templates made by our own writer), the list and search in `layoutcraft-app/src/templates.rs`, and the window end to end in `layoutcraft-app` (`a_template_from_the_list_starts_a_new_drawing_and_the_template_file_is_not_changed`).
-- Not done: a gallery with previews (the list is names only), a folder picker button (the folder is typed; on Windows the app has no folder dialog yet), Visio's own template folders by install path. Our own built-in templates were added since (see "Built-in templates" below).
+- Not done: a folder picker button (the folder is typed; on Windows the app has no folder dialog yet), Visio's own template folders by install path. Our own built-in templates were added since (see "Built-in templates" below).
 
 ## Hover tips on shapes
 
@@ -249,17 +268,27 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
 
 ## Review of a batch of changes (todo T3-09 and T3-12 step 3)
 
-2026-12-16. One review serves a person and an AI assistant (`layoutcraft-engine/src/review.rs`). Start it (the drawing as it is becomes **Before**), make the edits, look at what changed, then **keep** or **reject** the whole batch.
+2026-12-16. One review serves a person and an AI assistant (`layoutcraft-engine/src/review.rs`). Start it (the drawing as it is becomes **Before**), make the edits, look at what changed, then **keep** or **reject** the whole batch, or keep only chosen differences (partial keep in the engine, MCP and Review window, 2026-12-21).
 
 - **Differences:** added, removed and changed shapes, connectors and pages since the start, with the same wording as File > Compare (`compare.rs`; one engine function feeds both). The **Before** picture of a page is available (`review_before_svg`, and through the MCP tool with a path).
 - **Keep:** everything done since the start becomes ONE undo step (`collapse_history`). **Reject:** the drawing goes back to Before; the batch is merged into one undo step and the return is one more, so a single Undo brings the rejected changes back. Rejecting when nothing changed adds no undo step.
 - **One review at a time.** Opening or creating another drawing ends it, and so does undoing past its start (the next call says so). A review is kept in memory only: closing the app ends it, the edits stay.
-- **Desktop:** File > "Review changes..." starts a review and opens the Review window (counts, the list of differences up to 200, Keep the changes, Reject the changes). Closing the window only hides it; File > Review changes shows it again.
-- **MCP:** `review_begin`, `review_changes` (the differences; with `page` and `path` the Before picture as SVG below the root), `review_accept`, `review_reject`: 85 tools. An assistant calls `review_begin` first, edits, and the person looks at the window and decides; the assistant should not accept for the person.
+- **Desktop:** File > "Review changes..." starts a review and opens the Review window (counts, the list of differences up to 200 with a tick box each, Keep the changes, Keep selected differences, Reject the changes). Closing the window only hides it; File > Review changes shows it again. The ticks start all on and reset when the number of differences changes; Keep selected differences is enabled when some but not all are ticked, runs `review_accept_partial` as one undo step, and a refusal from the engine (a page added/removed or a picture) is shown in the window while the review stays open (`review_error`).
+- **MCP:** `review_begin`, `review_changes` (the differences; with `page` and `path` the Before picture as SVG below the root), `review_accept` (with optional `keep` positions for a partial keep), `review_reject`: 116 tools. An assistant calls `review_begin` first, edits, and the person looks at the window and decides; the assistant should not accept for the person.
 - **Tests:** `layoutcraft-engine/tests/review.rs` (changes by kind, keep as one step, reject and its undo, nothing changed, the Before picture, ending a review), the MCP tool test (below the root, one at a time), the app test (reject, then keep as one undo step).
 - **Before and After pictures side by side (2026-12-21):** the Review window shows the Before and After pictures of the shown page next to each other, framed to the whole page (engine `review_before_rgba` and `review_after_rgba`, same size and scale so changes line up), redrawn when the drawing changes (key: page, scale, undo depth, page count). Test: app `the_review_window_shows_before_and_after_pictures_side_by_side`, engine review test.
 - **Marked on the drawing (2026-12-21):** while the Review window is open, the shapes and connectors of the shown page that were added or changed since the review began are framed on the canvas and tagged "Added" (green) or "Changed" (amber); the window says so and the marks go when the changes are kept, rejected or the window is closed. Removed shapes are not on the page any more: they stay in the list and the Before picture. Test: app `the_review_window_marks_added_and_changed_shapes_on_the_drawing`.
-- **Not built:** accepting part of a batch, marks for removed shapes on the canvas, a review that survives closing the app, and a review that starts by itself when an assistant connects (the person starts it, or the assistant calls `review_begin`).
+- **Partial keep (2026-12-21):** `Engine::review_accept_partial(&[usize])` keeps only the differences at those positions in `review_changes`'s
+  `differences`: the drawing goes back to Before with those differences applied from the drawing as it is now, and the other
+  differences are undone. Like rejecting, the batch is merged into one undo step and the partial keep is one more, so a single Undo
+  brings the whole batch back. Keeping none is reject and keeping every difference is accept. A page added, removed or renamed, a
+  picture shape (its media is not copied) and a bad position are refused and leave the review going; shapes and connectors on
+  existing pages are copied by id from the edited drawing (`layoutcraft_vsdx::merge_review_edits`). MCP `review_accept` takes an
+  optional `keep` array; the Review window ticks each difference and has Keep selected differences. Tests: engine review tests `a_partial_keep_applies_only_the_chosen_differences_and_undo_brings_the_batch_back`,
+  `a_partial_keep_of_an_added_connector_copies_its_glue_and_all_or_none_match_accept_and_reject`,
+  `a_partial_keep_refuses_bad_positions_and_page_changes_leaving_the_review_going`; MCP `review_accept_with_keep_keeps_only_the_chosen_differences`; app `the_review_window_keeps_only_the_ticked_differences`.
+- **Not built:** marks for removed shapes on the canvas, a review that survives closing the app, and a review that starts by itself
+  when an assistant connects (the person starts it, or the assistant calls `review_begin`).
 
 ## A file changed on disk (todo T3-12 step 5)
 
@@ -315,26 +344,42 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 
 - `i18n::tr(key)` gives the text in the language in use, else in English, else the key itself (a missing translation shows English, a missing key shows
   its name, never a blank or a crash). `trf(key, &[(name, value)])` also puts values in.
-- The language comes from `language.txt` in the settings folder (one code, read at start; English when the file or the code is missing). Options > Appearance and language shows a Language choice listing the languages in the tables; only English is built in so far, so it is the only entry.
+- The language comes from `language.txt` in the settings folder (one code, read at start; English when the file or the code is missing). Options > Appearance and language shows a Language choice listing the reviewed languages, so far only English.
+- **German and Spanish (2026-12-23):** `locales/de.json` and `locales/es.json` translate every key (formal "Sie" and "usted"). They were written by
+  an AI agent and **no native speaker has read them**, so Options does not offer them: write `de` or `es` into `language.txt` to try one. To
+  release a language, have it read, add its code to `REVIEWED` in `i18n.rs` and record the reviewer here. Not checked: whether the longer texts
+  fit their windows and ribbon. Engine messages stay English.
 - **The check** (a unit test, so `cargo test -p layoutcraft-app` in CI runs it): every language has every key of English and no more, each text keeps
-  the same `{placeholders}` (in any order), and every `i18n::tr("key")` or `trf("key", ..)` in `main.rs` names a key English has. The checker itself is
+  the same `{placeholders}` (in any order), and every `i18n::tr("key")` or `trf("key", ..)` in any app source file names a key English has; a second test fails when words are written straight into a widget
+  or the status line. Names the program also compares (ribbon tabs, groups and commands, shortcuts, help rows, arrowheads, colour modes) are translated where shown
+  (`i18n::named`), each group with a test that the table is complete. The checker itself is
   tested with broken tables.
-- Pilot: the "The file changed on disk" window (`disk.*` keys).
-- **Not done:** the other texts of the app (several thousand strings in `main.rs`, the ribbon names in `ribbon-web.json`, the help, the MCP
-  descriptions), plural forms and number or date formats (`craft-i18n` would bring ICU4X, `docs/51`), right-to-left layout, a
-  language choice in Options, and any second language. The first languages named in the todo are German, French, Spanish, Simplified Chinese and
-  Japanese; each needs a native-speaker review noted here before it is offered. Moving the rest is a long, mechanical job that should go a window at a
-  time, with the check running.
+- Pilots: the "The file changed on disk" window (`disk.*` keys), and since 2026-12-21 the New from template window (`template.*` keys: window title,
+  Folder and Search labels and hints, Built in, the A4 choice, the empty list message, Choose a template file... and Blank drawing), and the
+  Zoom, Ruler and Grid, Background page, Paper colour, Container, Snap and Attach, Link to page, Page Overview, Outline, Hyperlinks,
+  Borders & Titles, Shape Formulas, Page setup, Undo history, Recovered drawings, Version history, Diagram from a table, Check Drawing,
+  Check Process, Compare Documents, Inventory report, Link data to shapes, Check a file, Open and Repair, Rename page, Lay out the page,
+  Insert table, Review changes, About, Welcome, What's New and the colour window (`zoom.*`, `ruler.*`, `background.*`, `paper.*`,
+  `container.*`, `snap.*`, `pagelink.*`, `overview.*`, `outline.*`, `hyperlink.*`, `borders.*`, `sheet.*`, `pagesetup.*`, `undo.*`,
+  `recover.*`, `version.*`, `table.*`, `checkdraw.*`, `checkprocess.*`, `compare.*`, `report.*`, `link.*`, `checkfile.*`, `repair.*`,
+  `rename.*`, `layout.*`, `tablemake.*`, `review.*`, `about.*`, `welcome.*`, `whatsnew.*`, `mcp.*`, `spell.*`, `colour.*` and the shared
+  `common.apply` / `common.cancel` / `common.ok`).
+- **State, 2026-12-23:** the app's screen text is in the table: the ribbon, the help and shortcut lists, the windows, menus, tooltips, status
+  messages and file dialogs.
+- **Not done:** messages that come from the engine and its importers and exporters (shown as they are), the MCP descriptions, unit symbols,
+  plural forms and number or date formats (`craft-i18n` would bring ICU4X, `docs/51`), right-to-left layout, and any second language. The
+  first languages named in the todo are German, French, Spanish, Simplified Chinese and Japanese; each needs a native-speaker review noted
+  here before it is offered.
 
 ## Built-in templates (todo T3-04 step 1)
 
 2026-12-17. File > New from template has a "Built in" row above the folder list: **Flowchart**, **Org chart**, **Timeline**, **Network**, **Floor plan**,
-**Cross-functional flowchart** and **Basic electrical**, and a check box "A4 paper (otherwise US Letter)". Code: `layoutcraft-engine/src/builtin_templates.rs`
+**Cross-functional flowchart**, **Basic electrical** and **BPMN diagram**, and a check box "A4 paper (otherwise US Letter)". Code: `layoutcraft-engine/src/builtin_templates.rs`
 (`BUILTIN_TEMPLATES`, `Engine::new_from_builtin(id, metric)`).
 
-- **Provenance:** every template is built at run time from our own plain shapes (rectangles, rounded boxes, a diamond, ellipses, text boxes, a line) and
-  glued connectors by the drawing functions of the engine. There is no stored template file, no stencil geometry and no artwork of anyone else, so no
-  provenance entry is needed beyond this one (`AGENTS.md` 16, 21).
+- **Provenance:** every template is built at run time from our own shapes and glued connectors by the drawing functions of the engine (the BPMN
+  starter from a hand-written BPMN string of our own, drawn with our own BPMN stencil masters through the same reader as an imported file). There is
+  no stored template file, no stencil geometry and no artwork of anyone else, so no provenance entry is needed beyond this one (`AGENTS.md` 16, 21).
 - The new drawing has no undo history and belongs to no file, like a drawing from a `.vstx` template.
 - Tests: engine `builtin_templates.rs` (shapes, texts, connectors, saved and read again, A4 and Letter, shapes inside the page) and the app frame test
   `a_built_in_template_starts_a_drawing_of_our_own_shapes_on_the_paper_chosen`.
@@ -343,10 +388,17 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 - 2026-12-20: **Cross-functional flowchart** (Customer, Operations and Delivery lanes, with Request -> Check details -> Approve? -> Record order -> Ship
   connected across them) added; its lane bodies and headers are plain rectangles drawn by the template.
 - 2026-12-20: **Basic electrical** (Battery 12 V -> Switch -> Lamp -> Resistor -> Ammeter in one circuit loop) added; the todo's last built-in template.
+- 2026-12-21: **BPMN diagram** (one pool with Sales and Warehouse lanes: Order received -> Check order -> Approved? with a conditional yes to Pack
+  goods -> Ship goods -> Shipped and a default no to Rejected) added. Its hand-written BPMN model is read by the BPMN reader and drawn with the
+  BPMN stencil's masters on the blank page the template made (so US Letter, A4 and metric units are kept, the shapes carry their `BPMN_Id` and
+  `BPMN_Type` rows and the drawing passes the process checks and exports as `.bpmn`); test
+  `the_bpmn_template_is_a_pool_with_two_lanes_that_exports_as_bpmn`.
 - **MCP (2026-12-20):** `new_from_template` starts a drawing from any built-in template id with optional `metric` (A4) paper; test `new_from_template_builds_a_built_in_template_drawing` (tool list 106).
-- **Built-in stencils:** More shapes > Built-in stencils lists Basic shapes (16 masters), Flowchart (14), General (23), Network (14),
-  UML (14) and BPMN (139), read-only and embedded like `Basic.vssx`; connection points come from the SVG sources ([62](62-open-stencils.md)).
-  **Not built:** a preview picture in the template list, and new sets from the candidate list in docs/62.
+- **Previews (2026-12-21):** each built-in template shows a small picture above its button in the New from template window, drawn by the engine
+  and our own renderer (US Letter or A4 as chosen; redrawn when the paper choice changes). Test
+  `the_template_window_draws_a_picture_for_every_built_in_template`. Template files in the folder list have a small picture of their first
+  page too, drawn one per frame as rows come into view (files over 8 MB or that cannot be drawn are listed without one). **Not built:** new
+  stencil sets from the candidate list in docs/62.
 
 ## Automatic layout (todo T3-02 step 1: engine and MCP)
 
@@ -372,16 +424,23 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   show where the moves would put the shapes; a container or list is shown with its contents (engine `with_contents`), in both the
   layered and the tree layout, and the outlines follow every choice in the window and go when it closes or the layout is applied.
   Test: the layout app tests.
-- **Not built:** radial or compact layouts, long arrows that skip layers (no dummy points), aligning the layers' shapes on their
-  connectors, a tree layout that keeps several parents of one shape (a tree gives each shape one parent; the first connector into it).
+- **Dummy points for long connectors (2026-12-21):** a connector that spans more than one layer gets a zero-size dummy in every
+  layer it crosses during the ordering sweeps and the placement, so it takes its place there and keeps a gap for itself in the
+  layers it skips; test `a_connector_that_skips_layers_leaves_room_for_itself_in_the_layers_it_crosses`.
+- **Aligned on connectors (2026-12-22):** after the layers are spaced, each shape moves as near the middle of the shapes it is
+  connected to as the order and gap in its layer allow (down, up, down), so connectors run straight where they can; test
+  `a_shape_lines_up_under_the_one_that_points_to_it`.
+- **Not built:** radial or compact layouts, a tree layout that keeps several
+  parents of one shape (a tree gives each shape one parent; the first connector into it).
 
 ### Automatic layout: the desktop command (T3-02 step 2)
 
 2026-12-17. Right-click on the empty page > "Lay out the page..." opens a small window: direction (top to bottom, left to right), spacing (Tight,
 Normal, Loose) and a live count of the shapes that would move ("Everything is in its place already" disables the button). With two or more shapes
 selected the layout is limited to them. "Lay out" is ONE undo step. The window only calls `layout_plan` and `layout_apply` of the engine (AGENTS.md 8).
-Test: `the_page_menu_lays_the_page_out_and_one_undo_puts_it_back`. Not built: a ribbon button (the
-Arrange group is for the Visio parity layout of the ribbon), keyboard shortcut.
+Test: `the_page_menu_lays_the_page_out_and_one_undo_puts_it_back`. Since 2026-12-21 the Insert tab's Layout group also has an
+**Auto Layout** button (own hand-drawn icon), and Ctrl+Shift+M (Arrange group in Options > Keyboard shortcuts, editable) opens the same
+window; test `the_insert_ribbon_layout_button_opens_the_layout_window`.
 
 ### Tree (org chart) layout with a root choice (T3-02, 2026-12-21)
 
@@ -395,8 +454,10 @@ choice (Layers along connectors / Tree (org chart)) and, for a tree, a Root choi
 takes `layout: "tree"` and `root` (refused with layers, and for a shape that is not laid out). Tests: engine
 `layout` (tree centred, root turns the tree, left-to-right), MCP `layout_page` test, app
 `the_layout_window_lays_out_a_tree_from_a_chosen_root`.
-- **Not built (tree):** a per-shape parent choice where one shape has several parents, a drawn preview, radial or compact
-  trees.
+- A shape with connectors from several shapes has a **Parent of** choice in the window while the root is automatic (MCP
+`parents`, shape id to parent id; since 2026-12-22). Tests: engine `a_shape_with_two_parents_hangs_under_the_one_chosen`, app
+`the_layout_window_lets_the_parent_of_a_shared_shape_be_chosen`.
+- **Not built (tree):** a drawn preview beyond the ghost outlines, radial or compact trees.
 
 ## Outline window (page and diagram navigation, 2026-12-21)
 
@@ -417,28 +478,37 @@ through Visio, so it is NOT started. This step is the second one: link a table t
 - The first row of the table names the columns; one column is the key. A shape matches when its text, or its Shape Data field `matchField`, equals
   the key of a row (no case, no surrounding space). Every other column becomes a Shape Data row of that name (the file keeps Visio's Shape Data, so
   Visio shows it in its Shape Data window).
-- **Refresh keeps hand-typed values:** a field that already holds another, non-empty value is left alone and counted (`keptHandTyped`) unless
-  `overwrite` is on. The report also lists shapes that found no row and rows no shape asked for.
+- **Refresh keeps hand-typed values (and recognises its own):** each linked shape records what the table wrote last time in a `User` row
+  `LCDataLink` (a JSON object of field name to value; Visio ignores the row and keeps it with the package; it is not in the model JSON).
+  Since 2026-12-21 a refresh (or linking again) updates a field that still holds its recorded table value and counts it in `refreshed`
+  (also in `written`); a field changed by hand, or with no record, is kept as `keptHandTyped` unless `overwrite` is on, and an overwrite
+  records the new table value. The report also lists shapes that found no row and rows no shape asked for.
 - ONE undo step; nothing is written (no undo step) when everything is current. Tests: `layoutcraft-engine/tests/data_link.rs`, MCP test.
-- **Not built:** the data window of the desktop app, remembering which fields came from the table (so a refresh can tell "typed by hand" from
-  "an older table value" - today a changed value always counts as hand-typed unless `overwrite`), live links to a file or workbook, data graphics
-  (text callout, data bar, icon set, colour) and a legend, native Visio data graphics.
+- **Not built:** live links to a file or workbook, data graphics (text callout, data bar, icon set, colour)
+  and a legend, native Visio data graphics.
 
 ### Linking data: the desktop window (T3-03 step 2b)
 
 2026-12-17. File > "Link data to shapes..." opens a window like "Diagram from a table": paste CSV or load a file (a CSV/TSV/TXT file or an Excel workbook `.xlsx`/`.xlsm`/`.xltx`/`.xltm`/`.xlsb`, first worksheet, since 2026-12-21), choose the key column, optionally
 the Shape Data field that holds the key (empty: the shape's text), and "Overwrite values that differ". It shows the row count and columns, and
-"Link the data" runs `Engine::link_data` as ONE undo step; the status line reports linked, written, kept-by-hand and unmatched counts. Test:
-`the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step`. Not built: a Shape Data window to look at the result next to it
-(the existing Shape Data editing shows it), a list of the unmatched shapes and rows in the window, remembered links, data graphics.
+"Link the data" runs `Engine::link_data` as ONE undo step; the status line reports linked, written, kept-by-hand and unmatched counts.
+Since 2026-12-21 the window stays open after linking and shows the counts and the lists of the shapes with no row and the table rows with no
+shape (and says when every shape and row found its partner); Close closes it, and the table can be linked again to refresh. Test:
+`the_link_window_puts_table_columns_into_the_shape_data_by_key_in_one_undo_step` (with an unmatched shape and row shown in the window).
+Not built: a Shape Data window to look at the result next to it (the existing Shape Data editing shows it), remembered links, data graphics.
 
 ## Undo history (todo T4-02)
 
 2026-12-17. File > "Undo history..." opens a window that lists the undo steps, newest first, as "N. name"; picking one undoes it and every step after it.
-The names come from the command that made the step (`finish_edit`); a step made by another path (a drag, a nudge) shows as "Change". The list lives
-in the app (the engine keeps only the saved states), so the names are lost when a drawing is opened again, which also empties the steps. Test:
-`the_undo_history_names_the_steps_and_undoes_back_through_the_one_picked`. Not built: a drop-down arrow on the Undo button of the quick access bar,
-the same list for Redo, names for steps made by dragging.
+The names come from the command that made the step (`finish_edit`); drags name their steps through `finish_edit` too ("Moved", "Resized", "Rotated",
+"Moved the segment", "Moved the point", "Moved the text block", "Resized the page to ..."), and a step made by another path shows as "Change". The list
+lives in the app (the engine keeps only the saved states), so the names are lost when a drawing is opened again, which also empties the steps. Since
+2026-12-21 the window lists the undone steps for **Redo** too (next first, as the same "N. name" numbers they get when redone; `redo_labels` follows
+the engine's redo stack and per-tab parking): picking one redoes it and the steps before it, and a new edit drops the redo list. Test:
+`the_undo_history_names_the_steps_and_undoes_back_through_the_one_picked` (undo to a step, redo two, a new edit clears the redo list).
+Since 2026-12-21 the quick access toolbar's Undo and Redo buttons each have a small arrow (**Undo steps** / **Redo steps**) that opens
+the same list as a menu: picking a step undoes or redoes through it (status "Undid N step(s)" / "Redid N step(s)"). Test:
+`the_quick_access_undo_and_redo_arrows_list_the_steps`.
 
 ## Version history (todo T4-05)
 
@@ -446,9 +516,11 @@ the same list for Redo, names for steps made by dragging.
 settings folder, one folder per file (named from a hash of its path), the newest 20 per file, none when the contents equal the newest kept, none for a
 file over 64 MB. Nothing is kept beside the drawing and nothing leaves the machine. File > "Version history..." lists them (age and size, newest first);
 choosing one opens it as a NEW, unsaved drawing, so a restore writes over nothing: Save as decides where it goes. It refuses while there are unsaved
-changes. Tests: `versions.rs` unit tests and the frame test `a_save_keeps_the_earlier_file_and_the_version_window_opens_it_as_an_unsaved_drawing`.
-Not built: a side-by-side compare with the current drawing (Review changes can compare two files already), naming or pinning a version, a limit in
-the settings, versions for Save a copy and for drawings saved by other programs.
+changes. Since 2026-12-21 each version also has **Compare version N with the drawing**: it opens the Compare Documents window with the differences
+between the open drawing and that version (the drawing is not changed; this works with unsaved changes). Tests: `versions.rs` unit tests and the frame
+tests `a_save_keeps_the_earlier_file_and_the_version_window_opens_it_as_an_unsaved_drawing` and `a_version_can_be_compared_with_the_open_drawing`.
+Not built: pictures of the two versions side by side (the compare is the list), naming or pinning a version, a limit in the settings, versions for Save
+a copy and for drawings saved by other programs.
 
 ## The colour picker (2026-12-17)
 
@@ -458,7 +530,11 @@ swatch button's pop-up). The window colours (fill, line, text, paper, layer) and
 has a swatch next to each colour code. Hue, saturation and brightness are kept between frames so a grey keeps its hue and a drag does not jump.
 The ring and the triangle are pointer-only; the sliders and the code field are the keyboard and assistive-technology route to the same values (AGENTS.md
 13). Tests: the colour maths and the triangle geometry (unit tests) and a frame test that the colour window shows the sliders and named swatches.
-Not built: a gradient behind each slider, a list of recently used colours in the picker, an eyedropper.
+Since 2026-12-21 the picker keeps up to 12 recently chosen colours in a **Recent** row of swatches (newest first, once each, named for
+assistive technology; a drag records the colour it ends on; kept for the session; the swatch pop-up records the colour it closes with).
+Under each of the six sliders a thin strip shows the colours along its travel (a picture only; the slider is the control). The fill, line and text colour windows have **Pick from the page** (2026-12-22): the next click on the page takes the colour drawn
+there (over white paper) into the window, without changing the selection; Esc puts the eyedropper down. Test
+`the_eyedropper_takes_the_colour_of_the_clicked_spot`. Not built: picking from outside the page, or in the swatch pop-ups of other windows.
 
 
 ## Several documents open (todo T4-06)

@@ -4,6 +4,10 @@
 //! names are read here; the template is read when it is used and is never written.
 use std::path::{Path, PathBuf};
 
+use eframe::egui;
+use layoutcraft_engine::Engine;
+use layoutcraft_render::{render_rgba, scene_from_document};
+
 /// How deep below a folder templates are looked for, and how many are listed at most (a folder with a whole disk in it stays usable).
 const DEPTH: usize = 3;
 const LIMIT: usize = 500;
@@ -51,6 +55,48 @@ pub(crate) fn remember_builtin_paper_a4(a4: bool) {
         return;
     }
     let _ = crate::settings::write_text("template-a4.txt", if a4 { "a4" } else { "letter" });
+}
+
+/// The logical size of a built-in template's picture in the New from template window.
+pub(crate) const PREVIEW: egui::Vec2 = egui::vec2(120.0, 92.0);
+
+/// A small picture of the built-in template `id` on US Letter or A4 (`metric`), drawn by the engine and our own renderer at twice the
+/// logical size so that it stays sharp on a scaled screen. None when the template cannot be drawn.
+pub(crate) fn builtin_preview(ctx: &egui::Context, id: &str, metric: bool) -> Option<egui::TextureHandle> {
+    let mut engine = Engine::new();
+    engine.new_from_builtin(id, metric).ok()?;
+    picture_of(ctx, &engine, PREVIEW.x, format!("template-preview-{id}-{metric}"))
+}
+
+/// The width of a folder template's picture beside its name.
+pub(crate) const FILE_PREVIEW: egui::Vec2 = egui::vec2(60.0, 46.0);
+/// A template file over this size is listed without a picture, so that opening the window never stalls on it.
+const PREVIEW_BYTES: u64 = 8 * 1024 * 1024;
+
+/// A small picture of the first page of the template file `path`, which is only read. None when the file is too big for a
+/// preview, cannot be read or cannot be drawn.
+pub(crate) fn file_preview(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
+    if std::fs::metadata(path).ok()?.len() > PREVIEW_BYTES {
+        return None;
+    }
+    let mut engine = Engine::new();
+    engine.new_from_template(std::fs::read(path).ok()?).ok()?;
+    picture_of(ctx, &engine, FILE_PREVIEW.x, format!("template-file-preview-{}", path.display()))
+}
+
+/// The first page of `engine`'s drawing, fitted into a box of `width` logical pixels at the preview's shape.
+fn picture_of(ctx: &egui::Context, engine: &Engine, width: f32, name: String) -> Option<egui::TextureHandle> {
+    let document = engine.document()?;
+    let scene = scene_from_document(document, 0).ok()?;
+    let height = width * PREVIEW.y / PREVIEW.x;
+    // twice the logical size; a tall page is limited by the height
+    let scale = (2.0 * f64::from(width) / scene.width.max(1.0)).min(2.0 * f64::from(height) / scene.height.max(1.0));
+    let (width, height, rgba) = render_rgba(&scene, scale).ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba);
+    Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR))
 }
 
 fn is_template(path: &Path) -> bool {

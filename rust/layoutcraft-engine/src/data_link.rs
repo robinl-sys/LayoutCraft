@@ -4,6 +4,11 @@
 //! A value typed by hand is kept on a refresh (`overwrite` false): a field that already holds a different, non-empty value is left alone and is
 //! counted. ONE undo step. Nothing is written for a shape that has no matching table row.
 use crate::Engine;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The User row on a shape that records the values the table wrote last time (a JSON object of field name to value):
+/// a later link tells an older table value from one typed by hand by comparing the field with what it recorded.
+const RECORD: &str = "LCDataLink";
 
 /// What a link did.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -14,6 +19,8 @@ pub struct LinkReport {
     pub written: usize,
     /// Fields left as they were because they hold another, non-empty value and `overwrite` was off.
     pub kept: usize,
+    /// Fields (also counted in `written`) that still held the value the table wrote before and now take its new value.
+    pub refreshed: usize,
     /// Texts of shapes that found no row.
     pub unmatched_shapes: Vec<String>,
     /// Keys of table rows no shape asked for.
@@ -37,8 +44,24 @@ impl Engine {
             .iter()
             .filter_map(|shape| Some((shape.visio_id.clone()?, shape.label.clone(), shape.data.iter().map(|row| (row.name.clone(), row.value.clone())).collect())))
             .collect();
+        let recorded: BTreeMap<String, BTreeMap<String, String>> = {
+            let package = self.package.as_ref().ok_or("no document")?;
+            shapes
+                .iter()
+                .map(|(id, _, _)| {
+                    let map = layoutcraft_vsdx::writer::user_value(package, page, id, RECORD)
+                        .ok()
+                        .flatten()
+                        .and_then(|text| serde_json::from_str::<BTreeMap<String, String>>(&text).ok())
+                        .unwrap_or_default();
+                    (id.clone(), map)
+                })
+                .collect()
+        };
+        let mut maps = recorded;
+        let mut touched: BTreeSet<String> = BTreeSet::new();
         let mut report = LinkReport::default();
-        let mut used = std::collections::BTreeSet::new();
+        let mut used = BTreeSet::new();
         let mut jobs: Vec<(String, String, String)> = Vec::new(); // shape, column, value
         for (id, text, data) in &shapes {
             if !ids.is_empty() && !ids.contains(id) {
@@ -65,8 +88,24 @@ impl Engine {
                 let value = row.get(column).cloned().unwrap_or_default();
                 match data.iter().find(|(known, _)| known == name) {
                     Some((_, now)) if *now == value => {}
-                    Some((_, now)) if !overwrite && !now.trim().is_empty() => report.kept += 1,
-                    _ => jobs.push((id.clone(), name.to_string(), value)),
+                    Some((_, now)) => {
+                        let from_table = !now.trim().is_empty() && maps.get(id).and_then(|map| map.get(name)).is_some_and(|last| last == now);
+                        if !overwrite && !now.trim().is_empty() && !from_table {
+                            report.kept += 1;
+                        } else {
+                            if from_table {
+                                report.refreshed += 1;
+                            }
+                            jobs.push((id.clone(), name.to_string(), value.clone()));
+                            maps.entry(id.clone()).or_default().insert(name.to_string(), value);
+                            touched.insert(id.clone());
+                        }
+                    }
+                    None => {
+                        jobs.push((id.clone(), name.to_string(), value.clone()));
+                        maps.entry(id.clone()).or_default().insert(name.to_string(), value);
+                        touched.insert(id.clone());
+                    }
                 }
             }
         }
@@ -78,6 +117,27 @@ impl Engine {
         for (id, name, value) in &jobs {
             let row = serde_json::json!({ "name": name, "label": name, "value": value, "type": 0 });
             if let Err(error) = self.edit(page, 17, &format!("{id}\n{row}"), 0.0, 0.0, 0.0, 0.0, 0) {
+                while self.undo_depth() > depth {
+                    let _ = self.undo();
+                }
+                return Err(error);
+            }
+        }
+        for id in &touched {
+            let Some(map) = maps.get(id) else { continue };
+            let text = serde_json::to_string(map).map_err(|e| e.to_string())?;
+            let bytes = match self.package.as_ref().ok_or_else(|| "no document".to_string()).and_then(|package| {
+                layoutcraft_vsdx::writer::set_user_value(package, page, id, RECORD, &text).map_err(|e| e.to_string())
+            }) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    while self.undo_depth() > depth {
+                        let _ = self.undo();
+                    }
+                    return Err(error);
+                }
+            };
+            if let Err(error) = self.adopt(bytes) {
                 while self.undo_depth() > depth {
                     let _ = self.undo();
                 }

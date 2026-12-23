@@ -1,0 +1,40 @@
+# Weekly check that the BPMN files LayoutCraft writes are valid against the schemas of the standard (docs/72-bpmn.md).
+# The schema files belong to the Object Management Group and are not kept in this repository: each run downloads them from omg.org
+# and compares them with the recorded checksums (tools/bpmn-schema-check/schema.sha256). It does not run on pull requests, so neither
+# a network problem nor a change at omg.org can fail a PR.
+# Every action is pinned to a commit SHA (the tag is in the comment); keep them current with Dependabot (github-actions).
+name: bpmn-schema
+
+on:
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LAYOUTCRAFT_PUBLIC_BUILD: '1'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  validate:
+    name: written BPMN files against the OMG schemas
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, installs the current stable Rust
+      - name: Download the schema files and compare their checksums
+        run: |
+          mkdir -p "$RUNNER_TEMP/bpmn-xsd"
+          cd "$RUNNER_TEMP/bpmn-xsd"
+          for name in BPMN20 BPMNDI DC DI Semantic; do
+            curl --fail --silent --show-error --location --retry 3 --user-agent bpmn-schema-check -o "$name.xsd" "https://www.omg.org/spec/BPMN/20100501/$name.xsd"
+          done
+          sha256sum --check "$GITHUB_WORKSPACE/tools/bpmn-schema-check/schema.sha256"
+      - name: Fetch the crates (the script builds offline)
+        working-directory: rust
+        run: cargo fetch --locked
+      - name: Write the BPMN files and validate them
+        run: BPMN_XSD="$RUNNER_TEMP/bpmn-xsd/BPMN20.xsd" sh tools/bpmn-schema-check.sh

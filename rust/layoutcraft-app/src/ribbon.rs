@@ -77,7 +77,19 @@ impl Ribbon {
         }
         if let Some(insert) = ribbon.tabs.iter_mut().find(|tab| tab.name == "Insert") {
             let at = insert.groups.iter().position(|group| group.name == "Links").unwrap_or(insert.groups.len());
-            insert.groups.insert(at, Group { name: "Diagram Parts".to_string(), items: vec![Item::Command { id: "insertContainer".to_string() }] });
+            insert.groups.insert(
+                at,
+                Group {
+                    name: "Diagram Parts".to_string(),
+                    items: vec![
+                        Item::Command { id: "insertContainer".to_string() },
+                        Item::Command { id: "insertTable".to_string() },
+                        Item::Command { id: "addCallout".to_string() },
+                        Item::Command { id: "makeList".to_string() },
+                    ],
+                },
+            );
+            insert.groups.insert(at + 1, Group { name: "Layout".to_string(), items: vec![Item::Command { id: "autoLayout".to_string() }] });
         }
         let tools = ribbon.tabs.iter_mut().find(|tab| tab.name == "Home").and_then(|tab| tab.groups.iter_mut().find(|group| group.name == "Tools"));
         if let Some(tools) = tools {
@@ -185,7 +197,7 @@ pub fn search(ribbon: &Ribbon, query: &str) -> Vec<(String, String, String)> {
             });
             for id in ids {
                 let name = label(id).to_lowercase();
-                let text = format!("{name} {}", group.name.to_lowercase());
+                let text = format!("{name} {}", group_title(&group.name).to_lowercase());
                 if !words.is_empty() && is_built(id) && words.iter().all(|word| text.contains(word)) && !found.iter().any(|(.., other)| other == id) {
                     found.push((!name.starts_with(&query), tab.name.clone(), group.name.clone(), id.clone()));
                 }
@@ -201,7 +213,7 @@ pub fn search(ribbon: &Ribbon, query: &str) -> Vec<(String, String, String)> {
                     Item::Menu { ids, .. } => ids.as_slice(),
                 });
                 for id in ids {
-                    let text = format!("{} {}", label(id).to_lowercase(), group.name.to_lowercase());
+                    let text = format!("{} {}", label(id).to_lowercase(), group_title(&group.name).to_lowercase());
                     let near = |word: &&str| text.contains(word) || (word.chars().count() >= 4 && text.split(|c: char| !c.is_alphanumeric()).any(|have| one_typo_apart(word, have)));
                     if is_built(id) && words.iter().all(near) && !found.iter().any(|(.., other)| other == id) {
                         found.push((true, tab.name.clone(), group.name.clone(), id.clone()));
@@ -384,11 +396,11 @@ impl Default for RibbonSize {
 
 impl RibbonSize {
     pub const ALL: [RibbonSize; 3] = [Self::Small, Self::Normal, Self::Large];
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Small => "Small",
-            Self::Normal => "Normal",
-            Self::Large => "Large",
+            Self::Small => crate::i18n::tr("ribbonsize.small"),
+            Self::Normal => crate::i18n::tr("ribbonsize.normal"),
+            Self::Large => crate::i18n::tr("ribbonsize.large"),
         }
     }
     pub fn stored(self) -> &'static str {
@@ -552,6 +564,8 @@ pub enum Native {
     /// Show or hide the Shape Formulas window.
     ShapeFormulas,
     SizePosition,
+    /// The Lay out the page window (layers or tree layout).
+    AutoLayout,
     /// Show or hide the Page Overview window (the whole page with the part the canvas shows).
     PageOverview,
     /// show or hide the Outline window (pages, shapes and connectors)
@@ -591,6 +605,12 @@ pub enum Native {
     PaperColour,
     /// The Text Block tool: drag the text inside a shape.
     TextBlock,
+    /// The Insert table window (rows, columns, cell size, header row).
+    InsertTable,
+    /// Add a callout attached to the selected shape.
+    AddCallout,
+    /// Put the selected shapes into a list, left to right.
+    MakeList,
     /// Edit a freeform shape's points.
     EditPoints,
     /// Fit a smooth curve through the selected polyline's points.
@@ -709,6 +729,10 @@ pub fn native(id: &str) -> Option<Native> {
         "newComment" => Native::Comments,
         "paneInspector" => Native::Inspector,
         "insertContainer" => Native::InsertContainer,
+        "autoLayout" => Native::AutoLayout,
+        "insertTable" => Native::InsertTable,
+        "addCallout" => Native::AddCallout,
+        "makeList" => Native::MakeList,
         "insertPicture" => Native::InsertPicture,
         "painter" => Native::Painter,
         "tidySpacing" => Native::Tidy,
@@ -719,6 +743,15 @@ pub fn native(id: &str) -> Option<Native> {
 /// A readable label for a web command id ("zFront" -> "Z front", "p:fontSize" -> "Font size").
 pub fn label(id: &str) -> String {
     let id = id.strip_prefix("p:").unwrap_or(id);
+    crate::i18n::named("cmd", id, &english_label(id))
+}
+
+/// The group name as shown.
+pub fn group_title(name: &str) -> String {
+    crate::i18n::named("group", name, name)
+}
+
+fn english_label(id: &str) -> String {
     let known = match id {
         "newBtn" => "New",
         "file" => "Open",
@@ -739,6 +772,10 @@ pub fn label(id: &str) -> String {
         "paneShapes" => "Shapes",
         "paneInspector" => "Inspector",
         "insertContainer" => "Container",
+        "autoLayout" => "Auto Layout",
+        "insertTable" => "Table",
+        "addCallout" => "Callout",
+        "makeList" => "List",
         "insertPicture" => "Picture",
         "tidySpacing" => "Tidy Spacing",
         "stylesBtn" => "Styles",
@@ -998,7 +1035,7 @@ mod tests {
         web_ids.extend(["save", "undo", "redo"].map(String::from));
         let expected = [
             "undo", "redo", "save", "copy", "cut", "paste", "dup", "del", "grp", "ungrp", "zFront", "zBack", "zFwd", "zBwd", "rotR", "rotL", "flipH", "flipV", "sameW", "sameH", "sameWH", "opUnion", "opCombine", "opFragment", "opIntersect", "opSubtract", "opJoin", "opTrim", "arrL", "arrCx", "arrRt", "arrT",
-            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "firstSteps", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "paneOutline", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove",
+            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "firstSteps", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "paneOutline", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove", "insertTable", "addCallout", "makeList", "autoLayout",
         ];
         for id in expected {
             assert!(web_ids.contains(id), "{id} is a command id of the web ribbon");
@@ -1037,6 +1074,10 @@ mod tests {
         // the desktop's own additions
         expected.insert("View paneInspector".to_string());
         expected.insert("Insert insertContainer".to_string());
+        expected.insert("Insert autoLayout".to_string());
+        expected.insert("Insert insertTable".to_string());
+        expected.insert("Insert addCallout".to_string());
+        expected.insert("Insert makeList".to_string());
         expected.insert("Design backgroundPage".to_string());
         expected.insert("Home selectMenu".to_string());
         expected.insert("Home tidySpacing".to_string());
@@ -1109,6 +1150,40 @@ mod tests {
         }
         assert!(ribbon.tabs.iter().all(|tab| !tab.groups.is_empty()), "no empty tab is left");
         assert!(ribbon.tabs.len() < Ribbon::for_desktop().tabs.len(), "fewer tabs than the full ribbon");
+    }
+
+    #[test]
+    fn every_ribbon_name_is_in_the_english_table() {
+        let mut missing = std::collections::BTreeMap::new();
+        for ribbon in [Ribbon::load(), Ribbon::for_desktop()] {
+            let mut need = |prefix: &str, id: &str, english: String| {
+                if !crate::i18n::english_is(&format!("{prefix}.{id}"), &english) {
+                    missing.insert(format!("{prefix}.{id}"), english);
+                }
+            };
+            for tab in &ribbon.tabs {
+                need("tab", &tab.name, tab.name.clone());
+                if let Some(note) = &tab.note {
+                    need("tabnote", &tab.name, note.clone());
+                }
+                for group in &tab.groups {
+                    need("group", &group.name, group.name.clone());
+                    for item in &group.items {
+                        let ids = match item {
+                            Item::Command { id } => std::slice::from_ref(id),
+                            Item::Menu { menu, ids } => {
+                                need("menu", menu, menu.clone());
+                                ids.as_slice()
+                            }
+                        };
+                        for id in ids {
+                            need("cmd", id, english_label(id));
+                        }
+                    }
+                }
+            }
+        }
+        crate::i18n::assert_english_has(missing);
     }
 
     #[test]

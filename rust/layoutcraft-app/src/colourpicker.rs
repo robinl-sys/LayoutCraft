@@ -93,6 +93,29 @@ struct Memory {
     rgb: [u8; 3],
     /// What a press began on: the ring (true) or the triangle (false).
     on_ring: bool,
+    /// A colour chosen while the pointer is down (or in this frame), kept until the gesture ends and then put in the recent list.
+    pending: Option<[u8; 3]>,
+}
+
+/// The most recently chosen colours kept for the picker's Recent row.
+const RECENT_MAX: usize = 12;
+
+fn recent_id() -> egui::Id {
+    egui::Id::unique("layoutcraft-recent-colours")
+}
+
+/// The recently chosen colours, newest first.
+pub(crate) fn recent_colours(ctx: &egui::Context) -> Vec<[u8; 3]> {
+    ctx.data(|data| data.get_temp::<Vec<[u8; 3]>>(recent_id())).unwrap_or_default()
+}
+
+/// Put `colour` first in the recent list, at most once, keeping `RECENT_MAX` of them.
+fn remember_recent(ctx: &egui::Context, colour: [u8; 3]) {
+    let mut list = recent_colours(ctx);
+    list.retain(|known| *known != colour);
+    list.insert(0, colour);
+    list.truncate(RECENT_MAX);
+    ctx.data_mut(|data| data.insert_temp(recent_id(), list));
 }
 
 fn paint_wheel(painter: &egui::Painter, centre: Pos2, hue: f32) {
@@ -129,6 +152,43 @@ fn marker(painter: &egui::Painter, at: Pos2) {
     painter.circle_stroke(at, 4.0, Stroke::new(1.5, Color32::WHITE));
 }
 
+/// The colour a slider would give at `t` (0..1) of its travel: sliders 0 to 2 are red, green and blue, 3 to 5 hue,
+/// saturation and brightness, with the other two values of the same kind kept.
+fn slider_colour(slider: usize, t: f32, rgb: [u8; 3], (h, s, v): (f32, f32, f32)) -> [u8; 3] {
+    match slider {
+        0..=2 => {
+            let mut colour = rgb;
+            colour[slider] = (t * 255.0).round().clamp(0.0, 255.0) as u8;
+            colour
+        }
+        // the hue slider ends a degree short of a full turn
+        3 => from_hsv(t * 359.0 / 360.0, s, v),
+        4 => from_hsv(h, t, v),
+        _ => from_hsv(h, s, t),
+    }
+}
+
+/// A strip under a slider showing the colours along its travel. It is a picture only: the slider is the control.
+fn slider_strip(ui: &mut Ui, slider: usize, above: egui::Rect, rgb: [u8; 3], hsv: (f32, f32, f32)) {
+    const STEPS: u32 = 24;
+    let (space, _) = ui.allocate_exact_size(vec2(ui.spacing().slider_width, 6.0), Sense::hover());
+    let rect = egui::Rect::from_min_size(pos2(above.left(), space.top()), space.size());
+    let mut mesh = Mesh::default();
+    for i in 0..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        let [r, g, b] = slider_colour(slider, t, rgb, hsv);
+        let x = rect.left() + t * rect.width();
+        mesh.colored_vertex(pos2(x, rect.top()), Color32::from_rgb(r, g, b));
+        mesh.colored_vertex(pos2(x, rect.bottom()), Color32::from_rgb(r, g, b));
+        if i > 0 {
+            let k = i * 2;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k, k + 1);
+        }
+    }
+    ui.painter().add(Shape::mesh(mesh));
+}
+
 /// The picker. `rgb` is the colour; returns whether it changed this frame.
 pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
     let id = ui.id().with("colour-picker");
@@ -140,13 +200,13 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
         if s < 1e-3 || v < 1e-3 {
             h = old.map_or(h, |m| m.hsv.0);
         }
-        Memory { hsv: (h, s, v), rgb: *rgb, on_ring: false }
+        Memory { hsv: (h, s, v), rgb: *rgb, on_ring: false, pending: None }
     });
 
     ui.vertical(|ui| {
         let size = vec2(2.0 * RING_OUTER + 8.0, 2.0 * RING_OUTER + 8.0);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, "Colour wheel and triangle; the sliders below do the same by keyboard"));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, crate::i18n::tr("colour.colour_wheel_and_triangle_the_sliders")));
         let centre = rect.center();
         let painter = ui.painter_at(rect);
         // a press picks what it is on (the ring or the triangle), a drag goes on with that
@@ -178,7 +238,7 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
 
         // before and after
         ui.horizontal(|ui| {
-            for (name, colour) in [("Before", before), ("Now", *rgb)] {
+            for (name, colour) in [(crate::i18n::tr("colour.before"), before), (crate::i18n::tr("colour.now"), *rgb)] {
                 let (rect, response) = ui.allocate_exact_size(vec2(60.0, 20.0), Sense::hover());
                 ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(colour[0], colour[1], colour[2]));
                 ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, ui.visuals().widgets.noninteractive.fg_stroke.color), egui::StrokeKind::Inside);
@@ -186,14 +246,34 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
                 response.on_hover_text(format!("{name}: {}", hex_of(colour)));
             }
         });
+        // the recently chosen colours: a click takes the colour
+        let recents = recent_colours(ui.ctx());
+        if !recents.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(super::i18n::tr("colour.recent"));
+                for colour in recents {
+                    let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+                    ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(colour[0], colour[1], colour[2]));
+                    ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, ui.visuals().widgets.noninteractive.fg_stroke.color), egui::StrokeKind::Inside);
+                    let code = hex_of(colour);
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::i18n::trf("colourpicker.recent_colour", &[("code", &code.to_string())])));
+                    if response.on_hover_text(code).clicked() {
+                        *rgb = colour;
+                        memory.hsv = to_hsv(colour);
+                    }
+                }
+            });
+        }
         // sliders: the values a person can type or step with the keys
         let mut channel_changed = false;
-        for (index, name) in ["Red", "Green", "Blue"].into_iter().enumerate() {
+        for (index, name) in [crate::i18n::tr("colour.red"), crate::i18n::tr("colour.green"), crate::i18n::tr("colour.blue")].into_iter().enumerate() {
             let mut value = i32::from(rgb[index]);
-            if ui.add(egui::Slider::new(&mut value, 0..=255).text(name)).changed() {
+            let slider = ui.add(egui::Slider::new(&mut value, 0..=255).text(name));
+            if slider.changed() {
                 rgb[index] = value as u8;
                 channel_changed = true;
             }
+            slider_strip(ui, index, slider.rect, *rgb, memory.hsv);
         }
         if channel_changed {
             let (mut h, s, v) = to_hsv(*rgb);
@@ -205,15 +285,26 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
         let mut hsv_changed = false;
         let mut degrees = (memory.hsv.0 * 360.0).round() as i32;
         let (mut sat, mut bright) = ((memory.hsv.1 * 100.0).round() as i32, (memory.hsv.2 * 100.0).round() as i32);
-        hsv_changed |= ui.add(egui::Slider::new(&mut degrees, 0..=359).text("Hue")).changed();
-        hsv_changed |= ui.add(egui::Slider::new(&mut sat, 0..=100).text("Saturation")).changed();
-        hsv_changed |= ui.add(egui::Slider::new(&mut bright, 0..=100).text("Brightness")).changed();
+        for (index, value, top, name) in [(3, &mut degrees, 359, crate::i18n::tr("colour.hue")), (4, &mut sat, 100, crate::i18n::tr("colour.saturation")), (5, &mut bright, 100, crate::i18n::tr("colour.brightness"))] {
+            let slider = ui.add(egui::Slider::new(value, 0..=top).text(name));
+            hsv_changed |= slider.changed();
+            slider_strip(ui, index, slider.rect, *rgb, memory.hsv);
+        }
         if hsv_changed {
             memory.hsv = (degrees as f32 / 360.0, sat as f32 / 100.0, bright as f32 / 100.0);
             *rgb = from_hsv(memory.hsv.0, memory.hsv.1, memory.hsv.2);
         }
     });
     memory.rgb = *rgb;
+    if *rgb != before {
+        memory.pending = Some(*rgb);
+    }
+    // a drag records the colour it ends on, not every colour it passed
+    if !ui.ctx().input(|input| input.pointer.any_down()) {
+        if let Some(colour) = memory.pending.take() {
+            remember_recent(ui.ctx(), colour);
+        }
+    }
     ui.ctx().data_mut(|data| data.insert_temp(id, memory));
     *rgb != before
 }
@@ -223,6 +314,15 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
 pub(crate) fn button(ui: &mut Ui, rgb: &mut [u8; 3], name: &str) -> egui::Response {
     let popup_id = ui.auto_id_with("colour-popup");
     let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let started_id = popup_id.with("started");
+    let started: Option<[u8; 3]> = ui.ctx().data(|data| data.get_temp(started_id));
+    if !open {
+        if started.is_some() {
+            remember_recent(ui.ctx(), *rgb);
+            ui.ctx().data_mut(|data| data.remove::<[u8; 3]>(started_id));
+        }
+    }
+    let start_colour = *rgb;
     let (rect, mut response) = ui.allocate_exact_size(ui.spacing().interact_size, Sense::click());
     let code = hex_of(*rgb);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, ui.is_enabled(), format!("{name}: {code}")));
@@ -232,13 +332,13 @@ pub(crate) fn button(ui: &mut Ui, rgb: &mut [u8; 3], name: &str) -> egui::Respon
         ui.painter().rect_filled(rect, visuals.corner_radius, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
         ui.painter().rect_stroke(rect, visuals.corner_radius, visuals.fg_stroke, egui::StrokeKind::Inside);
     }
-    response = response.on_hover_text(format!("{name}: {code}. Click to choose another colour"));
+    response = response.on_hover_text(crate::i18n::trf("colourpicker.click_to_choose_another_colour", &[("name", &name.to_string()), ("code", &code.to_string())]));
     egui::Popup::menu(&response).id(popup_id).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         if picker(ui, rgb) {
             response.mark_changed();
         }
         ui.horizontal(|ui| {
-            let label = ui.label("Colour code");
+            let label = ui.label(super::i18n::tr("colour.code_label"));
             let mut text = hex_of(*rgb);
             let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(80.0)).labelled_by(label.id);
             if field.changed() {
@@ -249,6 +349,9 @@ pub(crate) fn button(ui: &mut Ui, rgb: &mut [u8; 3], name: &str) -> egui::Respon
             }
         });
     });
+    if egui::Popup::is_id_open(ui.ctx(), popup_id) && started.is_none() {
+        ui.ctx().data_mut(|data| data.insert_temp(started_id, start_colour));
+    }
     response
 }
 
@@ -291,6 +394,63 @@ mod tests {
         assert_eq!(weights(t, t[2]).map(|w| (w * 100.0).round()), [0.0, 0.0, 100.0]);
         let far = weights(t, pos2(900.0, -400.0));
         assert!(far.iter().all(|w| (-1e-4..=1.0001).contains(w)) && (far.iter().sum::<f32>() - 1.0).abs() < 1e-4, "{far:?}");
+    }
+
+    #[test]
+    fn recent_colours_keep_the_newest_once_and_are_capped() {
+        let ctx = egui::Context::default();
+        for n in 0..14u8 {
+            remember_recent(&ctx, [n, 0, 0]);
+        }
+        let list = recent_colours(&ctx);
+        assert_eq!(list.len(), RECENT_MAX, "only the newest are kept");
+        assert_eq!(list[0], [13, 0, 0], "newest first");
+        remember_recent(&ctx, [5, 0, 0]);
+        assert_eq!(recent_colours(&ctx)[0], [5, 0, 0], "a colour used again goes first");
+        assert_eq!(recent_colours(&ctx).iter().filter(|colour| **colour == [5, 0, 0]).count(), 1, "once only");
+    }
+
+    #[test]
+    fn a_recent_swatch_can_be_clicked_in_the_picker() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        remember_recent(&ctx, [1, 2, 3]);
+        let mut rgb = [255, 255, 255];
+        let frame = |ctx: &egui::Context, rgb: &mut [u8; 3], events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 700.0))), events, ..Default::default() };
+            let output = ctx.run_ui(raw, |ui| {
+                ui.vertical(|ui| {
+                    picker(ui, rgb);
+                });
+            });
+            let swatch = output.platform_output.accesskit_update.as_ref().and_then(|update| {
+                update.nodes.iter().find_map(|(_, node)| {
+                    let label = node.label()?;
+                    (label == "Recent colour #010203").then_some(node.bounds()?)
+                })
+            });
+            std::mem::forget(output);
+            swatch
+        };
+        let bounds = frame(&ctx, &mut rgb, Vec::new()).expect("the recent swatch is named for assistive technology");
+        let at = pos2(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32);
+        frame(&ctx, &mut rgb, vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }, egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+        assert_eq!(rgb, [1, 2, 3], "clicking the recent swatch picks its colour");
+    }
+
+    #[test]
+    fn a_slider_strip_shows_what_moving_the_slider_would_give() {
+        let rgb = [200, 100, 50];
+        let hsv = to_hsv(rgb);
+        for channel in 0..3 {
+            let (low, high) = (slider_colour(channel, 0.0, rgb, hsv), slider_colour(channel, 1.0, rgb, hsv));
+            assert_eq!((low[channel], high[channel]), (0, 255));
+            assert!((0..3).filter(|other| *other != channel).all(|other| low[other] == rgb[other] && high[other] == rgb[other]));
+        }
+        let grey = slider_colour(4, 0.0, rgb, hsv);
+        assert!(grey[0] == grey[1] && grey[1] == grey[2], "no saturation is a grey: {grey:?}");
+        assert_eq!(slider_colour(5, 0.0, rgb, hsv), [0, 0, 0], "no brightness is black");
+        assert_ne!(slider_colour(3, 0.0, rgb, hsv), slider_colour(3, 0.5, rgb, hsv), "the hue strip changes hue");
     }
 
     #[test]

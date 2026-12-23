@@ -19,7 +19,7 @@ const FAMILIES: &[&str] = if cfg!(windows) {
     &["Inter", "Noto Sans", "Ubuntu", "DejaVu Sans", "Liberation Sans"]
 };
 
-fn bold_family() -> FontFamily {
+pub(super) fn bold_family() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
@@ -70,7 +70,7 @@ fn usable(definitions: &FontDefinitions) -> bool {
         let ctx = egui::Context::default();
         ctx.set_fonts(definitions);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            ui.label("Ag");
+            ui.label(crate::i18n::tr("fonts.ag"));
             ui.label(bold("Ag"));
         });
         output.textures_delta.clear();

@@ -24,7 +24,8 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 - Export from the desktop app (File > Export): SVG, PDF (all pages), DXF, draw.io (all pages), Excalidraw, PNG (the
   current page, with a resolution of 48 to 600 dpi — 96 dpi is screen size, 192 the default — and a transparent background
   if wanted), a presentation (`.pptx`, one slide per page, each a picture of the page), BPMN 2.0,
-  Mermaid flowchart, Graphviz DOT and GraphML for the current page, and a single HTML web page with a tab per page (or a read-only share file).
+  Mermaid flowchart, Graphviz DOT, GraphML and BPMN process documentation (HTML) for the current page, and a single HTML web page with a
+  tab per page (or a read-only share file).
   Saving to draw.io or Excalidraw and opening it again keeps the shapes' sizes, text and
   relative positions, but not the page origin or size (the drawing is placed from its own box); a custom filled shape can come
   back as an SVG-picture shape (the documented fallback), and some connector and Excalidraw text-frame detail is not kept yet
@@ -76,6 +77,12 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
   the page as an ordinary shape, one undo step), and the right-click menu of selected shapes has **Make list** (top to
   bottom, left to right, bottom to top or right to left: the items line up 1.5 mm apart and a new list shape holds them,
   selected, one undo step; engine `list_create`), the same list the MCP tool `create_list` makes
+  The Insert tab's Diagram Parts group has **Table**, **Callout** and **List** buttons (List makes a left-to-right list of the
+  selected shapes; the shape menu has all four directions). MCP `add_list_item` adds a shape to an existing list at an index
+  (0 = first, default the end); the items take their places again and the list grows, one undo step.
+  Tables: the page's right-click menu has **Insert table...** (rows, columns, cell width and height, header row): it inserts a group of
+  rectangles in the middle of the page in one undo step (engine `table_create`, also MCP `create_table`). There is no native table
+  object or cell grid editor; a cell is edited as a rectangle (double-click or F2).
   ([45](45-containers.md)).
 - View > UI color mode (also in File > Options): the window is dark, light or follows the operating system (light when the system does not say; on Linux the desktop portal or the GTK theme settings are read at start, so a later change needs a restart). The name avoids confusion with the drawing's Design > Themes. The drawing
   keeps its own colours; those are Design > Themes and Variants.
@@ -116,11 +123,11 @@ Help > AI assistant (MCP) window shows the client configuration.
 2026-12-20. The Print settings (printer, copies, header and footer, Print, Open as PDF, Preview..., Cancel) are a pane of the File page in place of the New view, like Options; tests `the_print_pane_opens_on_the_file_page_and_new_or_cancel_returns_to_the_new_view` and `ctrl_p_opens_the_print_dialog_and_cancel_closes_it_without_printing`. 2026-12-16. Print has a header and a footer, each with a left, a centre and a right part (File > Print). A part may use `{title}` (the first page's name), `{date}` (today, UTC, read by the app), `{page}` and `{pages}`. The text is added to every page of the PDF that Print and File > Export make from the engine: `Engine::export_pdf_marked(scale, paper, fonts, pictures, &PageMarks)` (`layoutcraft_engine::pdf::PageMarks`). Without marks the file is byte for byte the one written before (test).
 
 - **Where:** Helvetica 9 pt, dark grey, 24 pt from the paper's edge: the header's baseline 24 pt below the top, the footer 15 pt above the bottom. Left parts start at the left margin, right parts end at it, centre parts are centred (widths from the font's metrics). A drawing that fills the whole sheet is printed over by the marks; there is no setting to shrink the drawing.
-- **Limits:** only pages that stay vector pages get marks; a page the PDF carries as a picture gets none (`PdfExport::marks_skipped`, named in the status line after printing). Characters outside Latin-1 print as `?`. The Print Preview does not draw the marks. The fields are kept for the session, not in the file or the settings.
+- **Limits:** picture pages get the marks too (2026-12-21: drawn as text over the picture; `PdfExport::marks_skipped` stays empty for callers that read it), and the Print Preview draws them over the page picture where the PDF puts them (Helvetica 9 pt, grey, 24 pt from the edges). Characters outside Latin-1 print as `?` in the PDF marks. The fields are kept for the session, not in the file or the settings.
 - **Direct printing on Windows (the print spooler route, chosen by the operator 2026-12-16):** Print now sends the pages to the chosen printer on Windows (default: the default printer; the list comes from `EnumPrintersW`). Each page is drawn as a picture at up to 300 dpi (`Engine::print_page_rgba`) and sent with GDI (`CreateDCW("WINSPOOL")`, `StartDocW`, `StartPage`, `StretchDIBits`, `EndPage`, `EndDoc`; `AbortDoc` when anything fails), so any printer with a driver prints it, also one that does not read PDF. Copies are repeated inside one job. A page larger than the printable area is scaled down to fit and centred, and the status line says so; a page that fits keeps its size. The header and footer are drawn as text in Arial 9 pt with the printer's own fonts (not through the PDF). "Open as PDF" is still there beside Print, for the viewer. Code: `print.rs`, module `spooler` (windows-sys features `Win32_Graphics_Printing`, `Win32_Storage_Xps`).
   - **Tried:** the page placement, the colour-order conversion and the mark positions as tests; the printer list read from this machine (read only). **Not tried: an actual print.** No job was sent to a printer or to "Microsoft Print to PDF" while developing; the first real print has to be checked by hand: pick a printer, print a two-page drawing with a header and footer, and look at the paper (or the PDF) for the picture's place and size, the marks, and the page count.
   - **Limits:** the job is built on the window's thread, so a long drawing holds the window while it prints; pictures are not vector (large text is soft at 300 dpi, and files are bigger in the queue than a PDF); no paper size, orientation or tray choice (the printer's defaults are used); no progress bar or cancel.
-- **Tests:** `layoutcraft-engine/tests/pdf_marks.rs` (page numbers per page, inside the sheet, left < centre < right, no marks = same bytes); the print dialog's fields are in the control-name test of the app.
+- **Tests:** `layoutcraft-engine/tests/pdf_marks.rs` (page numbers per page, inside the sheet, left < centre < right, no marks = same bytes); the print dialog's fields are in the control-name test of the app; the picture page test `picture_pages_get_the_header_and_footer_too` and app `print_preview_draws_the_header_and_footer_marks` (2026-12-21).
 
 ## Diagram from a table (todo T2-04)
 
@@ -171,6 +178,19 @@ Tests: the reader (shapes, labels, chains, quotes, comments, subgraphs and nesti
 
 **Export as Mermaid text (2026-12-19; subgraphs and styles 2026-12-21).** `Engine::export_mermaid(page)` (MCP `export` with `format: "mermaid"`, and File > Export > "Mermaid flowchart" as `.mmd`) writes a page as a `flowchart` in the subset above: each plain box, rounded box, ellipse or diamond is a node (`n1`, `n2`, ... in page order) with its text; glued connectors between two of them are arrows, with their text as a link label (`-->`, `<-->` for arrowheads at both ends, `---` for none). The direction is chosen from the layout: left to right when the nodes lie wider than tall, otherwise top to bottom. A plain rectangle with text, drawn before other shapes, whose box holds the centre of at least one shape drawn later and which no connector is glued to, is written as a `subgraph` frame (`s1`, `s2`, ...) around the nodes inside it; frames inside frames nest, and a frame is not counted as a node (`subgraphs` in the result). Fills, line colours, widths, dash patterns, text colours and font sizes are written as Mermaid `style` lines for nodes and frames and `linkStyle` lines for links (numbered in link order); bold, italic, underline, font family, opacity, gradients, patterns, alignment and arrowhead shapes other than plain arrows cannot be written and are named in `notes`. What else cannot be written is in `notes`: shapes that are not a plain box, ellipse or diamond (lines, free forms, triangles, pictures, groups), connectors without two glued shape ends, a start arrowhead without an end arrowhead, positions (Mermaid stores no layout), a `|` in a link's text (written `/`), and shapes without text (they come back with the node id as text). A double quote in a node's text is written as Mermaid's `#quot;` and a line break as `<br/>`. Tests: `mermaid_export.rs` unit tests (nodes, links, nested subgraph frames read back, style lines and the notes) and `layoutcraft-engine/tests/mermaid_export.rs` (an imported chart written and read back, LR kept, the notes). **Not built:** sequence and class diagrams; the link types stay plain arrows (look is in `linkStyle`).
 
+**Mermaid sequence diagrams (2026-12-22).** `Engine::export_mermaid_sequence(page)` (MCP `export` `mermaid-sequence`, File >
+Export) writes the shapes made from the UML stencil's Lifeline and Actor masters as participants, left to right, and the
+connectors between them as messages, top to bottom, a dashed line as a reply. A connector end glued to a lifeline is that
+lifeline; a loose end is the lifeline it stands on, across. Activations, notes, loops and other message kinds are not written,
+and LayoutCraft does not read sequence diagrams. Test `layoutcraft-engine/tests/mermaid_sequence.rs`. Not checked in a Mermaid
+renderer.
+
+**Mermaid class diagrams (2026-12-22).** `Engine::export_mermaid_classes(page)` (MCP `export` `mermaid-classes`, File > Export)
+writes the shapes made from the Class and Interface masters as classes (the first line of the text is the name, each further
+line a member, divider lines left out) and the connectors between them as relations: hollow triangle (inheritance, realisation
+when dashed), hollow and filled diamonds, arrows, plain lines. Multiplicities, packages and notes are not written, and
+LayoutCraft does not read class diagrams. Test `layoutcraft-engine/tests/mermaid_classes.rs`. Not checked in a Mermaid renderer.
+
 ## Graphviz DOT reader (todo T4-07, engine and MCP)
 
 2026-12-17. `Engine::import_dot(text, name)` and the MCP tool `import_dot` (tool 94) draw a DOT graph on a NEW page in one undo step, with the layered
@@ -178,7 +198,9 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
 
 - **Read:** `digraph` / `graph` (also `strict`), node statements with `label` and `shape` (box-like, ellipse-like, diamond, rounded), edges `->` and `--`,
   chains `a -> b -> c`, groups `a -> {b c}`, edge `label`, `rankdir` (TB, LR, BT, RL), quoted and unquoted ids, `//`, `/* */` and `#` comments.
-- **Reported in `losses`, not drawn:** subgraph and cluster frames (their nodes are drawn), colours, fonts, sizes, line styles, arrow heads, `node [..]`
+- **Clusters (2026-12-23):** a `subgraph cluster...` is drawn as a titled frame behind its nodes, nested ones inside their outer frame (32 deep
+  at most). Other subgraphs only group statements, as in Graphviz. The frame is a plain rectangle, not a container.
+- **Reported in `losses`, not drawn:** colours, fonts, sizes, line styles, arrow heads, `node [..]`
   and `edge [..]` defaults, ports, an undirected graph's missing arrows (drawn with arrows). Other text is refused with its line.
 - At most 200 nodes and 200 KB. Tests: `dot.rs` unit tests, `layoutcraft-engine/tests/dot_import.rs`, the MCP test.
 - **Export (2026-12-21):** `Engine::export_dot(page)` (MCP `export` with `format: "dot"`, File > Export > Graphviz DOT as `.dot`, and
@@ -187,7 +209,10 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
   (points), and glued connectors as edges with their label, `dir=both/none/back` for non-default arrowheads and line colour/width/dash;
   `notes` name skipped shapes, loose connectors, bold/italic/font family/opacity/gradients/patterns and missing positions. The text
   reads back through the DOT reader.
-- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model), subgraph clusters on export, HTML-like labels,
+- **Clusters (2026-12-21):** containers and lists on the page become `subgraph cluster_<id> { label="..."; ... }` blocks (the
+  container's or list's own text labels the cluster; its shape is not a node), with the shapes they hold written inside; nested
+  containers or lists are written inside their outer cluster (noted). Test `dot_writes_containers_and_lists_as_cluster_subgraphs`.
+- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model), HTML-like labels,
   `record` field shapes, edge ports.
 
 ## GraphML reader (todo T4-07, engine and MCP)
@@ -202,8 +227,8 @@ refusing a DTD.
   label is the text of its `label` or `name` key. A node's `shape` key may be box-like (rectangle, box, square, plain box), rounded (round,
   rounded, stadium), ellipse-like (ellipse, oval, circle) or diamond; else a box. Key defaults are used when a node or edge has no data for
   the key. At most 200 nodes and 200 KB.
-- **Reported in `losses`, not drawn:** other node, edge and graph data (by key name), unknown keys, nested graphs (their nodes are drawn
-  flat), graph-level and node extension elements of other vocabularies (such as yEd's shape nodes, which leaves the node named by its id),
+- **Reported in `losses`, not drawn:** other node, edge and graph data (by key name), unknown keys, nested graphs of a node that a connector
+  ends on (drawn without a frame), graph-level and node extension elements of other vocabularies (such as yEd's shape nodes, which leaves the node named by its id),
   ports, hyperedges, `<desc>` descriptions, an undirected graph or edge (drawn with arrows from the source to the target), and an edge that
   names a node that is not in the file (left out). Malformed XML, a DTD, a root that is not `<graphml>`, and a graph with no nodes are
   refused in plain words.
@@ -214,7 +239,11 @@ refusing a DTD.
   `ellipse`, `diamond`) and an edge key `label`, one `<node>` per plain shape and one `<edge>` per connector with two glued ends; `notes`
   name skipped shapes, loose connectors and that positions, colours and styles are not written. The text reads back through the GraphML
   reader.
-- **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), layout coordinates or colours/fonts/styles, GraphML ports, nested-graph frames,
+- **Nested graphs (2026-12-21):** a container or list is written as its node holding a nested `<graph id="g...">` with the shapes it
+  contains (nested containers or lists are flattened into the outer node's graph and noted); since 2026-12-23 the reader draws a node with a
+  graph of its own as a titled frame round what it holds (a plain rectangle, not a container). Test
+  `graphml_writes_containers_and_lists_as_nested_graphs`.
+- **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), layout coordinates or colours/fonts/styles, GraphML ports,
   hyperedges.
 
 ## Export to a presentation (todo T4-01, engine, MCP and desktop)

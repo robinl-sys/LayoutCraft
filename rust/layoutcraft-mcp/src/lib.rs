@@ -348,6 +348,9 @@ impl Server {
                     Some(v) if !v.is_null() => v.clone(),
                     _ => json!({}),
                 };
+                if let Err(error) = self.check_expected_revision(&args) {
+                    return ok(text_result(Err(error)));
+                }
                 if name == "page_picture" {
                     return ok(self.page_picture(&args));
                 }
@@ -377,11 +380,26 @@ impl Server {
         }
     }
 
+    /// Refuse a call whose `expectedRevision` is not the drawing's current revision: nothing runs and nothing changes.
+    fn check_expected_revision(&self, a: &Value) -> Result<(), String> {
+        let Some(given) = a.get("expectedRevision").filter(|v| !v.is_null()) else { return Ok(()) };
+        let want = given.as_str().ok_or("expectedRevision must be the revision string document_revision returned")?;
+        let now = self.engine.revision().ok_or("no document is open, so expectedRevision cannot match")?;
+        if want != now {
+            return Err(format!("the drawing is at revision {now}, not {want}: it changed since it was read; nothing was changed. Call document_revision and try again"));
+        }
+        Ok(())
+    }
+
     fn call_tool(&mut self, name: &str, a: &Value) -> ToolResult {
         if self.engine.batch_active() && !matches!(name, "begin_batch" | "end_batch" | "cancel_batch" | "draw_shape" | "set_text" | "add_connector") {
             return Err("a batch is open: only draw_shape, set_text and add_connector work until end_batch or cancel_batch".into());
         }
         match name {
+            "document_revision" => {
+                let revision = self.engine.revision().ok_or("no document is open")?;
+                Ok(pretty(&json!({ "revision": revision })))
+            }
             "begin_batch" => {
                 let p = self.page(a)?;
                 self.engine.begin_batch(p)?;
@@ -498,6 +516,16 @@ impl Server {
                     craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
                     return Ok(format!("wrote {shown} ({} bytes): one slide per page, each a picture of the page, not editable shapes", bytes.len()));
                 }
+                if format == "bpmn-xlsx" || format == "bpmn-docx" {
+                    let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("an xlsx or docx export needs a path")?;
+                    let full = self.inside(Some(&json!(shown)))?;
+                    let bytes = if format == "bpmn-docx" { self.engine.bpmn_documentation_docx(p)? } else { self.engine.bpmn_documentation(p)?.xlsx };
+                    if let Some(dir) = full.parent() {
+                        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                    }
+                    craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
+                    return Ok(format!("wrote {shown} ({} bytes): {}", bytes.len(), if format == "bpmn-docx" { "the process documentation as a Word document" } else { "the elements table as an Excel workbook" }));
+                }
                 let text = match format {
                     "svg" => self.engine.svg_described(p, false).ok_or("no document")??,
                     "dxf" => self.engine.export_dxf(p)?.dxf,
@@ -505,9 +533,13 @@ impl Server {
                     "excalidraw" => pretty(&self.engine.export_excalidraw(p)?),
                     "share" => self.engine.export_share_file()?.html,
                     "mermaid" => self.engine.export_mermaid(p)?.text,
+                    "mermaid-sequence" => self.engine.export_mermaid_sequence(p)?.text,
+                    "mermaid-classes" => self.engine.export_mermaid_classes(p)?.text,
                     "dot" => self.engine.export_dot(p)?.text,
                     "graphml" => self.engine.export_graphml(p)?.text,
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, dot, graphml or share".into()),
+                    "bpmn-doc" => self.engine.bpmn_documentation(p)?.html,
+                    "bpmn-csv" => self.engine.bpmn_documentation(p)?.csv,
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, mermaid-sequence, mermaid-classes, dot, graphml, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -1080,7 +1112,10 @@ impl Server {
                 let bytes = std::fs::read(&full).map_err(|e| format!("could not read the file: {e}"))?;
                 let stem = full.file_stem().and_then(|x| x.to_str()).unwrap_or("BPMN");
                 let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or(stem);
-                Ok(pretty(&self.engine.import_bpmn(&bytes, name)?.to_json()))
+                // files the drawing imports are read beside or below it (the engine refuses any other location), so below the root too
+                let folder = full.parent().map(Path::to_path_buf).unwrap_or_default();
+                let mut load = |location: &str| std::fs::read(folder.join(location)).map_err(|e| e.to_string());
+                Ok(pretty(&self.engine.import_bpmn_linked(&bytes, name, &mut load)?.to_json()))
             }
             "check_bpmn" => {
                 let issues = self.engine.check_bpmn(self.page(a)?)?;
@@ -1142,7 +1177,7 @@ impl Server {
                 let ids = if a.get("ids").is_some() { ids_of(a)? } else { Vec::new() };
                 let p = self.page(a)?;
                 let report = self.engine.link_data(p, &table, key, field, a.get("overwrite").is_some_and(truthy), &ids)?;
-                Ok(pretty(&json!({ "linked": report.linked, "written": report.written, "keptHandTyped": report.kept, "unmatchedShapes": report.unmatched_shapes, "unmatchedRows": report.unmatched_rows })))
+                Ok(pretty(&json!({ "linked": report.linked, "written": report.written, "refreshed": report.refreshed, "keptHandTyped": report.kept, "unmatchedShapes": report.unmatched_shapes, "unmatchedRows": report.unmatched_rows })))
             }
             "validate_package" => {
                 let bytes = std::fs::read(self.inside(a.get("path"))?).map_err(|e| e.to_string())?;
@@ -1348,6 +1383,20 @@ impl Server {
                 let id = self.engine.list_create(p, &ids_of(a)?, direction)?;
                 Ok(pretty(&json!({ "id": id })))
             }
+            "add_list_item" => {
+                let p = self.page(a)?;
+                let list = required_text(a, "list")?;
+                let item = required_text(a, "item")?;
+                let index = match a.get("index").filter(|v| !v.is_null()) {
+                    None => None,
+                    Some(value) => {
+                        let number = value.as_u64().ok_or("index must be a whole number of at least 0")?;
+                        Some(usize::try_from(number).map_err(|_| "index is too large")?)
+                    }
+                };
+                self.engine.list_add_item(p, &list, &item, index)?;
+                Ok(pretty(&json!({ "list": list, "item": item })))
+            }
             "create_table" => {
                 let p = self.page(a)?;
                 let count = |key: &str| a.get(key).and_then(Value::as_u64).filter(|n| *n >= 1).map(|n| n as usize).ok_or_else(|| format!("{key} must be a whole number of at least 1"));
@@ -1422,12 +1471,21 @@ impl Server {
                 if root.is_some() && !tree {
                     return Err("root is only used with layout tree".into());
                 }
+                let mut parents: Vec<(String, String)> = Vec::new();
+                if let Some(given) = a.get("parents").filter(|v| !v.is_null()) {
+                    if !tree {
+                        return Err("parents is only used with layout tree".into());
+                    }
+                    for (child, parent) in given.as_object().ok_or("parents is an object of shape id to parent shape id")? {
+                        parents.push((child.clone(), parent.as_str().ok_or("each parent is a shape id")?.to_string()));
+                    }
+                }
                 if a.get("preview").and_then(Value::as_bool).unwrap_or(false) {
-                    let moves = if tree { self.engine.layout_tree_plan(p, &ids, down, spacing, root)? } else { self.engine.layout_plan(p, &ids, down, spacing)? };
+                    let moves = if tree { self.engine.layout_tree_plan_with(p, &ids, down, spacing, root, &parents)? } else { self.engine.layout_plan(p, &ids, down, spacing)? };
                     let list: Vec<Value> = moves.iter().map(|m| json!({ "id": m.id, "dx": inch(m.dx), "dy": inch(m.dy) })).collect();
                     return Ok(pretty(&json!({ "moves": list, "applied": false })));
                 }
-                let moved = if tree { self.engine.layout_tree_apply(p, &ids, down, spacing, root)? } else { self.engine.layout_apply(p, &ids, down, spacing)? };
+                let moved = if tree { self.engine.layout_tree_apply_with(p, &ids, down, spacing, root, &parents)? } else { self.engine.layout_apply(p, &ids, down, spacing)? };
                 Ok(pretty(&json!({ "moved": moved, "applied": true })))
             }
             "fit_container" => {
@@ -1532,10 +1590,24 @@ impl Server {
                 }
                 Ok(pretty(&self.engine.review_changes()?.to_json()))
             }
-            "review_accept" => {
-                let made = self.engine.review_accept()?;
-                Ok(format!("kept {made} edit(s) as one undo step"))
-            }
+            "review_accept" => match a.get("keep").filter(|v| !v.is_null()) {
+                None => {
+                    let made = self.engine.review_accept()?;
+                    Ok(format!("kept {made} edit(s) as one undo step"))
+                }
+                Some(value) => {
+                    let list = value.as_array().ok_or("keep must be an array of difference numbers from review_changes")?;
+                    let mut keep = Vec::with_capacity(list.len());
+                    for item in list {
+                        let index = item.as_u64().ok_or("keep must be an array of difference numbers from review_changes")?;
+                        let index = usize::try_from(index).map_err(|_| "keep holds a difference number that is too large")?;
+                        keep.push(index);
+                    }
+                    let total = self.engine.review_changes()?.diffs.len();
+                    let kept = self.engine.review_accept_partial(&keep)?;
+                    Ok(format!("kept {kept} of {total} difference(s); one undo brings the whole batch back"))
+                }
+            },
             "review_reject" => {
                 let made = self.engine.review_reject()?;
                 Ok(format!("rejected {made} edit(s); one undo brings them back"))
@@ -1547,7 +1619,8 @@ impl Server {
             "add_callout" => {
                 let p = self.page(a)?;
                 let target = required_text(a, "target")?;
-                let id = self.engine.callout_add(p, &target, &required_text(a, "text")?, num(a, "width").unwrap_or(1.5), num(a, "height").unwrap_or(0.5))?;
+                let outline = a.get("shape").map(|value| value.as_str().ok_or("shape is rounded, box or oval")).transpose()?.unwrap_or("rounded");
+                let id = self.engine.callout_add_outlined(p, &target, &required_text(a, "text")?, num(a, "width").unwrap_or(1.5), num(a, "height").unwrap_or(0.5), outline)?;
                 Ok(pretty(&json!({ "id": id })))
             }
             "attach_callout" => {
@@ -1715,12 +1788,62 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 114);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 116);
+        for tool in want["tools"].as_array().unwrap() {
+            assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
+        }
     }
 
     fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {
         let r = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})).unwrap()["result"].clone();
         (r["isError"] == json!(true), r["content"][0]["text"].as_str().unwrap_or("").to_string())
+    }
+
+    fn revision(s: &mut Server) -> String {
+        let (err, text) = call(s, "document_revision", json!({}));
+        assert!(!err, "{text}");
+        serde_json::from_str::<Value>(&text).unwrap()["revision"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn the_revision_changes_with_edits_and_expected_revision_refuses_a_stale_call() {
+        let mut s = Server::new(std::env::temp_dir());
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        let opened = revision(&mut s);
+        assert_eq!(opened.len(), 16, "16 hex digits: {opened}");
+
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let (err, shape) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":3,"y1":2,"text":"A"}));
+        assert!(!err, "{shape}");
+        let shape = id(&shape);
+        let drawn = revision(&mut s);
+        assert_ne!(drawn, opened, "an edit changes the revision");
+
+        // a stale expectedRevision refuses the call before it runs and changes nothing
+        let (err, text) = call(&mut s, "set_text", json!({"id": shape, "text": "B", "expectedRevision": opened}));
+        assert!(err && text.contains(&drawn) && text.contains("nothing was changed"), "{text}");
+        assert!(call(&mut s, "list_shapes", json!({})).1.contains("\"text\": \"A\""), "the refused call changed nothing");
+        assert_eq!(revision(&mut s), drawn, "a refused call changes no revision");
+        let (err, text) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":4,"y0":1,"x1":5,"y1":2,"expectedRevision": "not-a-revision"}));
+        assert!(err && text.contains("changed since it was read"), "{text}");
+        assert!(call(&mut s, "set_text", json!({"id": shape, "text": "B", "expectedRevision": 7})).0, "expectedRevision must be a string");
+        let (err, text) = call(&mut s, "page_picture", json!({"scale":0.5,"expectedRevision": opened}));
+        assert!(err && text.contains("changed since it was read"), "page_picture checks expectedRevision too: {text}");
+
+        // the current revision lets the call run, and the call changes it
+        let (err, text) = call(&mut s, "set_text", json!({"id": shape, "text": "B", "expectedRevision": drawn}));
+        assert!(!err, "{text}");
+        let edited = revision(&mut s);
+        assert_ne!(edited, drawn, "the accepted edit changed the revision");
+        assert!(call(&mut s, "list_shapes", json!({})).1.contains("\"text\": \"B\""));
+
+        // undo returns to the earlier revision; redo returns to the later one
+        let (err, text) = call(&mut s, "undo", json!({"expectedRevision": edited}));
+        assert!(!err, "{text}");
+        assert_eq!(revision(&mut s), drawn, "undo returns to the revision before the edit");
+        let (err, text) = call(&mut s, "redo", json!({}));
+        assert!(!err, "{text}");
+        assert_eq!(revision(&mut s), edited, "redo returns to the edited revision");
     }
 
     #[test]
@@ -1804,6 +1927,21 @@ mod tests {
         assert!(second["x"].as_f64().unwrap() > first["x"].as_f64().unwrap() + first["w"].as_f64().unwrap(), "the second item follows on the right");
         assert_eq!(first["y"], second["y"], "the items line up on the first one's top");
         assert!(call(&mut s, "create_list", json!({"ids":[a],"direction":"sideways"})).0);
+        // add an item at an index to the existing list: one undo step, in the order asked
+        let list = serde_json::from_str::<Value>(&text).unwrap()["id"].as_str().unwrap().to_string();
+        let c = id(&call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2})).1);
+        let (err, text) = call(&mut s, "add_list_item", json!({"list":list.clone(), "item":c.clone(), "index":1}));
+        assert!(!err, "{text}");
+        let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
+        let at = |wanted: &str| shapes.as_array().unwrap().iter().find(|r| r["id"] == wanted).unwrap().clone();
+        let (first, middle, last) = (at(&a), at(&c), at(&b));
+        assert!(middle["x"].as_f64().unwrap() > first["x"].as_f64().unwrap() + first["w"].as_f64().unwrap(), "the new item is second");
+        assert!(last["x"].as_f64().unwrap() > middle["x"].as_f64().unwrap() + middle["w"].as_f64().unwrap(), "the old second item moved on one place");
+        assert_eq!(call(&mut s, "undo", json!({})).1, "undone");
+        assert!(call(&mut s, "add_list_item", json!({"list":a.clone(),"item":c.clone()})).0, "a shape that is not a list");
+        assert!(call(&mut s, "add_list_item", json!({"list":list.clone(),"item":c.clone(),"index":9})).0, "an index past the end");
+        assert!(call(&mut s, "add_list_item", json!({"list":list.clone(),"item":a.clone()})).0, "an item already in the list");
+        assert!(call(&mut s, "add_list_item", json!({"item":c})).0, "list is required");
     }
 
     #[test]
@@ -1857,6 +1995,10 @@ mod tests {
         assert!(y(&after, &b) > y(&after, &a), "with b chosen as root, b is above a");
         assert!(call(&mut s, "layout_page", json!({"layout":"tree","root":"999"})).0, "an unknown root is refused");
         assert!(call(&mut s, "layout_page", json!({"layout":"layers","root":a.clone()})).0, "root needs layout tree");
+        let (err, done) = call(&mut s, "layout_page", json!({"layout":"tree","parents":{(b.clone()): a.clone()}}));
+        assert!(!err, "{done}");
+        assert!(call(&mut s, "layout_page", json!({"layout":"tree","parents":{(a.clone()): a.clone()}})).0, "a shape is not its own parent");
+        assert!(call(&mut s, "layout_page", json!({"parents":{(b.clone()): a.clone()}})).0, "parents needs layout tree");
         assert!(call(&mut s, "layout_page", json!({"layout":"sunburst"})).0, "layout must be layers or tree");
     }
 
@@ -1871,9 +2013,12 @@ mod tests {
         let out: Value = serde_json::from_str(&out).unwrap();
         assert_eq!((out["linked"].as_u64(), out["written"].as_u64()), (Some(1), Some(1)));
         assert_eq!(out["unmatchedRows"], json!(["Db"]));
+        // refreshing the table replaces the value the table wrote before (counted as refreshed)
+        let out: Value = serde_json::from_str(&call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Name"})).1).unwrap();
+        assert_eq!((out["written"].as_u64(), out["refreshed"].as_u64(), out["keptHandTyped"].as_u64()), (Some(1), Some(1), Some(0)), "{out}");
         assert!(!call(&mut s, "set_shape_data", json!({"id":a.clone(),"name":"Owner","value":"Zed"})).0);
         let out: Value = serde_json::from_str(&call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Name"})).1).unwrap();
-        assert_eq!(out["keptHandTyped"], 1);
+        assert_eq!((out["refreshed"].as_u64(), out["keptHandTyped"].as_u64()), (Some(0), Some(1)), "{out}");
         assert!(call(&mut s, "link_data", json!({"csv":"Name,Owner\nWeb,Cy","keyColumn":"Nope"})).0);
         assert!(call(&mut s, "link_data", json!({"path":"../outside.csv","keyColumn":"Name"})).0, "outside the root is refused");
     }
@@ -1899,7 +2044,37 @@ mod tests {
         assert!(call(&mut s, "export_bpmn", json!({"path":"../x.bpmn"})).0, "outside the root");
         assert!(call(&mut s, "import_bpmn", json!({"path":"../in.bpmn"})).0, "outside the root");
         assert!(call(&mut s, "import_bpmn", json!({"path":"out/back.txt"})).0, "wrong extension");
+        // one page as process documentation HTML, returned or written below the root
+        let (err, html) = call(&mut s, "export", json!({"format":"bpmn-doc","page":0}));
+        assert!(!err, "{html}");
+        assert!(html.starts_with("<!doctype html>") && html.contains("<svg") && html.contains("Check order") && html.contains("Glossary"), "the documentation is HTML with the diagram and its elements");
+        let (err, out) = call(&mut s, "export", json!({"format":"bpmn-doc","page":0,"path":"out/process.html"}));
+        assert!(!err, "{out}");
+        assert!(std::fs::read_to_string(dir.join("out/process.html")).unwrap().contains("Process_Shop"), "the written documentation is under the root");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-doc","path":"../process.html"})).0, "outside the root is refused");
+        let (err, csv) = call(&mut s, "export", json!({"format":"bpmn-csv","page":0}));
+        assert!(!err && csv.starts_with("Name,Type,") && csv.contains("Check order,User task,"), "{csv}");
+        let (err, out) = call(&mut s, "export", json!({"format":"bpmn-xlsx","page":0,"path":"out/elements.xlsx"}));
+        assert!(!err && std::fs::read(dir.join("out/elements.xlsx")).unwrap().starts_with(b"PK"), "{out}");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-xlsx","page":0})).0, "a workbook needs a path");
+        let (err, out) = call(&mut s, "export", json!({"format":"bpmn-docx","page":0,"path":"out/process.docx"}));
+        assert!(!err && std::fs::read(dir.join("out/process.docx")).unwrap().starts_with(b"PK"), "{out}");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-docx","path":"../p.docx"})).0, "outside the root is refused");
+        let (err, why) = call(&mut s, "export", json!({"format":"mermaid-sequence","page":0}));
+        assert!(err && why.contains("no lifelines"), "{why}");
+        let (err, why) = call(&mut s, "export", json!({"format":"mermaid-classes","page":0}));
+        assert!(err && why.contains("no classes"), "{why}");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-xlsx","path":"../e.xlsx"})).0, "outside the root is refused");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn every_built_in_template_is_offered_in_the_tool_list() {
+        let listed: Value = serde_json::from_str(include_str!("../tests/oracle/tools-list.json")).unwrap();
+        let tool = listed["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "new_from_template").expect("the tool is listed");
+        let offered: Vec<&str> = tool["inputSchema"]["properties"]["template"]["enum"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        let built: Vec<&str> = layoutcraft_engine::BUILTIN_TEMPLATES.iter().map(|(id, ..)| *id).collect();
+        assert!(built.iter().all(|id| offered.contains(id)) && offered.len() == built.len(), "offered {offered:?}, built {built:?}");
     }
 
     #[test]
@@ -2620,7 +2795,7 @@ mod tests {
     /// The package check reads only below the root, changes nothing, and tells a healthy file from a damaged one.
     #[test]
     fn import_mermaid_draws_a_new_page_reports_losses_and_stays_below_the_root() {
-        let dir = std::env::temp_dir().join(format!("lc-mcp-mermaid-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lc-mcp-mermaid-import-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f.mmd"), "flowchart LR\nA[One] --> B{Two}\nstyle A fill:#f00").unwrap();
         let mut s = Server::new(dir.clone());
@@ -2674,6 +2849,45 @@ mod tests {
         assert_eq!(shapes(&mut s), 0, "rejected: the page is empty again");
         assert!(call(&mut s, "review_accept", json!({})).0, "the review is over");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn review_accept_with_keep_keeps_only_the_chosen_differences() {
+        let mut s = Server::new(std::env::temp_dir());
+        call(&mut s, "new_drawing", json!({}));
+        assert!(!call(&mut s, "review_begin", json!({})).0);
+        let id = |t: &str| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_string();
+        let (err, a) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2,"text":"A"}));
+        assert!(!err, "{a}");
+        let a = id(&a);
+        let (err, b) = call(&mut s, "draw_shape", json!({"kind":"ellipse","x0":3,"y0":1,"x1":4,"y1":2,"text":"B"}));
+        assert!(!err, "{b}");
+        let (err, text) = call(&mut s, "review_changes", json!({}));
+        assert!(!err, "{text}");
+        let changes: Value = serde_json::from_str(&text).unwrap();
+        let diffs = changes["differences"].as_array().unwrap();
+        assert_eq!(diffs.len(), 2, "{text}");
+        let keep_index = diffs.iter().position(|d| d["id"].as_str() == Some(a.as_str())).expect("the difference of shape A");
+        let (err, text) = call(&mut s, "review_accept", json!({"keep":[keep_index]}));
+        assert!(!err && text.contains("kept 1 of 2"), "{text}");
+        let shapes = |s: &mut Server| serde_json::from_str::<Value>(&call(s, "list_shapes", json!({})).1).unwrap_or(Value::Null);
+        let after = shapes(&mut s);
+        assert_eq!(after.as_array().unwrap().len(), 1, "only the chosen difference stays: {after}");
+        assert_eq!(after[0]["id"].as_str(), Some(a.as_str()));
+        assert!(call(&mut s, "review_accept", json!({})).0, "the review is over");
+        assert!(!call(&mut s, "undo", json!({})).0);
+        assert_eq!(shapes(&mut s).as_array().unwrap().len(), 2, "one undo brings the whole batch back");
+        assert!(!call(&mut s, "undo", json!({})).0);
+        assert_eq!(shapes(&mut s).as_array().unwrap().len(), 0, "a second undo goes back to Before");
+        assert!(!call(&mut s, "review_begin", json!({})).0);
+        assert!(!call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2})).0);
+        let (err, text) = call(&mut s, "review_accept", json!({"keep":[5]}));
+        assert!(err && text.contains("out of range"), "{text}");
+        assert!(!call(&mut s, "review_changes", json!({})).0, "a refused keep leaves the review going");
+        assert!(call(&mut s, "review_accept", json!({"keep":"all"})).0, "keep must be a list of numbers");
+        assert!(call(&mut s, "review_accept", json!({"keep":[-1]})).0, "a negative position is not a difference number");
+        assert!(!call(&mut s, "review_accept", json!({"keep":[]})).0, "an empty keep is reject");
+        assert!(call(&mut s, "review_changes", json!({})).0, "the review is over after keeping none");
     }
 
     #[test]

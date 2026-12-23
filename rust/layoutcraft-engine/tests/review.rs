@@ -33,6 +33,85 @@ fn the_changes_since_the_review_began_are_listed_by_kind() {
 }
 
 #[test]
+fn a_partial_keep_applies_only_the_chosen_differences_and_undo_brings_the_batch_back() {
+    let (mut engine, a) = start();
+    let c = engine.draw(0, 0, 4.0, 4.0, 5.0, 5.0).unwrap();
+    engine.edit(0, 8, &format!("{c}\nGone"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    engine.review_begin().unwrap();
+    let b = engine.draw(0, 0, 4.0, 1.0, 5.0, 2.0).unwrap();
+    engine.edit(0, 8, &format!("{b}\nNew"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    engine.edit(0, 8, &format!("{a}\nChanged"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    engine.edit(0, 4, &c, 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    let diffs = engine.review_changes().unwrap().diffs;
+    assert_eq!(diffs.len(), 3, "{diffs:?}");
+    let added_b = diffs.iter().position(|d| d.kind == "added" && d.what == "shape" && d.id == b).expect("b added");
+    assert_eq!(engine.review_accept_partial(&[added_b]).unwrap(), 1);
+    let label = |engine: &Engine, id: &str| {
+        engine.document().unwrap().pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(id)).map(|s| s.label.clone())
+    };
+    assert_eq!(label(&engine, &b).as_deref(), Some("New"), "the kept addition stays");
+    assert_eq!(label(&engine, &a).as_deref(), Some("Keep me"), "the rejected text change went back to Before");
+    assert_eq!(label(&engine, &c).as_deref(), Some("Gone"), "the rejected deletion went back to Before");
+    assert!(!engine.review_active(), "the review is over");
+    // one Undo brings the whole batch back; a second goes to Before
+    assert!(engine.undo().unwrap());
+    assert_eq!(label(&engine, &a).as_deref(), Some("Changed"));
+    assert_eq!(label(&engine, &c), None);
+    assert!(engine.undo().unwrap());
+    assert_eq!(label(&engine, &b), None);
+    assert_eq!(label(&engine, &a).as_deref(), Some("Keep me"));
+    assert_eq!(label(&engine, &c).as_deref(), Some("Gone"));
+}
+
+#[test]
+fn a_partial_keep_of_an_added_connector_copies_its_glue_and_all_or_none_match_accept_and_reject() {
+    let (mut engine, a) = start();
+    let c = engine.draw(0, 0, 4.0, 4.0, 5.0, 5.0).unwrap();
+    engine.review_begin().unwrap();
+    let connector = engine.add_connector(0, &a, None, &c, None).unwrap();
+    engine.edit(0, 8, &format!("{a}\nChanged"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+    let diffs = engine.review_changes().unwrap().diffs;
+    let added_connector = diffs.iter().position(|d| d.kind == "added" && d.what == "connector" && d.id == connector).expect("connector added");
+    assert_eq!(engine.review_accept_partial(&[added_connector]).unwrap(), 1);
+    let document = engine.document().unwrap();
+    let line = document.pages[0].connectors.iter().find(|k| k.visio_id.as_deref() == Some(connector.as_str())).expect("connector kept");
+    assert!(line.r#from.shape_id.as_deref().is_some_and(|id| id.ends_with(&a)), "glued to a: {:?}", line.r#from);
+    assert!(line.to.shape_id.as_deref().is_some_and(|id| id.ends_with(&c)), "glued to c: {:?}", line.to);
+    assert_eq!(document.pages[0].shapes.iter().find(|s| s.visio_id.as_deref() == Some(a.as_str())).unwrap().label, "Keep me");
+
+    // keeping every difference is review_accept; keeping none is review_reject
+    let (mut engine, a) = start();
+    engine.review_begin().unwrap();
+    let b = engine.draw(0, 0, 4.0, 1.0, 5.0, 2.0).unwrap();
+    assert_eq!(engine.review_changes().unwrap().diffs.len(), 1);
+    assert_eq!(engine.review_accept_partial(&[0]).unwrap(), 1);
+    assert!(!engine.review_active());
+    assert!(engine.document().unwrap().pages[0].shapes.iter().any(|s| s.visio_id.as_deref() == Some(b.as_str())));
+    assert!(engine.undo().unwrap());
+    assert!(!engine.document().unwrap().pages[0].shapes.iter().any(|s| s.visio_id.as_deref() == Some(b.as_str())));
+    let _ = a;
+    engine.review_begin().unwrap();
+    engine.draw(0, 0, 4.0, 1.0, 5.0, 2.0).unwrap();
+    assert_eq!(engine.review_accept_partial(&[]).unwrap(), 0);
+    assert!(!engine.review_active());
+    assert!(engine.undo().unwrap(), "a rejected batch can be brought back with one undo");
+}
+
+#[test]
+fn a_partial_keep_refuses_bad_positions_and_page_changes_leaving_the_review_going() {
+    let (mut engine, _) = start();
+    engine.review_begin().unwrap();
+    engine.draw(0, 0, 4.0, 1.0, 5.0, 2.0).unwrap();
+    let error = engine.review_accept_partial(&[7]).unwrap_err();
+    assert!(error.contains("out of range"), "{error}");
+    assert!(engine.review_changes().is_ok(), "a refused partial keep leaves the review going");
+    engine.page_op(1, 0, 0, "Second").unwrap();
+    let error = engine.review_accept_partial(&[0]).unwrap_err();
+    assert!(error.contains("page"), "{error}");
+    assert!(engine.review_changes().is_ok(), "still going after the page refusal");
+}
+
+#[test]
 fn keeping_a_batch_makes_it_one_undo_step() {
     let (mut engine, a) = start();
     let before = engine.export().unwrap().to_vec();

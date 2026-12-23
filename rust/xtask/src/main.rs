@@ -6,6 +6,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod artcraft;
+mod bpmn_miwg;
 mod craft_libs;
 mod js_compat;
 mod notices;
@@ -37,6 +38,10 @@ commands:
                          check the ArtCraft practices recorded in rust/artcraft.json (docs/75-artcraft-practices.md) and,
                          with --online or a local ArtCraft checkout (--repo or ARTCRAFT_DIR), show which tracked paths
                          changed since the review; --check exits 1 when a tracked path changed
+  bpmn-miwg [--dir <path>] [--write <file>]
+                         draw, check and write back every `.bpmn` file of the BPMN MIWG reference set (kept locally in
+                         .cache/miwg-bpmn, never committed; docs/72-bpmn.md) and print the result table (docs/77-bpmn-miwg.md);
+                         --dir reads another folder, --write saves the table to a file
 ";
 
 /// What a command reports: success or failure of the check itself, or an error that stopped it.
@@ -51,6 +56,7 @@ fn main() -> ExitCode {
         Some("serve") => serve::run(&repo_root(), &rest),
         Some("craft-libs") => craft_libs::run(&repo_root(), &rest),
         Some("artcraft") => artcraft::run(&repo_root(), &rest),
+        Some("bpmn-miwg") => bpmn_miwg::run(&repo_root(), &rest),
         Some("-h" | "--help" | "help") | None => {
             print!("{USAGE}");
             Ok(ExitCode::SUCCESS)

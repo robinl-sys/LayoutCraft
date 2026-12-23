@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 114 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 116 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -34,17 +34,18 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 ## Tools
 
 |
-| `review_begin`, `review_changes`, `review_accept`, `review_reject` | review a batch of edits: mark Before, list what was added, removed or changed (and the Before picture of a page), then keep the batch as one undo step or put the drawing back ([52](52-desktop-todo.md)) |
+| `review_begin`, `review_changes`, `review_accept`, `review_reject` | review a batch of edits: mark Before, list what was added, removed or changed (and the Before picture of a page), then keep the batch as one undo step, keep only chosen differences (`review_accept` with `keep`, 0-based positions in `differences`; shapes and connectors on existing pages, one undo brings the whole batch back), or put the drawing back ([52](52-desktop-todo.md)) |
 | `reply_comment` | answer a comment: a comment on the same page and shape that names its parent (`parent` in `list_comments`); deleting a comment deletes its replies ([52](52-desktop-todo.md)) |
 | `import_mermaid` | draw a Mermaid flowchart (text or a file below the root) on a new page as one undo step; returns {page, nodes, connectors, losses} ([48](48-features.md)) |
 | `import_table` | draw a diagram from CSV text or a file below the root (a box per row, a connector from each row's parent; columns by number or header name; `preview` true only reports) as one undo step; a file may also be an Excel workbook (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`; `sheet` picks a worksheet, default the first visible one) ([48](48-features.md)) |
 | `validate_package` | check a Visio package below the root without opening it: ZIP, content types, relationships, XML; returns `{opens, errors, warnings, diagnostics}` in a fixed order ([53](53-package-check.md)) | Tool | What it does |
 |---|---|
 | `new_drawing` | empty drawing, `width`, `height` (inches), `metric`, `name` |
-| `new_from_template` | a new drawing from a built-in template of our own: `template` one of `flowchart`, `org-chart`, `timeline`, `network`, `floor-plan`, `cross-functional`, `basic-electrical`; `metric` true for A4 paper (otherwise US Letter) ([52](52-desktop-todo.md)) |
+| `new_from_template` | a new drawing from a built-in template of our own: `template` one of `flowchart`, `org-chart`, `timeline`, `network`, `floor-plan`, `cross-functional`, `basic-electrical`, `bpmn`; `metric` true for A4 paper (otherwise US Letter) ([52](52-desktop-todo.md)) |
 | `open` / `save` | `.vsdx`, `.drawio`, `.excalidraw`, `.dxf` (open; a `.dxf` becomes a new drawing and the answer says what was not imported) and `.vsdx` (save), below the root |
-| `export` | `svg`, `png`, `dxf`, `excalidraw`, `mermaid`, `dot` or `graphml` (one page), `drawio` (all pages), `pptx` (all pages as slides, needs a path), `share` (read-only HTML); with `path` it writes the file, without it returns the text (`png` and `pptx` need a path; for `png`, `scale` 0.1 to 8 or `dpi` 48 to 600 — 96 = screen size, not both — and `transparent` true leaves the paper colour out) |
+| `export` | `svg`, `png`, `dxf`, `excalidraw`, `mermaid`, `mermaid-sequence`, `mermaid-classes`, `dot`, `graphml` or `bpmn-doc` (one page), `drawio` (all pages), `pptx` (all pages as slides, needs a path), `share` (read-only HTML); with `path` it writes the file, without it returns the text (`png` and `pptx` need a path; for `png`, `scale` 0.1 to 8 or `dpi` 48 to 600 — 96 = screen size, not both — and `transparent` true leaves the paper colour out) |
 | `list_pages`, `list_shapes` | pages with sizes and shape counts; shapes with id, type, x, y, w, h, rotation, text, fill, line |
+| `document_revision` | the drawing’s current revision token as `{revision}` (16 hex digits of its saved state); every tool takes an optional `expectedRevision`, and a call whose value is not the current revision is refused before it runs and changes nothing |
 | `page_breaks` | where the printer cuts a page into sheets: `x` and `y` cut positions in inches from the lower left, `sheets` [across, down]; empty when one sheet holds it ([52](52-desktop-todo.md)) |
 | `draw_shape` | `kind` rectangle / rounded / ellipse / diamond / triangle / textbox / line, corners `x0 y0 x1 y1`, optional `text` and `style` |
 | `draw_path` | `kind` polyline / polygon / curve / arc through `points` (`bow` for an arc), optional `text` and `style` |
@@ -99,14 +100,18 @@ Errors (bad input, a path outside the root, an unknown shape) come back as a too
 and a path outside the root is refused. The maintainers' harness (private repository) also starts the built program as a child process and talks to it over stdio (107 checks: handshake, tool list, a drawing with a
 connector, styles, the exports, a save / open round trip for .vsdx and .drawio, themes, pages, undo / redo, resources, every refusal).
 
+## Revision checks
+
+`document_revision` returns a token of the drawing as it is now. Every tool also accepts an optional `expectedRevision` argument: when it is given and differs from the current token, the call is refused with an error naming both revisions and nothing is changed or added to the undo history. Edits, undo, redo, open and new drawings change the token; undoing an edit returns to the token before it. The token is the FNV-1a hash of the saved package bytes (`Engine::revision`), so two drawings with the same contents have the same token.
+
 ## Not yet
 
-Connector routing options, PDF export, a long-lived multi-document mode.
+PDF export, a long-lived multi-document mode.
 
 ## Connecting a client from the application
 
 * **Help > AI assistant (MCP)** in the desktop app (the native egui application, docs/17 and docs/34) opens a window with the configuration for a client: it fills in the path of the `layoutcraft-mcp` that sits next to the application (or you type the path), and you type the drawings folder, then copy the JSON block (Claude Desktop: Settings > Developer > Edit Config, then restart it) or the `claude mcp add` command (Claude Code). The server is started by the client, never by the application.
-* The browser shell has the same dialog (`web/mcpinfo.js`); there you type the path of the program, and the entries are remembered in the browser. A web page cannot start the server.
+* The browser build is the same app, so it has the same window; there you type the path of the program. A web page cannot start the server.
 
 ## Callouts (2026-12-16)
 
@@ -114,11 +119,13 @@ Connector routing options, PDF export, a long-lived multi-document mode.
 
 `create_list` (ids, direction right, left, down or up): put shapes into a new list; the first stays, the rest follow with a 1.5 mm gap, the list is the box round them; one undo step.
 
+`add_list_item` (list, item, optional index): add a page-level plain shape to an existing list at that place (0 = first; default the end): the items take their places again from the list's corner in its direction with the 1.5 mm gap, the others move on one place and the list grows; one undo step. Refuses a shape already in a list or container, inside a group, an index past the end, or a shape that is not a list.
+
 `create_table` (left, top, rows, columns, optional cellWidth, cellHeight, header, cells): draw a table as a group of rectangles; one undo step.
 
 `layout_page` (ids optional, direction down or right, spacing tight, normal or loose, `layout` layers or tree, `root` shape id for a tree, preview): automatic layout in layers along the connectors, or as a tree (org chart: each parent centred over its children, a chosen root turns the tree); containers and lists and what they hold are laid out as one unit; preview returns the moves, otherwise one undo step.
 
-`link_data` (csv or path, keyColumn, matchField, overwrite, ids, sheet for an Excel workbook path): put the columns of a table into the Shape Data of the shapes whose text is the key; hand-typed values are kept unless overwrite; one undo step.
+`link_data` (csv or path, keyColumn, matchField, overwrite, ids, sheet for an Excel workbook path): put the columns of a table into the Shape Data of the shapes whose text is the key; the shape records what the table wrote (`User.LCDataLink`) so a refresh updates an older table value (counted in `refreshed`) and keeps a value changed by hand (`keptHandTyped`) unless `overwrite`; one undo step.
 
 `import_dot` (text or path, name): draw a Graphviz DOT graph on a new page, one undo step; what is not drawn is in `losses`.
 

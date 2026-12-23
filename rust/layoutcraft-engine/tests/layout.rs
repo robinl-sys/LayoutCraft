@@ -111,6 +111,29 @@ fn a_tree_layout_centres_each_parent_over_its_children_and_a_chosen_root_turns_t
 }
 
 #[test]
+fn a_shape_with_two_parents_hangs_under_the_one_chosen() {
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let left = engine.draw(0, 0, 1.0, 6.0, 2.0, 6.6).unwrap();
+    let right = engine.draw(0, 0, 6.0, 6.0, 7.0, 6.6).unwrap();
+    let shared = engine.draw(0, 0, 3.0, 2.0, 4.0, 2.6).unwrap();
+    for from in [&left, &right] {
+        engine.add_connector(0, from, None, &shared, None).unwrap();
+    }
+    let choices = engine.layout_tree_choices(0, &[]).unwrap();
+    assert_eq!(choices.len(), 1, "{choices:?}");
+    assert!(choices[0].0 == shared && choices[0].1.contains(&left) && choices[0].1.contains(&right), "{choices:?}");
+    for parent in [&left, &right] {
+        engine.layout_tree_apply_with(0, &[], true, 1, None, &[(shared.clone(), parent.clone())]).unwrap();
+        assert!((centre(&engine, &shared).0 - centre(&engine, parent).0).abs() < 1e-6, "the shared shape is under {parent}");
+        engine.undo().unwrap();
+    }
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert!(engine.layout_tree_plan_with(0, &[], true, 1, None, &[pair(&left, &right)]).is_err(), "no connector between them");
+    assert!(engine.layout_tree_plan_with(0, &[], true, 1, Some(&left), &[pair(&shared, &left)]).is_err(), "not with a root");
+}
+
+#[test]
 fn a_tree_layout_left_to_right_puts_parents_left_of_their_children() {
     let mut engine = Engine::new();
     engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
@@ -169,4 +192,44 @@ fn a_container_and_a_list_move_as_units_with_their_contents() {
     for item in [1, 2] {
         assert!((delta(item).0 - delta(0).0).abs() < 1e-6 && (delta(item).1 - delta(0).1).abs() < 1e-6, "item {item} moved with its list: unit {:?} item {:?}", delta(0), delta(item));
     }
+}
+
+#[test]
+fn a_connector_that_skips_layers_leaves_room_for_itself_in_the_layers_it_crosses() {
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    let a = engine.draw(0, 0, 4.5, 7.0, 5.5, 7.5).unwrap();
+    let b = engine.draw(0, 0, 1.0, 4.0, 2.0, 4.5).unwrap();
+    let c = engine.draw(0, 0, 8.0, 4.0, 9.0, 4.5).unwrap();
+    let d = engine.draw(0, 0, 4.5, 1.0, 5.5, 1.5).unwrap();
+    for (from, to) in [(&a, &b), (&a, &c), (&b, &d), (&c, &d), (&a, &d)] {
+        engine.add_connector(0, from, None, to, None).unwrap();
+    }
+    engine.layout_apply(0, &[], true, 1).unwrap();
+    let at: Vec<(f64, f64)> = [&a, &b, &c, &d].iter().map(|id| centre(&engine, id)).collect();
+    let (a, b, c, d) = (at[0], at[1], at[2], at[3]);
+    assert!(b.1 > a.1 && c.1 > a.1 && d.1 > b.1 && d.1 > c.1, "three layers down: {at:?}");
+    assert!((b.1 - c.1).abs() < 1e-6, "b and c are in the same layer: {at:?}");
+    // normal spacing: a gap of 0.5 in between neighbours; the long edge a -> d has a dummy between b and c, taking a gap of its own
+    assert!(c.0 - b.0 > 1.75, "room is left between b and c for the connector that skips their layer: {at:?}");
+}
+
+#[test]
+fn a_shape_lines_up_under_the_one_that_points_to_it() {
+    let mut engine = Engine::new();
+    engine.new_blank(11.0, 8.5, false, "Page-1").unwrap();
+    // a points to b and c, c points to d
+    let a = engine.draw(0, 0, 4.0, 7.0, 5.0, 7.6).unwrap();
+    let b = engine.draw(0, 0, 1.0, 5.0, 2.0, 5.6).unwrap();
+    let c = engine.draw(0, 0, 7.0, 5.0, 8.0, 5.6).unwrap();
+    let d = engine.draw(0, 0, 2.0, 1.0, 3.0, 1.6).unwrap();
+    for (from, to) in [(&a, &b), (&a, &c), (&c, &d)] {
+        engine.add_connector(0, from, None, to, None).unwrap();
+    }
+    engine.layout_apply(0, &[], true, 1).unwrap();
+    let (a, b, c, d) = (centre(&engine, &a), centre(&engine, &b), centre(&engine, &c), centre(&engine, &d));
+    assert!((d.0 - c.0).abs() < 1e-6, "d is straight below c, not below the middle of the page: {c:?} {d:?}");
+    assert!(b.0 < a.0 && a.0 < c.0, "a stays between the two it points to: {a:?} {b:?} {c:?}");
+    assert!(c.0 - b.0 > 1.0, "b and c keep their gap");
+    assert!(engine.layout_plan(0, &[], true, 1).unwrap().is_empty(), "laid out again, nothing moves");
 }

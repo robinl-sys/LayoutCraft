@@ -71,8 +71,31 @@ struct Link {
     name: String,
 }
 
+/// Where the elements and diagrams of an import landed: element id to (page, shape), shown element id to (page, page name).
+#[derive(Default)]
+struct Landed {
+    shapes: HashMap<String, (usize, String)>,
+    pages: HashMap<String, (usize, String)>,
+}
+
+/// (element, what it leads to) for every sub-process (its own content) and call activity (the process it calls).
+fn drill_targets(content: &FlowContent, leads: &mut Vec<(String, String)>) {
+    for node in content.nodes() {
+        match &node.kind {
+            NodeKind::SubProcess(sub) => {
+                leads.push((node.id.clone(), node.id.clone()));
+                drill_targets(&sub.content, leads);
+            }
+            NodeKind::CallActivity { called_element: Some(called), .. } => leads.push((node.id.clone(), called.clone())),
+            _ => {}
+        }
+    }
+}
+
 #[derive(Default)]
 struct Plan {
+    /// The element the diagram page shows (`BPMNPlane` `bpmnElement`).
+    shows: Option<String>,
     items: Vec<Item>,
     links: Vec<Link>,
     notes: Vec<String>,
@@ -401,7 +424,7 @@ fn spec_name(spec: &Spec) -> String {
 
 /// The drawing of a file with a diagram: the shapes in the order of the diagram, each at its bounds.
 fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&str, &str>, diagram: &Diagram) -> Plan {
-    let mut plan = Plan::default();
+    let mut plan = Plan { shows: diagram.plane.bpmn_element.clone(), ..Plan::default() };
     let mut drawn: HashSet<String> = HashSet::new();
     for item in &diagram.plane.items {
         let DiItem::Shape(shape) = item else { continue };
@@ -639,6 +662,7 @@ fn plan_without_diagram(defs: &Definitions) -> Plan {
                 name: participant.name.clone().unwrap_or_default(),
                 label_rect: None,
             });
+            drawn.insert(participant.id.clone());
         }
         // data and annotations: a strip under the row, or next to what they are tied to
         let mut strip = left;
@@ -690,6 +714,13 @@ fn plan_without_diagram(defs: &Definitions) -> Plan {
             }
         }
         row_top += pool_height + if strip > left { 80.0 } else { 20.0 } + 30.0;
+    }
+    // a pool that shows no process (a black box) is a band of its own, so that message flows can end on it
+    let widest = plan.items.iter().filter(|item| item.type_name == "participant").map(|item| item.rect.2).fold(400.0, f64::max);
+    for (participant, _) in pools.iter().filter(|(_, process)| process.is_none()) {
+        plan.items.push(Item { id: participant.id.clone(), type_name: "participant".into(), spec: Spec::Pool { horizontal: true }, rect: (20.0, row_top, widest, 60.0), name: participant.name.clone().unwrap_or_default(), label_rect: None });
+        drawn.insert(participant.id.clone());
+        row_top += 110.0;
     }
     for flow in defs.collaborations().flat_map(|c| c.message_flows.iter()) {
         if drawn.contains(&flow.source_ref) && drawn.contains(&flow.target_ref) {
@@ -756,10 +787,30 @@ impl Engine {
     /// A Bizagi `.bpm` file is recognised by its content (a ZIP with ModelInfo.xml and a `.diag` archive) and read with the read-only
     /// `.bpm` reader into the same model, so it is drawn and exported as `.bpmn` like any BPMN file; no `.bpm` is ever written.
     pub fn import_bpmn(&mut self, bytes: &[u8], name: &str) -> Result<BpmnImport, String> {
-        let (defs, report) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
+        self.import_bpmn_with(bytes, name, None, None)
+    }
+
+    /// `import_bpmn` for a file that imports others (`definitions` `import`): `load` reads one of them by its location relative
+    /// to the folder of the opened file, only ever beside or below it, and their content is drawn and kept with the rest.
+    pub fn import_bpmn_linked(&mut self, bytes: &[u8], name: &str, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>) -> Result<BpmnImport, String> {
+        self.import_bpmn_with(bytes, name, None, Some(load))
+    }
+
+    /// Draw our own BPMN starter (a built-in template) on the blank page 0 the template already made, with that page's own size and units:
+    /// the same reader, notation and Shape Data rows as `import_bpmn`, only the page is kept instead of being made to fit the file.
+    pub(crate) fn import_bpmn_template(&mut self, bytes: &[u8], name: &str, width: f64, height: f64) -> Result<BpmnImport, String> {
+        self.import_bpmn_with(bytes, name, Some((width, height)), None)
+    }
+
+    fn import_bpmn_with(&mut self, bytes: &[u8], name: &str, template_page: Option<(f64, f64)>, load: Option<&mut dyn FnMut(&str) -> Result<Vec<u8>, String>>) -> Result<BpmnImport, String> {
+        let (mut defs, report) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
             layoutcraft_bpmn::bizagi::read_bpm(bytes).map_err(|e| e.to_string())?
         } else {
             layoutcraft_bpmn::read(bytes).map_err(|e| e.to_string())?
+        };
+        let mut import_notes = match load {
+            Some(load) => layoutcraft_bpmn::imports::resolve(&mut defs, load),
+            None => defs.imports.iter().map(|import| format!("The imported file \"{}\" was not read.", import.location)).collect(),
         };
         let mut index = Index::default();
         let mut process_of: HashMap<&str, &str> = HashMap::new();
@@ -774,6 +825,7 @@ impl Engine {
         let details = details_of(&defs);
         let shape_data = properties_of(&defs);
         let mut base_losses = report_lines(&report);
+        base_losses.append(&mut import_notes);
         let multiple = defs.diagrams.len() > 1;
         let plans: Vec<(String, Plan)> = if defs.diagrams.is_empty() {
             let mut plan = plan_without_diagram(&defs);
@@ -811,6 +863,7 @@ impl Engine {
         let mut connectors = 0usize;
         let mut made_pages = 0usize;
         let mut losses = Vec::new();
+        let mut placed = Landed::default();
         for (page_index, (page_name, plan)) in plans.iter().enumerate() {
             drawn.extend(plan.items.iter().map(|item| item.id.clone()));
             drawn.extend(plan.links.iter().map(|link| link.id.clone()));
@@ -818,17 +871,43 @@ impl Engine {
             let page_name = if made_pages == 0 { page_name.clone() } else { self.unique_page_name(page_name) };
             let page_notes: Vec<String> = if multiple { plan.notes.iter().map(|note| format!("Page \"{page_name}\": {note}")).collect() } else { plan.notes.clone() };
             page_losses.extend(page_notes);
-            let (_, page_shapes, page_connectors) = self.draw_plan(plan, &page_name, &mut page_losses, made_pages == 0)?;
+            let (_, page_shapes, page_connectors) = self.draw_plan(plan, &page_name, &mut page_losses, made_pages == 0, if page_index == 0 { template_page } else { None }, &mut placed)?;
             shapes += page_shapes;
             connectors += page_connectors;
             losses.extend(page_losses);
             made_pages += 1;
         }
+        self.link_drill_down(&defs, &placed, &mut losses)?;
         if made_pages > 1 {
             losses.push(format!("The file has {made_pages} diagram pages; each was drawn on its own page."));
         }
         self.bpmn_source = Some(BpmnSource { defs, drawn });
         Ok(BpmnImport { page: 0, pages: made_pages, shapes, connectors, losses })
+    }
+
+    /// A sub-process or call activity whose content has a diagram page of its own gets a page link to it (drill-down).
+    fn link_drill_down(&mut self, defs: &Definitions, placed: &Landed, losses: &mut Vec<String>) -> Result<(), String> {
+        let mut leads: Vec<(String, String)> = Vec::new();
+        for process in defs.processes() {
+            drill_targets(&process.content, &mut leads);
+        }
+        for (element, target) in leads {
+            let Some((page, shape)) = placed.shapes.get(&element) else { continue };
+            // the page of the element itself, or of the pool diagram that shows the process
+            let shown = placed.pages.get(&target).or_else(|| {
+                let collaboration = defs.collaborations().find(|c| c.participants.iter().any(|p| p.process_ref.as_deref() == Some(target.as_str())))?;
+                placed.pages.get(&collaboration.id)
+            });
+            let Some((to, name)) = shown else { continue };
+            if to == page {
+                continue;
+            }
+            let link = serde_json::json!([{ "subAddress": name, "default": true }]);
+            if let Err(error) = self.page_op(19, *page, 0, &format!("{shape}|{link}")) {
+                losses.push(format!("The page link of \"{element}\" could not be set: {error}"));
+            }
+        }
+        Ok(())
     }
 
     fn unique_page_name(&self, base: &str) -> String {
@@ -851,7 +930,7 @@ impl Engine {
         base.to_string()
     }
 
-    fn draw_plan(&mut self, plan: &Plan, name: &str, losses: &mut Vec<String>, first_page: bool) -> Result<(usize, usize, usize), String> {
+    fn draw_plan(&mut self, plan: &Plan, name: &str, losses: &mut Vec<String>, first_page: bool, template_page: Option<(f64, f64)>, placed: &mut Landed) -> Result<(usize, usize, usize), String> {
         let (mut right, mut bottom) = (0.0f64, 0.0f64);
         let (mut left, mut top) = (f64::MAX, f64::MAX);
         for item in &plan.items {
@@ -860,23 +939,28 @@ impl Engine {
             right = right.max(item.rect.0 + item.rect.2);
             bottom = bottom.max(item.rect.1 + item.rect.3 + if item.label_rect.is_some() { 0.0 } else { 24.0 });
         }
-        // the whole drawing moves so that its top left corner is a margin from the page's
-        let (shift_x, shift_y) = (MARGIN_IN * PX - left, MARGIN_IN * PX - top);
-        let page_w = ((right - left) / PX + 2.0 * MARGIN_IN).max(4.0);
-        let page_h = ((bottom - top) / PX + 2.0 * MARGIN_IN).max(3.0);
-        let (page_w, page_h) = ((page_w * 4.0).ceil() / 4.0, (page_h * 4.0).ceil() / 4.0);
-        let page = if first_page {
-            self.new_blank(page_w, page_h, false, name)?;
-            0
+        let fit_w = ((right - left) / PX + 2.0 * MARGIN_IN).max(4.0);
+        let fit_h = ((bottom - top) / PX + 2.0 * MARGIN_IN).max(3.0);
+        let (fit_w, fit_h) = ((fit_w * 4.0).ceil() / 4.0, (fit_h * 4.0).ceil() / 4.0);
+        // a file's drawing is placed a margin from the top left of a page made to fit it; our own template is centred on the page it starts,
+        // which keeps the page size and units (metric or US) the template chose
+        let (shift_x, shift_y, page, page_h) = if let Some((width, height)) = template_page {
+            ((width * PX - (right - left)) / 2.0 - left, (height * PX - (bottom - top)) / 2.0 - top, 0, height)
         } else {
-            let after = self.page_count().ok_or("no document")?.checked_sub(1).ok_or("no page to add one after")?;
-            let page: usize = self.page_op(1, after, 0, name)?.parse().map_err(|_| "the new page number is not a number".to_string())?;
-            let size: Value = self.page_size_json(page).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
-            let same_size = (size["w"].as_f64().unwrap_or(0.0) - page_w).abs() < 0.01 && (size["h"].as_f64().unwrap_or(0.0) - page_h).abs() < 0.01;
-            if !same_size {
-                self.page_op(6, page, 0, &format!("{page_w},{page_h}"))?;
-            }
-            page
+            let page = if first_page {
+                self.new_blank(fit_w, fit_h, false, name)?;
+                0
+            } else {
+                let after = self.page_count().ok_or("no document")?.checked_sub(1).ok_or("no page to add one after")?;
+                let page: usize = self.page_op(1, after, 0, name)?.parse().map_err(|_| "the new page number is not a number".to_string())?;
+                let size: Value = self.page_size_json(page).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
+                let same_size = (size["w"].as_f64().unwrap_or(0.0) - fit_w).abs() < 0.01 && (size["h"].as_f64().unwrap_or(0.0) - fit_h).abs() < 0.01;
+                if !same_size {
+                    self.page_op(6, page, 0, &format!("{fit_w},{fit_h}"))?;
+                }
+                page
+            };
+            (MARGIN_IN * PX - left, MARGIN_IN * PX - top, page, fit_h)
         };
         let stencil: Value = serde_json::from_str(&self.stencil_bundled("BPMN")?).map_err(|e| e.to_string())?;
         let stencil_index = stencil["index"].as_u64().ok_or("no stencil index")? as usize;
@@ -996,6 +1080,11 @@ impl Engine {
         if connectors > 0 {
             losses.push("The routes of the connections are not taken from the file: each connection is routed again.".to_string());
         }
+        if let Some(shows) = &plan.shows {
+            let shown = self.page_names_json().ok().and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok()).and_then(|names| names.get(page).cloned());
+            placed.pages.entry(shows.clone()).or_insert((page, shown.unwrap_or_else(|| name.to_string())));
+        }
+        placed.shapes.extend(drawn.iter().map(|(element, shape)| (element.clone(), (page, shape.clone()))));
         Ok((page, shapes, connectors))
     }
 
@@ -1031,6 +1120,22 @@ pub struct BpmnExport {
     pub notes: Vec<String>,
 }
 
+/// What a process documentation export made (docs/72-bpmn.md, BP-60 slice): a standalone HTML page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BpmnDocumentation {
+    pub html: String,
+    /// The elements table as CSV.
+    pub csv: String,
+    /// The elements table as an Excel workbook.
+    pub xlsx: Vec<u8>,
+    /// The page's name, and the table's rows, for `bpmn_documentation_docx`.
+    title: String,
+    rows: Vec<ElementRow>,
+    processes: Vec<String>,
+    /// What the page cannot say as BPMN, carried over from the export.
+    pub notes: Vec<String>,
+}
+
 /// One finding of `check_bpmn`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BpmnIssue {
@@ -1063,6 +1168,174 @@ pub fn issues_to_csv(issues: &[BpmnIssue], page: &str) -> String {
         rows.push([page.to_string(), i.severity.to_string(), i.rule.to_string(), i.shape.clone().unwrap_or_default(), i.message.clone()]);
     }
     rows.iter().map(|r| r.iter().map(|f| field(f)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n") + "\r\n"
+}
+
+/// The elements table of the process documentation as CSV (RFC 4180), for a spreadsheet: one row per flow node and sequence flow,
+/// with plain-text names, documentation joined by line breaks. A cell that a spreadsheet would read as a formula gets a leading `'`.
+fn elements_to_csv(rows: &[ElementRow]) -> String {
+    fn field(value: &str) -> String {
+        let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
+        if value.contains(['"', ',', '\r', '\n']) {
+            format!("\"{guard}{}\"", value.replace('"', "\"\""))
+        } else {
+            format!("{guard}{value}")
+        }
+    }
+    let mut lines = vec!["Name,Type,Pool / lane,Documentation".to_string()];
+    for row in rows {
+        lines.push([&row.name, &row.kind, &row.place, &row.documentation.join("\n")].map(|value| field(value)).join(","));
+    }
+    lines.join("\r\n") + "\r\n"
+}
+
+/// The elements table as an Excel workbook (`.xlsx`, one sheet "Elements", text cells only, so nothing in it is a formula).
+fn elements_to_xlsx(rows: &[ElementRow]) -> Result<Vec<u8>, String> {
+    // a cell holds at most 32767 characters
+    let escape = |text: &str| escape_html(&xml_text(text).chars().take(32_767).collect::<String>());
+    let mut table = vec![["Name", "Type", "Pool / lane", "Documentation"].map(str::to_string)];
+    table.extend(rows.iter().map(|row| [row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")]));
+    let mut sheet = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols><col min=\"1\" max=\"1\" width=\"32\" customWidth=\"1\"/><col min=\"2\" max=\"3\" width=\"24\" customWidth=\"1\"/><col min=\"4\" max=\"4\" width=\"60\" customWidth=\"1\"/></cols><sheetData>");
+    for (r, cells) in table.iter().enumerate() {
+        sheet.push_str(&format!("<row r=\"{}\">", r + 1));
+        for (c, text) in cells.iter().enumerate() {
+            sheet.push_str(&format!("<c r=\"{}{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>", ['A', 'B', 'C', 'D'][c], r + 1, escape(text)));
+        }
+        sheet.push_str("</row>");
+    }
+    sheet.push_str("</sheetData></worksheet>");
+    const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+    const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let parts = [
+        ("[Content_Types].xml", format!("{HEAD}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>")),
+        ("_rels/.rels", format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{RELS}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")),
+        ("xl/workbook.xml", format!("{HEAD}<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"{RELS}\"><sheets><sheet name=\"Elements\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>")),
+        ("xl/_rels/workbook.xml.rels", format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{RELS}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>")),
+        ("xl/worksheets/sheet1.xml", sheet),
+    ];
+    zip_parts(parts.iter().map(|(name, text)| (*name, text.as_bytes())))
+}
+
+/// The terms both process documents explain.
+const GLOSSARY: [(&str, &str); 8] = [
+    ("Pool (participant)", "A participant of a collaboration: the container of a process; a black box pool has no process shown."),
+    ("Lane", "A division inside a pool grouping the work of one role or area."),
+    ("Event", "Something that happens during a process: start, intermediate, end or boundary."),
+    ("Activity", "Work a process does: a task, a sub-process or a call activity."),
+    ("Gateway", "A point where the path branches, merges or waits for an event."),
+    ("Sequence flow", "The order in which activities run inside one pool."),
+    ("Message flow", "A message sent between two pools."),
+    ("Data object, data store", "Information the process uses."),
+];
+
+/// The collaborations, pools and processes of `defs` as plain lines for the Word document.
+fn process_lines(defs: &layoutcraft_bpmn::model::Definitions) -> Vec<String> {
+    let named = |name: &Option<String>, id: &str| name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.to_string());
+    let with = |line: String, common: &layoutcraft_bpmn::model::Common| {
+        let docs: Vec<&str> = common.documentation.iter().map(|d| d.text.trim()).filter(|t| !t.is_empty()).collect();
+        if docs.is_empty() { line } else { format!("{line} - {}", docs.join("\n")) }
+    };
+    let mut lines = Vec::new();
+    for collaboration in defs.collaborations() {
+        lines.push(with(format!("{} (collaboration)", format_collaboration(collaboration)), &collaboration.common));
+        for participant in &collaboration.participants {
+            let kind = if participant.process_ref.is_some() { "pool" } else { "pool, black box: no process shown" };
+            lines.push(with(format!("{} ({kind})", named(&participant.name, &participant.id)), &participant.common));
+        }
+    }
+    for process in defs.processes() {
+        lines.push(with(format!("{} (process)", named(&process.name, &process.id)), &process.common));
+    }
+    if lines.is_empty() {
+        lines.push("No process is shown on this page.".to_string());
+    }
+    lines
+}
+
+/// `text` without the control characters XML 1.0 cannot hold.
+fn xml_text(text: &str) -> String {
+    text.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}'))).collect()
+}
+
+/// A ZIP package (an Office file) of the named parts.
+fn zip_parts<'a>(parts: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, bytes) in parts {
+        zip.start_file(name, options).map_err(|e| e.to_string())?;
+        zip.write_all(bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+/// The process documentation as a Word document (`.docx`): title, processes, the picture of the page, elements table, notes, glossary.
+/// `picture` is a PNG with its size in pixels.
+fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[String], rows: &[ElementRow], notes: &[String]) -> Result<Vec<u8>, String> {
+    // lines of a text become line breaks inside one run
+    let run = |text: &str, bold: bool| {
+        let body = xml_text(text).split('\n').map(|line| format!("<w:t xml:space=\"preserve\">{}</w:t>", escape_html(line))).collect::<Vec<_>>().join("<w:br/>");
+        format!("<w:r>{}{body}</w:r>", if bold { "<w:rPr><w:b/></w:rPr>" } else { "" })
+    };
+    let paragraph = |style: &str, text: &str| {
+        let style = if style.is_empty() { String::new() } else { format!("<w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>") };
+        format!("<w:p>{style}{}</w:p>", run(text, false))
+    };
+    let mut body = paragraph("Title", title);
+    body.push_str(&paragraph("", "Process documentation made by LayoutCraft from the drawing, based on BPMN 2.0. It describes the diagram; it is not an executable process and not a conformance claim."));
+    body.push_str(&paragraph("Heading1", "Processes"));
+    for line in processes {
+        body.push_str(&paragraph("", line));
+    }
+    body.push_str(&paragraph("Heading1", "Diagram"));
+    // at most 6.5 by 8 inches, at 96 pixels per inch, in EMU
+    let (width, height) = (f64::from(picture.1) / 96.0, f64::from(picture.2) / 96.0);
+    let shrink = (6.5 / width).min(8.0 / height).min(1.0);
+    let (cx, cy) = ((width * shrink * 914_400.0).round() as i64, (height * shrink * 914_400.0).round() as i64);
+    body.push_str(&format!("<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"1\" name=\"Diagram\" descr=\"The process diagram; its elements are listed in the table below\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"diagram.png\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId2\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"));
+    body.push_str(&paragraph("Heading1", "Elements"));
+    let borders: String = ["top", "left", "bottom", "right", "insideH", "insideV"].iter().map(|side| format!("<w:{side} w:val=\"single\" w:sz=\"4\" w:color=\"808080\"/>")).collect();
+    body.push_str(&format!("<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders>{borders}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"2300\"/><w:gridCol w:w=\"1800\"/><w:gridCol w:w=\"1800\"/><w:gridCol w:w=\"3460\"/></w:tblGrid>"));
+    let cells = |texts: [&str; 4], head: bool| {
+        let cells: String = texts.iter().map(|text| format!("<w:tc><w:p>{}</w:p></w:tc>", run(text, head))).collect();
+        format!("<w:tr>{}{cells}</w:tr>", if head { "<w:trPr><w:tblHeader/></w:trPr>" } else { "" })
+    };
+    body.push_str(&cells(["Name", "Type", "Pool / lane", "Documentation"], true));
+    for row in rows {
+        body.push_str(&cells([&row.name, &row.kind, &row.place, &row.documentation.join("\n")], false));
+    }
+    body.push_str("</w:tbl>");
+    if !notes.is_empty() {
+        body.push_str(&paragraph("Heading1", "Notes about this drawing"));
+        for note in notes {
+            body.push_str(&paragraph("", note));
+        }
+    }
+    body.push_str(&paragraph("Heading1", "Glossary"));
+    for (term, meaning) in GLOSSARY {
+        body.push_str(&format!("<w:p>{}{}</w:p>", run(&format!("{term}: "), true), run(meaning, false)));
+    }
+    const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+    const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let style = |id: &str, name: &str, size: u32| format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"{size}\"/></w:rPr></w:style>");
+    let parts = [
+        ("[Content_Types].xml", format!("{HEAD}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>").into_bytes()),
+        ("_rels/.rels", format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{RELS}/officeDocument\" Target=\"word/document.xml\"/></Relationships>").into_bytes()),
+        ("word/_rels/document.xml.rels", format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{RELS}/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId2\" Type=\"{RELS}/image\" Target=\"media/diagram.png\"/></Relationships>").into_bytes()),
+        ("word/styles.xml", format!("{HEAD}<w:styles xmlns:w=\"{W}\">{}{}</w:styles>", style("Title", "Title", 40), style("Heading1", "heading 1", 28)).into_bytes()),
+        ("word/document.xml", format!("{HEAD}<w:document xmlns:w=\"{W}\" xmlns:r=\"{RELS}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\"/></w:sectPr></w:body></w:document>").into_bytes()),
+        ("word/media/diagram.png", picture.0.to_vec()),
+    ];
+    zip_parts(parts.iter().map(|(name, bytes)| (*name, bytes.as_slice())))
+}
+
+/// One row of the elements table: a flow node or a sequence flow, in plain text (not escaped).
+#[derive(Debug, Clone, PartialEq)]
+struct ElementRow {
+    name: String,
+    kind: String,
+    place: String,
+    documentation: Vec<String>,
 }
 
 /// A shape of the page that shows a BPMN element.
@@ -1547,6 +1820,103 @@ fn sub_process(kind: notation::SubKind, activity: Activity) -> SubProcess {
 }
 
 impl Engine {
+    /// Process documentation of `page` as a standalone HTML document: the processes and pools, the diagram as inline SVG, a table of
+    /// the flow nodes and sequence flows (name, type, pool/lane, documentation), the export's notes about what the page cannot say as
+    /// BPMN, and a small glossary. Built from `export_bpmn`, so it says what the page says and nothing invented.
+    pub fn bpmn_documentation(&self, page: usize) -> Result<BpmnDocumentation, String> {
+        let exported = self.export_bpmn(page)?;
+        let (defs, _report) = layoutcraft_bpmn::read(exported.text.as_bytes()).map_err(|e| e.to_string())?;
+        let title = self.document().and_then(|doc| doc.pages.get(page)).map(|p| p.name.clone()).unwrap_or_else(|| "Process".to_string());
+        let svg = match self.svg(page, false) {
+            Some(Ok(svg)) => {
+                let start = svg.find("<svg").unwrap_or(0);
+                svg[start..].to_string()
+            }
+            Some(Err(error)) => return Err(error),
+            None => return Err(format!("no page {page}")),
+        };
+        let mut html = String::new();
+        html.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>");
+        html.push_str(&escape_html(&title));
+        html.push_str(" - process documentation</title>\n<style>body{font-family:system-ui,sans-serif;line-height:1.45;max-width:70rem;margin:2rem auto;padding:0 1rem;color:#111;background:#fff}h1,h2{line-height:1.2}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:.35rem .5rem;text-align:left;vertical-align:top}th{background:#f2f2f2}.diagram{overflow:auto;border:1px solid #bbb;padding:.5rem}.note{color:#444}@page{margin:15mm}@media print{body{max-width:none;margin:0;padding:0}h1,h2{break-after:avoid}tr{break-inside:avoid}thead{display:table-header-group}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}.diagram{overflow:visible;border:0;padding:0;break-inside:avoid}.diagram svg{max-width:100%;max-height:23cm;width:auto;height:auto}}</style>\n</head>\n<body>\n");
+        html.push_str(&format!("<h1>{}</h1>\n<p class=\"note\">Process documentation made by LayoutCraft from the drawing, based on BPMN 2.0. It describes the diagram; it is not an executable process and not a conformance claim.</p>\n", escape_html(&title)));
+
+        let pool_of = pool_names(&defs);
+        html.push_str("<h2>Processes</h2>\n<ul>\n");
+        for collaboration in defs.collaborations() {
+            let name = format_collaboration(collaboration);
+            html.push_str(&format!("<li><strong>{}</strong> (collaboration)", escape_html(&name)));
+            if let Some(doc) = documentation(&collaboration.common) {
+                html.push_str(&format!(" - {}", doc));
+            }
+            html.push_str("</li>\n");
+            for participant in &collaboration.participants {
+                let name = participant.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| participant.id.clone());
+                match participant.process_ref.as_deref() {
+                    Some(process_ref) => html.push_str(&format!("<li><strong>{}</strong> (pool) refers to process <code>{}</code>", escape_html(&name), escape_html(process_ref))),
+                    None => html.push_str(&format!("<li><strong>{}</strong> (pool, black box: no process shown)", escape_html(&name))),
+                }
+                if let Some(doc) = documentation(&participant.common) {
+                    html.push_str(&format!(" - {}", doc));
+                }
+                html.push_str("</li>\n");
+            }
+        }
+        if defs.processes().next().is_none() && defs.collaborations().next().is_none() {
+            html.push_str("<li>No process is shown on this page.</li>\n");
+        }
+        for process in defs.processes() {
+            let name = process.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| process.id.clone());
+            let pool = pool_of.get(process.id.as_str()).map(|p| format!(" in pool {}", escape_html(p))).unwrap_or_default();
+            html.push_str(&format!("<li><strong>{}</strong> (process{}, id <code>{}</code>)", escape_html(&name), pool, escape_html(&process.id)));
+            if let Some(doc) = documentation(&process.common) {
+                html.push_str(&format!(" - {}", doc));
+            }
+            html.push_str("</li>\n");
+        }
+        html.push_str("</ul>\n");
+
+        html.push_str("<h2>Diagram</h2>\n<div class=\"diagram\">\n");
+        html.push_str(&svg);
+        html.push_str("\n</div>\n");
+
+        html.push_str("<h2>Elements</h2>\n<table>\n<thead><tr><th>Name</th><th>Type</th><th>Pool / lane</th><th>Documentation</th></tr></thead>\n<tbody>\n");
+        let rows = element_rows(&defs, &pool_of);
+        for row in &rows {
+            let docs = row.documentation.iter().map(|text| escape_html(text)).collect::<Vec<_>>().join("<br>");
+            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n", escape_html(&row.name), escape_html(&row.kind), escape_html(&row.place), docs));
+        }
+        if rows.is_empty() {
+            html.push_str("<tr><td colspan=\"4\">No flow nodes or sequence flows are shown on this page.</td></tr>\n");
+        }
+        html.push_str("</tbody>\n</table>\n");
+
+        if !exported.notes.is_empty() {
+            html.push_str("<h2>Notes about this drawing</h2>\n<ul>\n");
+            for note in &exported.notes {
+                html.push_str(&format!("<li>{}</li>\n", escape_html(note)));
+            }
+            html.push_str("</ul>\n");
+        }
+
+        html.push_str("<h2>Glossary</h2>\n<dl>\n");
+        for (term, meaning) in GLOSSARY {
+            html.push_str(&format!("<dt><strong>{}</strong></dt><dd>{}</dd>\n", escape_html(term), escape_html(meaning)));
+        }
+        html.push_str("</dl>\n</body>\n</html>\n");
+        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows), xlsx: elements_to_xlsx(&rows)?, notes: exported.notes, title, rows, processes: process_lines(&defs) })
+    }
+
+    /// The process documentation of `page` as a Word document (`.docx`): the sections of
+    /// `bpmn_documentation` (processes, diagram, elements, notes, glossary), with the diagram as a picture.
+    pub fn bpmn_documentation_docx(&self, page: usize) -> Result<Vec<u8>, String> {
+        let made = self.bpmn_documentation(page)?;
+        let png = self.png_with_options(page, 2.0, false).ok_or_else(|| format!("no page {page}"))??;
+        // the size stands at a fixed place in a PNG; the picture is twice the page's pixels
+        let side = |at: usize| png.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).ok_or("the page picture has no size");
+        documentation_to_docx(&made.title, (&png, side(16)? / 2, side(20)? / 2), &made.processes, &made.rows, &made.notes)
+    }
+
     /// Check the process `page` shows (what `export_bpmn` would write) and say what is wrong, in words, with the shape each finding is about.
     pub fn check_bpmn(&self, page: usize) -> Result<Vec<BpmnIssue>, String> {
         let exported = self.export_bpmn(page)?;
@@ -1923,6 +2293,123 @@ impl Engine {
 }
 
 /// The reader's findings as plain sentences.
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
+}
+
+fn format_collaboration(collaboration: &layoutcraft_bpmn::model::Collaboration) -> String {
+    collaboration.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| collaboration.id.clone())
+}
+
+/// The documentation texts of an element, escaped for HTML and separated by line breaks; empty when it has none.
+fn documentation(common: &layoutcraft_bpmn::model::Common) -> Option<String> {
+    let parts: Vec<String> = common.documentation.iter().map(|d| d.text.trim()).filter(|t| !t.is_empty()).map(escape_html).collect();
+    if parts.is_empty() { None } else { Some(parts.join("<br>")) }
+}
+
+fn collect_lanes(set: &layoutcraft_bpmn::model::LaneSet, prefix: Option<&str>, map: &mut HashMap<String, String>) {
+    for lane in &set.lanes {
+        let own = lane.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| lane.id.clone());
+        let name = match prefix {
+            Some(parent) => format!("{parent} / {own}"),
+            None => own,
+        };
+        for node in &lane.flow_node_refs {
+            map.insert(node.clone(), name.clone());
+        }
+        if let Some(child) = &lane.child_lane_set {
+            collect_lanes(child, Some(&name), map);
+        }
+    }
+}
+
+fn place_name(pool: Option<&str>, lane: Option<&str>) -> String {
+    match (pool, lane) {
+        (Some(pool), Some(lane)) => format!("{pool} / {lane}"),
+        (Some(pool), None) => pool.to_string(),
+        (None, Some(lane)) => lane.to_string(),
+        (None, None) => String::new(),
+    }
+}
+
+/// The pool name of each process a named participant refers to.
+fn pool_names(defs: &layoutcraft_bpmn::model::Definitions) -> HashMap<&str, &str> {
+    let mut pool_of = HashMap::new();
+    for collaboration in defs.collaborations() {
+        for participant in &collaboration.participants {
+            if let (Some(process_ref), Some(name)) = (participant.process_ref.as_deref(), participant.name.as_deref().filter(|n| !n.trim().is_empty())) {
+                pool_of.insert(process_ref, name);
+            }
+        }
+    }
+    pool_of
+}
+
+/// The elements table of every process of `defs`.
+fn element_rows(defs: &layoutcraft_bpmn::model::Definitions, pool_of: &HashMap<&str, &str>) -> Vec<ElementRow> {
+    let mut rows = Vec::new();
+    for process in defs.processes() {
+        let mut lanes = HashMap::new();
+        for set in &process.content.lane_sets {
+            collect_lanes(set, None, &mut lanes);
+        }
+        collect_elements(&process.content, pool_of.get(process.id.as_str()).copied(), None, &lanes, &mut rows);
+    }
+    rows
+}
+
+/// The rows of the elements table for `content`: its flow nodes and sequence flows, and those inside its sub-processes, under the
+/// lane that holds the sub-process.
+fn collect_elements(content: &FlowContent, pool: Option<&str>, inherited: Option<&str>, lanes: &HashMap<String, String>, rows: &mut Vec<ElementRow>) {
+    let text = |common: &layoutcraft_bpmn::model::Common| common.documentation.iter().map(|d| d.text.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    for item in &content.items {
+        match item {
+            FlowItem::Node(node) => {
+                let lane = lanes.get(&node.id).map(String::as_str).or(inherited);
+                let name = node.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_default();
+                rows.push(ElementRow { name, kind: type_label(&node_type(node)).to_string(), place: place_name(pool, lane), documentation: text(&node.common) });
+                if let NodeKind::SubProcess(sub) = &node.kind {
+                    collect_elements(&sub.content, pool, lane, lanes, rows);
+                }
+            }
+            FlowItem::Flow(flow) => {
+                let name = flow.name.clone().unwrap_or_default();
+                rows.push(ElementRow { name, kind: "Sequence flow".to_string(), place: place_name(pool, inherited), documentation: text(&flow.common) });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A type name in words for the documentation table.
+fn type_label(xml: &str) -> &'static str {
+    match xml {
+        "task" => "Task",
+        "userTask" => "User task",
+        "serviceTask" => "Service task",
+        "sendTask" => "Send task",
+        "receiveTask" => "Receive task",
+        "manualTask" => "Manual task",
+        "scriptTask" => "Script task",
+        "businessRuleTask" => "Business rule task",
+        "subProcess" => "Sub-process",
+        "adHocSubProcess" => "Ad-hoc sub-process",
+        "transaction" => "Transaction",
+        "callActivity" => "Call activity",
+        "startEvent" => "Start event",
+        "endEvent" => "End event",
+        "intermediateCatchEvent" => "Intermediate catch event",
+        "intermediateThrowEvent" => "Intermediate throw event",
+        "boundaryEvent" => "Boundary event",
+        "exclusiveGateway" => "Exclusive gateway",
+        "inclusiveGateway" => "Inclusive gateway",
+        "parallelGateway" => "Parallel gateway",
+        "eventBasedGateway" => "Event-based gateway",
+        "complexGateway" => "Complex gateway",
+        _ => "Flow node",
+    }
+}
+
 fn report_lines(report: &Report) -> Vec<String> {
     report
         .findings

@@ -69,6 +69,7 @@ is intended to be read before changing the importer or writer.
 - [68 Release checklist](68-release-checklist.md) — collecting highlights, release notes, updating the front page, version and checks
 - [75 ArtCraft practices](75-artcraft-practices.md) â what LayoutCraft adopted from ArtCraft, what was left out, and `cargo xtask artcraft` with its weekly check
 - [76 Regression write-ups](76-regressions.md) â one dated note per non-obvious regression, with the check that would catch it; first entry: obstacle avoidance off by default
+- [77 BPMN MIWG reference results](77-bpmn-miwg.md) - pass, partial and fail for the reference files drawn, rendered and written back (`cargo xtask bpmn-miwg`)
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

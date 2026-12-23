@@ -1842,6 +1842,161 @@ pub(crate) fn replace_connect_rows(
     write_package(package, extras)
 }
 
+/// The value of the `User` row `row_name` of shape `shape_id` on page `page_index` (XML text decoded), if the shape has
+/// one. A User row is ignored by Visio's drawing model and kept with the package; the data link stores which values came
+/// from its table in one (docs/48-features.md).
+pub fn user_value(package: &Package, page_index: usize, shape_id: &str, row_name: &str) -> Result<Option<String>> {
+    let pages = package.pages()?;
+    let page = pages.get(page_index).ok_or_else(|| Error(format!("page {page_index} is out of range")))?;
+    let tree = package.xml(&page.part)?;
+    let Some(shape) = tree.descendants().find(|node| node.tag_name().name() == "Shape" && node.attribute("ID") == Some(shape_id)) else {
+        return Ok(None);
+    };
+    let value = shape
+        .children()
+        .filter(|child| child.tag_name().name() == "Section" && child.attribute("N") == Some("User"))
+        .flat_map(|section| section.children())
+        .find(|row| row.tag_name().name() == "Row" && row.attribute("N") == Some(row_name))
+        .and_then(|row| row.children().find(|cell| cell.tag_name().name() == "Cell" && cell.attribute("N") == Some("Value")))
+        .and_then(|cell| cell.attribute("V").map(str::to_string));
+    Ok(value)
+}
+
+/// Set the `User` row `row_name` of shape `shape_id` on page `page_index` to `value` (a text cell), creating the row and
+/// its `User` section when absent, and return the package bytes. One package write; the caller adopts it into its undo step.
+pub fn set_user_value(package: &Package, page_index: usize, shape_id: &str, row_name: &str, value: &str) -> Result<Vec<u8>> {
+    let pages = package.pages()?;
+    let page = pages.get(page_index).ok_or_else(|| Error(format!("page {page_index} is out of range")))?;
+    let mut xml = package.text(&page.part)?.to_string();
+    let (start, end) = find_shape_range(&xml, shape_id).ok_or_else(|| Error(format!("shape {shape_id} not found")))?;
+    let shape = xml[start..end].to_string();
+    let row = format!("<Row N='{}'><Cell N='Value' V='{}' U='STR'/></Row>", escape_attr(row_name), escape_attr(value));
+    let updated = if let Some((section_start, section_end)) = find_section_range(&shape, "User", "") {
+        match find_row_range(&shape, section_start, section_end, row_name) {
+            Some((row_start, row_end)) => {
+                let row_text = &shape[row_start..row_end];
+                if row_text.contains("N='Value'") || row_text.contains("N=\"Value\"") {
+                    patch_cell_in_range(&shape, row_start, row_end, "Value", value, "V")
+                } else {
+                    let close = shape[row_start..row_end].rfind("</Row>").map_or(row_end, |at| row_start + at);
+                    format!("{}<Cell N='Value' V='{}' U='STR'/>{}", &shape[..close], escape_attr(value), &shape[close..])
+                }
+            }
+            None => {
+                let at = section_end - "</Section>".len();
+                format!("{}{}{}", &shape[..at], row, &shape[at..])
+            }
+        }
+    } else {
+        replace_or_insert_section(&shape, "User", &format!("<Section N='User'>{row}</Section>"))
+    };
+    xml.replace_range(start..end, &updated);
+    let mut extras = BTreeMap::new();
+    extras.insert(page.part.clone(), xml.into_bytes());
+    write_package(package, extras)
+}
+
+/// One item kept from the edited drawing in a partial review merge (see [`merge_review_edits`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewEdit {
+    /// An item that exists only in the edited drawing: its XML (and a connector's glue rows) is copied in.
+    Added { what: String, id: String },
+    /// An item in both drawings: the edited drawing's XML replaces the old one, with its glue rows.
+    Changed { what: String, id: String },
+    /// An item that exists only in the old drawing: it is dropped.
+    Removed { what: String, id: String },
+}
+
+/// The `Connect` rows of `xml` whose `FromSheet` is `from_sheet` (a connector's glue rows), as XML text.
+fn connect_rows_for(xml: &str, from_sheet: &str) -> String {
+    let mut out = String::new();
+    let mut search = 0usize;
+    while let Some(relative) = xml[search..].find("<Connect ") {
+        let tag_start = search + relative;
+        let Some(close) = xml[tag_start..].find('>') else { break };
+        let tag_end = tag_start + close + 1;
+        let tag = &xml[tag_start..tag_end];
+        if attr(tag, "FromSheet").as_deref() == Some(from_sheet) {
+            out.push_str(tag);
+        }
+        search = tag_end;
+    }
+    out
+}
+
+/// Replace the `Connect` rows of `from_sheet` in `xml` with `rows` (XML text), creating `<Connects>` when needed.
+fn replace_connects_in_text(xml: &mut String, from_sheet: &str, rows: &str) {
+    let mut search = 0usize;
+    while let Some(relative) = xml[search..].find("<Connect ") {
+        let tag_start = search + relative;
+        let Some(close) = xml[tag_start..].find('>') else { break };
+        let tag_end = tag_start + close + 1;
+        let tag = &xml[tag_start..tag_end];
+        if attr(tag, "FromSheet").as_deref() == Some(from_sheet) {
+            xml.replace_range(tag_start..tag_end, "");
+            search = tag_start;
+        } else {
+            search = tag_end;
+        }
+    }
+    if !rows.is_empty() {
+        if let Some(end) = xml.rfind("</Connects>") {
+            xml.insert_str(end, rows);
+        } else {
+            let at = xml.rfind("</PageContents>").or_else(|| xml.rfind("</Shapes>").map(|n| n + "</Shapes>".len())).unwrap_or(xml.len());
+            xml.insert_str(at, &format!("<Connects>{rows}</Connects>"));
+        }
+    }
+}
+
+/// The package bytes of a partial review on page `page_index`: the `before` drawing with the selected differences `edits`
+/// taken from the edited (`after`) drawing. An Added or Changed shape or connector takes the XML of `after` (with a
+/// connector's glue rows); a Removed one is dropped from `before` with its glue rows and container references. Everything
+/// else (other items, other parts, page settings) stays as in `before`. A picture or other shape that refers to a page
+/// relationship (`r:id`, `r:embed`, `r:link`) is refused, since its part is not copied.
+pub fn merge_review_edits(before: &Package, after: &Package, page_index: usize, edits: &[ReviewEdit]) -> Result<Vec<u8>> {
+    let pages_before = before.pages()?;
+    let pages_after = after.pages()?;
+    let page_before = pages_before.get(page_index).ok_or_else(|| Error(format!("page {page_index} is out of range")))?;
+    let page_after = pages_after.get(page_index).ok_or_else(|| Error(format!("page {page_index} is out of range in the edited drawing")))?;
+    let mut xml = before.text(&page_before.part)?.to_string();
+    let after_xml = after.text(&page_after.part)?.to_string();
+    for edit in edits {
+        match edit {
+            ReviewEdit::Removed { id, .. } => {
+                xml = remove_shape(&xml, id)?;
+            }
+            ReviewEdit::Added { what, id } | ReviewEdit::Changed { what, id } => {
+                let (start, end) = find_shape_range(&after_xml, id).ok_or_else(|| Error(format!("{what} {id} is not in the edited drawing")))?;
+                let shape = &after_xml[start..end];
+                if shape.contains("r:id=") || shape.contains("r:embed=") || shape.contains("r:link=") {
+                    return Err(Error(format!(
+                        "partial keep cannot copy {what} {id} because it refers to a picture or other page part; keep or reject the whole batch"
+                    )));
+                }
+                let rows = connect_rows_for(&after_xml, id);
+                match edit {
+                    ReviewEdit::Added { .. } => {
+                        if find_shape_range(&xml, id).is_some() {
+                            return Err(Error(format!("{what} {id} already exists in the drawing before the review; keep or reject the whole batch")));
+                        }
+                        let insert = xml.rfind("</Shapes>").ok_or_else(|| Error("page has no root Shapes element".to_string()))?;
+                        xml.insert_str(insert, shape);
+                    }
+                    _ => {
+                        let (bs, be) = find_shape_range(&xml, id).ok_or_else(|| Error(format!("{what} {id} is not in the drawing before the review")))?;
+                        xml.replace_range(bs..be, shape);
+                    }
+                }
+                replace_connects_in_text(&mut xml, id, &rows);
+            }
+        }
+    }
+    let mut extras = BTreeMap::new();
+    extras.insert(page_before.part.clone(), xml.into_bytes());
+    write_package(before, extras)
+}
+
 /// The XML of shape `id` (with everything inside it) as written on page `page_index`.
 pub fn shape_xml(package: &Package, page_index: usize, id: &str) -> Result<String> {
     let pages = package.pages()?;

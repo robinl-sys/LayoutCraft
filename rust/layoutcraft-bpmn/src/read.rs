@@ -540,9 +540,17 @@ fn read_collaboration(element: &Element, ctx: &mut Ctx) -> Collaboration {
 
 // ---- diagram interchange -----------------------------------------------------------------------------------------------------------
 
+/// The largest position or size read from the diagram, in its own units (96 to the inch when drawn): over 10,000 inches, far past
+/// any real diagram, and small enough that the page made to fit the drawing stays a number a renderer can work with.
+const MAX_COORDINATE: f64 = 1_000_000.0;
+
 fn number(element: &Element, name: &str, ctx: &mut Ctx) -> f64 {
     match element.attr(name).map(|value| value.trim().parse::<f64>()) {
-        Some(Ok(value)) if value.is_finite() => value,
+        Some(Ok(value)) if value.is_finite() && value.abs() <= MAX_COORDINATE => value,
+        Some(Ok(value)) if value.is_finite() => {
+            ctx.report.add(FindingKind::Repaired, "", format!("The value of {name} in a diagram element is beyond {MAX_COORDINATE} units; 0 was used."));
+            0.0
+        }
         Some(_) => {
             ctx.report.add(FindingKind::Repaired, "", format!("The value of {name} in a diagram element is not a number; 0 was used."));
             0.0

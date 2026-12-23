@@ -12,6 +12,8 @@ trap 'rm -rf "$OUT"' EXIT
 (cd "$ROOT/rust" && LAYOUTCRAFT_BPMN_DUMP="$OUT" cargo test --offline --release -p layoutcraft-engine --test bpmn_imports >/dev/null)
 # the pages of the reference files written back by the engine (about two and a half minutes; only with the reference files)
 if [ -d "$ROOT/.cache/miwg-bpmn" ]; then
-  (cd "$ROOT/rust" && LAYOUTCRAFT_BPMN_DUMP="$OUT" cargo test --offline --release -p layoutcraft-engine --test bpmn_miwg --test bpmn_pages >/dev/null)
+  # a failing reference test must not stop the validation of what was written; it still fails this script
+  (cd "$ROOT/rust" && LAYOUTCRAFT_BPMN_DUMP="$OUT" cargo test --offline --release --no-fail-fast -p layoutcraft-engine --test bpmn_miwg --test bpmn_pages >/dev/null) || failed=1
 fi
 java "$ROOT/tools/bpmn-schema-check/Validate.java" "$XSD" "$OUT"/*.bpmn
+[ -z "${failed:-}" ] || { echo "The reference tests failed (see above)."; exit 1; }

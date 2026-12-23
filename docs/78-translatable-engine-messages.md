@@ -14,12 +14,13 @@ inside a translated frame ("Could not open {path}: {error}"), so a German status
 
 The app translates the finished English text when it shows it (`rust/layoutcraft-app/src/enginetext.rs`). The tables
 `locales/engine.de.json` and `engine.es.json` map each message as written in the source (`{}` and `{name}` mark values) to its
-translation; 999 messages each. The engine, CLI and MCP results are unchanged, so no engine rule is copied into a host.
+translation; 1172 messages each. The engine, CLI and MCP results are unchanged, so no engine rule is copied into a host.
 
 - A message with values is recognised by its fixed words; several messages joined into one line are split again; a value that is
   itself a message (the error inside "Could not open: ...") is translated too.
 - Applied to: values of `trf` texts, the status line, the check, repair and process-check lists, loss notes of exports, and the
   notes of the table, link and review windows.
+- A second search on 2026-12-23 added the file-reading errors the first one missed (DWG, package and binary Visio readers).
 - A test fails when a key is no longer written by any source file or the marks of a translation differ, so a reworded message
   cannot go stale silently. Nothing forces a NEW message into the tables: it shows in English until added.
 - Left in English: developer notes of the formula functions, debug output, and whatever matches no key.

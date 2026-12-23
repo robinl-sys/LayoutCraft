@@ -36,3 +36,15 @@ Each entry has:
   `cargo xtask craft-libs --online` and `cargo xtask artcraft --online` so that libraries and repository practices have not moved
   unnoticed.
 - **Links.** [66 Connector rerouting](66-connector-reroute.md), [07 Known gaps](07-known-gaps.md) (section 5).
+
+## 2026-12-24: a connector with a loose end could be clicked only near its ends
+
+- **Symptom.** A connector with one end on nothing shows two right-angle turns, but a click or hover on most of that line does
+  nothing.
+- **Cause.** A loose-ended connector is stored as a straight line and turned at right angles only when the scene draws it. The app
+  picked connectors, and drew their selection outline, from the stored route. It was believed that the two were the same line.
+- **Fix or current state.** The app takes the line from the scene (`drawn_connector_line`) for picking, the selection outline and
+  the new hover mark. The stored geometry is unchanged, so such a connector has no handles on its segments.
+- **Check that would catch it.** `a_connector_with_a_loose_end_is_marked_and_picked_along_the_line_it_is_drawn_as` in
+  `layoutcraft-app`.
+- **Cross-repository sync points.** None.

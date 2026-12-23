@@ -267,7 +267,7 @@ impl LayoutCraftApp {
                 let current = i18n::language();
                 let mut chosen = current.clone();
                 egui::ComboBox::from_id_salt("options-language").selected_text(i18n::language_name(&current)).show_ui(ui, |ui| {
-                    for code in i18n::languages() {
+                    for &code in i18n::offered() {
                         ui.selectable_value(&mut chosen, code.to_string(), i18n::language_name(code));
                     }
                 })
@@ -276,7 +276,7 @@ impl LayoutCraftApp {
                 if chosen != current {
                     language_changed = Some(chosen);
                 }
-                if i18n::languages().len() < 2 {
+                if i18n::offered().len() < 2 {
                     ui.label(egui::RichText::new(i18n::tr("options.language_note")).small().weak());
                 }
             });

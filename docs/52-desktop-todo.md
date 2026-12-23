@@ -344,7 +344,11 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
 
 - `i18n::tr(key)` gives the text in the language in use, else in English, else the key itself (a missing translation shows English, a missing key shows
   its name, never a blank or a crash). `trf(key, &[(name, value)])` also puts values in.
-- The language comes from `language.txt` in the settings folder (one code, read at start; English when the file or the code is missing). Options > Appearance and language shows a Language choice listing the languages in the tables; only English is built in so far, so it is the only entry.
+- The language comes from `language.txt` in the settings folder (one code, read at start; English when the file or the code is missing). Options > Appearance and language shows a Language choice listing the reviewed languages, so far only English.
+- **German and Spanish (2026-12-23):** `locales/de.json` and `locales/es.json` translate every key (formal "Sie" and "usted"). They were written by
+  an AI agent and **no native speaker has read them**, so Options does not offer them: write `de` or `es` into `language.txt` to try one. To
+  release a language, have it read, add its code to `REVIEWED` in `i18n.rs` and record the reviewer here. Not checked: whether the longer texts
+  fit their windows and ribbon. Engine messages stay English.
 - **The check** (a unit test, so `cargo test -p layoutcraft-app` in CI runs it): every language has every key of English and no more, each text keeps
   the same `{placeholders}` (in any order), and every `i18n::tr("key")` or `trf("key", ..)` in any app source file names a key English has; a second test fails when words are written straight into a widget
   or the status line. Names the program also compares (ribbon tabs, groups and commands, shortcuts, help rows, arrowheads, colour modes) are translated where shown

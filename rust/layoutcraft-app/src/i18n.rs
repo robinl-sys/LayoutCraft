@@ -10,7 +10,12 @@ use std::collections::BTreeMap;
 use std::sync::{OnceLock, RwLock};
 
 /// The languages built in: code and file text. English first.
-const TABLES: &[(&str, &str)] = &[("en", include_str!("../locales/en.json"))];
+const TABLES: &[(&str, &str)] =
+    &[("en", include_str!("../locales/en.json")), ("de", include_str!("../locales/de.json")), ("es", include_str!("../locales/es.json"))];
+
+/// The languages a native speaker has read through (see docs/52): the ones Options offers. The others are built in and can be
+/// chosen in `language.txt` to be read.
+const REVIEWED: &[&str] = &["en"];
 
 static CURRENT: RwLock<String> = RwLock::new(String::new());
 
@@ -19,10 +24,17 @@ pub(crate) fn languages() -> Vec<&'static str> {
     TABLES.iter().map(|(code, _)| *code).collect()
 }
 
+/// The languages Options offers: the reviewed ones.
+pub(crate) fn offered() -> &'static [&'static str] {
+    REVIEWED
+}
+
 /// The name of a language in its own words, for the language choice.
 pub(crate) fn language_name(code: &str) -> &'static str {
     match code {
         "en" => "English",
+        "de" => "Deutsch",
+        "es" => "Español",
         _ => "Unknown",
     }
 }
@@ -41,8 +53,8 @@ pub(crate) fn set_language(code: &str) {
     }
 }
 
-/// Read the language the person chose (`language.txt` in the settings folder: one language code; hand-written until Options offers a second
-/// language). Not read in tests. No file, or a code that is not built in: English.
+/// Read the language the person chose (`language.txt` in the settings folder: one language code; hand-written for a language Options does not
+/// offer yet). Not read in tests. No file, or a code that is not built in: English.
 pub(crate) fn init() {
     #[cfg(not(test))]
     if let Some(code) = crate::settings::read_text("language.txt") {
@@ -180,7 +192,7 @@ mod tests {
     #[test]
     fn an_untranslated_key_falls_back_to_english_and_an_unknown_one_to_itself() {
         assert_eq!(trf("disk.gone", &[("name", "plan.vsdx")]), "plan.vsdx is not there any more: it was moved, renamed or deleted.");
-        assert_eq!(text_in("de", "disk.title"), "The file changed on disk", "no German table: English");
+        assert_eq!(text_in("fr", "disk.title"), "The file changed on disk", "no French table: English");
         assert_eq!(tr("no.such.key"), "no.such.key");
         set_language("xx");
         assert_eq!(language(), "en", "an unknown language leaves English");

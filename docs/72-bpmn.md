@@ -90,6 +90,8 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
   read, refused or missing is named in the losses. The browser build does not read imported files and says so.
 - **Drill-down (2026-12-23).** A drawn sub-process or call activity whose content has a diagram page of its own (in this file or an
   imported one) gets a page link to that page: Ctrl+click follows it and Back returns. No page is made for content without a diagram.
+- **Diagram-interchange limits.** A black-box pool (no process) is drawn as an empty pool, also when the file has no diagram, and message
+  flows may end on it. Participant bands belong to choreography diagrams, which are kept as written and not drawn.
 - **Kept from the file.** A drawing made by `import_bpmn` remembers the model of its file (`BpmnSource`, dropped when another document is opened). An
   export merges back, by element id, what the page cannot say: conditions, default flows, timer values and message references of event definitions,
   call targets, loop details, documentation and extension content, the ids of processes and the collaboration, and the root elements the page has

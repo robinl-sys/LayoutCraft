@@ -662,6 +662,7 @@ fn plan_without_diagram(defs: &Definitions) -> Plan {
                 name: participant.name.clone().unwrap_or_default(),
                 label_rect: None,
             });
+            drawn.insert(participant.id.clone());
         }
         // data and annotations: a strip under the row, or next to what they are tied to
         let mut strip = left;
@@ -713,6 +714,13 @@ fn plan_without_diagram(defs: &Definitions) -> Plan {
             }
         }
         row_top += pool_height + if strip > left { 80.0 } else { 20.0 } + 30.0;
+    }
+    // a pool that shows no process (a black box) is a band of its own, so that message flows can end on it
+    let widest = plan.items.iter().filter(|item| item.type_name == "participant").map(|item| item.rect.2).fold(400.0, f64::max);
+    for (participant, _) in pools.iter().filter(|(_, process)| process.is_none()) {
+        plan.items.push(Item { id: participant.id.clone(), type_name: "participant".into(), spec: Spec::Pool { horizontal: true }, rect: (20.0, row_top, widest, 60.0), name: participant.name.clone().unwrap_or_default(), label_rect: None });
+        drawn.insert(participant.id.clone());
+        row_top += 110.0;
     }
     for flow in defs.collaborations().flat_map(|c| c.message_flows.iter()) {
         if drawn.contains(&flow.source_ref) && drawn.contains(&flow.target_ref) {

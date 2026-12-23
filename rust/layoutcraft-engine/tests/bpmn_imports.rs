@@ -29,8 +29,8 @@ fn an_imported_process_is_drawn_in_its_pool_and_written_back() {
     assert!(written.contains("Charge the card") && !written.contains("<bpmn:import"), "one file holds both: {written}");
 
     let mut alone = Engine::default();
-    let why = alone.import_bpmn(MAIN.as_bytes(), "Main").err().expect("the pool alone has nothing to draw");
-    assert!(why.contains("was not read"), "without a loader it says so: {why}");
+    let made = alone.import_bpmn(MAIN.as_bytes(), "Main").unwrap();
+    assert!(made.losses.iter().any(|line| line.contains("was not read")), "without a loader it says so: {:?}", made.losses);
 }
 
 #[test]
@@ -52,4 +52,24 @@ fn a_call_activity_links_to_the_page_that_shows_the_process_it_calls() {
     let call = engine.document().unwrap().pages[0].shapes.iter().find(|shape| shape.label.contains("Take payment")).and_then(|shape| shape.visio_id.clone()).unwrap();
     let links = engine.hyperlinks_json(0, &call).unwrap();
     assert!(links.contains("\"subAddress\":\"Payment\""), "{links}");
+}
+
+#[test]
+fn a_message_flow_to_a_black_box_pool_is_drawn_and_kept() {
+    let main = r#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="urn:layoutcraft:main">
+  <bpmn:collaboration id="C">
+    <bpmn:participant id="Us" name="Shop" processRef="Order"/>
+    <bpmn:participant id="Them" name="Bank"/>
+    <bpmn:messageFlow id="Ask" name="Payment request" sourceRef="Send" targetRef="Them"/>
+  </bpmn:collaboration>
+  <bpmn:process id="Order"><bpmn:sendTask id="Send" name="Ask the bank"/></bpmn:process>
+</bpmn:definitions>"#;
+    let mut engine = Engine::default();
+    let made = engine.import_bpmn(main.as_bytes(), "Main").unwrap();
+    assert_eq!(made.connectors, 1, "{:?}", made.losses);
+    let written = engine.export_bpmn(0).unwrap();
+    for part in ["messageFlow", "sourceRef=\"Send\"", "targetRef=\"Them\"", "name=\"Bank\""] {
+        assert!(written.text.contains(part), "{part} is kept: {}", written.text);
+    }
 }

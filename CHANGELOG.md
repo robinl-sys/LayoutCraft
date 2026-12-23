@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- BPMN: a file without a diagram now draws its black-box pools and the message flows to them (#354).
 - BPMN: a sub-process or call activity with a diagram page of its own links to it (Ctrl+click opens it, Back returns) (#354).
 - BPMN: a file that imports other BPMN files beside or below it is opened with their content, in the desktop app and MCP `import_bpmn` (#354).
 - Export a page with UML classes as a Mermaid class diagram, in File > Export and MCP `export` `mermaid-classes` (#354).

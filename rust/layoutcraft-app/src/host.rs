@@ -183,14 +183,14 @@ mod tests {
 }
 
 std::thread_local! {
-    static UNAVAILABLE: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
+    static UNAVAILABLE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// A command asked for something the browser build cannot do yet (a file dialog other than the drawing and stencil choosers). The words
 /// name the command; the app shows them in the status line through `take_unavailable` (AGENTS rule 7: no silent "nothing chosen").
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn unavailable(what: &'static str) {
-    UNAVAILABLE.with(|slot| *slot.borrow_mut() = Some(what));
+pub(crate) fn unavailable(what: &str) {
+    UNAVAILABLE.with(|slot| *slot.borrow_mut() = Some(what.to_string()));
 }
 
 /// Whether files are named by paths that can be typed, listed and opened again: not in the browser.
@@ -204,6 +204,6 @@ pub(crate) fn no_folders_note() -> Option<String> {
 }
 
 /// The command that could not be served since the last call, if any.
-pub(crate) fn take_unavailable() -> Option<&'static str> {
+pub(crate) fn take_unavailable() -> Option<String> {
     UNAVAILABLE.with(|slot| slot.borrow_mut().take())
 }

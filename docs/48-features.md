@@ -107,9 +107,8 @@ What LayoutCraft does today. For what is missing or inexact, see [Known gaps](07
 The browser build is the same egui app compiled to WebAssembly ([71](71-browser-host.md)); there is no separate browser
 shell and no separate ribbon. File > Open, a dropped drawing, File > New tab, Save as a download, the export formats as
 downloads and File > Open model JSON work; palette, quick access toolbar, Quick Shapes counts, the metric/US choice and
-language are kept in the browser's local storage. Not available yet: printing (it says to export a PDF), opening a second
-file (Open in new tab), Check a file, Open and Repair, Compare File, the template chooser (built-in templates work),
-Insert Picture and adding SVG files; those say "not available in the browser yet" in the status line. Folder-backed
+language are kept in the browser's local storage. Not available yet: printing (it says to export a PDF) and listing the stencils of the My Shapes folder. The other file choosers (Open in new tab, Check a file, Open and Repair,
+Compare File, Insert Picture, table, template and SVG files) use the browser's chooser since 2026-12-23, not tried in a browser. Folder-backed
 settings (recent list, opened stencils, My Shapes, template folder), AutoRecover and version history remember nothing there.
 Commands the app lacks are left out of the ribbon on both hosts (`ribbon::is_built`).
 
@@ -212,8 +211,10 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
 - **Clusters (2026-12-21):** containers and lists on the page become `subgraph cluster_<id> { label="..."; ... }` blocks (the
   container's or list's own text labels the cluster; its shape is not a node), with the shapes they hold written inside; nested
   containers or lists are written inside their outer cluster (noted). Test `dot_writes_containers_and_lists_as_cluster_subgraphs`.
-- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model), HTML-like labels,
-  `record` field shapes, edge ports.
+- **HTML-like and record labels (2026-12-23):** an HTML-like label (`<...>`) is read as its words, a line per `<br/>` and table row, without
+  formatting or table lines; until then such a file was refused. A `record` or `Mrecord` label shows one field per line.
+- **Not built:** a window inside the app (desktop File > Open opens `.dot`/`.gv` as a new drawing, 2026-12-19; the table window is the model),
+  record fields as separate shapes, edge ports.
 
 ## GraphML reader (todo T4-07, engine and MCP)
 
@@ -243,7 +244,10 @@ refusing a DTD.
   contains (nested containers or lists are flattened into the outer node's graph and noted); since 2026-12-23 the reader draws a node with a
   graph of its own as a titled frame round what it holds (a plain rectangle, not a container). Test
   `graphml_writes_containers_and_lists_as_nested_graphs`.
-- **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), layout coordinates or colours/fonts/styles, GraphML ports,
+- **Positions (2026-12-23):** when every node has a finite `x` and `y` (node keys with those names), the nodes are placed accordingly, scaled until no
+  two boxes overlap (at most 100 in across), y growing downwards. The units are unknown, so only the relative places are kept. Test
+  `tests/graphml_import.rs`.
+- **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), colours/fonts/styles, coordinates in a tool's own extension, GraphML ports,
   hyperedges.
 
 ## Export to a presentation (todo T4-01, engine, MCP and desktop)

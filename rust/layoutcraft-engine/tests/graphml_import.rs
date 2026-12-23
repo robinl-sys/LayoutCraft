@@ -39,3 +39,24 @@ fn a_graphml_graph_becomes_a_page_of_shapes_and_connectors_in_one_undo_step() {
     engine.undo().unwrap();
     assert_eq!(engine.page_count(), Some(1));
 }
+
+#[test]
+fn nodes_with_x_and_y_are_drawn_where_the_file_puts_them_without_overlap() {
+    let text = r#"<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+  <key id="l" for="node" attr.name="label"/><key id="x" for="node" attr.name="x"/><key id="y" for="node" attr.name="y"/>
+  <graph edgedefault="directed">
+    <node id="a"><data key="l">A</data><data key="x">0</data><data key="y">0</data></node>
+    <node id="b"><data key="l">B</data><data key="x">10</data><data key="y">0</data></node>
+    <node id="c"><data key="l">C</data><data key="x">10</data><data key="y">20</data></node>
+    <edge source="a" target="c"/>
+  </graph>
+</graphml>"#;
+    let mut engine = layoutcraft_engine::Engine::default();
+    engine.new_blank(8.0, 6.0, false, "P").unwrap();
+    let made = engine.import_graphml(text, "G").unwrap();
+    let shapes = &engine.document().unwrap().pages[made.page].shapes;
+    let at = |label: &str| shapes.iter().find(|shape| shape.label == label).expect("a shape with the label");
+    let (a, b, c) = (at("A"), at("B"), at("C"));
+    assert!(b.x >= a.x + a.w && (b.y - a.y).abs() < 0.01, "B is beside A, not over it");
+    assert!((c.x - b.x).abs() < 0.01 && c.y > b.y + b.h, "C is below B in the scene");
+}

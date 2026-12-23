@@ -68,58 +68,72 @@ Task
 Task, loop
 Task, parallel multi-instance
 Task, sequential multi-instance
+Task, compensation
 User task
 User task, loop
 User task, parallel multi-instance
 User task, sequential multi-instance
+User task, compensation
 Service task
 Service task, loop
 Service task, parallel multi-instance
 Service task, sequential multi-instance
+Service task, compensation
 Send task
 Send task, loop
 Send task, parallel multi-instance
 Send task, sequential multi-instance
+Send task, compensation
 Receive task
 Receive task, loop
 Receive task, parallel multi-instance
 Receive task, sequential multi-instance
+Receive task, compensation
 Manual task
 Manual task, loop
 Manual task, parallel multi-instance
 Manual task, sequential multi-instance
+Manual task, compensation
 Script task
 Script task, loop
 Script task, parallel multi-instance
 Script task, sequential multi-instance
+Script task, compensation
 Business rule task
 Business rule task, loop
 Business rule task, parallel multi-instance
 Business rule task, sequential multi-instance
+Business rule task, compensation
 Collapsed sub-process
 Collapsed sub-process, loop
 Collapsed sub-process, parallel multi-instance
 Collapsed sub-process, sequential multi-instance
+Collapsed sub-process, compensation
 Collapsed event sub-process
 Collapsed event sub-process, loop
 Collapsed event sub-process, parallel multi-instance
 Collapsed event sub-process, sequential multi-instance
+Collapsed event sub-process, compensation
 Collapsed transaction
 Collapsed transaction, loop
 Collapsed transaction, parallel multi-instance
 Collapsed transaction, sequential multi-instance
+Collapsed transaction, compensation
 Collapsed call activity
 Collapsed call activity, loop
 Collapsed call activity, parallel multi-instance
 Collapsed call activity, sequential multi-instance
+Collapsed call activity, compensation
 Collapsed ad-hoc sub-process
 Collapsed ad-hoc sub-process, loop
 Collapsed ad-hoc sub-process, parallel multi-instance
 Collapsed ad-hoc sub-process, sequential multi-instance
+Collapsed ad-hoc sub-process, compensation
 Call activity
 Call activity, loop
 Call activity, parallel multi-instance
 Call activity, sequential multi-instance
+Call activity, compensation
 Expanded sub-process
 Expanded event sub-process
 Expanded transaction

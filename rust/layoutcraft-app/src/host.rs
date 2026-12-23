@@ -33,6 +33,24 @@ pub(crate) enum Pick {
     Stencil,
     /// A LayoutCraft model JSON file to open as a new drawing.
     Model,
+    /// A picture or SVG file to put on the shown page (Insert > Picture).
+    Picture,
+    /// A CSV or workbook file for the window that makes shapes from a table.
+    Table,
+    /// The same for the window that links data to shapes.
+    LinkTable,
+    /// A drawing file to check for damage (File > Check a file).
+    Check,
+    /// A drawing file to open a repaired copy of (File > Open and Repair).
+    Repair,
+    /// A drawing to compare the open one with (Review > Compare File).
+    Compare,
+    /// A drawing to open in a new tab.
+    NewTab,
+    /// A template file to start a new drawing from.
+    Template,
+    /// An SVG file to make a new stencil from.
+    StencilSvg,
 }
 
 impl Pick {
@@ -43,6 +61,13 @@ impl Pick {
             Pick::Drawing => ".vsdx,.vstx,.vsdm,.vstm,.vsd,.vss,.vst,.vdx,.vsx,.vtx,.excalidraw,.drawio,.bpmn,.bpm,.dxf,.mmd,.mermaid,.dot,.gv,.graphml,.json",
             Pick::Stencil => ".vssx,.vss,.vsx",
             Pick::Model => ".json",
+            Pick::Picture => ".png,.jpg,.jpeg,.gif,.bmp,.svg",
+            Pick::Table | Pick::LinkTable => ".csv,.tsv,.txt,.xlsx,.xlsm,.xltx,.xltm,.xlsb",
+            Pick::Check | Pick::Repair => ".vsdx,.vstx,.vsdm,.vstm,.vssx",
+            Pick::Compare => ".vsdx,.vstx,.vsdm,.vstm,.vsd,.vdx",
+            Pick::NewTab => Pick::Drawing.accept(),
+            Pick::Template => ".vstx,.vst,.vtx,.vsdx",
+            Pick::StencilSvg => ".svg",
         }
     }
 }

@@ -4,7 +4,7 @@
 //! `Import::losses`. The drawing is the layered one of the Mermaid reader (`Engine::draw_flowchart`).
 use crate::mermaid::{Edge, Flowchart, Import, Node, Shape, Subgraph, MAX_BYTES, MAX_NODES};
 use crate::Engine;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The deepest nesting of clusters that is read.
 const MAX_DEPTH: usize = 32;
@@ -14,6 +14,54 @@ enum Tok {
     Id(String),
     Punct(char),
     Arrow,
+}
+
+/// The words of an HTML-like label: a line per `<br/>` and per table row, cells apart by a space, every other tag dropped.
+fn plain_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            rest = &rest[open..];
+            break;
+        };
+        let tag = rest[open + 1..open + close].trim().to_ascii_lowercase();
+        let name = tag.trim_start_matches('/').split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("");
+        if name == "br" || (name == "tr" && tag.starts_with('/')) {
+            out.push('\n');
+        } else if name == "td" && tag.starts_with('/') {
+            out.push(' ');
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    let out = out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&nbsp;", " ").replace("&amp;", "&");
+    lines_of(&out)
+}
+
+/// The non-empty lines of `text`, their runs of white space as one space.
+fn lines_of(text: &str) -> String {
+    text.split('\n').map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// The fields of a `record` label (`a|{b|<port> c}`) one below the other, without the braces and port names.
+fn record_text(label: &str) -> String {
+    let mut out = String::new();
+    let mut chars = label.chars();
+    let mut port = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.extend(chars.next()),
+            '<' => port = true,
+            '>' if port => port = false,
+            _ if port => {}
+            '{' | '}' => {}
+            '|' => out.push('\n'),
+            other => out.push(other),
+        }
+    }
+    lines_of(&out)
 }
 
 fn lex(text: &str) -> Result<Vec<(Tok, usize)>, String> {
@@ -72,6 +120,24 @@ fn lex(text: &str) -> Result<Vec<(Tok, usize)>, String> {
             }
             i += 1;
             out.push((Tok::Id(value), start_line));
+        } else if c == '<' {
+            // an HTML-like string runs to the `>` that matches this `<`
+            let (start_line, start) = (line, i + 1);
+            let mut depth = 1usize;
+            while depth > 0 {
+                i += 1;
+                match chars.get(i) {
+                    None => return Err(format!("line {start_line}: an HTML label is not closed")),
+                    Some('<') => depth += 1,
+                    Some('>') => depth -= 1,
+                    Some('\n') => line += 1,
+                    Some(_) => {}
+                }
+            }
+            // the line breaks of the source are only spaces in HTML
+            let inner: String = chars[start..i].iter().map(|&c| if c == '\n' { ' ' } else { c }).collect();
+            i += 1;
+            out.push((Tok::Id(plain_text(&inner)), start_line));
         } else if c == '-' && matches!(chars.get(i + 1), Some('>') | Some('-')) {
             out.push((Tok::Arrow, line));
             i += 2;
@@ -102,6 +168,8 @@ struct Reader {
     edges: Vec<Edge>,
     losses: Vec<String>,
     direction: String,
+    /// The nodes of a `record` shape: their labels are split into fields at the end.
+    records: HashSet<usize>,
     /// The clusters, and the ones whose `{ }` is being read (innermost last).
     clusters: Vec<Subgraph>,
     open: Vec<usize>,
@@ -176,6 +244,11 @@ impl Reader {
             match key.as_str() {
                 "label" => self.nodes[node].label = value.replace("\\n", "\n").replace("\\l", "\n").replace("\\r", "\n"),
                 "shape" => {
+                    if matches!(value.as_str(), "record" | "Mrecord") {
+                        self.records.insert(node);
+                    } else {
+                        self.records.remove(&node);
+                    }
                     self.nodes[node].shape = match value.as_str() {
                         "box" | "rect" | "rectangle" | "square" | "plaintext" | "plain" | "none" | "note" | "tab" | "folder" | "box3d" | "component" => Shape::Rect,
                         "ellipse" | "oval" | "circle" | "doublecircle" | "egg" | "point" => Shape::Circle,
@@ -352,7 +425,7 @@ pub fn parse(text: &str) -> Result<Flowchart, String> {
         return Err("the text does not start with digraph or graph: this is not DOT".to_string());
     }
     let toks = lex(text)?;
-    let mut reader = Reader { toks, at: 0, nodes: Vec::new(), index: HashMap::new(), edges: Vec::new(), losses: Vec::new(), direction: "TD".to_string(), clusters: Vec::new(), open: Vec::new() };
+    let mut reader = Reader { toks, at: 0, nodes: Vec::new(), index: HashMap::new(), edges: Vec::new(), losses: Vec::new(), direction: "TD".to_string(), clusters: Vec::new(), open: Vec::new(), records: HashSet::new() };
     let mut directed = true;
     if matches!(reader.peek(), Some(Tok::Id(word)) if word == "strict") {
         reader.at += 1;
@@ -387,6 +460,12 @@ pub fn parse(text: &str) -> Result<Flowchart, String> {
     if !directed {
         reader.lose("an undirected graph is drawn with arrows from the first node to the second".to_string());
     }
+    for &node in &reader.records {
+        // a record without a label of its own shows its name
+        if reader.nodes[node].label != reader.nodes[node].id {
+            reader.nodes[node].label = record_text(&reader.nodes[node].label);
+        }
+    }
     let mut chart = Flowchart::from_parts(&reader.direction, reader.nodes, reader.edges, reader.losses);
     chart.subgraphs = reader.clusters;
     Ok(chart)
@@ -410,6 +489,15 @@ mod tests {
         assert_eq!(chart.direction(), "LR");
         assert_eq!(chart.node_count(), 5);
         assert_eq!(chart.edge_count(), 2 + 2);
+    }
+
+    #[test]
+    fn html_and_record_labels_are_read_as_lines_of_text() {
+        let chart = parse("digraph { a [label=<<table><tr><td><b>Order</b></td></tr>\n <tr><td>id &amp; total</td></tr></table>>]; b [shape=record, label=\"{Name|<f1> size\\|max}\"]; a -> b [label=<x<br/>y>] }").unwrap();
+        assert_eq!(chart.nodes()[0].label, "Order\nid & total");
+        assert_eq!(chart.nodes()[1].label, "Name\nsize|max");
+        assert_eq!(chart.edges()[0].label, "x\ny");
+        assert!(parse("digraph { a [label=<b] }").unwrap_err().contains("not closed"));
     }
 
     #[test]

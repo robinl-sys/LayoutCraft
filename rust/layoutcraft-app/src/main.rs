@@ -21,6 +21,7 @@ mod colourpicker;
 mod versions;
 mod connectors;
 mod connpoints;
+mod enginetext;
 mod filepage;
 mod filewatch;
 mod i18n;
@@ -7632,6 +7633,74 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.app.eyedropper && driver.app.engine.undo_depth() == depth, "one pick, nothing drawn or changed");
     }
 
+    /// Insert > Picture in the browser: the chooser's answer goes on the page and does not replace the drawing; a dropped SVG too.
+    #[test]
+    fn a_picture_the_browser_read_is_put_on_the_shown_page() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="80" height="60" fill="#3366cc"/></svg>"##;
+        let count = |driver: &Driver| driver.app.engine.document().unwrap().pages[0].shapes.len();
+        for kind in [crate::host::Pick::Picture, crate::host::Pick::Drawing] {
+            let before = count(&driver);
+            driver.app.take_read(&ctx, crate::host::Read { kind, name: "chosen.svg".into(), bytes: Ok(svg.to_vec()) });
+            assert!(count(&driver) > before && driver.app.pending_open.is_none(), "{}", driver.app.status);
+        }
+    }
+
+    /// The browser's answers for File > Check a file, Open and Repair and the table windows go there and do not replace the drawing.
+    #[test]
+    fn files_the_browser_read_reach_the_check_repair_and_table_windows() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let mut maker = layoutcraft_engine::Engine::new();
+        maker.new_blank(5.0, 4.0, false, "Chosen").unwrap();
+        let drawing = maker.export().unwrap().to_vec();
+        let read = |kind, name: &str, bytes: &[u8]| crate::host::Read { kind, name: name.into(), bytes: Ok(bytes.to_vec()) };
+        let page = |driver: &Driver| driver.app.engine.document().unwrap().pages[0].name.clone();
+        let before = page(&driver);
+        driver.app.take_read(&ctx, read(crate::host::Pick::Check, "chosen.vsdx", &drawing));
+        assert!(driver.app.package_report.is_some() && page(&driver) == before, "{}", driver.app.status);
+        driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: String::new(), id_column: 1, label_column: 1, parent_column: 0, has_header: true, note: String::new() });
+        driver.app.take_read(&ctx, read(crate::host::Pick::Table, "people.csv", b"id,name\n1,Ada"));
+        assert!(driver.app.table_window.as_ref().is_some_and(|window| window.text.contains("Ada") && window.path == "people.csv"));
+        driver.app.take_read(&ctx, read(crate::host::Pick::Compare, "old.vsdx", &drawing));
+        assert!(page(&driver) == before && driver.app.compare_open && driver.app.compare_name == "old.vsdx", "{}", driver.app.status);
+        driver.app.dirty = true;
+        driver.app.take_read(&ctx, read(crate::host::Pick::Repair, "chosen.vsdx", &drawing));
+        assert!(driver.app.pending_open.is_some() && page(&driver) == before, "asks before it replaces unsaved changes");
+        driver.app.run_action(&ctx, None, Some(crate::Action::ConfirmDiscard));
+        assert_eq!(page(&driver), "Chosen", "{}", driver.app.status);
+        assert!(driver.app.loaded_path.is_none(), "the repaired copy has no file to write over");
+    }
+
+    /// The browser's answers for a new tab, a template file and a stencil from SVG.
+    #[test]
+    fn files_the_browser_read_open_a_tab_start_from_a_template_and_make_a_stencil() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let mut maker = layoutcraft_engine::Engine::new();
+        maker.new_blank(5.0, 4.0, false, "Chosen").unwrap();
+        let drawing = maker.export().unwrap().to_vec();
+        let read = |kind, name: &str, bytes: &[u8]| crate::host::Read { kind, name: name.into(), bytes: Ok(bytes.to_vec()) };
+        let page = |driver: &Driver| driver.app.engine.document().unwrap().pages[0].name.clone();
+        let before = page(&driver);
+        driver.app.take_read(&ctx, read(crate::host::Pick::NewTab, "chosen.vsdx", &drawing));
+        assert!(driver.app.tabs.len() == 2 && page(&driver) == "Chosen", "{}", driver.app.status);
+        driver.app.switch_tab(&ctx, 0);
+        assert_eq!(page(&driver), before, "the first tab is as it was");
+        driver.app.dirty = true;
+        driver.app.take_read(&ctx, read(crate::host::Pick::Template, "chosen.vstx", &drawing));
+        assert!(driver.app.pending_open.is_some() && page(&driver) == before, "asks before it replaces unsaved changes");
+        driver.app.run_action(&ctx, None, Some(crate::Action::ConfirmDiscard));
+        assert!(page(&driver) == "Chosen" && driver.app.loaded_path.is_none(), "{}", driver.app.status);
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="80" height="60" fill="#3366cc"/></svg>"##;
+        let stencils = driver.app.stencils.len();
+        driver.app.take_read(&ctx, read(crate::host::Pick::StencilSvg, "box.svg", svg));
+        assert_eq!(driver.app.stencils.len(), stencils + 1, "{}", driver.app.status);
+    }
+
     /// A drawing the browser read while the open one has unsaved changes waits for the discard question.
     #[test]
     fn a_chosen_file_over_unsaved_changes_asks_before_it_replaces_the_drawing() {
@@ -11369,6 +11438,13 @@ fn stencil_memory_file() -> Option<std::path::PathBuf> {
 }
 
 /// Whether a master name matches the pane's search text (case-insensitive substring; empty matches all).
+/// The name a shape of stencil `index` is shown by. The built-in BPMN shapes are translated; the engine, the files and what is
+/// remembered between sessions keep the English name.
+fn shown_master_name(stencils: &[StencilEntry], index: usize, name: &str) -> String {
+    let bpmn = stencils.iter().any(|stencil| stencil.index == index && stencil.path.is_none() && stencil.name == "BPMN");
+    if bpmn { i18n::named("bpmnshape", name, name) } else { name.to_string() }
+}
+
 fn master_matches(name: &str, search: &str) -> bool {
     let needle = search.trim().to_lowercase();
     needle.is_empty() || name.to_lowercase().contains(&needle)
@@ -11431,6 +11507,11 @@ struct LinkWindow {
 fn table_file_text(engine: &Engine, path: &str) -> Result<String, String> {
     let path = path.trim();
     let bytes = std::fs::read(path).map_err(|error| i18n::trf("app.could_not_read_the_file", &[("error", &error.to_string())]))?;
+    table_bytes_text(engine, path, bytes)
+}
+
+/// The text of the table file named `path` that holds `bytes`: a workbook's first sheet, or else UTF-8 text.
+fn table_bytes_text(engine: &Engine, path: &str, bytes: Vec<u8>) -> Result<String, String> {
     let extension = Path::new(path).extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     if ["xlsx", "xlsm", "xltx", "xltm", "xlsb"].contains(&extension.as_str()) {
         engine.table_text_from_workbook(&bytes, None)
@@ -11555,6 +11636,10 @@ enum PendingOpen {
     Template(String),
     /// A drawing already read, by its name and contents (the browser's file chooser and drop).
     Bytes(PathBuf, Vec<u8>),
+    /// A file to open a repaired copy of, already read (the browser build).
+    RepairBytes(PathBuf, Vec<u8>),
+    /// A template file to start a new drawing from, already read (the browser build).
+    TemplateBytes(PathBuf, Vec<u8>),
 }
 
 /// The style values the inspector edits for the selected shape; "Apply style" writes the ones that changed (one undo step).
@@ -11739,7 +11824,7 @@ fn diagram_import_notice(kind: &str, made: &layoutcraft_engine::mermaid::Import)
     let mut said = i18n::trf("app.drew_nodes_and_connections_from_the", &[("nodes", &made.nodes.to_string()), ("connectors", &made.connectors.to_string()), ("kind", &kind.to_string())]);
     if !made.losses.is_empty() {
         said.push_str(". ");
-        said.push_str(&made.losses.join(" "));
+        said.push_str(&i18n::engine(&made.losses.join(" ")));
     }
     said
 }
@@ -11781,7 +11866,7 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
         })
     } else if ext == "bpmn" {
         engine.export_bpmn(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.text.into_bytes(), i18n::trf("app.the_page_as_a_bpmn_2", &[("notes", &notes.to_string())]))
         })
     } else if ext == "pptx" {
@@ -11791,7 +11876,7 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
         })
     } else if ext == "mmd" {
         engine.export_mermaid(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.text.into_bytes(), i18n::trf("app.node_s_link_s_in_a", &[("nodes", &made.nodes.to_string()), ("links", &made.links.to_string()), ("notes", &notes.to_string())]))
         })
     } else if ext == "dot" {
@@ -11800,29 +11885,29 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
         engine.export_graphml(page).map(|graph| (graph.text.into_bytes(), i18n::trf("app.the_page_as_graphml_node_s", &[("nodes", &graph.nodes.to_string()), ("edges", &graph.edges.to_string())])))
     } else if ext == "html-doc" {
         engine.bpmn_documentation(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.html.into_bytes(), i18n::trf("app.the_page_as_bpmn_process_documentation", &[("notes", &notes.to_string())]))
         })
     } else if ext == "mmd-seq" {
         engine.export_mermaid_sequence(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.text.into_bytes(), i18n::trf("app.participant_s_message_s_in_a", &[("nodes", &made.nodes.to_string()), ("links", &made.links.to_string()), ("notes", &notes.to_string())]))
         })
     } else if ext == "mmd-class" {
         engine.export_mermaid_classes(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.text.into_bytes(), i18n::trf("app.class_es_relation_s_in_a", &[("nodes", &made.nodes.to_string()), ("links", &made.links.to_string()), ("notes", &notes.to_string())]))
         })
     } else if ext == "docx-doc" {
         engine.bpmn_documentation_docx(page).map(|bytes| (bytes, i18n::tr("app.the_page_as_a_word_document")))
     } else if ext == "xlsx-doc" {
         engine.bpmn_documentation(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.xlsx, i18n::trf("app.the_page_s_bpmn_elements_as_2", &[("notes", &notes.to_string())]))
         })
     } else if ext == "csv-doc" {
         engine.bpmn_documentation(page).map(|made| {
-            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", made.notes.join(" ")) };
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.csv.into_bytes(), i18n::trf("app.the_page_s_bpmn_elements_as", &[("notes", &notes.to_string())]))
         })
     } else if ext == "png" {
@@ -11915,6 +12000,11 @@ struct ReviewPictures {
     after: Option<egui::TextureHandle>,
     before_error: Option<String>,
     after_error: Option<String>,
+}
+
+/// Whether `path` is named as a picture that can be put on a page.
+fn is_picture_name(path: &Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| ["png", "jpg", "jpeg", "gif", "bmp"].iter().any(|known| extension.eq_ignore_ascii_case(known)))
 }
 
 struct LayoutCraftApp {
@@ -13112,10 +13202,8 @@ impl LayoutCraftApp {
     }
 
     fn open_in_new_tab_dialog(&mut self, ctx: &egui::Context) {
-        if cfg!(target_arch = "wasm32") {
-            #[cfg(target_arch = "wasm32")]
-            host::unavailable(&crate::i18n::tr("app.opening_in_a_new_tab_here"));
-            self.file_page_cancel();
+        if !host::has_file_paths() {
+            host::request_pick(ctx, host::Pick::NewTab);
             return;
         }
         let Some(path) = file_dialog::open() else {
@@ -13127,16 +13215,16 @@ impl LayoutCraftApp {
 
     /// Open the drawing file at `path` in a new tab, leaving the shown tab as it is.
     fn open_path_in_new_tab(&mut self, ctx: &egui::Context, path: &Path) {
+        match fs::read(path) {
+            Ok(bytes) => self.open_bytes_in_new_tab(ctx, path, bytes),
+            Err(error) => self.status = i18n::trf("app.could_not_read_2", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
+        }
+    }
+
+    fn open_bytes_in_new_tab(&mut self, ctx: &egui::Context, path: &Path, bytes: Vec<u8>) {
         if self.master_view_blocks() {
             return;
         }
-        let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.status = i18n::trf("app.could_not_read_2", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
-                return;
-            }
-        };
         let previous = self.active_tab;
         self.park_active();
         let index = self.tabs.len();
@@ -13344,14 +13432,20 @@ impl LayoutCraftApp {
             self.show_new_drawing(ctx, i18n::trf("app.new_drawing_from_the_built_in", &[("name", &name.to_string())]));
             return;
         }
-        let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
-        let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
+        match fs::read(path) {
+            Ok(bytes) => self.new_from_template_bytes(ctx, path, bytes),
             Err(error) => {
+                let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
                 self.status = i18n::trf("app.could_not_read_the_template", &[("name", &name.to_string()), ("error", &error.to_string())]);
-                return;
             }
-        };
+        }
+    }
+
+    fn new_from_template_bytes(&mut self, ctx: &egui::Context, path: &Path, bytes: Vec<u8>) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let name = path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned());
         if let Err(error) = self.engine.new_from_template(bytes) {
             self.status = i18n::trf("app.could_not_start_from_the_template", &[("name", &name.to_string()), ("error", &error.to_string())]);
             return;
@@ -15807,14 +15901,81 @@ impl LayoutCraftApp {
             PendingOpen::Repair(path) => self.load_repaired(ctx, Path::new(&path)),
             PendingOpen::Template(path) => self.new_from_template(ctx, Path::new(&path)),
             PendingOpen::Bytes(name, bytes) => self.load_bytes(ctx, &name, bytes),
+            PendingOpen::RepairBytes(name, bytes) => self.load_repaired_bytes(ctx, &name, bytes),
+            PendingOpen::TemplateBytes(name, bytes) => self.new_from_template_bytes(ctx, &name, bytes),
+        }
+    }
+
+    fn check_package(&mut self, name: String, bytes: &[u8]) {
+        self.package_report = serde_json::from_str(&Engine::validate_package(bytes)).ok().map(|report| (name, report));
+    }
+
+    /// A file read for a window or for a File command, not as the drawing to open.
+    fn take_side_file(&mut self, ctx: &egui::Context, kind: host::Pick, name: &Path, bytes: Result<Vec<u8>, String>) {
+        let shown = name.display().to_string();
+        if kind == host::Pick::Compare {
+            let name = name.file_name().map_or(shown, |name| name.to_string_lossy().into_owned());
+            self.compare_bytes(name, bytes);
+            return;
+        }
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.status = i18n::trf("app.could_not_read", &[("name", &shown), ("error", &error)]);
+                return;
+            }
+        };
+        match kind {
+            host::Pick::NewTab => self.open_bytes_in_new_tab(ctx, name, bytes),
+            host::Pick::Template if self.dirty => self.pending_open = Some(PendingOpen::TemplateBytes(name.to_path_buf(), bytes)),
+            host::Pick::Template => self.new_from_template_bytes(ctx, name, bytes),
+            host::Pick::StencilSvg => self.add_svgs_to_stencil(&[(name.to_path_buf(), bytes)], true),
+            host::Pick::Check => self.check_package(shown, &bytes),
+            host::Pick::Repair if self.dirty => self.pending_open = Some(PendingOpen::RepairBytes(name.to_path_buf(), bytes)),
+            host::Pick::Repair => self.load_repaired_bytes(ctx, name, bytes),
+            host::Pick::Table | host::Pick::LinkTable => {
+                let text = table_bytes_text(&self.engine, &shown, bytes);
+                // the window may have been closed while the chooser was open: then there is nothing to fill
+                let window = if kind == host::Pick::Table {
+                    self.table_window.as_mut().map(|window| (&mut window.path, &mut window.text, &mut window.note))
+                } else {
+                    self.link_window.as_mut().map(|window| (&mut window.path, &mut window.text, &mut window.note))
+                };
+                if let Some((path, into, note)) = window {
+                    *path = shown;
+                    match text {
+                        Ok(text) => {
+                            *into = text;
+                            note.clear();
+                        }
+                        Err(error) => *note = error,
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
     /// Use a file the browser has read: a stencil opens at once; a drawing over unsaved changes asks first, as on the desktop.
     fn take_read(&mut self, ctx: &egui::Context, read: host::Read) {
         let name = read.name;
+        if matches!(read.kind, host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair | host::Pick::Compare | host::Pick::NewTab | host::Pick::Template | host::Pick::StencilSvg) {
+            self.take_side_file(ctx, read.kind, &name, read.bytes);
+            return;
+        }
+        // a picture chosen for Insert, or one dropped on an open drawing
+        let insert = read.kind == host::Pick::Picture || (read.kind == host::Pick::Drawing && (is_picture_name(&name) || svgimport::is_svg_name(&name)));
+        if insert {
+            if self.engine.document().is_some() && !self.file_page_open() {
+                self.put_picture(ctx, &name, read.bytes);
+            } else {
+                self.status = i18n::trf("app.could_not_insert", &[("path", &name.display().to_string()), ("error", &i18n::tr("app.open_a_drawing_first"))]);
+            }
+            return;
+        }
         match (read.kind, read.bytes) {
             (host::Pick::Stencil, bytes) => self.open_stencil_bytes(name, bytes),
+            (host::Pick::Picture | host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair | host::Pick::Compare | host::Pick::NewTab | host::Pick::Template | host::Pick::StencilSvg, _) => {}
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) if self.dirty => self.pending_open = Some(PendingOpen::Bytes(name, bytes)),
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) => self.load_bytes(ctx, &name, bytes),
             (host::Pick::Drawing | host::Pick::Model, Err(error)) => self.status = i18n::trf("app.could_not_read", &[("name", &name.display().to_string()), ("error", &error.to_string())]),
@@ -15893,6 +16054,10 @@ impl LayoutCraftApp {
 
     /// File > Open and Repair...: choose a file, repair it on a copy and open the copy.
     fn open_repaired_dialog(&mut self, ctx: &egui::Context) {
+        if !host::has_file_paths() {
+            host::request_pick(ctx, host::Pick::Repair);
+            return;
+        }
         let Some(path) = file_dialog::open_package() else {
             self.file_page_cancel();
             return;
@@ -15909,7 +16074,6 @@ impl LayoutCraftApp {
         if self.master_view_blocks() {
             return;
         }
-        let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -15917,6 +16081,14 @@ impl LayoutCraftApp {
                 return;
             }
         };
+        self.load_repaired_bytes(ctx, path, bytes);
+    }
+
+    fn load_repaired_bytes(&mut self, ctx: &egui::Context, path: &Path, bytes: Vec<u8>) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
         let extension = path.extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase);
         let report = match self.engine.open_repaired(bytes, extension.as_deref()) {
             Ok(report) => report,
@@ -17582,12 +17754,20 @@ impl LayoutCraftApp {
     }
 
     /// Review > Compare File: choose a drawing, compare it with the open one (the open drawing is "new", the file "old") and show the list.
-    fn compare_dialog(&mut self) {
+    fn compare_dialog(&mut self, ctx: &egui::Context) {
+        if !host::has_file_paths() {
+            host::request_pick(ctx, host::Pick::Compare);
+            return;
+        }
         let Some(path) = file_dialog::open() else {
             return;
         };
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let result = fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| {
+        self.compare_bytes(name, fs::read(&path).map_err(|e| e.to_string()));
+    }
+
+    fn compare_bytes(&mut self, name: String, bytes: Result<Vec<u8>, String>) {
+        let result = bytes.and_then(|bytes| {
             let mut other = layoutcraft_engine::Engine::new();
             other.open(bytes).map_err(|e| e.to_string())?;
             self.engine.compare_with(&other)
@@ -17776,13 +17956,19 @@ impl LayoutCraftApp {
     /// Put the picture file `path` on the shown page, at the pointer when it is over the page and else in its middle.
     /// `false`: `path` is not named as a picture, or no drawing is open.
     fn drop_picture(&mut self, ctx: &egui::Context, path: &Path) -> bool {
-        let picture = path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| ["png", "jpg", "jpeg", "gif", "bmp"].iter().any(|known| extension.eq_ignore_ascii_case(known)));
-        if !picture || self.texture.is_none() || self.file_page_open() {
+        if !is_picture_name(path) || self.texture.is_none() || self.file_page_open() {
             return false;
         }
+        self.put_picture(ctx, path, fs::read(path).map_err(|error| error.to_string()));
+        true
+    }
+
+    /// Put the bytes of the picture or SVG file `path` on the shown page (an SVG file as shapes).
+    fn put_picture(&mut self, ctx: &egui::Context, path: &Path, bytes: Result<Vec<u8>, String>) {
         let (x, y) = self.drop_point(ctx);
         let page = self.page_index;
-        let placed = fs::read(path).map_err(|error| error.to_string()).and_then(|bytes| self.engine.place_picture(page, &bytes, x, y));
+        let svg = svgimport::is_svg_name(path);
+        let placed = bytes.and_then(|bytes| if svg { self.engine.place_svg_shapes(page, &bytes, x, y) } else { self.engine.place_picture(page, &bytes, x, y) });
         match placed {
             Ok(id) => {
                 self.extra_selected.clear();
@@ -17793,7 +17979,6 @@ impl LayoutCraftApp {
             }
             Err(error) => self.status = i18n::trf("app.could_not_insert", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
         }
-        true
     }
 
     /// Copy Format: take the look of the selected shape, to be given to what is selected next; a second use puts it down.
@@ -18682,7 +18867,7 @@ impl LayoutCraftApp {
                 draft.links.push(blank_link());
             }
             if !draft.error.is_empty() {
-                ui.label(&draft.error);
+                ui.label(i18n::engine(&draft.error));
             }
             ui.horizontal(|ui| {
                 save = ui.button(i18n::tr("common.ok")).clicked();
@@ -20935,7 +21120,7 @@ impl eframe::App for LayoutCraftApp {
                         node.set_label(spoken);
                     });
                 } else {
-                    ui.label(&self.status);
+                    ui.label(i18n::engine(&self.status));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add_enabled(self.texture.is_some(), egui::Button::new(i18n::tr("statusbar.fit"))).on_hover_text(i18n::tr("statusbar.fit_hint")).clicked() {
@@ -21385,7 +21570,7 @@ impl eframe::App for LayoutCraftApp {
                         if !searching && self.open_stencil_shown != Some(stencil.index) && !self.also_shown.contains(&stencil.index) {
                             continue;
                         }
-                        let masters: Vec<(usize, String, String)> = stencil.masters.iter().filter(|(_, mname)| master_matches(mname, &self.shape_search)).map(|(id, mname)| (stencil.index, id.clone(), mname.clone())).collect();
+                        let masters: Vec<(usize, String, String)> = stencil.masters.iter().filter(|(_, mname)| master_matches(mname, &self.shape_search) || master_matches(&shown_master_name(&self.stencils, stencil.index, mname), &self.shape_search)).map(|(id, mname)| (stencil.index, id.clone(), mname.clone())).collect();
                         if !masters.is_empty() {
                             let heading = (searching || several || !lists.is_empty()).then(|| stencil.name.clone());
                             lists.push((heading, masters));
@@ -21400,13 +21585,14 @@ impl eframe::App for LayoutCraftApp {
                             let side = tile_side(ui.available_width());
                             for (index, id, mname) in &masters {
                                 let index = *index;
+                                let shown = shown_master_name(&self.stencils, index, mname);
                                 let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click_and_drag());
-                                name_control(ui, &response, mname);
+                                name_control(ui, &response, &shown);
                                 let armed = self.armed_master.as_ref().is_some_and(|(i, m, _)| *i == index && m == id);
                                 ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(armed));
                                 if ui.is_rect_visible(rect) {
                                     let picture = self.stencil_thumb_texture(&ctx, index, id);
-                                    shape_tile(ui, rect, &response, picture.as_ref(), mname, armed);
+                                    shape_tile(ui, rect, &response, picture.as_ref(), &shown, armed);
                                 }
                                 let writable = self.engine.stencil_writable(index);
                                 if writable && response.has_focus() {
@@ -21414,16 +21600,16 @@ impl eframe::App for LayoutCraftApp {
                                         manage = Some((index, id.clone(), op));
                                     }
                                 }
-                                let response = response.on_hover_text(if writable { i18n::trf("app.ctrl_e_edits_f2_renames_ctrl", &[("mname", &mname.to_string())]) } else { mname.clone() });
+                                let response = response.on_hover_text(if writable { i18n::trf("app.ctrl_e_edits_f2_renames_ctrl", &[("mname", &shown)]) } else { shown.clone() });
                                 if response.clicked() && self.change_shape {
                                     replace = Some((index, id.clone(), mname.clone()));
                                 } else if response.clicked() {
                                     self.armed_master = Some((index, id.clone(), mname.clone()));
-                                    self.status = i18n::trf("app.click_on_the_page_to_place", &[("mname", &mname.to_string())]);
+                                    self.status = i18n::trf("app.click_on_the_page_to_place", &[("mname", &shown)]);
                                 }
                                 // drag a master onto the page: the drop is placed by the canvas block (it knows the page rectangle)
                                 if response.drag_started() {
-                                    self.pane_drag = Some(mname.clone());
+                                    self.pane_drag = Some(shown.clone());
                                 }
                                 if response.drag_stopped() {
                                     self.pane_drag = None;
@@ -21475,8 +21661,12 @@ impl eframe::App for LayoutCraftApp {
                 self.new_stencil();
             }
             if new_from_svg {
-                let chosen = file_dialog::open_svg_files();
-                self.add_svg_files_to_stencil(&chosen, true);
+                if host::has_file_paths() {
+                    let chosen = file_dialog::open_svg_files();
+                    self.add_svg_files_to_stencil(&chosen, true);
+                } else {
+                    host::request_pick(ui.ctx(), host::Pick::StencilSvg);
+                }
             }
             if open_stencil {
                 self.open_stencil_dialog(&ui.ctx().clone());
@@ -21909,11 +22099,11 @@ impl eframe::App for LayoutCraftApp {
                         let (x, y) = (at.x as f64 / self.ppi(), self.page_height_in - at.y as f64 / self.ppi());
                         match self.engine.stencil_drop(page, index, &master, x, y) {
                             Ok(id) => {
-                                self.finish_edit(&ctx, Ok(()), &i18n::trf("app.placed", &[("name", &name.to_string())]), Some(id));
+                                self.finish_edit(&ctx, Ok(()), &i18n::trf("app.placed", &[("name", &shown_master_name(&self.stencils, index, &name))]), Some(id));
                                 self.remember_master(index, &master);
                                 self.refresh_document_stencil(false);
                             }
-                            Err(error) => self.status = i18n::trf("app.could_not_place", &[("name", &name.to_string()), ("error", &error.to_string())]),
+                            Err(error) => self.status = i18n::trf("app.could_not_place", &[("name", &shown_master_name(&self.stencils, index, &name)), ("error", &error.to_string())]),
                         }
                         self.armed_master = None;
                         dropped_now = true;
@@ -21929,11 +22119,11 @@ impl eframe::App for LayoutCraftApp {
                                 let (x, y) = (at.x as f64 / self.ppi(), self.page_height_in - at.y as f64 / self.ppi());
                                 match self.engine.stencil_drop(page, index, &master, x, y) {
                                     Ok(id) => {
-                                        self.finish_edit(&ctx, Ok(()), &i18n::trf("app.placed", &[("name", &name.to_string())]), Some(id));
+                                        self.finish_edit(&ctx, Ok(()), &i18n::trf("app.placed", &[("name", &shown_master_name(&self.stencils, index, &name))]), Some(id));
                                         self.remember_master(index, &master);
                                 self.refresh_document_stencil(false);
                                     }
-                                    Err(error) => self.status = i18n::trf("app.could_not_place", &[("name", &name.to_string()), ("error", &error.to_string())]),
+                                    Err(error) => self.status = i18n::trf("app.could_not_place", &[("name", &shown_master_name(&self.stencils, index, &name)), ("error", &error.to_string())]),
                                 }
                                 dropped_now = true;
                             }
@@ -22961,7 +23151,7 @@ impl eframe::App for LayoutCraftApp {
                 });
                 ui.separator();
                 if let Some(error) = &self.check_bpmn_error {
-                    ui.label(error);
+                    ui.label(i18n::engine(error));
                 } else if self.check_bpmn_issues.is_empty() {
                     ui.label(i18n::tr("checkprocess.ok"));
                 } else {
@@ -22987,7 +23177,7 @@ impl eframe::App for LayoutCraftApp {
                             });
                             ui.horizontal_wrapped(|ui| {
                                 ui.add_space(12.0);
-                                ui.label(&issue.message);
+                                ui.label(i18n::engine(&issue.message));
                             });
                         }
                     });
@@ -23418,7 +23608,9 @@ impl eframe::App for LayoutCraftApp {
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button(i18n::tr("template.choose_file")).clicked() {
-                            if let Some(path) = file_dialog::open_package() {
+                            if !host::has_file_paths() {
+                                host::request_pick(ui.ctx(), host::Pick::Template);
+                            } else if let Some(path) = file_dialog::open_package() {
                                 chosen = Some(path.display().to_string());
                             }
                         }
@@ -23710,7 +23902,7 @@ impl eframe::App for LayoutCraftApp {
                         ui.add(egui::Label::new(i18n::tr("review.marks_note")).wrap());
                     }
                     if !self.review_error.is_empty() {
-                        ui.colored_label(ui.visuals().error_fg_color, &self.review_error);
+                        ui.colored_label(ui.visuals().error_fg_color, i18n::engine(&self.review_error));
                     }
                     ui.add(egui::Label::new(i18n::tr("review.hint")).wrap());
                     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
@@ -23835,7 +24027,9 @@ impl eframe::App for LayoutCraftApp {
                         ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text(i18n::tr("table.file_hint"))).labelled_by(label.id);
                         let mut load = ui.button(i18n::tr("table.load")).clicked();
                         if ui.button(i18n::tr("table.choose_file")).on_hover_text(i18n::tr("table.choose_hover")).clicked() {
-                            if let Some(path) = file_dialog::open_csv() {
+                            if !host::has_file_paths() {
+                                host::request_pick(ui.ctx(), host::Pick::Table);
+                            } else if let Some(path) = file_dialog::open_csv() {
                                 window.path = path.display().to_string();
                                 load = true;
                             }
@@ -23864,7 +24058,7 @@ impl eframe::App for LayoutCraftApp {
                     });
                     ui.separator();
                     if window.text.trim().is_empty() {
-                        ui.label(if window.note.is_empty() { i18n::tr("table.nothing") } else { window.note.clone() });
+                        ui.label(if window.note.is_empty() { i18n::tr("table.nothing") } else { i18n::engine(&window.note) });
                     } else {
                         match table_engine.table_preview_on_page(table_page, &window.text, &window.spec()) {
                             Ok(preview) => {
@@ -24057,7 +24251,9 @@ impl eframe::App for LayoutCraftApp {
                         ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text(i18n::tr("link.file_hint"))).labelled_by(label.id);
                         let mut load = ui.button(i18n::tr("link.load")).clicked();
                         if ui.button(i18n::tr("link.choose_file")).on_hover_text(i18n::tr("link.choose_hover")).clicked() {
-                            if let Some(path) = file_dialog::open_csv() {
+                            if !host::has_file_paths() {
+                                host::request_pick(ui.ctx(), host::Pick::LinkTable);
+                            } else if let Some(path) = file_dialog::open_csv() {
                                 window.path = path.display().to_string();
                                 load = true;
                             }
@@ -24123,7 +24319,7 @@ impl eframe::App for LayoutCraftApp {
                             link = ui.button(i18n::tr("link.link_button")).clicked();
                         }
                         Ok(_) => {
-                            ui.label(if window.note.is_empty() { i18n::tr("link.nothing") } else { window.note.clone() });
+                            ui.label(if window.note.is_empty() { i18n::tr("link.nothing") } else { i18n::engine(&window.note) });
                         }
                         Err(error) => {
                             let error = error.to_string();
@@ -24180,7 +24376,7 @@ impl eframe::App for LayoutCraftApp {
                         .map(|row| {
                             let text = |key: &str| row[key].as_str().unwrap_or("").to_string();
                             let place = if text("part").is_empty() { String::new() } else { format!(" [{}]", text("part")) };
-                            format!("{}: {}{place}: {}", text("severity"), text("rule"), text("message"))
+                            format!("{}: {}{place}: {}", text("severity"), text("rule"), i18n::engine(&text("message")))
                         })
                         .collect();
                     if lines.is_empty() {
@@ -24437,10 +24633,12 @@ impl LayoutCraftApp {
             }
             Some(Action::OpenRepaired) => self.open_repaired_dialog(&ctx),
             Some(Action::CheckFile) => {
-                if let Some(path) = file_dialog::open_package() {
+                if !host::has_file_paths() {
+                    host::request_pick(&ctx, host::Pick::Check);
+                } else if let Some(path) = file_dialog::open_package() {
                     let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
                     match fs::read(&path) {
-                        Ok(bytes) => self.package_report = serde_json::from_str(&Engine::validate_package(&bytes)).ok().map(|report| (name, report)),
+                        Ok(bytes) => self.check_package(name, &bytes),
                         Err(error) => self.status = i18n::trf("app.could_not_read", &[("name", &name.to_string()), ("error", &error.to_string())]),
                     }
                 } else {
@@ -24499,7 +24697,7 @@ impl LayoutCraftApp {
                 self.page_setup_open = true;
             }
             Some(Action::Comments) => self.comments_open = true,
-            Some(Action::Compare) => self.compare_dialog(),
+            Some(Action::Compare) => self.compare_dialog(&ctx),
             Some(Action::ShapesPane) => {
                 self.shapes_open = !self.shapes_open;
                 if self.shapes_open && self.stencils.is_empty() {
@@ -24647,7 +24845,10 @@ impl LayoutCraftApp {
             Some(Action::InsertContainer) => self.insert_container(&ctx),
             Some(Action::SelectKind(ref kind)) => self.select_kind(kind.clone()),
             Some(Action::InsertPicture) => {
-                if let Some(path) = file_dialog::open_picture() {
+                if !host::has_file_paths() {
+                    // the browser's chooser answers later, through `host::finished_reads`
+                    host::request_pick(&ctx, host::Pick::Picture);
+                } else if let Some(path) = file_dialog::open_picture() {
                     if svgimport::is_svg_name(&path) {
                         self.bring_svg(&ctx, &[path], true);
                     } else if !self.drop_picture(&ctx, &path) {

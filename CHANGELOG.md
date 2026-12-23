@@ -9,6 +9,16 @@ the GitHub releases page.
 
 ## Not released yet
 
+- BPMN: compensation activities have their own shapes (tasks, collapsed sub-processes, call activities); they are drawn from a file and written back (#355).
+- Browser version: Open in new tab, choosing a template file and making a stencil from an SVG file work (#355).
+- German and Spanish can be chosen in Options. Both are machine translations, not yet read by a native speaker, and now include the engine's errors and notes (#355).
+- Browser version: Check a file, Open and Repair, Compare File and choosing a table file (CSV or workbook) work (#355).
+- Browser version: Insert > Picture works, and picture or SVG files dropped on an open drawing are put on the page (#355).
+- BPMN: a message, signal, error or escalation name typed for an event is written as a proper root element and reference, not as a broken reference (#355).
+- BPMN data associations of activities are drawn when a file is opened (they were usually left out) and are written back as data input and output associations (#355).
+- GraphML import places the nodes by their `x` and `y` values when every node has them (#355).
+- DOT import reads HTML-like labels as text (such files were refused) and shows a record label one field per line (#355).
+- The Shapes panel shows the BPMN shape names in German and Spanish when that language is chosen; search finds either name (#355).
 - German and Spanish texts are built in for review (`de` or `es` in `language.txt`); Options offers them once a native speaker has read them (#354).
 - Browser build: the File page has a "File name" box for the name the drawing is downloaded under (#354).
 - DOT clusters and GraphML nested graphs are drawn as titled frames when imported, instead of flat (#354).

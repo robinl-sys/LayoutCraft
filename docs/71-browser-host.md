@@ -164,6 +164,12 @@ folder, the file watcher) fail with an error or find nothing, and were not each 
 
 **Stage 3 (2026-12-17): files and storage in the browser.**
 
+- **Pictures (2026-12-23):** Insert > Picture opens the browser's file chooser (`Pick::Picture`), and a PNG, JPEG, GIF, BMP or SVG file
+  dropped on an open drawing is put on the page (an SVG file as shapes, without the desktop's picture-or-shapes question). Covered by an
+  app test through `take_read`; not tried in a browser.
+- **Check, repair and tables (2026-12-23):** File > Check a file, File > Open and Repair and the Choose file button of the two table
+  windows use the browser's chooser in the same way. Same test coverage, same limit. Review > Compare File does too. Open in new tab, choosing a
+  template file and making a stencil from an SVG file (one file at a time) use it too.
 - **Open:** File > Open... (and Insert > stencil open in the Shapes pane) opens the browser's file chooser through `host::request_pick`; the
   answer comes back through `host::finished_reads` (the same queue as dropped files) and opens by `load_bytes` or `open_stencil_bytes`.
 - **Save and export:** the dialogs of a browser build answer with the suggested file name, and the write that follows (`host::write_file`)
@@ -185,7 +191,8 @@ names the download): a drawing opened from the chooser is saved by download only
 something; a chosen file while the open drawing has unsaved changes asks first (Discard and continue, since 2026-12-22; not tried by hand in a
 browser); the
 File System Access API (writing back to a chosen file in Chromium) is not used; the other opens (Check a file, Open and Repair,
-Compare, pictures, SVG files) are not available in the browser and, since stage 5 (below), say so in the status line (rule 7); stencils
+Compare, pictures, SVG files) were not available in the browser then and, since stage 5 (below), said so in the status line (rule 7;
+all four have a chooser since 2026-12-23, above); stencils
 read from the My Shapes folder cannot be listed, and the menu says so (since 2026-12-22); IndexedDB is not used (local storage is small, about 5 MB, and holds only these small text states); the
 state is per browser profile and per address. The filename a browser gives a download (for example "public-connectors (1).vsdx") is the
 browser's business.

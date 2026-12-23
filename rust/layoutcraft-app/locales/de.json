@@ -1766,7 +1766,7 @@
   "titlebar.minimize": "Minimieren",
   "titlebar.close": "Schließen",
   "fonts.ag": "Ag",
-  "appearance.ui_color_mode_2": "Farbmodus der Oberfläche: {current}",
+  "appearance.ui_color_mode_2": "Farbmodus: {current}",
   "appearance.ui_color_mode_colours_of_the": "Farbmodus der Oberfläche: Farben des Programmfensters (die Zeichnung behält ihre eigenen); „System“ folgt dem Betriebssystem und ist hell, wenn es nichts angibt",
   "appearance.ui_color_mode": "Farbmodus der Oberfläche: {chosen}",
   "appearance.ui_color_mode_it_will_not": "Farbmodus der Oberfläche: {chosen} (wird nicht gemerkt: kein Einstellungsordner)",

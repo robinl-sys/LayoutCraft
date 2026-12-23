@@ -349,7 +349,7 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   `engine.de.json`/`engine.es.json` the engine's errors and notes ([78](78-translatable-engine-messages.md)). All were written by an AI
   agent (machine translation) and **no native speaker has read them**. The maintainer decided on 2026-12-23 to offer them in Options
   anyway; their names in the list say they are machine translations. A later native review is still wanted: record the reviewer here.
-  Not checked: whether the longer texts fit their windows and ribbon. The built-in BPMN shapes are translated where the Shapes panel shows them
+  A headless check of the ribbon and fifteen windows (2026-12-23, 1400 and 1100 px) found nothing off screen at 1400 px; at 1100 px a few ribbon labels are cut at the right edge, as in English, a little further. Not looked at by eye. The built-in BPMN shapes are translated where the Shapes panel shows them
   (`bpmnshape.*`; search finds either name); files, the engine and the other stencils keep their English names.
 - **The check** (a unit test, so `cargo test -p layoutcraft-app` in CI runs it): every language has every key of English and no more, each text keeps
   the same `{placeholders}` (in any order), and every `i18n::tr("key")` or `trf("key", ..)` in any app source file names a key English has; a second test fails when words are written straight into a widget

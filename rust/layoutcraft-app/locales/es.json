@@ -1766,7 +1766,7 @@
   "titlebar.minimize": "Minimizar",
   "titlebar.close": "Cerrar",
   "fonts.ag": "Ag",
-  "appearance.ui_color_mode_2": "Modo de color de la interfaz: {current}",
+  "appearance.ui_color_mode_2": "Modo de color: {current}",
   "appearance.ui_color_mode_colours_of_the": "Modo de color de la interfaz: colores de la ventana de la aplicación (el dibujo conserva los suyos); Sistema sigue al sistema operativo, y es claro si no lo indica",
   "appearance.ui_color_mode": "Modo de color de la interfaz: {chosen}",
   "appearance.ui_color_mode_it_will_not": "Modo de color de la interfaz: {chosen} (no se recordará: no hay carpeta de ajustes)",

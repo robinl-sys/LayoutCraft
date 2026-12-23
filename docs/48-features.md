@@ -245,7 +245,10 @@ refusing a DTD.
   contains (nested containers or lists are flattened into the outer node's graph and noted); since 2026-12-23 the reader draws a node with a
   graph of its own as a titled frame round what it holds (a plain rectangle, not a container). Test
   `graphml_writes_containers_and_lists_as_nested_graphs`.
-- **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), layout coordinates or colours/fonts/styles, GraphML ports,
+- **Positions (2026-12-23):** when every node has a finite `x` and `y` (node keys with those names), the nodes are placed accordingly, scaled until no
+  two boxes overlap (at most 100 in across), y growing downwards. The units are unknown, so only the relative places are kept. Test
+  `tests/graphml_import.rs`.
+- **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), colours/fonts/styles, coordinates in a tool's own extension, GraphML ports,
   hyperedges.
 
 ## Export to a presentation (todo T4-01, engine, MCP and desktop)

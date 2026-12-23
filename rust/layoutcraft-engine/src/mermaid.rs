@@ -50,6 +50,8 @@ pub struct Flowchart {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     pub(crate) subgraphs: Vec<Subgraph>,
+    /// Where the file puts each node (its own units, y down), or empty: then the nodes are laid out in layers.
+    pub(crate) places: Vec<(f64, f64)>,
     /// "TD", "LR", "BT" or "RL".
     direction: String,
     pub losses: Vec<String>,
@@ -58,7 +60,7 @@ pub struct Flowchart {
 impl Flowchart {
     /// A diagram made by another reader (the DOT reader): `direction` is TD, LR, BT or RL.
     pub(crate) fn from_parts(direction: &str, nodes: Vec<Node>, edges: Vec<Edge>, losses: Vec<String>) -> Flowchart {
-        Flowchart { nodes, edges, subgraphs: Vec::new(), direction: direction.to_string(), losses }
+        Flowchart { nodes, edges, subgraphs: Vec::new(), places: Vec::new(), direction: direction.to_string(), losses }
     }
     pub fn node_count(&self) -> usize {
         self.nodes.len()
@@ -214,7 +216,7 @@ pub fn parse(text: &str) -> Result<Flowchart, String> {
     }
     let mut direction = String::from("TD");
     let mut seen_header = false;
-    let mut chart = Flowchart { nodes: Vec::new(), edges: Vec::new(), subgraphs: Vec::new(), direction: direction.clone(), losses: Vec::new() };
+    let mut chart = Flowchart { nodes: Vec::new(), edges: Vec::new(), subgraphs: Vec::new(), places: Vec::new(), direction: direction.clone(), losses: Vec::new() };
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut note = |chart: &mut Flowchart, message: String| {
         if !chart.losses.contains(&message) {
@@ -428,6 +430,33 @@ impl Import {
     }
 }
 
+/// The top left corner of each node and the size of the drawing, in inches, for a file that places its nodes: scaled so that no
+/// two boxes overlap, but never more than 100 in across. None when not every node is placed, or all are in one spot.
+fn from_places(places: &[(f64, f64)], nodes: usize) -> Option<(Vec<(f64, f64)>, (f64, f64))> {
+    if places.len() != nodes {
+        return None;
+    }
+    let low = places.iter().fold((f64::MAX, f64::MAX), |low, p| (low.0.min(p.0), low.1.min(p.1)));
+    let high = places.iter().fold((f64::MIN, f64::MIN), |high, p| (high.0.max(p.0), high.1.max(p.1)));
+    let span = (high.0 - low.0).max(high.1 - low.1);
+    if !(span.is_finite() && span > 0.0) {
+        return None;
+    }
+    let mut scale = 0.0f64;
+    for (at, a) in places.iter().enumerate() {
+        for b in &places[at + 1..] {
+            let apart = ((BOX.0 + 0.25) / (a.0 - b.0).abs()).min((BOX.1 + 0.25) / (a.1 - b.1).abs());
+            // two nodes in one spot cannot be drawn apart at any scale
+            if apart.is_finite() {
+                scale = scale.max(apart);
+            }
+        }
+    }
+    let scale = scale.min(100.0 / span);
+    let corners = places.iter().map(|p| ((p.0 - low.0) * scale, (p.1 - low.1) * scale)).collect();
+    Some((corners, ((high.0 - low.0) * scale + BOX.0, (high.1 - low.1) * scale + BOX.1)))
+}
+
 impl Engine {
     /// Draw the flowchart `text` on a NEW page called `name` (one undo step); what was read but not drawn is in the answer's `losses`.
     pub fn import_mermaid(&mut self, text: &str, name: &str) -> Result<Import, String> {
@@ -455,6 +484,8 @@ impl Engine {
         let across_size = widest as f64 * across_step - GAP.0;
         let along_size = depth_count as f64 * along_step - if horizontal { GAP.1 + 0.4 } else { GAP.1 };
         let (width, height) = if horizontal { (along_size, across_size) } else { (across_size, along_size) };
+        let placed = from_places(&chart.places, n);
+        let (width, height) = placed.as_ref().map_or((width, height), |(_, size)| *size);
         let (page_w, page_h) = ((width + 2.0 * MARGIN).ceil().max(8.0), (height + 2.0 * MARGIN).ceil().max(6.0));
         let depth = self.undo_depth();
         let pages_before = self.page_count().unwrap_or(0);
@@ -467,6 +498,12 @@ impl Engine {
             self.page_op(6, page, 0, &format!("{page_w},{page_h}"))?;
             let mut boxes: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(n);
             for at in 0..n {
+                if let Some((corners, _)) = &placed {
+                    let (x, y) = (MARGIN + corners[at].0, MARGIN + corners[at].1);
+                    let top = page_h - y;
+                    boxes.push((x, top - BOX.1, x + BOX.0, top));
+                    continue;
+                }
                 // centre the layer across the widest one
                 let offset = (widest - count[layer[at]]) as f64 * across_step / 2.0;
                 let across = MARGIN + offset + slot[at] as f64 * across_step;

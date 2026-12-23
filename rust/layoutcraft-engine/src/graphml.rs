@@ -30,6 +30,10 @@ struct Reader {
     keys: BTreeMap<String, Key>,
     node_label_keys: Vec<String>,
     node_shape_keys: Vec<String>,
+    x_keys: Vec<String>,
+    y_keys: Vec<String>,
+    /// The `x` and `y` of each node, when it has both.
+    places: Vec<Option<(f64, f64)>>,
     edge_label_keys: Vec<String>,
     nodes: Vec<Node>,
     index: BTreeMap<String, usize>,
@@ -58,6 +62,9 @@ impl Reader {
             keys: BTreeMap::new(),
             node_label_keys: Vec::new(),
             node_shape_keys: Vec::new(),
+            x_keys: Vec::new(),
+            y_keys: Vec::new(),
+            places: Vec::new(),
             edge_label_keys: Vec::new(),
             nodes: Vec::new(),
             index: BTreeMap::new(),
@@ -173,10 +180,12 @@ impl Reader {
         if self.nodes.len() >= MAX_NODES {
             return Err(format!("more than {MAX_NODES} nodes: draw a smaller part"));
         }
-        let used: Vec<String> = self.node_label_keys.iter().chain(self.node_shape_keys.iter()).cloned().collect();
+        let used: Vec<String> = self.node_label_keys.iter().chain(&self.node_shape_keys).chain(&self.x_keys).chain(&self.y_keys).cloned().collect();
         let values = self.data(node, "node", &used);
         let label = self.value_of(&values, &self.node_label_keys).unwrap_or_else(|| id.to_string());
         let shape = self.shape_of(&values);
+        let number = |keys: &[String]| self.value_of(&values, keys).and_then(|text| text.parse::<f64>().ok()).filter(|value| value.is_finite() && value.abs() < 1e9);
+        self.places.push(number(&self.x_keys).zip(number(&self.y_keys)));
         self.nodes.push(Node { id: id.to_string(), label, shape });
         let at = self.nodes.len() - 1;
         self.index.insert(id.to_string(), at);
@@ -313,7 +322,19 @@ impl Reader {
             let names: Vec<&str> = self.extensions.iter().map(String::as_str).collect();
             self.lose(format!("other vocabularies inside data are not read: {}", names.join(", ")));
         }
+        let places: Vec<(f64, f64)> = self.places.iter().copied().flatten().collect();
+        if !places.is_empty() {
+            self.losses.push(if places.len() == self.places.len() {
+                "the node positions are scaled to fit the boxes; y is read as growing downwards".to_string()
+            } else {
+                "only some nodes have a position, so the graph is laid out anew".to_string()
+            });
+        }
+        let complete = places.len() == self.places.len();
         let mut chart = Flowchart::from_parts("TD", self.nodes, self.edges, self.losses);
+        if complete {
+            chart.places = places;
+        }
         chart.subgraphs = subgraphs;
         Ok(chart)
     }
@@ -347,6 +368,7 @@ impl Reader {
             }
         }
         let gone: BTreeSet<usize> = self.groups.iter().zip(&framed).filter(|(_, framed)| **framed).map(|((node, _), _)| *node).collect();
+        self.places = std::mem::take(&mut self.places).into_iter().enumerate().filter(|(at, _)| !gone.contains(at)).map(|(_, place)| place).collect();
         let place = |node: usize| node - gone.range(..node).count();
         for (node, group) in self.member_of.iter().enumerate() {
             if let Some(frame) = framed_at(*group).and_then(|at| frame_of[at]) {
@@ -397,6 +419,8 @@ pub fn parse(text: &str) -> Result<Flowchart, String> {
     let is_node_key = |domain: &str, name: &Option<String>, wanted: &str| (domain == "all" || domain == "node") && name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(wanted));
     reader.node_label_keys = reader.keys.iter().filter(|(_, k)| is_node_key(&k.domain, &k.name, "label") || is_node_key(&k.domain, &k.name, "name")).map(|(id, _)| id.clone()).collect();
     reader.node_shape_keys = reader.keys.iter().filter(|(_, k)| is_node_key(&k.domain, &k.name, "shape")).map(|(id, _)| id.clone()).collect();
+    reader.x_keys = reader.keys.iter().filter(|(_, k)| is_node_key(&k.domain, &k.name, "x")).map(|(id, _)| id.clone()).collect();
+    reader.y_keys = reader.keys.iter().filter(|(_, k)| is_node_key(&k.domain, &k.name, "y")).map(|(id, _)| id.clone()).collect();
     let is_edge_label = |domain: &str, name: &Option<String>| (domain == "all" || domain == "edge") && name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("label") || n.eq_ignore_ascii_case("name"));
     reader.edge_label_keys = reader.keys.iter().filter(|(_, k)| is_edge_label(&k.domain, &k.name)).map(|(id, _)| id.clone()).collect();
     for child in root.children().filter(|c| c.is_element()) {

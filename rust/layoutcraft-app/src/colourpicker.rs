@@ -206,7 +206,7 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
     ui.vertical(|ui| {
         let size = vec2(2.0 * RING_OUTER + 8.0, 2.0 * RING_OUTER + 8.0);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, "Colour wheel and triangle; the sliders below do the same by keyboard"));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, crate::i18n::tr("colour.colour_wheel_and_triangle_the_sliders")));
         let centre = rect.center();
         let painter = ui.painter_at(rect);
         // a press picks what it is on (the ring or the triangle), a drag goes on with that
@@ -238,7 +238,7 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
 
         // before and after
         ui.horizontal(|ui| {
-            for (name, colour) in [("Before", before), ("Now", *rgb)] {
+            for (name, colour) in [(crate::i18n::tr("colour.before"), before), (crate::i18n::tr("colour.now"), *rgb)] {
                 let (rect, response) = ui.allocate_exact_size(vec2(60.0, 20.0), Sense::hover());
                 ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(colour[0], colour[1], colour[2]));
                 ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, ui.visuals().widgets.noninteractive.fg_stroke.color), egui::StrokeKind::Inside);
@@ -266,7 +266,7 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
         }
         // sliders: the values a person can type or step with the keys
         let mut channel_changed = false;
-        for (index, name) in ["Red", "Green", "Blue"].into_iter().enumerate() {
+        for (index, name) in [crate::i18n::tr("colour.red"), crate::i18n::tr("colour.green"), crate::i18n::tr("colour.blue")].into_iter().enumerate() {
             let mut value = i32::from(rgb[index]);
             let slider = ui.add(egui::Slider::new(&mut value, 0..=255).text(name));
             if slider.changed() {
@@ -285,7 +285,7 @@ pub(crate) fn picker(ui: &mut Ui, rgb: &mut [u8; 3]) -> bool {
         let mut hsv_changed = false;
         let mut degrees = (memory.hsv.0 * 360.0).round() as i32;
         let (mut sat, mut bright) = ((memory.hsv.1 * 100.0).round() as i32, (memory.hsv.2 * 100.0).round() as i32);
-        for (index, value, top, name) in [(3, &mut degrees, 359, "Hue"), (4, &mut sat, 100, "Saturation"), (5, &mut bright, 100, "Brightness")] {
+        for (index, value, top, name) in [(3, &mut degrees, 359, crate::i18n::tr("colour.hue")), (4, &mut sat, 100, crate::i18n::tr("colour.saturation")), (5, &mut bright, 100, crate::i18n::tr("colour.brightness"))] {
             let slider = ui.add(egui::Slider::new(value, 0..=top).text(name));
             hsv_changed |= slider.changed();
             slider_strip(ui, index, slider.rect, *rgb, memory.hsv);

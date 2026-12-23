@@ -64,7 +64,7 @@ impl LayoutCraftApp {
             }
         };
         let result = self.engine.page_op(24, self.page_index, 0, &format!("{id}|{}|{}", fraction.0, fraction.1)).map(|_| ());
-        self.finish_edit(ctx, result, "Added a connection point", None);
+        self.finish_edit(ctx, result, &crate::i18n::tr("connpoints.added_a_connection_point"), None);
     }
 
     /// The scene point `at` as fractions of the own box of shape `id` (from its lower left corner, before it is turned or
@@ -106,7 +106,7 @@ impl LayoutCraftApp {
                 Ok(fraction) => {
                     self.chosen_point = None;
                     let result = self.engine.page_op(25, self.page_index, 0, &format!("{}|{}|{}|{}", moving.id, moving.number, fraction.0, fraction.1)).map(|_| ());
-                    self.finish_edit(&response.ctx, result, "Moved the connection point", None);
+                    self.finish_edit(&response.ctx, result, &crate::i18n::tr("connpoints.moved_the_connection_point"), None);
                 }
                 Err(why) => self.status = why.to_string(),
             }
@@ -125,7 +125,7 @@ impl LayoutCraftApp {
             return;
         };
         let result = self.engine.page_op(26, self.page_index, 0, &format!("{id}|{number}")).map(|_| ());
-        self.finish_edit(ctx, result, "Deleted the connection point", None);
+        self.finish_edit(ctx, result, &crate::i18n::tr("connpoints.deleted_the_connection_point"), None);
     }
 
     /// While the tool is held: the points of the shape under the pointer and of the chosen one, the chosen one ringed.

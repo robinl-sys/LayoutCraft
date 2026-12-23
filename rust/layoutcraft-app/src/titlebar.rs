@@ -88,7 +88,7 @@ fn window_menu(response: &egui::Response) {
         if ui.button(crate::i18n::tr("titlebar.minimize")).clicked() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
-        if ui.button(if maximized { "Restore" } else { "Maximize" }).clicked() {
+        if ui.button(if maximized { crate::i18n::tr("titlebar.restore") } else { crate::i18n::tr("titlebar.maximize") }).clicked() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
         }
         ui.separator();
@@ -114,17 +114,17 @@ pub(crate) fn window_buttons(ui: &mut egui::Ui, height: f32) {
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
     let size = egui::vec2(BUTTON_WIDTH, height);
     ui.spacing_mut().item_spacing.x = 0.0;
-    if window_button(ui, size, Glyph::Close, "Close").clicked() {
+    if window_button(ui, size, Glyph::Close, &crate::i18n::tr("titlebar.close")).clicked() {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
-    let (glyph, name) = if maximized { (Glyph::Restore, "Restore") } else { (Glyph::Maximize, "Maximize") };
-    let maximize = window_button(ui, size, glyph, name);
+    let (glyph, name) = if maximized { (Glyph::Restore, crate::i18n::tr("titlebar.restore")) } else { (Glyph::Maximize, crate::i18n::tr("titlebar.maximize")) };
+    let maximize = window_button(ui, size, glyph, &name);
     #[cfg(windows)]
     native::set_maximize_button(maximize.rect * ctx.pixels_per_point());
     if maximize.clicked() {
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
     }
-    if window_button(ui, size, Glyph::Minimize, "Minimize").clicked() {
+    if window_button(ui, size, Glyph::Minimize, &crate::i18n::tr("titlebar.minimize")).clicked() {
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
     }
 }

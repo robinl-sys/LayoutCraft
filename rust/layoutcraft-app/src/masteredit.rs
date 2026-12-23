@@ -114,7 +114,7 @@ impl LayoutCraftApp {
             ui.horizontal(|ui| {
                 ui.strong(crate::i18n::trf("masteredit.editing_the_stencil_shape", &[("name", &view.name.to_string())]));
                 save = ui.button(crate::i18n::tr("masteredit.save_to_stencil")).clicked();
-                let label = if view.sure { "Discard the changes" } else { "Back" };
+                let label = if view.sure { crate::i18n::tr("masteredit.discard_the_changes") } else { crate::i18n::tr("masteredit.back") };
                 if ui.button(label).clicked() {
                     back = view.sure || !dirty;
                     view.sure = true;

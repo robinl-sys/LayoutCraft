@@ -209,7 +209,7 @@ impl LayoutCraftApp {
                 .labelled_by(label.id);
                 if self.ribbon_size != before {
                     changed = true;
-                    self.status = i18n::trf("options.size_status", &[("size", self.ribbon_size.label())]);
+                    self.status = i18n::trf("options.size_status", &[("size", &self.ribbon_size.label())]);
                 }
             });
             ui.label(i18n::tr("options.clear_note"));
@@ -253,7 +253,7 @@ impl LayoutCraftApp {
                 let mut chosen = current;
                 egui::ComboBox::from_id_salt("options-color-mode").selected_text(appearance::shown_name(current)).show_ui(ui, |ui| {
                     for (_, name, preference) in appearance::PALETTES {
-                        ui.selectable_value(&mut chosen, preference, name);
+                        ui.selectable_value(&mut chosen, preference, crate::i18n::named("colourmode", name, name));
                     }
                 })
                 .response
@@ -477,9 +477,9 @@ impl LayoutCraftApp {
             ctx.set_theme(preference);
             let stored = appearance::stored_name(preference);
             self.status = match self.remember_setting("appearance.txt", stored) {
-                Ok(()) => i18n::trf("options.mode_status", &[("mode", appearance::shown_name(preference))]),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => i18n::trf("options.mode_forgotten", &[("mode", appearance::shown_name(preference))]),
-                Err(error) => i18n::trf("options.mode_unsaved", &[("mode", appearance::shown_name(preference)), ("error", &error.to_string())]),
+                Ok(()) => i18n::trf("options.mode_status", &[("mode", &appearance::shown_name(preference))]),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => i18n::trf("options.mode_forgotten", &[("mode", &appearance::shown_name(preference))]),
+                Err(error) => i18n::trf("options.mode_unsaved", &[("mode", &appearance::shown_name(preference)), ("error", &error.to_string())]),
             };
         }
         if apply_my_shapes {

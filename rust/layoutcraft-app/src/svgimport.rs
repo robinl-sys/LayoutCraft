@@ -52,12 +52,12 @@ pub(super) fn set_remembered(answer: Option<Answer>) {
 }
 
 /// The words of an answer in File > Options.
-pub(super) fn answer_label(answer: Option<Answer>) -> &'static str {
+pub(super) fn answer_label(answer: Option<Answer>) -> String {
     match answer {
-        None => "Ask each time",
-        Some(Answer::Picture) => "Picture (looks exactly as the file)",
-        Some(Answer::Shapes) => "Editable shapes (colours and outlines can be changed)",
-        Some(Answer::Stencil) => "Add to the active stencil",
+        None => crate::i18n::tr("svgimport.ask_each_time"),
+        Some(Answer::Picture) => crate::i18n::tr("svgimport.picture_looks_exactly_as_the_file"),
+        Some(Answer::Shapes) => crate::i18n::tr("svgimport.editable_shapes_colours_and_outlines_can"),
+        Some(Answer::Stencil) => crate::i18n::tr("svgimport.add_to_the_active_stencil"),
     }
 }
 
@@ -100,7 +100,7 @@ impl LayoutCraftApp {
         let known = remembered();
         if let Some(answer) = known.filter(|answer| !ask && (*answer != Answer::Shapes || choice.shapes.is_ok())) {
             self.bring_in(ctx, &files, at, answer);
-            self.status.push_str(" Insert > Picture asks again.");
+            self.status.push_str(&crate::i18n::tr("svgimport.insert_picture_asks_again"));
             return;
         }
         let preview = image::load_from_memory(&choice.png).ok().map(|image| {

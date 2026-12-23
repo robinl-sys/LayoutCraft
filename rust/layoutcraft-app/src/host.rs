@@ -199,8 +199,8 @@ pub(crate) fn has_file_paths() -> bool {
 }
 
 /// What to say where a list read from a folder is empty because this host has no folders to read; `None` on the desktop.
-pub(crate) fn no_folders_note() -> Option<&'static str> {
-    cfg!(target_arch = "wasm32").then_some("My Shapes folders are not available in the browser yet; open a stencil file instead.")
+pub(crate) fn no_folders_note() -> Option<String> {
+    cfg!(target_arch = "wasm32").then_some(crate::i18n::tr("host.my_shapes_folders_are_not_available"))
 }
 
 /// The command that could not be served since the last call, if any.

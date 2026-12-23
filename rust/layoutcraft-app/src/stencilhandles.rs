@@ -105,9 +105,9 @@ impl LayoutCraftApp {
     /// The end of shape `id` was let go at `at` (scene px, from `shape_end_target`).
     pub(super) fn commit_shape_end(&mut self, ctx: &egui::Context, id: &str, begin: bool, at: egui::Pos2) {
         let free = self.scene_to_page(at);
-        let verb = if self.shift_down { "Resized" } else { "Rotated" };
+        let verb = if self.shift_down { crate::i18n::tr("stencilhandles.resized") } else { crate::i18n::tr("stencilhandles.rotated") };
         let result = self.engine.move_connector_end(self.page_index, id, begin, None, free);
-        self.finish_edit(ctx, result, verb, Some(id.to_string()));
+        self.finish_edit(ctx, result, &verb, Some(id.to_string()));
     }
 
     /// The label handle of the selected shape on the screen.
@@ -137,13 +137,13 @@ impl LayoutCraftApp {
         };
         let page = self.scene_to_page(at + (to - from));
         let result = self.engine.edit(self.page_index, 44, id, page.0, page.1, 0.0, 0.0, 0);
-        self.finish_edit(ctx, result, "Moved the label", Some(id.to_string()));
+        self.finish_edit(ctx, result, &crate::i18n::tr("stencilhandles.moved_the_label"), Some(id.to_string()));
     }
 
     /// Run the right-click switch `row` of shape `id`.
     pub(super) fn run_switch(&mut self, ctx: &egui::Context, id: &str, row: &str) {
         let result = self.engine.edit(self.page_index, 43, &format!("{id}\n{row}"), 0.0, 0.0, 0.0, 0.0, 0);
-        self.finish_edit(ctx, result, "Switched", Some(id.to_string()));
+        self.finish_edit(ctx, result, &crate::i18n::tr("stencilhandles.switched"), Some(id.to_string()));
     }
 
     /// The round end handles of the selected shape, and the name of the port the pointer rests on.
@@ -171,7 +171,7 @@ impl LayoutCraftApp {
             painter.add(egui::Shape::convex_polygon(diamond.to_vec(), egui::Color32::from_rgb(255, 214, 10), egui::Stroke::new(1.5, appearance::mark::HANDLE_RIM)));
             if carried.is_none() && response.hover_pos().is_some_and(|p| at.distance(p) <= END_HIT) {
                 response.ctx.set_cursor_icon(egui::CursorIcon::Grab);
-                response.clone().on_hover_text_at_pointer("Move the label");
+                response.clone().on_hover_text_at_pointer(crate::i18n::tr("stencilhandles.move_the_label"));
             }
         }
         if self.tool != Tool::Select || self.drag.is_some() {

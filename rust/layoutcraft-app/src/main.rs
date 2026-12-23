@@ -21268,7 +21268,7 @@ impl eframe::App for LayoutCraftApp {
                                 let matches = |path: &Path| needle.is_empty() || name(path).to_lowercase().contains(&needle);
                                 if found.is_empty() {
                                     let place = folder.as_ref().map_or_else(|| i18n::tr("pane.folder_missing"), |folder| folder.display().to_string());
-                                    ui.label(host::no_folders_note().map_or_else(|| i18n::trf("pane.none_in", &[("place", place.as_str())]), str::to_string));
+                                    ui.label(host::no_folders_note().map_or_else(|| i18n::trf("pane.none_in", &[("place", place.as_str())]), |note| note));
                                 }
                                 let mut listed = 0usize;
                                 // A folder can hold a whole stencil set (the Visio built-ins are one: a metric and a US version of each):

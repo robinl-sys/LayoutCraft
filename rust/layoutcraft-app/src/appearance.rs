@@ -171,8 +171,8 @@ pub(super) fn visuals(dark: bool) -> egui::Visuals {
     v
 }
 
-pub(super) fn shown_name(preference: ThemePreference) -> &'static str {
-    PALETTES.iter().find(|(_, _, p)| *p == preference).map_or("System", |(_, name, _)| name)
+pub(super) fn shown_name(preference: ThemePreference) -> String {
+    PALETTES.iter().find(|(_, _, p)| *p == preference).map_or_else(|| crate::i18n::named("colourmode", "System", "System"), |(_, name, _)| crate::i18n::named("colourmode", name, name))
 }
 
 /// The name stored in `appearance.txt` for a colour mode.
@@ -232,7 +232,7 @@ impl LayoutCraftApp {
         let mut chosen = current;
         let response = egui::ComboBox::from_id_salt("palette").selected_text(crate::i18n::trf("appearance.ui_color_mode_2", &[("current", &shown_name(current).to_string())])).show_ui(ui, |ui| {
             for (_, name, preference) in PALETTES {
-                ui.selectable_value(&mut chosen, preference, name);
+                ui.selectable_value(&mut chosen, preference, crate::i18n::named("colourmode", name, name));
             }
         });
         response.response.on_hover_text(crate::i18n::tr("appearance.ui_color_mode_colours_of_the"));

@@ -76,13 +76,13 @@ impl NewStyle {
             return Err(crate::i18n::tr("styles.give_the_style_a_name"));
         }
         let mut spec = serde_json::json!({ "name": name });
-        for (key, typed, what) in [("lineColor", &self.line, "line colour"), ("fillColor", &self.fill, "fill colour"), ("textColor", &self.text, "text colour")] {
+        for (key, typed, what) in [("lineColor", &self.line, crate::i18n::tr("styles.line_colour_2")), ("fillColor", &self.fill, crate::i18n::tr("styles.fill_colour_2")), ("textColor", &self.text, crate::i18n::tr("styles.text_colour_2"))] {
             if !typed.trim().is_empty() {
                 let colour = typed_colour(typed).ok_or_else(|| crate::i18n::trf("styles.type_the_as_rrggbb", &[("what", &what.to_string())]))?;
                 spec[key] = hex(colour).into();
             }
         }
-        for (key, typed, what) in [("lineWeight", &self.weight, "line weight"), ("fontSize", &self.size, "font size")] {
+        for (key, typed, what) in [("lineWeight", &self.weight, crate::i18n::tr("styles.line_weight_2")), ("fontSize", &self.size, crate::i18n::tr("styles.font_size_2"))] {
             if !typed.trim().is_empty() {
                 let points = typed.trim().parse::<f64>().ok().filter(|points| points.is_finite()).ok_or_else(|| crate::i18n::trf("styles.type_the_as_a_number_of", &[("what", &what.to_string())]))?;
                 spec[key] = points.into();
@@ -230,7 +230,7 @@ impl LayoutCraftApp {
                 let result = self.engine.page_op(37, self.page_index, 0, &spec.to_string()).map(|_| ());
                 let saved = result.is_ok();
                 let primary = self.selected.clone();
-                self.finish_edit(ctx, result, "Saved the style", primary);
+                self.finish_edit(ctx, result, &crate::i18n::tr("styles.saved_the_style"), primary);
                 // the new style is the chosen one
                 let made = self.style_list().into_iter().find(|style| style.1 == name).map(|style| style.0);
                 if let (true, false, Some(id)) = (saved, existed, made.as_ref()) {
@@ -239,7 +239,7 @@ impl LayoutCraftApp {
                         let request = format!("{id}|all|{}", selection.join(","));
                         let result = self.engine.page_op(36, self.page_index, 0, &request).map(|_| ());
                         let primary = self.selected.clone();
-                        self.finish_edit(ctx, result, "Saved the style and applied it to the selection", primary);
+                        self.finish_edit(ctx, result, &crate::i18n::tr("styles.saved_the_style_and_applied_it"), primary);
                     }
                 }
                 if let Some(pick) = self.style_pick.as_mut().filter(|_| saved) {
@@ -252,12 +252,12 @@ impl LayoutCraftApp {
         if let Some(style) = doomed {
             let result = self.engine.page_op(38, self.page_index, 0, &style).map(|_| ());
             let primary = self.selected.clone();
-            self.finish_edit(ctx, result, "Deleted the style", primary);
+            self.finish_edit(ctx, result, &crate::i18n::tr("styles.deleted_the_style"), primary);
         }
         if let Some(request) = request {
             let result = self.engine.page_op(36, self.page_index, 0, &request).map(|_| ());
             let primary = self.selected.clone();
-            self.finish_edit(ctx, result, "Applied the style", primary);
+            self.finish_edit(ctx, result, &crate::i18n::tr("styles.applied_the_style"), primary);
         }
     }
 }

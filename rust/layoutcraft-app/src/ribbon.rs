@@ -396,11 +396,11 @@ impl Default for RibbonSize {
 
 impl RibbonSize {
     pub const ALL: [RibbonSize; 3] = [Self::Small, Self::Normal, Self::Large];
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Small => "Small",
-            Self::Normal => "Normal",
-            Self::Large => "Large",
+            Self::Small => crate::i18n::tr("ribbonsize.small"),
+            Self::Normal => crate::i18n::tr("ribbonsize.normal"),
+            Self::Large => crate::i18n::tr("ribbonsize.large"),
         }
     }
     pub fn stored(self) -> &'static str {

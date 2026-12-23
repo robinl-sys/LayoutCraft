@@ -351,6 +351,15 @@ impl LayoutCraftApp {
                         action = Some(Action::OpenDialog);
                     }
                     ui.label(i18n::tr("file.browser_note"));
+                    if self.engine.document().is_some() {
+                        ui.horizontal(|ui| {
+                            let label = ui.label(i18n::tr("file.download_name"));
+                            let field = ui.add(egui::TextEdit::singleline(&mut self.path_input).desired_width(280.0)).labelled_by(label.id);
+                            if field.lost_focus() {
+                                self.name_download();
+                            }
+                        });
+                    }
                     return;
                 }
                 ui.horizontal(|ui| {
@@ -399,5 +408,35 @@ impl LayoutCraftApp {
             self.recent_dates.clear();
         }
         action
+    }
+
+    /// The browser build has no folders: the name in the File page's box is the name the drawing is downloaded under. A path
+    /// typed there keeps only its last part, and an empty box keeps the old name.
+    fn name_download(&mut self) {
+        let typed = self.path_input.rsplit(['/', '\\']).next().unwrap_or_default().trim().to_string();
+        if typed.is_empty() {
+            self.path_input = self.loaded_path.as_ref().map(|path| path.display().to_string()).unwrap_or_default();
+            return;
+        }
+        // a name without a drawing's ending gets one (dots inside a name stay)
+        let ending = std::path::Path::new(&typed).extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase);
+        let known = ending.is_some_and(|ending| ["vsdx", "vsdm", "vstx", "vstm", "vssx", "vssm", "vsd", "vss", "vst", "vdx", "vsx", "vtx"].contains(&ending.as_str()));
+        let typed = if known { typed } else { format!("{typed}.vsdx") };
+        let path = crate::vsdx_name(std::path::Path::new(&typed));
+        self.path_input = path.display().to_string();
+        self.loaded_path = Some(path);
+    }
+}
+
+#[cfg(test)]
+mod download_name_tests {
+    #[test]
+    fn a_typed_name_becomes_a_drawing_file_name() {
+        let mut app = crate::LayoutCraftApp::new(&eframe::CreationContext::_new_kittest(eframe::egui::Context::default()), None);
+        for (typed, wanted) in [("plan", "plan.vsdx"), ("C:\\x\\Plan v1.2", "Plan v1.2.vsdx"), ("old.vsd", "old.vsdx"), ("  ", "old.vsdx")] {
+            app.path_input = typed.to_string();
+            app.name_download();
+            assert_eq!(app.loaded_path.as_deref(), Some(std::path::Path::new(wanted)), "{typed}");
+        }
     }
 }

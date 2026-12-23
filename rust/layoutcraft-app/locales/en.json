@@ -2084,5 +2084,6 @@
   "app.automatic": "automatic",
   "connectors.shape_id": "shape {id}",
   "file.recent_named": "{name}, in {folder}, changed {changed}",
-  "about.logo": "{product} logo"
+  "about.logo": "{product} logo",
+  "file.download_name": "File name"
 }

@@ -176,9 +176,9 @@ file, the accept list set) and the chosen fixture opened and drew; File > Save a
 byte for byte the file that was opened, as nothing was changed); changing the palette to Dark wrote `layoutcraft:appearance.txt` = `dark` and
 the page came back dark after a reload.
 
-**Limits of stage 3:** the File page still shows the desktop's "Path" box and a Recent list (both useless in the browser); a drawing opened
-from the chooser is saved by download only, so "Save" downloads again instead of writing over something, and there is no way to put a
-name on the open drawing elsewhere; a chosen file while the open drawing has unsaved changes asks first (Discard and continue, since 2026-12-22; not tried by hand in a
+**Limits of stage 3** (the File page hides the desktop's "Path" box and Recent list in the browser; since 2026-12-23 a "File name" box there
+names the download): a drawing opened from the chooser is saved by download only, so "Save" downloads again instead of writing over
+something; a chosen file while the open drawing has unsaved changes asks first (Discard and continue, since 2026-12-22; not tried by hand in a
 browser); the
 File System Access API (writing back to a chosen file in Chromium) is not used; the other opens (Check a file, Open and Repair,
 Compare, pictures, SVG files) are not available in the browser and, since stage 5 (below), say so in the status line (rule 7); stencils

@@ -35,6 +35,14 @@ pub(crate) enum Pick {
     Model,
     /// A picture or SVG file to put on the shown page (Insert > Picture).
     Picture,
+    /// A CSV or workbook file for the window that makes shapes from a table.
+    Table,
+    /// The same for the window that links data to shapes.
+    LinkTable,
+    /// A drawing file to check for damage (File > Check a file).
+    Check,
+    /// A drawing file to open a repaired copy of (File > Open and Repair).
+    Repair,
 }
 
 impl Pick {
@@ -46,6 +54,8 @@ impl Pick {
             Pick::Stencil => ".vssx,.vss,.vsx",
             Pick::Model => ".json",
             Pick::Picture => ".png,.jpg,.jpeg,.gif,.bmp,.svg",
+            Pick::Table | Pick::LinkTable => ".csv,.tsv,.txt,.xlsx,.xlsm,.xltx,.xltm,.xlsb",
+            Pick::Check | Pick::Repair => ".vsdx,.vstx,.vsdm,.vstm,.vssx",
         }
     }
 }

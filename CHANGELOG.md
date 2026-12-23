@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Browser version: Check a file, Open and Repair and choosing a table file (CSV or workbook) work (#355).
 - Browser version: Insert > Picture works, and picture or SVG files dropped on an open drawing are put on the page (#355).
 - BPMN: a message, signal, error or escalation name typed for an event is written as a proper root element and reference, not as a broken reference (#355).
 - BPMN data associations of activities are drawn when a file is opened (they were usually left out) and are written back as data input and output associations (#355).

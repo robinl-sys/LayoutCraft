@@ -7648,6 +7648,30 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         }
     }
 
+    /// The browser's answers for File > Check a file, Open and Repair and the table windows go there and do not replace the drawing.
+    #[test]
+    fn files_the_browser_read_reach_the_check_repair_and_table_windows() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let mut maker = layoutcraft_engine::Engine::new();
+        maker.new_blank(5.0, 4.0, false, "Chosen").unwrap();
+        let drawing = maker.export().unwrap().to_vec();
+        let read = |kind, name: &str, bytes: &[u8]| crate::host::Read { kind, name: name.into(), bytes: Ok(bytes.to_vec()) };
+        let page = |driver: &Driver| driver.app.engine.document().unwrap().pages[0].name.clone();
+        let before = page(&driver);
+        driver.app.take_read(&ctx, read(crate::host::Pick::Check, "chosen.vsdx", &drawing));
+        assert!(driver.app.package_report.is_some() && page(&driver) == before, "{}", driver.app.status);
+        driver.app.table_window = Some(crate::TableWindow { path: String::new(), text: String::new(), id_column: 1, label_column: 1, parent_column: 0, has_header: true, note: String::new() });
+        driver.app.take_read(&ctx, read(crate::host::Pick::Table, "people.csv", b"id,name\n1,Ada"));
+        assert!(driver.app.table_window.as_ref().is_some_and(|window| window.text.contains("Ada") && window.path == "people.csv"));
+        driver.app.dirty = true;
+        driver.app.take_read(&ctx, read(crate::host::Pick::Repair, "chosen.vsdx", &drawing));
+        assert!(driver.app.pending_open.is_some() && page(&driver) == before, "asks before it replaces unsaved changes");
+        driver.app.run_action(&ctx, None, Some(crate::Action::ConfirmDiscard));
+        assert_eq!(page(&driver), "Chosen", "{}", driver.app.status);
+        assert!(driver.app.loaded_path.is_none(), "the repaired copy has no file to write over");
+    }
+
     /// A drawing the browser read while the open one has unsaved changes waits for the discard question.
     #[test]
     fn a_chosen_file_over_unsaved_changes_asks_before_it_replaces_the_drawing() {
@@ -11454,6 +11478,11 @@ struct LinkWindow {
 fn table_file_text(engine: &Engine, path: &str) -> Result<String, String> {
     let path = path.trim();
     let bytes = std::fs::read(path).map_err(|error| i18n::trf("app.could_not_read_the_file", &[("error", &error.to_string())]))?;
+    table_bytes_text(engine, path, bytes)
+}
+
+/// The text of the table file named `path` that holds `bytes`: a workbook's first sheet, or else UTF-8 text.
+fn table_bytes_text(engine: &Engine, path: &str, bytes: Vec<u8>) -> Result<String, String> {
     let extension = Path::new(path).extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     if ["xlsx", "xlsm", "xltx", "xltm", "xlsb"].contains(&extension.as_str()) {
         engine.table_text_from_workbook(&bytes, None)
@@ -11578,6 +11607,8 @@ enum PendingOpen {
     Template(String),
     /// A drawing already read, by its name and contents (the browser's file chooser and drop).
     Bytes(PathBuf, Vec<u8>),
+    /// A file to open a repaired copy of, already read (the browser build).
+    RepairBytes(PathBuf, Vec<u8>),
 }
 
 /// The style values the inspector edits for the selected shape; "Apply style" writes the ones that changed (one undo step).
@@ -15835,12 +15866,58 @@ impl LayoutCraftApp {
             PendingOpen::Repair(path) => self.load_repaired(ctx, Path::new(&path)),
             PendingOpen::Template(path) => self.new_from_template(ctx, Path::new(&path)),
             PendingOpen::Bytes(name, bytes) => self.load_bytes(ctx, &name, bytes),
+            PendingOpen::RepairBytes(name, bytes) => self.load_repaired_bytes(ctx, &name, bytes),
+        }
+    }
+
+    fn check_package(&mut self, name: String, bytes: &[u8]) {
+        self.package_report = serde_json::from_str(&Engine::validate_package(bytes)).ok().map(|report| (name, report));
+    }
+
+    /// A file read for a window or for a File command, not as the drawing to open.
+    fn take_side_file(&mut self, ctx: &egui::Context, kind: host::Pick, name: &Path, bytes: Result<Vec<u8>, String>) {
+        let shown = name.display().to_string();
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.status = i18n::trf("app.could_not_read", &[("name", &shown), ("error", &error)]);
+                return;
+            }
+        };
+        match kind {
+            host::Pick::Check => self.check_package(shown, &bytes),
+            host::Pick::Repair if self.dirty => self.pending_open = Some(PendingOpen::RepairBytes(name.to_path_buf(), bytes)),
+            host::Pick::Repair => self.load_repaired_bytes(ctx, name, bytes),
+            host::Pick::Table | host::Pick::LinkTable => {
+                let text = table_bytes_text(&self.engine, &shown, bytes);
+                // the window may have been closed while the chooser was open: then there is nothing to fill
+                let window = if kind == host::Pick::Table {
+                    self.table_window.as_mut().map(|window| (&mut window.path, &mut window.text, &mut window.note))
+                } else {
+                    self.link_window.as_mut().map(|window| (&mut window.path, &mut window.text, &mut window.note))
+                };
+                if let Some((path, into, note)) = window {
+                    *path = shown;
+                    match text {
+                        Ok(text) => {
+                            *into = text;
+                            note.clear();
+                        }
+                        Err(error) => *note = error,
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
     /// Use a file the browser has read: a stencil opens at once; a drawing over unsaved changes asks first, as on the desktop.
     fn take_read(&mut self, ctx: &egui::Context, read: host::Read) {
         let name = read.name;
+        if matches!(read.kind, host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair) {
+            self.take_side_file(ctx, read.kind, &name, read.bytes);
+            return;
+        }
         // a picture chosen for Insert, or one dropped on an open drawing
         let insert = read.kind == host::Pick::Picture || (read.kind == host::Pick::Drawing && (is_picture_name(&name) || svgimport::is_svg_name(&name)));
         if insert {
@@ -15853,7 +15930,7 @@ impl LayoutCraftApp {
         }
         match (read.kind, read.bytes) {
             (host::Pick::Stencil, bytes) => self.open_stencil_bytes(name, bytes),
-            (host::Pick::Picture, _) => {}
+            (host::Pick::Picture | host::Pick::Table | host::Pick::LinkTable | host::Pick::Check | host::Pick::Repair, _) => {}
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) if self.dirty => self.pending_open = Some(PendingOpen::Bytes(name, bytes)),
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) => self.load_bytes(ctx, &name, bytes),
             (host::Pick::Drawing | host::Pick::Model, Err(error)) => self.status = i18n::trf("app.could_not_read", &[("name", &name.display().to_string()), ("error", &error.to_string())]),
@@ -15932,6 +16009,10 @@ impl LayoutCraftApp {
 
     /// File > Open and Repair...: choose a file, repair it on a copy and open the copy.
     fn open_repaired_dialog(&mut self, ctx: &egui::Context) {
+        if !host::has_file_paths() {
+            host::request_pick(ctx, host::Pick::Repair);
+            return;
+        }
         let Some(path) = file_dialog::open_package() else {
             self.file_page_cancel();
             return;
@@ -15948,7 +16029,6 @@ impl LayoutCraftApp {
         if self.master_view_blocks() {
             return;
         }
-        let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -15956,6 +16036,14 @@ impl LayoutCraftApp {
                 return;
             }
         };
+        self.load_repaired_bytes(ctx, path, bytes);
+    }
+
+    fn load_repaired_bytes(&mut self, ctx: &egui::Context, path: &Path, bytes: Vec<u8>) {
+        if self.master_view_blocks() {
+            return;
+        }
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
         let extension = path.extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase);
         let report = match self.engine.open_repaired(bytes, extension.as_deref()) {
             Ok(report) => report,
@@ -23880,7 +23968,9 @@ impl eframe::App for LayoutCraftApp {
                         ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text(i18n::tr("table.file_hint"))).labelled_by(label.id);
                         let mut load = ui.button(i18n::tr("table.load")).clicked();
                         if ui.button(i18n::tr("table.choose_file")).on_hover_text(i18n::tr("table.choose_hover")).clicked() {
-                            if let Some(path) = file_dialog::open_csv() {
+                            if !host::has_file_paths() {
+                                host::request_pick(ui.ctx(), host::Pick::Table);
+                            } else if let Some(path) = file_dialog::open_csv() {
                                 window.path = path.display().to_string();
                                 load = true;
                             }
@@ -24102,7 +24192,9 @@ impl eframe::App for LayoutCraftApp {
                         ui.add(egui::TextEdit::singleline(&mut window.path).desired_width(300.0).hint_text(i18n::tr("link.file_hint"))).labelled_by(label.id);
                         let mut load = ui.button(i18n::tr("link.load")).clicked();
                         if ui.button(i18n::tr("link.choose_file")).on_hover_text(i18n::tr("link.choose_hover")).clicked() {
-                            if let Some(path) = file_dialog::open_csv() {
+                            if !host::has_file_paths() {
+                                host::request_pick(ui.ctx(), host::Pick::LinkTable);
+                            } else if let Some(path) = file_dialog::open_csv() {
                                 window.path = path.display().to_string();
                                 load = true;
                             }
@@ -24482,10 +24574,12 @@ impl LayoutCraftApp {
             }
             Some(Action::OpenRepaired) => self.open_repaired_dialog(&ctx),
             Some(Action::CheckFile) => {
-                if let Some(path) = file_dialog::open_package() {
+                if !host::has_file_paths() {
+                    host::request_pick(&ctx, host::Pick::Check);
+                } else if let Some(path) = file_dialog::open_package() {
                     let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
                     match fs::read(&path) {
-                        Ok(bytes) => self.package_report = serde_json::from_str(&Engine::validate_package(&bytes)).ok().map(|report| (name, report)),
+                        Ok(bytes) => self.check_package(name, &bytes),
                         Err(error) => self.status = i18n::trf("app.could_not_read", &[("name", &name.to_string()), ("error", &error.to_string())]),
                     }
                 } else {

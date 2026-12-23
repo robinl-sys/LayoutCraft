@@ -167,6 +167,9 @@ folder, the file watcher) fail with an error or find nothing, and were not each 
 - **Pictures (2026-12-23):** Insert > Picture opens the browser's file chooser (`Pick::Picture`), and a PNG, JPEG, GIF, BMP or SVG file
   dropped on an open drawing is put on the page (an SVG file as shapes, without the desktop's picture-or-shapes question). Covered by an
   app test through `take_read`; not tried in a browser.
+- **Check, repair and tables (2026-12-23):** File > Check a file, File > Open and Repair and the Choose file button of the two table
+  windows use the browser's chooser in the same way. Same test coverage, same limit. Still without a browser chooser: Compare, opening
+  in a new tab, choosing a template file, adding SVG files to a stencil.
 - **Open:** File > Open... (and Insert > stencil open in the Shapes pane) opens the browser's file chooser through `host::request_pick`; the
   answer comes back through `host::finished_reads` (the same queue as dropped files) and opens by `load_bytes` or `open_stencil_bytes`.
 - **Save and export:** the dialogs of a browser build answer with the suggested file name, and the write that follows (`host::write_file`)

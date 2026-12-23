@@ -2080,5 +2080,6 @@
   "app.inserting_a_picture": "Inserting a picture",
   "app.choosing_a_table_file": "Choosing a table file",
   "app.opening_in_a_new_tab_here": "Opening in a new tab here",
-  "size.connector": "A connector is edited by its ends."
+  "size.connector": "A connector is edited by its ends.",
+  "app.automatic": "automatic"
 }

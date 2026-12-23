@@ -346,7 +346,9 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   its name, never a blank or a crash). `trf(key, &[(name, value)])` also puts values in.
 - The language comes from `language.txt` in the settings folder (one code, read at start; English when the file or the code is missing). Options > Appearance and language shows a Language choice listing the languages in the tables; only English is built in so far, so it is the only entry.
 - **The check** (a unit test, so `cargo test -p layoutcraft-app` in CI runs it): every language has every key of English and no more, each text keeps
-  the same `{placeholders}` (in any order), and every `i18n::tr("key")` or `trf("key", ..)` in `main.rs` names a key English has. The checker itself is
+  the same `{placeholders}` (in any order), and every `i18n::tr("key")` or `trf("key", ..)` in any app source file names a key English has; a second test fails when words are written straight into a widget
+  or the status line. Names the program also compares (ribbon tabs, groups and commands, shortcuts, help rows, arrowheads, colour modes) are translated where shown
+  (`i18n::named`), each group with a test that the table is complete. The checker itself is
   tested with broken tables.
 - Pilots: the "The file changed on disk" window (`disk.*` keys), and since 2026-12-21 the New from template window (`template.*` keys: window title,
   Folder and Search labels and hints, Built in, the A4 choice, the empty list message, Choose a template file... and Blank drawing), and the
@@ -358,11 +360,12 @@ and the app frame test `a_tap_of_alt_shows_the_key_tips_and_a_letter_picks_its_t
   `recover.*`, `version.*`, `table.*`, `checkdraw.*`, `checkprocess.*`, `compare.*`, `report.*`, `link.*`, `checkfile.*`, `repair.*`,
   `rename.*`, `layout.*`, `tablemake.*`, `review.*`, `about.*`, `welcome.*`, `whatsnew.*`, `mcp.*`, `spell.*`, `colour.*` and the shared
   `common.apply` / `common.cancel` / `common.ok`).
-- **Not done:** the other texts of the app (several thousand strings in `main.rs`, the ribbon names in `ribbon-web.json`, the help, the MCP
-  descriptions), plural forms and number or date formats (`craft-i18n` would bring ICU4X, `docs/51`), right-to-left layout, a
-  language choice in Options, and any second language. The first languages named in the todo are German, French, Spanish, Simplified Chinese and
-  Japanese; each needs a native-speaker review noted here before it is offered. Moving the rest is a long, mechanical job that should go a window at a
-  time, with the check running.
+- **State, 2026-12-23:** the app's screen text is in the table: the ribbon, the help and shortcut lists, the windows, menus, tooltips, status
+  messages and file dialogs.
+- **Not done:** messages that come from the engine and its importers and exporters (shown as they are), the MCP descriptions, unit symbols,
+  plural forms and number or date formats (`craft-i18n` would bring ICU4X, `docs/51`), right-to-left layout, and any second language. The
+  first languages named in the todo are German, French, Spanish, Simplified Chinese and Japanese; each needs a native-speaker review noted
+  here before it is offered.
 
 ## Built-in templates (todo T3-04 step 1)
 

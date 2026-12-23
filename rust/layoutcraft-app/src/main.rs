@@ -19123,7 +19123,7 @@ impl LayoutCraftApp {
         }
         ui.horizontal(|ui| {
             let label = ui.label(i18n::tr("app.name"));
-            let edit = ui.add(egui::TextEdit::singleline(&mut self.name_field.text).hint_text("automatic").desired_width(150.0)).labelled_by(label.id);
+            let edit = ui.add(egui::TextEdit::singleline(&mut self.name_field.text).hint_text(i18n::tr("app.automatic")).desired_width(150.0)).labelled_by(label.id);
             match field_left(ui, &edit) {
                 Some(Left::Revert) => self.name_field.text = self.name_field.read.clone(),
                 Some(Left::Apply) if self.name_field.text.trim() != self.name_field.read => *action = Some(Action::ShapeName(id.to_string(), self.name_field.text.trim().to_string())),

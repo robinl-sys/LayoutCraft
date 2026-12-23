@@ -5,7 +5,7 @@
 //!
 //! Adding a language: copy `locales/en.json` to `locales/<code>.json`, translate the values (keep the `{placeholders}`), add one line to `TABLES`, and
 //! note the reviewer in `docs/52`. Until a language has been read through by a native speaker it is not offered in Options.
-//! Not yet moved into the table: most of the app's texts (the pilot is the "file changed on disk" window).
+//! Not from the table: unit symbols, product and format names, and messages that come from the engine.
 use std::collections::BTreeMap;
 use std::sync::{OnceLock, RwLock};
 
@@ -215,5 +215,38 @@ mod tests {
             }
         }
         assert!(read > 8, "the sources were read");
+    }
+    /// Words written straight into a widget or the status line would never reach a translator: they belong in `locales/en.json`.
+    #[test]
+    fn no_widget_or_status_line_is_given_words_of_its_own() {
+        const CALLS: [&str; 16] = [
+            ".label(", ".button(", ".heading(", ".small_button(", ".menu_button(", ".on_hover_text(", ".on_disabled_hover_text(", ".hint_text(", ".strong(", ".weak(",
+            ".selected_text(", "Window::new(", "RichText::new(", "Button::new(", "CollapsingHeader::new(", "status = ",
+        ];
+        // marks that are the same in every language: unit symbols and the form of a colour code
+        const MARKS: [&str; 6] = ["in", "pt", "px", "dpi", "mm", "#rrggbb"];
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "rs") || path.ends_with("i18n.rs") {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            for call in CALLS {
+                for (at, _) in text.match_indices(call) {
+                    let mut rest = text[at + call.len()..].trim_start();
+                    rest = rest.strip_prefix("format!(").map_or(rest, str::trim_start);
+                    let Some(words) = rest.strip_prefix('"').and_then(|rest| rest.split('"').next()) else { continue };
+                    // what the program puts in between braces is not a word of ours
+                    let own: String = words.split('{').map(|part| part.split_once('}').map_or(part, |(_, after)| after)).collect();
+                    let own = own.replace("\\u", " ");
+                    let has_words = own.split(|c: char| !c.is_ascii_alphabetic()).any(|word| word.len() > 1);
+                    if has_words && !MARKS.contains(&own.trim()) {
+                        found.push(format!("{}: {call}\"{words}\"", path.file_name().unwrap().to_string_lossy()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "move these to locales/en.json and ask with i18n::tr:\n{}", found.join("\n"));
     }
 }

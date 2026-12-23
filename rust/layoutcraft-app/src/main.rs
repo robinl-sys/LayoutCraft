@@ -7632,6 +7632,22 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.app.eyedropper && driver.app.engine.undo_depth() == depth, "one pick, nothing drawn or changed");
     }
 
+    /// Insert > Picture in the browser: the chooser's answer goes on the page and does not replace the drawing; a dropped SVG too.
+    #[test]
+    fn a_picture_the_browser_read_is_put_on_the_shown_page() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, false);
+        driver.frames(3);
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="80" height="60" fill="#3366cc"/></svg>"##;
+        let count = |driver: &Driver| driver.app.engine.document().unwrap().pages[0].shapes.len();
+        for kind in [crate::host::Pick::Picture, crate::host::Pick::Drawing] {
+            let before = count(&driver);
+            driver.app.take_read(&ctx, crate::host::Read { kind, name: "chosen.svg".into(), bytes: Ok(svg.to_vec()) });
+            assert!(count(&driver) > before && driver.app.pending_open.is_none(), "{}", driver.app.status);
+        }
+    }
+
     /// A drawing the browser read while the open one has unsaved changes waits for the discard question.
     #[test]
     fn a_chosen_file_over_unsaved_changes_asks_before_it_replaces_the_drawing() {
@@ -11924,6 +11940,11 @@ struct ReviewPictures {
     after_error: Option<String>,
 }
 
+/// Whether `path` is named as a picture that can be put on a page.
+fn is_picture_name(path: &Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| ["png", "jpg", "jpeg", "gif", "bmp"].iter().any(|known| extension.eq_ignore_ascii_case(known)))
+}
+
 struct LayoutCraftApp {
     /// New masters and unsaved stencils (`stencilsave.rs`).
     stencil_ui: stencilsave::State,
@@ -15820,8 +15841,19 @@ impl LayoutCraftApp {
     /// Use a file the browser has read: a stencil opens at once; a drawing over unsaved changes asks first, as on the desktop.
     fn take_read(&mut self, ctx: &egui::Context, read: host::Read) {
         let name = read.name;
+        // a picture chosen for Insert, or one dropped on an open drawing
+        let insert = read.kind == host::Pick::Picture || (read.kind == host::Pick::Drawing && (is_picture_name(&name) || svgimport::is_svg_name(&name)));
+        if insert {
+            if self.engine.document().is_some() && !self.file_page_open() {
+                self.put_picture(ctx, &name, read.bytes);
+            } else {
+                self.status = i18n::trf("app.could_not_insert", &[("path", &name.display().to_string()), ("error", &i18n::tr("app.open_a_drawing_first"))]);
+            }
+            return;
+        }
         match (read.kind, read.bytes) {
             (host::Pick::Stencil, bytes) => self.open_stencil_bytes(name, bytes),
+            (host::Pick::Picture, _) => {}
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) if self.dirty => self.pending_open = Some(PendingOpen::Bytes(name, bytes)),
             (host::Pick::Drawing | host::Pick::Model, Ok(bytes)) => self.load_bytes(ctx, &name, bytes),
             (host::Pick::Drawing | host::Pick::Model, Err(error)) => self.status = i18n::trf("app.could_not_read", &[("name", &name.display().to_string()), ("error", &error.to_string())]),
@@ -17783,13 +17815,19 @@ impl LayoutCraftApp {
     /// Put the picture file `path` on the shown page, at the pointer when it is over the page and else in its middle.
     /// `false`: `path` is not named as a picture, or no drawing is open.
     fn drop_picture(&mut self, ctx: &egui::Context, path: &Path) -> bool {
-        let picture = path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| ["png", "jpg", "jpeg", "gif", "bmp"].iter().any(|known| extension.eq_ignore_ascii_case(known)));
-        if !picture || self.texture.is_none() || self.file_page_open() {
+        if !is_picture_name(path) || self.texture.is_none() || self.file_page_open() {
             return false;
         }
+        self.put_picture(ctx, path, fs::read(path).map_err(|error| error.to_string()));
+        true
+    }
+
+    /// Put the bytes of the picture or SVG file `path` on the shown page (an SVG file as shapes).
+    fn put_picture(&mut self, ctx: &egui::Context, path: &Path, bytes: Result<Vec<u8>, String>) {
         let (x, y) = self.drop_point(ctx);
         let page = self.page_index;
-        let placed = fs::read(path).map_err(|error| error.to_string()).and_then(|bytes| self.engine.place_picture(page, &bytes, x, y));
+        let svg = svgimport::is_svg_name(path);
+        let placed = bytes.and_then(|bytes| if svg { self.engine.place_svg_shapes(page, &bytes, x, y) } else { self.engine.place_picture(page, &bytes, x, y) });
         match placed {
             Ok(id) => {
                 self.extra_selected.clear();
@@ -17800,7 +17838,6 @@ impl LayoutCraftApp {
             }
             Err(error) => self.status = i18n::trf("app.could_not_insert", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
         }
-        true
     }
 
     /// Copy Format: take the look of the selected shape, to be given to what is selected next; a second use puts it down.
@@ -24655,7 +24692,10 @@ impl LayoutCraftApp {
             Some(Action::InsertContainer) => self.insert_container(&ctx),
             Some(Action::SelectKind(ref kind)) => self.select_kind(kind.clone()),
             Some(Action::InsertPicture) => {
-                if let Some(path) = file_dialog::open_picture() {
+                if !host::has_file_paths() {
+                    // the browser's chooser answers later, through `host::finished_reads`
+                    host::request_pick(&ctx, host::Pick::Picture);
+                } else if let Some(path) = file_dialog::open_picture() {
                     if svgimport::is_svg_name(&path) {
                         self.bring_svg(&ctx, &[path], true);
                     } else if !self.drop_picture(&ctx, &path) {

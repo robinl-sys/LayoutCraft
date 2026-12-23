@@ -33,6 +33,8 @@ pub(crate) enum Pick {
     Stencil,
     /// A LayoutCraft model JSON file to open as a new drawing.
     Model,
+    /// A picture or SVG file to put on the shown page (Insert > Picture).
+    Picture,
 }
 
 impl Pick {
@@ -43,6 +45,7 @@ impl Pick {
             Pick::Drawing => ".vsdx,.vstx,.vsdm,.vstm,.vsd,.vss,.vst,.vdx,.vsx,.vtx,.excalidraw,.drawio,.bpmn,.bpm,.dxf,.mmd,.mermaid,.dot,.gv,.graphml,.json",
             Pick::Stencil => ".vssx,.vss,.vsx",
             Pick::Model => ".json",
+            Pick::Picture => ".png,.jpg,.jpeg,.gif,.bmp,.svg",
         }
     }
 }

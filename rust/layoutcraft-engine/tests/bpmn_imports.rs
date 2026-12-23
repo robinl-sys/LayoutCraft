@@ -12,6 +12,13 @@ const PART: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <bpmn:process id="Pay"><bpmn:task id="Charge" name="Charge the card"/></bpmn:process>
 </bpmn:definitions>"#;
 
+/// `tools/bpmn-schema-check.sh` validates the files written into the folder named by this variable.
+fn dump(name: &str, text: &str) {
+    if let Some(folder) = std::env::var_os("LAYOUTCRAFT_BPMN_DUMP") {
+        std::fs::write(std::path::Path::new(&folder).join(format!("{name}.bpmn")), text).unwrap();
+    }
+}
+
 #[test]
 fn an_imported_process_is_drawn_in_its_pool_and_written_back() {
     let mut engine = Engine::default();
@@ -27,6 +34,7 @@ fn an_imported_process_is_drawn_in_its_pool_and_written_back() {
     assert!(engine.document().unwrap().pages[0].shapes.iter().any(|shape| shape.label.contains("Charge the card")), "the task of the imported process is on the page");
     let written = String::from_utf8(engine.export_bpmn(0).unwrap().text.into_bytes()).unwrap();
     assert!(written.contains("Charge the card") && !written.contains("<bpmn:import"), "one file holds both: {written}");
+    dump("imported", &written);
 
     let mut alone = Engine::default();
     let made = alone.import_bpmn(MAIN.as_bytes(), "Main").unwrap();
@@ -69,6 +77,7 @@ fn a_message_flow_to_a_black_box_pool_is_drawn_and_kept() {
     let made = engine.import_bpmn(main.as_bytes(), "Main").unwrap();
     assert_eq!(made.connectors, 1, "{:?}", made.losses);
     let written = engine.export_bpmn(0).unwrap();
+    dump("black-box", &written.text);
     for part in ["messageFlow", "sourceRef=\"Send\"", "targetRef=\"Them\"", "name=\"Bank\""] {
         assert!(written.text.contains(part), "{part} is kept: {}", written.text);
     }

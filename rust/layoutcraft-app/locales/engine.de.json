@@ -134,6 +134,7 @@
   "The boundary event {} is attached to something that is not drawn.": "Das angeheftete Ereignis {} ist an etwas angeheftet, das nicht gezeichnet ist.",
   "The boundary event {} is not on the border of an activity; it is written as an intermediate catch event.": "Das angeheftete Ereignis {} liegt nicht auf dem Rand einer Aktivität; es wird als eintretendes Zwischenereignis geschrieben.",
   "The call activity {id} names no sub-flow to call; it is imported as a call activity without a target.": "Die Aufrufaktivität {id} nennt keinen aufzurufenden Ablauf; sie wird als Aufrufaktivität ohne Ziel importiert.",
+  "The compensation sign of {} is not drawn: no shape shows it together with the other sign or an open sub-process.": "Das Kompensationszeichen von {} wird nicht gezeichnet: Keine Form zeigt es zusammen mit dem anderen Zeichen oder einem offenen Teilprozess.",
   "The connection {target} joins something that is not drawn and is left out.": "Die Verbindung {target} verbindet etwas, das nicht gezeichnet ist, und wird ausgelassen.",
   "The connection {} could not be drawn: {error}": "Die Verbindung {} konnte nicht gezeichnet werden: {error}",
   "The connection {} joins something that is not a flow node and is left out.": "Die Verbindung {} verbindet etwas, das kein Flussknoten ist, und wird ausgelassen.",

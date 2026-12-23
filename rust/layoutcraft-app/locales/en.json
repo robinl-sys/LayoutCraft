@@ -2224,5 +2224,19 @@
   "bpmnshape.User task, parallel multi-instance": "User task, parallel multi-instance",
   "bpmnshape.User task, sequential multi-instance": "User task, sequential multi-instance",
   "bpmnshape.Vertical lane": "Vertical lane",
-  "bpmnshape.Vertical pool": "Vertical pool"
+  "bpmnshape.Vertical pool": "Vertical pool",
+  "bpmnshape.Business rule task, compensation": "Business rule task, compensation",
+  "bpmnshape.Call activity, compensation": "Call activity, compensation",
+  "bpmnshape.Collapsed ad-hoc sub-process, compensation": "Collapsed ad-hoc sub-process, compensation",
+  "bpmnshape.Collapsed call activity, compensation": "Collapsed call activity, compensation",
+  "bpmnshape.Collapsed event sub-process, compensation": "Collapsed event sub-process, compensation",
+  "bpmnshape.Collapsed sub-process, compensation": "Collapsed sub-process, compensation",
+  "bpmnshape.Collapsed transaction, compensation": "Collapsed transaction, compensation",
+  "bpmnshape.Manual task, compensation": "Manual task, compensation",
+  "bpmnshape.Receive task, compensation": "Receive task, compensation",
+  "bpmnshape.Script task, compensation": "Script task, compensation",
+  "bpmnshape.Send task, compensation": "Send task, compensation",
+  "bpmnshape.Service task, compensation": "Service task, compensation",
+  "bpmnshape.Task, compensation": "Task, compensation",
+  "bpmnshape.User task, compensation": "User task, compensation"
 }

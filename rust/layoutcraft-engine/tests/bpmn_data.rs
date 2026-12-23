@@ -71,3 +71,22 @@ fn a_name_typed_as_a_reference_becomes_a_root_element() {
     assert!(written.contains("<bpmn:message id=\"message_1\""), "{written}");
     dump("named-reference", &written);
 }
+
+#[test]
+fn the_compensation_sign_is_drawn_written_and_removed_with_its_shape() {
+    let file = FILE.replace("<bpmn:task id=\"t\" name=\"Work\">", "<bpmn:task id=\"t\" name=\"Work\" isForCompensation=\"true\">");
+    let mut engine = Engine::new();
+    let done = engine.import_bpmn(file.as_bytes(), "comp").unwrap();
+    let written = engine.export_bpmn(done.page).unwrap().text;
+    assert_eq!(written.matches("isForCompensation=\"true\"").count(), 1, "{written}");
+    dump("compensation", &written);
+
+    // the shape drawn is the compensation one: a page without its source file says the same
+    let mut hand = Engine::new();
+    hand.new_blank(8.0, 6.0, false, "Hand").unwrap();
+    let opened: serde_json::Value = serde_json::from_str(&hand.stencil_bundled("BPMN").unwrap()).unwrap();
+    let index = opened["index"].as_u64().unwrap() as usize;
+    let master = |name: &str| opened["masters"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap()["id"].as_str().unwrap().to_string();
+    hand.stencil_drop(0, index, &master("User task, compensation"), 2.0, 3.0).unwrap();
+    assert!(hand.export_bpmn(0).unwrap().text.contains("isForCompensation=\"true\""));
+}

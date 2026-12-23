@@ -207,10 +207,12 @@ BOTTOM = {
     + poly([(x - 6, y - 4), (x - 1, y - 6), (x - 2, y + 0.5)], BLACK),
     "parallel": lambda x, y: "".join(rect(x - 7 + 5.5 * k, y - 6, 3, 12, BLACK) for k in range(3)),
     "sequential": lambda x, y: "".join(rect(x - 6, y - 6.5 + 5 * k, 12, 3, BLACK) for k in range(3)),
+    "compensation": lambda x, y: "".join(poly([(x - 7 + 7 * k, y), (x + 0 + 7 * k, y - 5), (x + 0 + 7 * k, y + 5)], WHITE) for k in range(2)),
     "collapsed": lambda x, y: rect(x - 7, y - 7, 14, 14, WHITE) + line(x - 4, y, x + 4, y) + line(x, y - 4, x, y + 4),
     "ad hoc": lambda x, y: path(f"M{num(x - 7)} {num(y + 1)} Q{num(x - 3.5)} {num(y - 5)} {num(x)} {num(y)} T{num(x + 7)} {num(y - 1)}", NONE, 'stroke="#000000" stroke-width="1.5" stroke-linecap="round"'),
 }
-LOOP_VARIANTS = [("", None), (", loop", "loop"), (", parallel multi-instance", "parallel"), (", sequential multi-instance", "sequential")]
+LOOP_VARIANTS = [("", None), (", loop", "loop"), (", parallel multi-instance", "parallel"), (", sequential multi-instance", "sequential"),
+                 (", compensation", "compensation")]
 
 
 def activity(frame, icon, signs, width=100, height=80, dotted=False):

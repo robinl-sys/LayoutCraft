@@ -66,16 +66,19 @@ pub enum Repeat {
     Loop,
     Parallel,
     Sequential,
+    /// Not a repetition: the compensation sign (`isForCompensation`), which takes the same place. Only shown when nothing repeats.
+    Compensation,
 }
 
 impl Repeat {
-    const ALL: [Repeat; 4] = [Repeat::None, Repeat::Loop, Repeat::Parallel, Repeat::Sequential];
+    const ALL: [Repeat; 5] = [Repeat::None, Repeat::Loop, Repeat::Parallel, Repeat::Sequential, Repeat::Compensation];
     fn suffix(self) -> &'static str {
         match self {
             Repeat::None => "",
             Repeat::Loop => ", loop",
             Repeat::Parallel => ", parallel multi-instance",
             Repeat::Sequential => ", sequential multi-instance",
+            Repeat::Compensation => ", compensation",
         }
     }
     fn of(activity: &Activity) -> Repeat {
@@ -277,11 +280,16 @@ pub fn spec_of_name(name: &str) -> Option<Spec> {
     catalogue().into_iter().find(|spec| master_name(spec) == name)
 }
 
+/// Whether the file marks the activity `node` as one that compensates.
+pub fn for_compensation(node: &FlowNode) -> bool {
+    node.common.attrs.iter().any(|attr| attr.name.ns.is_none() && attr.name.local == "isForCompensation" && matches!(attr.value.as_str(), "true" | "1"))
+}
+
 /// The master that shows `node` and what the notation could not show of it. `expanded` is the `isExpanded` of its diagram shape (a sub-process
 /// without one is drawn expanded when it has content); `sign_shown` is the `isMarkerVisible` of a gateway shape.
 pub fn spec_of(node: &FlowNode, expanded: Option<bool>, sign_shown: Option<bool>) -> (Spec, Vec<String>) {
     let mut notes = Vec::new();
-    let spec = match &node.kind {
+    let mut spec = match &node.kind {
         NodeKind::Task(kind, activity) => Spec::Task { kind: *kind, repeat: Repeat::of(activity) },
         NodeKind::CallActivity { activity, .. } => Spec::CallActivity { repeat: Repeat::of(activity) },
         NodeKind::SubProcess(sub) => {
@@ -335,6 +343,12 @@ pub fn spec_of(node: &FlowNode, expanded: Option<bool>, sign_shown: Option<bool>
             Spec::Event { position: event.position, interrupting, sign }
         }
     };
+    if node.kind.activity().is_some() && for_compensation(node) {
+        match &mut spec {
+            Spec::Task { repeat, .. } | Spec::Collapsed { repeat, .. } | Spec::CallActivity { repeat } if *repeat == Repeat::None => *repeat = Repeat::Compensation,
+            _ => notes.push(format!("The compensation sign of {} is not drawn: no shape shows it together with the other sign or an open sub-process.", node.id)),
+        }
+    }
     (spec, notes)
 }
 
@@ -352,7 +366,7 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), all.len(), "two specs share a name");
-        assert_eq!(all.len(), 139, "the stencil has 139 masters (tools/make-bpmn-stencil-sources.py)");
+        assert_eq!(all.len(), 153, "the stencil has 153 masters (tools/make-bpmn-stencil-sources.py)");
     }
 
     #[test]

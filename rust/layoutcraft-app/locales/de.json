@@ -2224,5 +2224,19 @@
   "bpmnshape.User task, parallel multi-instance": "Benutzeraufgabe, parallele Mehrfachausführung",
   "bpmnshape.User task, sequential multi-instance": "Benutzeraufgabe, sequenzielle Mehrfachausführung",
   "bpmnshape.Vertical lane": "Vertikale Lane",
-  "bpmnshape.Vertical pool": "Vertikaler Pool"
+  "bpmnshape.Vertical pool": "Vertikaler Pool",
+  "bpmnshape.Business rule task, compensation": "Geschäftsregel-Aufgabe, Kompensation",
+  "bpmnshape.Call activity, compensation": "Aufrufaktivität, Kompensation",
+  "bpmnshape.Collapsed ad-hoc sub-process, compensation": "Zugeklappter Ad-hoc-Teilprozess, Kompensation",
+  "bpmnshape.Collapsed call activity, compensation": "Zugeklappte Aufrufaktivität, Kompensation",
+  "bpmnshape.Collapsed event sub-process, compensation": "Zugeklappter Ereignis-Teilprozess, Kompensation",
+  "bpmnshape.Collapsed sub-process, compensation": "Zugeklappter Teilprozess, Kompensation",
+  "bpmnshape.Collapsed transaction, compensation": "Zugeklappte Transaktion, Kompensation",
+  "bpmnshape.Manual task, compensation": "Manuelle Aufgabe, Kompensation",
+  "bpmnshape.Receive task, compensation": "Empfangsaufgabe, Kompensation",
+  "bpmnshape.Script task, compensation": "Skript-Aufgabe, Kompensation",
+  "bpmnshape.Send task, compensation": "Sendeaufgabe, Kompensation",
+  "bpmnshape.Service task, compensation": "Service-Aufgabe, Kompensation",
+  "bpmnshape.Task, compensation": "Aufgabe, Kompensation",
+  "bpmnshape.User task, compensation": "Benutzeraufgabe, Kompensation"
 }

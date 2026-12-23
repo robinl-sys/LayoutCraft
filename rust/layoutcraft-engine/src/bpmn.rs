@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use layoutcraft_bpmn::model::*;
 use layoutcraft_bpmn::notation::{self, DataKind, Spec};
-use layoutcraft_bpmn::xml::Element;
+use layoutcraft_bpmn::xml::{Attr, Element, Name};
 use layoutcraft_bpmn::{FindingKind, Report};
 use serde_json::{json, Value};
 
@@ -1524,8 +1524,25 @@ fn merge_activity(activity: &mut Activity, from: &Activity, drawn: &HashSet<Stri
     }
 }
 
+/// The page's compensation shape sets the attribute; a shape without the sign removes it, unless the sign could not have been
+/// drawn (the activity repeats or is a sub-process with content, which the file keeps).
+fn merge_compensation(node: &mut FlowNode, from: &FlowNode, on_page: bool) {
+    let undrawable = from.kind.activity().is_some_and(|a| a.loop_characteristics.is_some()) || matches!(&from.kind, NodeKind::SubProcess(sub) if sub.content.nodes().next().is_some());
+    let keep = on_page || (undrawable && notation::for_compensation(from));
+    node.common.attrs.retain(|attr| attr.name.ns.is_some() || attr.name.local != "isForCompensation");
+    if keep {
+        set_compensation(node);
+    }
+}
+
+fn set_compensation(node: &mut FlowNode) {
+    node.common.attrs.push(Attr { name: Name::new("", "isForCompensation"), value: "true".to_string() });
+}
+
 fn merge_node(node: &mut FlowNode, from: &FlowNode, drawn: &HashSet<String>) {
+    let on_page = notation::for_compensation(node);
     node.common = from.common.clone();
+    merge_compensation(node, from, on_page);
     match (&mut node.kind, &from.kind) {
         (NodeKind::Task(_, activity), NodeKind::Task(_, old)) => merge_activity(activity, old, drawn),
         (NodeKind::SubProcess(sub), NodeKind::SubProcess(old)) => merge_activity(&mut sub.activity, &old.activity, drawn),
@@ -1857,7 +1874,7 @@ fn event_definition(sign: notation::Sign) -> Option<EventDefinitionKind> {
 fn loop_element(repeat: notation::Repeat) -> Option<Loop> {
     use layoutcraft_bpmn::xml::Element;
     let (kind, local, sequential) = match repeat {
-        notation::Repeat::None => return None,
+        notation::Repeat::None | notation::Repeat::Compensation => return None,
         notation::Repeat::Loop => (LoopKind::Standard, "standardLoopCharacteristics", false),
         notation::Repeat::Parallel => (LoopKind::MultiInstanceParallel, "multiInstanceLoopCharacteristics", false),
         notation::Repeat::Sequential => (LoopKind::MultiInstanceSequential, "multiInstanceLoopCharacteristics", true),
@@ -2169,7 +2186,11 @@ impl Engine {
             if matches!(spec, Spec::Event { position: EventPosition::Boundary, .. }) && attached.is_none() {
                 notes.push(format!("The boundary event {} is not on the border of an activity; it is written as an intermediate catch event.", drawn[k].id));
             }
-            if let Some(node) = flow_node_of(&drawn[k], attached.clone(), &mut notes) {
+            if let Some(mut node) = flow_node_of(&drawn[k], attached.clone(), &mut notes) {
+                use notation::Repeat::Compensation;
+                if matches!(drawn[k].spec, Spec::Task { repeat: Compensation, .. } | Spec::Collapsed { repeat: Compensation, .. } | Spec::CallActivity { repeat: Compensation }) {
+                    set_compensation(&mut node);
+                }
                 let node = if let (NodeKind::Event(event), None) = (&node.kind, &attached) {
                     if event.position == EventPosition::Boundary {
                         let mut event = event.clone();

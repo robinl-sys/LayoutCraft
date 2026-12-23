@@ -454,11 +454,15 @@ mod tests {
         assert!(inner.contains(">A<") && inner.contains(">B<"), "{inner}");
         assert!(!inner.contains(">C<"), "outside shapes are not in the nested graph");
         assert!(made.text.contains(">Group<") && made.text.contains("<data key=\"d1\">box</data>"), "the list shape is the node that holds the nested graph: {}", made.text);
-        // reading it back gives the same shapes and connector (the nested graph is drawn flat)
+        // reading it back gives the shapes and connector, the list as a titled frame round what it holds
         let mut again = Engine::default();
         again.new_blank(8.0, 6.0, false, "P").unwrap();
         let imported = again.import_graphml(&made.text, "Back").unwrap();
-        assert_eq!((imported.nodes, imported.connectors), (4, 1), "{:?}", imported.losses);
+        assert_eq!((imported.nodes, imported.connectors), (3, 1), "{:?}", imported.losses);
+        let shapes = &again.document().unwrap().pages[imported.page].shapes;
+        let named = |label: &str| shapes.iter().find(|shape| shape.label == label).expect("a shape with the label");
+        let (frame, inside) = (named("Group"), named("A"));
+        assert!(frame.w > inside.w && frame.h > inside.h, "the frame holds more than one shape");
     }
 
     #[test]

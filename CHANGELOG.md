@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- DOT clusters and GraphML nested graphs are drawn as titled frames when imported, instead of flat (#354).
 - BPMN: the process documentation page prints cleanly (the diagram scales to the paper, table headers repeat), so a browser can save it as PDF (#354).
 - BPMN: a file without a diagram now draws its black-box pools and the message flows to them (#354).
 - BPMN: a sub-process or call activity with a diagram page of its own links to it (Ctrl+click opens it, Back returns) (#354).

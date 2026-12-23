@@ -198,7 +198,9 @@ drawing of the Mermaid reader (`draw_flowchart`). Written from the public DOT gr
 
 - **Read:** `digraph` / `graph` (also `strict`), node statements with `label` and `shape` (box-like, ellipse-like, diamond, rounded), edges `->` and `--`,
   chains `a -> b -> c`, groups `a -> {b c}`, edge `label`, `rankdir` (TB, LR, BT, RL), quoted and unquoted ids, `//`, `/* */` and `#` comments.
-- **Reported in `losses`, not drawn:** subgraph and cluster frames (their nodes are drawn), colours, fonts, sizes, line styles, arrow heads, `node [..]`
+- **Clusters (2026-12-23):** a `subgraph cluster...` is drawn as a titled frame behind its nodes, nested ones inside their outer frame (32 deep
+  at most). Other subgraphs only group statements, as in Graphviz. The frame is a plain rectangle, not a container.
+- **Reported in `losses`, not drawn:** colours, fonts, sizes, line styles, arrow heads, `node [..]`
   and `edge [..]` defaults, ports, an undirected graph's missing arrows (drawn with arrows). Other text is refused with its line.
 - At most 200 nodes and 200 KB. Tests: `dot.rs` unit tests, `layoutcraft-engine/tests/dot_import.rs`, the MCP test.
 - **Export (2026-12-21):** `Engine::export_dot(page)` (MCP `export` with `format: "dot"`, File > Export > Graphviz DOT as `.dot`, and
@@ -225,8 +227,8 @@ refusing a DTD.
   label is the text of its `label` or `name` key. A node's `shape` key may be box-like (rectangle, box, square, plain box), rounded (round,
   rounded, stadium), ellipse-like (ellipse, oval, circle) or diamond; else a box. Key defaults are used when a node or edge has no data for
   the key. At most 200 nodes and 200 KB.
-- **Reported in `losses`, not drawn:** other node, edge and graph data (by key name), unknown keys, nested graphs (their nodes are drawn
-  flat), graph-level and node extension elements of other vocabularies (such as yEd's shape nodes, which leaves the node named by its id),
+- **Reported in `losses`, not drawn:** other node, edge and graph data (by key name), unknown keys, nested graphs of a node that a connector
+  ends on (drawn without a frame), graph-level and node extension elements of other vocabularies (such as yEd's shape nodes, which leaves the node named by its id),
   ports, hyperedges, `<desc>` descriptions, an undirected graph or edge (drawn with arrows from the source to the target), and an edge that
   names a node that is not in the file (left out). Malformed XML, a DTD, a root that is not `<graphml>`, and a graph with no nodes are
   refused in plain words.
@@ -238,7 +240,8 @@ refusing a DTD.
   name skipped shapes, loose connectors and that positions, colours and styles are not written. The text reads back through the GraphML
   reader.
 - **Nested graphs (2026-12-21):** a container or list is written as its node holding a nested `<graph id="g...">` with the shapes it
-  contains (nested containers or lists are flattened into the outer node's graph and noted); the reader draws them flat again. Test
+  contains (nested containers or lists are flattened into the outer node's graph and noted); since 2026-12-23 the reader draws a node with a
+  graph of its own as a titled frame round what it holds (a plain rectangle, not a container). Test
   `graphml_writes_containers_and_lists_as_nested_graphs`.
 - **Not built:** a window inside the app (desktop File > Open opens `.graphml` as a new drawing, 2026-12-19), layout coordinates or colours/fonts/styles, GraphML ports,
   hyperedges.

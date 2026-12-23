@@ -128,6 +128,10 @@ The run found three things that compile for wasm and fail there, all fixed:
    that compile for wasm (engine, vsdx, render, model) were not checked for clock use at run time; the page opened and drew without a panic.
 3. The native-only start-up work (staging sweep thread, installed-font search) is left out of the browser build.
 
+**Measured again (2026-12-23):** the public release build writes a 29.4 MB `layoutcraft-app_bg.wasm` (9.8 MB with `gzip -9`), still with no
+`wasm-opt` pass. Node 24 compiles the module in about 50 ms on the maintainers' Windows machine; that is not the time to a first picture in a
+browser, which was not measured.
+
 **Measured (a rough first look, not a benchmark):** `layoutcraft-app_bg.wasm` is 25 MB as the build writes it (7.7 MB gzipped), with no
 `wasm-opt` pass yet; a first build of the same app measured 13 MB and the difference is not explained yet. In headless Edge with software GL
 the first frame came about 0.7 s after the module started. The page was not tried in a browser with a real GPU or on a phone.

@@ -49,7 +49,7 @@ Iteration log:
 - 2026-12-24, iteration 7: **BP-60/BP-80 (second slice)** built on branch `bpmn/model-docs-wizard` (PR #366, stacked on #365), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user templates, model-wide PDF, per-page element selection, batch publisher)**.
 - 2026-12-24, iteration 8: **BP-60/BP-80 (third slice, model-wide PDF)** built on branch `bpmn/model-docs-pdf` (PR #367, stacked on #366), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user templates, per-page element selection, batch publisher)**.
 - 2026-12-24, iteration 9: **BP-60/BP-80 (fourth slice, element selection)** built on branch `bpmn/model-docs-elements` (PR #368, stacked on #367), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user templates, batch publisher)**.
-- 2026-12-24, iteration 10: **BP-60/BP-80 (fifth slice, batch CLI publisher)** built on branch `bpmn/model-docs-batch` (PR to open, stacked on #368), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user-editable templates/styles)**.
+- 2026-12-24, iteration 10: **BP-60/BP-80 (fifth slice, batch CLI publisher)** built on branch `bpmn/model-docs-batch` (PR #369, stacked on #368), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user-editable templates/styles)**.
 
 Next loopable items, in a suggested order (each gets its own branch/PR and a loop note entry when built):
 

@@ -1,9 +1,10 @@
 //! Lines and arrows between shapes: the arrows around a shape under the pointer that add a connection, connectors with loose ends,
 //! the line end (arrowhead) menu and reversing a connector's ends. The rules are the engine's; this file asks and draws.
-use super::{Action, DragMode, DragState, LayoutCraftApp, Tool, MIN_SHAPE_PX};
+use super::{Action, BpmnGuide, DragMode, DragState, LayoutCraftApp, Tool, MIN_SHAPE_PX};
 use eframe::egui;
 use layoutcraft_engine::{ConnectorEnds, Direction, EndTarget};
 use layoutcraft_render::SceneItem;
+use serde_json::Value;
 
 /// The line end styles offered, with the numbers the file stores (`BeginArrow` / `EndArrow`), as the browser shell lists them.
 const LINE_ENDS: [(u32, &str); 9] = [
@@ -82,7 +83,36 @@ fn direction_words(direction: Direction) -> String {
     }
 }
 
+/// Why `target` cannot be the other end of the BPMN connection being drawn: `None` when it can.
+pub(super) fn bpmn_block_reason(guide: &Value, target: &str) -> Option<String> {
+    let entry = &guide["targets"][target];
+    if entry.is_null() || entry["allowed"].as_bool() == Some(true) {
+        return None;
+    }
+    Some(entry["reason"].as_str().filter(|reason| !reason.trim().is_empty()).unwrap_or("not a legal BPMN connection").to_string())
+}
+
 impl LayoutCraftApp {
+    /// The BPMN connection advice for a drag from `from` (None: not a BPMN shape): the cached page guide when the same drag
+    /// asks again, else a fresh `Engine::bpmn_connection_guide`. The cache is dropped when the drag ends.
+    pub(super) fn ensure_bpmn_guide(&mut self, from: Option<&str>, connector: Option<&str>) -> Option<Value> {
+        let Some(from) = from else {
+            self.bpmn_guide = None;
+            return None;
+        };
+        let revision = self.engine.revision();
+        let same = self.bpmn_guide.as_ref().is_some_and(|guide| guide.page == self.page_index && guide.from == from && guide.connector.as_deref() == connector && guide.revision == revision);
+        if !same {
+            match self.engine.bpmn_connection_guide(self.page_index, from, connector) {
+                Ok(data) if data["bpmn"].as_bool() == Some(true) => {
+                    self.bpmn_guide = Some(BpmnGuide { page: self.page_index, from: from.to_string(), connector: connector.map(str::to_string), revision, data });
+                }
+                _ => self.bpmn_guide = None,
+            }
+        }
+        self.bpmn_guide.as_ref().map(|guide| guide.data.clone())
+    }
+
     /// A connector drag (connector tool or a connect arrow) from shape `from` (empty: from the empty page) at `start` was released at
     /// `end` (scene px). Each end is glued to the shape under it, else left loose there. One undo step.
     pub(super) fn commit_connector(&mut self, ctx: &egui::Context, from: &str, start: egui::Pos2, end: egui::Pos2) {
@@ -92,6 +122,13 @@ impl LayoutCraftApp {
         if !from.is_empty() && to.as_deref() == Some(from) {
             self.status = crate::i18n::tr("connectors.release_on_a_different_shape_or");
             return;
+        }
+        if let (Some(to_id), Some(guide)) = (to.as_deref(), self.ensure_bpmn_guide(Some(from).filter(|from| !from.is_empty()), None)) {
+            if let Some(reason) = bpmn_block_reason(&guide, to_id) {
+                let reason = crate::i18n::engine(&reason);
+                self.status = crate::i18n::trf("connectors.bpmn_not_allowed", &[("reason", &reason)]);
+                return;
+            }
         }
         if (from.is_empty() || to.is_none()) && (end - start).length() < MIN_SHAPE_PX {
             self.status = crate::i18n::tr("connectors.drag_a_longer_line");

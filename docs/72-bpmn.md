@@ -126,11 +126,14 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
   `.bpmn` as the normal save.
   The BPMN diagram starter is described under Template below.
 - **Checks.** `layoutcraft-bpmn/src/check.rs` states the rules by element name, in our own words: start and end events present and used as such,
-  nothing leading to or from a flow node without reason, boundary events with a host and a trigger, gateway ways out with a condition or a default,
-  event-based gateway targets, sequence flows that stay inside their process, message flows between pools, default flows, unique ids. `Engine::check_bpmn`
-  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (107 tools), and the desktop app's Process > Check Process
-  window shows them for the shown page (each with its severity and rule in words, a link that selects the shape, and a CSV list to save). Passing the
-  checks does not make a model complete or executable, and the checks are not a conformance claim.
+  nothing leading to or from a flow node without reason, boundary events with a host and a trigger (same scope; error, cancel and compensation always
+  interrupting; cancel only on a transaction sub-process), gateway ways out with a condition or a default, event-based gateway targets and
+  process-starting event-based gateways without incoming flows, sequence flows that stay inside their process, message flows between pools with
+  valid endpoint types (pools, activities, events) and a pool at each end, default flows, unique ids. `Engine::check_bpmn`
+  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (128 tools), and the desktop app's Process > Check Process
+  window shows them for the shown page (each with its severity and rule in words, a link that selects the shape, and a CSV list to save). While a
+  connector is pulled from a BPMN shape, the drawing advice from the same rules outlines legal targets in green and refuses an illegal one with the
+  reason in words ([83](83-bpmn-connections.md)). Passing the checks does not make a model complete or executable, and the checks are not a conformance claim.
 - **Details as Shape Data.** A drawn element carries rows a person can read and edit: `BPMN_Condition` (a sequence flow, or a conditional event),
   `BPMN_Default` ("true" on the flow that is the default of its source), `BPMN_Timer` and `BPMN_TimerKind` (timeDate, timeCycle, timeDuration),
   `BPMN_Ref` (the message, error, escalation or signal an event refers to, by id) and `BPMN_Calls` (the element a call activity calls). An export

@@ -9354,6 +9354,96 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.texts("Reference").is_empty(), "the reference picker is shown");
     }
 
+    /// While a connector is pulled from a BPMN shape, the legal targets are outlined, an illegal BPMN target under the pointer is
+    /// marked and named in words, and releasing on it draws nothing; legal targets (a message flow across pools, a sequence flow
+    /// inside one) are still drawn.
+    #[test]
+    fn pulling_a_bpmn_connector_guides_to_legal_targets_and_refuses_an_illegal_one() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/order-process.bpmn");
+        driver.app.load(&ctx, &file);
+        driver.frames(3);
+        driver.wait_for_the_page();
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        let shape = |id: &str| page.elements.iter().find(|element| element.id == id).and_then(|element| element.shape.clone()).unwrap_or_else(|| panic!("{id} is drawn"));
+        let place = shape("Task_Place");
+        let check = shape("Task_Check");
+        let receive = shape("Task_Receive");
+        let gateway = shape("Gateway_Stock");
+        let customer_pool = shape("Participant_Customer");
+        let connector_count = |driver: &Driver| driver.app.engine.document().unwrap().pages[0].connectors.len();
+        let button = |at, pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let pull = |driver: &mut Driver, from: egui::Pos2, to: egui::Pos2| {
+            driver.run(vec![Event::PointerMoved(from)]);
+            driver.run(vec![button(from, true)]);
+            for step in 1..=6 {
+                driver.run(vec![Event::PointerMoved(from + (to - from) * (step as f32 / 6.0))]);
+            }
+        };
+        let source = driver.middle_of(&place);
+        let gateway_at = driver.middle_of(&gateway);
+        let check_at = driver.middle_of(&check);
+        let receive_at = driver.middle_of(&receive);
+        let customer_at = driver.middle_of(&customer_pool);
+
+        // a gateway in the other pool is refused before the release: no target marker, a red outline, the reason in the status
+        driver.key(Key::Num3, CTRL);
+        pull(&mut driver, source, gateway_at);
+        let preview = driver.app.connector_preview.clone().expect("a preview while pulling a connector");
+        assert_eq!(preview.target, None, "an illegal BPMN target is not marked as a landing");
+        assert_eq!(preview.blocked.as_deref(), Some(gateway.as_str()), "the refused target is named");
+        assert!(driver.app.status.contains("Not a legal BPMN connection") && driver.app.status.contains("gateway"), "the status says why: {}", driver.app.status);
+        assert!(
+            driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == super::appearance::mark::BREAK)),
+            "the refused target is outlined in red"
+        );
+        assert!(
+            driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == super::appearance::mark::CONTAINER)),
+            "the legal targets are outlined in green"
+        );
+        let before = connector_count(&driver);
+        driver.run(vec![button(gateway_at, false)]);
+        driver.frames(3);
+        assert_eq!(connector_count(&driver), before, "releasing on the illegal target draws no connector");
+        assert!(driver.app.status.contains("Not a legal BPMN connection"), "{}", driver.app.status);
+
+        // the same pool's pool shape is not a sequence-flow end either
+        driver.key(Key::Num3, CTRL);
+        pull(&mut driver, source, customer_at);
+        let preview = driver.app.connector_preview.clone().expect("a preview");
+        assert_eq!(preview.blocked.as_deref(), Some(customer_pool.as_str()));
+        assert!(driver.app.status.contains("same pool"), "{}", driver.app.status);
+        driver.run(vec![button(customer_at, false)]);
+        driver.frames(2);
+        assert_eq!(connector_count(&driver), before);
+
+        // a task in the other pool is a legal message flow and the connector is drawn
+        driver.key(Key::Num3, CTRL);
+        pull(&mut driver, source, check_at);
+        let preview = driver.app.connector_preview.clone().expect("a preview");
+        assert_eq!(preview.target.as_deref(), Some(check.as_str()), "a legal target is marked: {}", driver.app.status);
+        assert!(preview.blocked.is_none());
+        driver.run(vec![button(check_at, false)]);
+        driver.frames(3);
+        driver.wait_for_the_page();
+        assert_eq!(connector_count(&driver), before + 1, "a task across pools gets a message flow: {}", driver.app.status);
+        let all: serde_json::Value = serde_json::from_str(&driver.app.engine.connectors_json(0).unwrap()).unwrap();
+        let made = all.as_array().unwrap().iter().find(|connector| connector["begin"]["glue"]["sheet"] == place.as_str() && connector["end"]["glue"]["sheet"] == check.as_str()).expect("the message flow connector");
+        assert!(made["id"].as_str().is_some());
+
+        // a task in the same pool is a legal sequence flow
+        let before = connector_count(&driver);
+        driver.key(Key::Num3, CTRL);
+        pull(&mut driver, source, receive_at);
+        let preview = driver.app.connector_preview.clone().expect("a preview");
+        assert_eq!(preview.target.as_deref(), Some(receive.as_str()), "a same-pool task is a legal target: {}", driver.app.status);
+        driver.run(vec![button(receive_at, false)]);
+        driver.frames(3);
+        driver.wait_for_the_page();
+        assert_eq!(connector_count(&driver), before + 1, "a same-pool task gets a sequence flow: {}", driver.app.status);
+    }
+
     #[test]
     fn opening_a_bizagi_bpm_file_draws_it_and_does_not_make_it_the_save_target() {
         let (mut driver, _) = Driver::new();
@@ -11694,14 +11784,27 @@ struct ConnEndState {
 /// point is marked, and the preview route from the fixed end to it.
 #[derive(Clone, Debug, PartialEq)]
 struct ConnectorPreview {
-    /// The shape the dragged end would glue to (None when it would stay loose).
+    /// The shape the dragged end would glue to (None when it would stay loose or the target is not legal).
     target: Option<String>,
+    /// The BPMN shape under the dragged end that the BPMN connection rules refuse (its outline is marked red).
+    blocked: Option<String>,
     /// Where the dragged end would land.
     end: egui::Pos2,
     /// The connection point number of `target` at `end`, when known.
     site: Option<usize>,
     /// The preview route in scene px, first = fixed end, last = `end`.
     route: Vec<egui::Pos2>,
+}
+
+/// The BPMN connection advice of the connector being drawn: its source shape, the existing connector being rerouted, the
+/// engine revision and the engine's guide JSON. Cleared when the drag ends.
+#[derive(Clone)]
+struct BpmnGuide {
+    page: usize,
+    from: String,
+    connector: Option<String>,
+    revision: Option<String>,
+    data: serde_json::Value,
 }
 
 /// The rotation in progress: the shape, the pointer angle at the press (screen, y down), the shape's angle then (`Shape::rot` is in degrees, clockwise; here radians)
@@ -12658,6 +12761,8 @@ struct LayoutCraftApp {
     conn_end: Option<ConnEndState>,
     /// While a connector is pulled: where its dragged end would land (target shape, connection point, route).
     connector_preview: Option<ConnectorPreview>,
+    /// The BPMN connection advice while a connector is pulled from or to a BPMN shape.
+    bpmn_guide: Option<BpmnGuide>,
     live_routes: Vec<(String, Vec<egui::Pos2>)>,
     /// While shapes are dragged: the containers that releasing here would add to, with their boxes (scene pixels).
     joining: Vec<(String, egui::Rect)>,
@@ -13010,6 +13115,7 @@ impl LayoutCraftApp {
             snap_guide: (None, None),
             conn_end: None,
             connector_preview: None,
+            bpmn_guide: None,
             live_routes: Vec::new(),
             joining: Vec::new(),
             last_live_delta: egui::Vec2::ZERO,
@@ -15475,32 +15581,49 @@ impl LayoutCraftApp {
     fn update_connector_preview(&mut self) {
         let Some((mode, visio_id, start_pointer, end_pointer)) = self.drag.as_ref().map(|drag| (drag.mode, drag.visio_id.clone(), drag.start_pointer, drag.end_pointer)) else {
             self.connector_preview = None;
+            self.bpmn_guide = None;
             return;
         };
         if !matches!(mode, DragMode::Connect | DragMode::ConnEnd) {
             self.connector_preview = None;
+            self.bpmn_guide = None;
             return;
         }
-        let (start, from, begin) = match mode {
+        let (start, from, begin, guide_from, guide_connector) = match mode {
             DragMode::Connect => {
-                let from = if visio_id.is_empty() {
+                let (from, source) = if visio_id.is_empty() {
                     let (x, y) = self.scene_to_page(start_pointer);
-                    layoutcraft_engine::EndTarget::Free(x, y)
+                    (layoutcraft_engine::EndTarget::Free(x, y), None)
                 } else {
-                    layoutcraft_engine::EndTarget::Glue(visio_id.clone(), self.connect_from_site)
+                    (layoutcraft_engine::EndTarget::Glue(visio_id.clone(), self.connect_from_site), Some(visio_id.clone()))
                 };
-                (start_pointer, from, None)
+                (start_pointer, from, None, source, None)
             }
             DragMode::ConnEnd => {
                 let Some(state) = self.conn_end.as_ref() else {
                     self.connector_preview = None;
+                    self.bpmn_guide = None;
                     return;
                 };
-                (state.fixed, state.fixed_target.clone(), Some(state.begin))
+                let source = match &state.fixed_target {
+                    layoutcraft_engine::EndTarget::Glue(sheet, _) => Some(sheet.clone()),
+                    layoutcraft_engine::EndTarget::Free(..) => None,
+                };
+                (state.fixed, state.fixed_target.clone(), Some(state.begin), source, Some(visio_id.clone()))
             }
             _ => unreachable!(),
         };
-        let target = self.connect_target(end_pointer);
+        let guide = self.ensure_bpmn_guide(guide_from.as_deref(), guide_connector.as_deref());
+        let mut target = self.connect_target(end_pointer);
+        let mut blocked_target: Option<String> = None;
+        let mut blocked_reason: Option<String> = None;
+        if let (Some((id, _, _)), Some(guide)) = (&target, &guide) {
+            if let Some(reason) = connectors::bpmn_block_reason(guide, id) {
+                blocked_target = Some(id.clone());
+                blocked_reason = Some(reason);
+                target = None;
+            }
+        }
         // a new connector's loose end goes where the release snaps this point; a pulled connector end stays where it is released
         let loose_end = if mode == DragMode::Connect { self.snapped_point(end_pointer) } else { end_pointer };
         let (to, target_id) = match &target {
@@ -15510,7 +15633,7 @@ impl LayoutCraftApp {
                 (layoutcraft_engine::EndTarget::Free(x, y), None)
             }
         };
-        let mut preview = ConnectorPreview { target: None, end: loose_end, site: None, route: vec![start, loose_end] };
+        let mut preview = ConnectorPreview { target: None, blocked: blocked_target, end: loose_end, site: None, route: vec![start, loose_end] };
         // With the dragged end loose there is no target to show; a loose end of a new connector still snaps its start to
         // the source shape's nearest point, which the engine plans, while a dragged end of a connector keeps its other
         // end where it already sits (Engine::move_connector_end).
@@ -15525,13 +15648,20 @@ impl LayoutCraftApp {
                             .as_array()
                             .map(|points| points.iter().filter_map(|point| Some(self.page_to_scene((point.get(0)?.as_f64()?, point.get(1)?.as_f64()?)))).collect())
                             .unwrap_or_default();
-                        preview = ConnectorPreview { target: target_id.clone(), end, site, route: if route.len() >= 2 { route } else { vec![start, end] } };
+                        preview.target = target_id.clone();
+                        preview.end = end;
+                        preview.site = site;
+                        preview.route = if route.len() >= 2 { route } else { vec![start, end] };
                     }
                 }
             }
         }
-        // colour is not the only signal: the status bar says the shape and connection point the end would glue to
-        if let Some(id) = &preview.target {
+        // colour is not the only signal: the status bar says the shape and connection point the end would glue to, or why the
+        // BPMN target under the pointer is refused
+        if let Some(reason) = blocked_reason {
+            let reason = i18n::engine(&reason);
+            self.status = i18n::trf("connectors.bpmn_not_allowed", &[("reason", &reason)]);
+        } else if let Some(id) = &preview.target {
             let where_to = preview.site.map_or_else(|| i18n::tr("app.its_nearest_connection_point"), |n| i18n::trf("app.connection_point", &[("n", &n.to_string())]));
             self.status = match mode {
                 DragMode::Connect => i18n::trf("app.release_on_shape_to_glue_the", &[("id", &id.to_string()), ("where_to", &where_to.to_string())]),
@@ -15667,6 +15797,7 @@ impl LayoutCraftApp {
     fn finish_drag(&mut self, ctx: &egui::Context) {
         self.panning = false;
         self.connector_preview = None;
+        self.bpmn_guide = None;
         self.live_routes.clear();
         self.joining.clear();
         self.last_live_delta = egui::Vec2::ZERO;
@@ -15847,6 +15978,17 @@ impl LayoutCraftApp {
     fn commit_connector_end(&mut self, ctx: &egui::Context, connector: &str, begin: bool, end: egui::Pos2) {
         let page = self.page_index;
         let target = self.connect_target(end);
+        if let (Some((to_id, _, _)), Some(layoutcraft_engine::EndTarget::Glue(source, _))) = (&target, self.connector_end_target(connector, !begin)) {
+            if let Ok(guide) = self.engine.bpmn_connection_guide(page, &source, Some(connector)) {
+                if guide["bpmn"].as_bool() == Some(true) {
+                    if let Some(reason) = connectors::bpmn_block_reason(&guide, to_id) {
+                        let reason = i18n::engine(&reason);
+                        self.status = i18n::trf("connectors.bpmn_not_allowed", &[("reason", &reason)]);
+                        return;
+                    }
+                }
+            }
+        }
         let result = match &target {
             Some((shape, _, site)) => self.engine.move_connector_end(page, connector, begin, Some((shape.as_str(), *site)), (0.0, 0.0)),
             None => self.engine.move_connector_end(page, connector, begin, None, (f64::from(end.x) / self.ppi(), self.page_height_in - f64::from(end.y) / self.ppi())),
@@ -22897,6 +23039,27 @@ impl eframe::App for LayoutCraftApp {
                                 .collect();
                             painter.add(egui::Shape::closed_line(corners, egui::Stroke::new(2.0, appearance::mark::BAND)));
                         }
+                    }
+                }
+                // BPMN connection advice: legal targets of the pulled connector are outlined in green, the refused target under the
+                // pointer in red (the status bar names the reason in words)
+                if let Some(guide) = self.bpmn_guide.as_ref() {
+                    if let Some(targets) = guide.data["targets"].as_object() {
+                        for (id, verdict) in targets {
+                            if verdict["allowed"].as_bool() != Some(true) {
+                                continue;
+                            }
+                            if let Some(rect) = self.selection_rect(id) {
+                                let rect = self.scene_rect_to_screen(rect, image_rect);
+                                painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.8, appearance::mark::CONTAINER), egui::StrokeKind::Outside);
+                            }
+                        }
+                    }
+                }
+                if let Some(blocked) = self.connector_preview.as_ref().and_then(|preview| preview.blocked.clone()) {
+                    if let Some(rect) = self.selection_rect(&blocked) {
+                        let rect = self.scene_rect_to_screen(rect, image_rect);
+                        painter.rect_stroke(rect, 4.0, egui::Stroke::new(2.0, appearance::mark::BREAK), egui::StrokeKind::Outside);
                     }
                 }
                 // connection points: of the selected shape, and with the connector tool of the shape under the pointer and the shapes of the drag

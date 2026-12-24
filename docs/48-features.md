@@ -345,3 +345,21 @@ opens a window over the selected BPMN element or sequence flow; the engine calls
 - **MCP:** `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (128 tools in all).
 - **Limits:** root definitions are not edited here; an expanded sub-process has no repeat marker in this notation; the window and markers were
   not checked by eye in a release build and nothing was compared with Bizagi Modeler or Visio; see [82](82-bpmn-properties.md).
+
+## BPMN connection rules and message-flow checks (docs/83)
+
+2026-12-24. The connection rules live in `layoutcraft-bpmn/src/connections.rs`; Check Process (`check.rs`) and the drawing advice
+(`layoutcraft-engine/src/bpmn_connections_engine.rs`, `layoutcraft-app/src/connectors.rs`) both use them.
+
+- **Rules:** sequence flows join flow nodes in one pool (or a drawing without pools), never into a start or boundary event or out of an end
+  event; message flows join pools, tasks, sub-processes, call activities or events in different pools; data associations join data with an
+  activity/event in one pool; associations join annotations/groups with flow nodes, data or artifacts. A connector with a `BPMN_Type` row
+  keeps that kind when its end moves.
+- **Check Process:** new rules `message-flow-endpoint`, `message-flow-no-pool`, `event-gateway-incoming`, `boundary-event-interrupting`,
+  `boundary-event-cancel-host`, extended `message-flow-same-pool` (same pool or process) and `boundary-event-host` (same scope).
+- **Drawing advice:** while pulling a connector from a BPMN shape or moving an end of an existing BPMN connector, legal targets are
+  outlined in green, the refused target under the pointer in red, the status bar gives the reason (`connectors.bpmn_not_allowed`), and
+  releasing on a refused target draws nothing. Non-BPMN shapes get no advice (generic drawing unchanged); a non-BPMN target of a BPMN
+  source is refused.
+- **Limits:** the quick-connect shape picker is not filtered; export inference for connectors without `BPMN_Type` is unchanged; the advice
+  was not checked by eye in a release build and nothing was compared with Bizagi Modeler or Visio; see [83](83-bpmn-connections.md).

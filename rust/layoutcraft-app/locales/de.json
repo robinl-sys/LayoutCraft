@@ -1688,6 +1688,7 @@
   "app.draw_a_loop_round_the_shapes": "Ziehen Sie eine Schlinge um die Formen (Esc bricht ab).",
   "app.is_not_available_in_the_browser": "{what} ist im Browser noch nicht verfügbar.",
   "connectors.release_on_a_different_shape_or": "Auf einer anderen Form oder auf der leeren Seite loslassen.",
+  "connectors.bpmn_not_allowed": "Keine gültige BPMN-Verbindung: {reason}",
   "connectors.drag_a_longer_line": "Ziehen Sie eine längere Linie.",
   "connectors.the_page": "die Seite",
   "connectors.drew_a_connector_from_to": "Verbinder von {from} zu {as_deref} gezeichnet",

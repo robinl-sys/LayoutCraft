@@ -1688,6 +1688,7 @@
   "app.draw_a_loop_round_the_shapes": "Draw a loop round the shapes to select (Esc cancels).",
   "app.is_not_available_in_the_browser": "{what} is not available in the browser yet.",
   "connectors.release_on_a_different_shape_or": "Release on a different shape, or on the empty page.",
+  "connectors.bpmn_not_allowed": "Not a legal BPMN connection: {reason}",
   "connectors.drag_a_longer_line": "Drag a longer line.",
   "connectors.the_page": "the page",
   "connectors.drew_a_connector_from_to": "Drew a connector from {from} to {as_deref}",

@@ -1688,6 +1688,7 @@
   "app.draw_a_loop_round_the_shapes": "Dibuje un lazo alrededor de las formas (Esc cancela).",
   "app.is_not_available_in_the_browser": "{what} todavía no está disponible en el navegador.",
   "connectors.release_on_a_different_shape_or": "Suelte en otra forma o en la página vacía.",
+  "connectors.bpmn_not_allowed": "No es una conexión BPMN válida: {reason}",
   "connectors.drag_a_longer_line": "Arrastre una línea más larga.",
   "connectors.the_page": "la página",
   "connectors.drew_a_connector_from_to": "Se dibujó un conector de {from} a {as_deref}",

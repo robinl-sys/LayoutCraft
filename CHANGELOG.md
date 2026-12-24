@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- BPMN connection rules and drawing advice: while a connector is pulled from a BPMN shape, legal targets are outlined and an illegal one is refused with the reason; Check Process gains message-flow endpoint, same-pool/process and no-pool checks, event-based start gateway incoming checks, always-interrupting boundary triggers and cancel host checks, and same-scope boundary hosts.
 - BPMN properties, transforms and flow markers: Process > BPMN Properties (also in the shape and connection context menu) edits the `BPMN_*` details with dedicated fields and pickers for references and reusable targets, transforms tasks, events, sub-processes, call activities, loops and gateways to the matching BPMN shapes, and shows the default-flow slash and conditional-flow diamond as line ends; changing a master keeps Shape Data, documentation, attributes and connectors.
 - MCP tools `get_bpmn_properties`, `set_bpmn_properties` and `transform_bpmn_element` (128 tools in all).
 - BPMN documentation and extended attributes: Process > Documentation edits process and element documentation (a safe rich-text subset: bold, italic, underline, lists, links) and typed attributes shared across element types (text, long text, number, date, choice, multiple choice, URL, file, table), saved with the drawing and in `.bpmn`, exchanged as attribute XML, and shown as columns in the process documentation exports.

@@ -128,7 +128,7 @@ fn as_bool(changes: &Value, key: &str) -> Result<Option<bool>, String> {
 }
 
 impl Engine {
-    fn bpmn_shape_specs(&self, page: usize) -> Result<HashMap<String, (Spec, String)>, String> {
+    pub(crate) fn bpmn_shape_specs(&self, page: usize) -> Result<HashMap<String, (Spec, String)>, String> {
         let masters: Vec<Value> = serde_json::from_str(&self.page_masters_json(page)?).map_err(|e| e.to_string())?;
         let mut out = HashMap::new();
         for master in &masters {

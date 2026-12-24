@@ -183,6 +183,7 @@ Rows where all three hosts have the feature are left out.
 | Process simulation (Levels 1 and 2) | `simulate_page` | Process > Simulate window (2026-12-24) | same app (not tried; Export CSV downloads) | `simulate_page` (2026-12-24) |
 | BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
+| BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
 
 Two notes for the people who change the hosts:
 
@@ -604,3 +605,18 @@ a window over the selected BPMN element or sequence flow. The engine calls live 
   expanded sub-process to a call activity or task while it holds shapes; a repeat marker on an expanded sub-process (the stencil has none).
 - **Not tried by hand** (no release build opened); covered by app frame test `process_bpmn_properties_window_saves_and_transforms_in_one_undo_step`,
   the engine test `tests/bpmn_properties.rs`, notation unit tests and MCP tests; nothing was compared with Bizagi Modeler or Visio.
+
+## BPMN connection rules and message-flow checks (docs/83, 2026-12-24)
+
+While a connector is pulled from a BPMN shape or an end of an existing BPMN connector is moved, the app asks
+`Engine::bpmn_connection_guide` (`layoutcraft-engine/src/bpmn_connections_engine.rs`) and outlines legal targets in green, the refused
+target in red, with the reason in the status bar; releasing on a refused target draws nothing. The rules live in
+`layoutcraft-bpmn/src/connections.rs` and are shared with Check Process (`layoutcraft-bpmn/src/check.rs`).
+
+- **Built:** sequence/message/data-association/association legality with pool membership (smallest containing pool shape); existing
+  connector `BPMN_Type` kept while an end moves; Check Process findings `message-flow-endpoint`, `message-flow-same-pool` (pool or
+  process), `message-flow-no-pool`, `event-gateway-incoming`, `boundary-event-interrupting`, `boundary-event-cancel-host` and same-scope
+  `boundary-event-host`; status wording in English, German and Spanish.
+- **Not built:** filtering the quick-connect shape picker; changing export inference for connectors without `BPMN_Type`.
+- **Not tried by hand** (no release build opened); covered by app frame test
+  `pulling_a_bpmn_connector_guides_to_legal_targets_and_refuses_an_illegal_one`, engine test `tests/bpmn_connections.rs` and bpmn crate tests.

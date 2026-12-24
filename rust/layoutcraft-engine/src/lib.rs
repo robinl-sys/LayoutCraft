@@ -30,6 +30,7 @@ pub mod bpmn;
 pub mod bpmn_docs;
 mod bpmn_docs_engine;
 mod bpmn_props_engine;
+mod bpmn_connections_engine;
 pub mod simulation;
 pub mod mermaid;
 pub mod mermaid_export;

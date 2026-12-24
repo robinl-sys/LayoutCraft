@@ -43,7 +43,7 @@ Iteration log:
 - 2026-12-24, iteration 5: **BP-82** built on branch `bpmn/multipage` (PR #364, stacked on #363), see [85](85-bpmn-multipage.md); next: **BP-60/BP-80**.
 - 2026-12-24, iteration 6: **BP-60/BP-80 (first slice)** built on branch `bpmn/model-docs` (PR #365, stacked on #364), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (templates/styles, PDF, selection wizard)**.
 - 2026-12-24, iteration 7: **BP-60/BP-80 (second slice)** built on branch `bpmn/model-docs-wizard` (PR #366, stacked on #365), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user templates, model-wide PDF, per-page element selection, batch publisher)**.
-- 2026-12-24, iteration 8: **BP-60/BP-80 (third slice, model-wide PDF)** built on branch `bpmn/model-docs-pdf` (PR to open, stacked on #366), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user templates, per-page element selection, batch publisher)**.
+- 2026-12-24, iteration 8: **BP-60/BP-80 (third slice, model-wide PDF)** built on branch `bpmn/model-docs-pdf` (PR #367, stacked on #366), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user templates, per-page element selection, batch publisher)**.
 
 Next loopable items, in a suggested order (each gets its own branch/PR and a loop note entry when built):
 

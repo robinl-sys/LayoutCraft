@@ -60,6 +60,12 @@ Iteration log:
 - 2026-12-25, iteration 12: **BP-62 (XPDL 2.2 read-only import)** built on branch `bpmn/xpdl-import` (PR #371, stacked on #370), see [87](87-xpdl.md); next: **BP-83 comment categories small slice (other BP-83 parts need a shared-file design; BP-81 product decision; Visio mapping needs measurement and fixtures)**.
 - 2026-12-25, iteration 13: **BP-83 (comment categories standalone slice)** built on branch `bpmn/comment-categories` (PR #372, stacked on #371), see [88](88-comment-categories.md); next: **no clearly loopable BPMN item left without a maintainer decision: BP-81 product decision, BP-83 lock/sync/conflict/profiles need a shared-file design, BP-61/63 Visio mapping needs measurement/fixtures, `.xpdl`/`.bpm` writers and Word doc templates are product decisions; the simulation queue is separate (docs/79)**.
 
+**Loop stopped 2026-12-25:** every loopable item of the BPMN queue is built or waits on a maintainer decision: BP-81 (presentation
+actions and Bizagi-style artifacts) is a product decision; the rest of BP-83 (lock/unlock, sync, conflict resolution, user profiles)
+needs a shared-file/conflict design; BP-61/63 Visio BPMN-stencil mapping needs public/own fixtures and a measurement; Word
+`.dot`/`.docx` templates/logos, an `.xpdl` writer and `.bpm` writing are product decisions. The simulation queue (row 5) stays its own
+loop (`docs/79-simulation.md`). Reopen this loop by choosing one of those items or by starting the simulation loop.
+
 Next loopable items, in a suggested order (each gets its own branch/PR and a loop note entry when built):
 
 | Order | Item | What is left | Loopable? | Notes / dependencies |

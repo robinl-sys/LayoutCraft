@@ -339,7 +339,7 @@ const MIN_LOOSE_LENGTH: f64 = 0.05;
 
 /// [`add_connector`] where either end may also be loose at a page position, written as a dragged-off end is
 /// ([`move_connector_end`]): literal coordinates, no trigger and no `Connect` row. The stored route turns at right angles between
-/// two shapes; with a loose end it is the straight line between the ends, which the scene routes at right angles when it draws it.
+/// two shapes, and between a shape or a place and a loose end (`loose_route`), so the file holds the line that is shown.
 pub fn add_connector_between(package: &Package, page_index: usize, from: &EndTarget, to: &EndTarget) -> Result<(Vec<u8>, String)> {
     add_connector_between_styled(package, page_index, from, to, false)
 }
@@ -711,7 +711,9 @@ pub fn move_connector_end(package: &Package, page_index: usize, id: &str, begin:
         _ => {
             let target_pos = editor.end_point(&target, other_pos)?;
             let (b, e) = if begin { (target_pos, other_pos) } else { (other_pos, target_pos) };
-            (b, e, vec![b, e])
+            let sheet = |end: &Option<(String, Option<usize>)>| end.as_ref().map(|(sheet, _)| sheet.clone());
+            let route = if turns_at_right_angles(node) { editor.loose_route((b, sheet(&first).as_deref()), (e, sheet(&second).as_deref())) } else { vec![b, e] };
+            (b, e, route)
         }
     };
     let (w, h) = (end_pos.0 - begin_pos.0, end_pos.1 - begin_pos.1);
@@ -950,6 +952,11 @@ fn facing(own: Rect, other: Rect) -> (i8, i8) {
     } else {
         (if other.x0 + other.x1 >= own.x0 + own.x1 { 1 } else { -1 }, 0)
     }
+}
+
+/// The connector's route style is the default or "right angle": the styles whose loose-ended form we route ourselves.
+fn turns_at_right_angles(node: &ResolvedShape) -> bool {
+    matches!(num(node, "ShapeRouteStyle").map(|style| style.round() as i64), None | Some(0 | 1))
 }
 
 /// The ends and the route of a connector between two shapes, each given by the sites it may leave from (one site for a connector
@@ -1590,7 +1597,37 @@ impl GroupEditor {
         if !length.is_finite() || length < MIN_LOOSE_LENGTH {
             return Err(Error("the two ends of the connector are too close together".to_string()));
         }
-        Ok(ConnectorPlan { begin, end, begin_site, end_site, route: vec![begin, end] })
+        let sheet = |target: &EndTarget| match target {
+            EndTarget::Glue(shape, _) => Some(shape.clone()),
+            EndTarget::Free(..) => None,
+        };
+        let route = self.loose_route((begin, sheet(from).as_deref()), (end, sheet(to).as_deref()));
+        Ok(ConnectorPlan { begin, end, begin_site, end_site, route })
+    }
+
+    /// The right-angle route of a connector with a loose end, each end given by its position and the shape it is glued to. A
+    /// glued end leaves its shape from its connection point and goes round that shape; a loose end faces the other one.
+    fn loose_route(&self, begin: ((f64, f64), Option<&str>), end: ((f64, f64), Option<&str>)) -> Vec<(f64, f64)> {
+        let mut boxes = Vec::new();
+        let mut site = |(point, sheet): ((f64, f64), Option<&str>), toward: (f64, f64)| {
+            let glued = sheet.and_then(|sheet| self.sites_of(sheet)).and_then(|(sites, rect)| {
+                let on = sites.into_iter().find(|s| (s.point.0 - point.0).abs() < 1e-6 && (s.point.1 - point.1).abs() < 1e-6)?;
+                boxes.push(rect);
+                Some(on.out)
+            });
+            let out = glued.unwrap_or_else(|| {
+                let (dx, dy) = (toward.0 - point.0, toward.1 - point.1);
+                if dx.abs() >= dy.abs() { (if dx < 0.0 { -1 } else { 1 }, 0) } else { (0, if dy < 0.0 { -1 } else { 1 }) }
+            });
+            Site { point, out }
+        };
+        let (from, to) = (site(begin, end.0), site(end, begin.0));
+        // ends level with each other and no shape in the way: one straight stretch
+        let level = (begin.0 .0 - end.0 .0).abs() < 1e-6 || (begin.0 .1 - end.0 .1).abs() < 1e-6;
+        if level && boxes.is_empty() {
+            return vec![begin.0, end.0];
+        }
+        route_right_angle(from, to, &boxes, begin.0)
     }
 
     /// Where a connector end `target` lies when the other end is loose at `toward`: the position, the connection point, or the
@@ -1827,9 +1864,8 @@ impl GroupEditor {
     }
 
     /// The patch for a connector with exactly one glued end (`from_glue` for the begin, `to_glue` for the end) after an edit: the
-    /// glued end goes to its connection point, or to the point of the shape nearest to the loose end, and the stored route is the
-    /// straight line between the ends, which the scene draws at right angles (the form `add_connector_between` and
-    /// `move_connector_end` write). A connector the file says must not be rerouted (`ConFixedCode` 2 or 3) keeps the shape of its
+    /// glued end goes to its connection point, or to the point of the shape nearest to the loose end, and the route is stored
+    /// as `add_connector_between` and `move_connector_end` write it (`loose_route`). A connector the file says must not be rerouted (`ConFixedCode` 2 or 3) keeps the shape of its
     /// stored route. `None` when nothing changes or the glue is not understood.
     fn follow_one_glued_end(
         &self,
@@ -1879,6 +1915,7 @@ impl GroupEditor {
             Some((stored, _, _)) if matches!(num(node, "ConFixedCode").map(|code| code.round() as i32), Some(1 | 2 | 3)) => {
                 keep_stored_route(&stored.iter().map(|p| (p.0 + off.0, p.1 + off.1)).collect::<Vec<_>>(), begin, end).unwrap_or_else(|| vec![begin, end])
             }
+            _ if turns_at_right_angles(node) => self.loose_route((begin, begin_glued.then_some(glue.0)), (end, (!begin_glued).then_some(glue.0))),
             _ => vec![begin, end],
         };
         let (w, h) = (end.0 - begin.0, end.1 - begin.1);

@@ -82,6 +82,7 @@ setup are not carried over; connectors keep only their current route; the theme 
 
 | Gap | Status | Notes |
 | --- | --- | --- |
+| Process simulation covers Levels 1 and 2 only, and its results are estimates | Partly | Process > Simulate and MCP `simulate_page` run Level 1 validation and Level 2 time analysis from the `SIM_*` Shape Data rows ([79](79-simulation.md)). Not built: Levels 3 and 4 (resources, calendars), saved what-if scenarios, parameter editing in the window, a seed field, animation and BPSim import/export. One process per page. Results are estimates from one seeded run, not a guarantee; this is not BPMN execution and claims neither BPMN execution nor BPSim conformance. Covered by engine, app frame and MCP tests; the window was not tried by hand and nothing was compared with another simulator. |
 | A few ribbon commands are not built | Code | The browser is the same egui app as the desktop since 0.3.0 ([71](71-browser-host.md)), so there is one ribbon; `ribbon::is_built` leaves commands the app lacks out of it on both hosts. Rows of [43](43-ui-parity.md) section 3 describe the old JavaScript shell and are history ([42](42-javascript-removal.md)) |
 | Automatic layout is layered or tree and not compared with Visio | Partly | Engine (`layout_plan`/`layout_apply`, `layout_tree_plan`/`layout_tree_apply`), right-click page > Lay out the page (2026-12-17), an Insert > Layout > Auto Layout ribbon button (2026-12-21) and MCP `layout_page`: deterministic layers along connectors or a tree (org chart) with a root choice, direction, spacing presets, locked shapes stay, page or selection, one undo; since 2026-12-21 containers and lists move as units, ghost outlines on the page show where the shapes will go, long connectors get dummy points in the layers they cross, an Insert > Layout > Auto Layout button and Ctrl+Shift+M open the window. Not built: more than one parent per shape, aligning layers on connectors; not compared with Visio ([52](52-desktop-todo.md)) |
 | ~~No autosave or recovery of unsaved work~~ Built for the desktop app (T2-01, `docs/48`); the browser build has none | Code | |
@@ -120,7 +121,8 @@ Suggested order, from the items above:
 4. Version 5 binary files are read since 2026-12-01 ([47](47-legacy-formats.md)), shape data, text block settings and formulas, master instances, hatched fills and fields since 2026-12-19; what is left there is formula-driven shape data values.
 
 Out of scope unless explicitly approved: a full Visio formula or automation model, 3-D rendering beyond the current bevel
-approximation, and running OLE, ink or VBA.
+approximation, and running OLE, ink or VBA. Process simulation ([79](79-simulation.md)) is a what-if estimate for Levels 1 and 2, not BPMN
+execution semantics; it claims neither BPMN execution conformance nor BPSim conformance.
 
 ## Risk notes for a new developer
 

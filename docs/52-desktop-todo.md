@@ -180,12 +180,13 @@ Rows where all three hosts have the feature are left out.
 | Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
+| Process simulation (Levels 1 and 2) | `simulate_page` | Process > Simulate window (2026-12-24) | same app (not tried; Export CSV downloads) | `simulate_page` (2026-12-24) |
 
 Two notes for the people who change the hosts:
 
 - The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
   `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
-- The MCP server has 116 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
+- The MCP server has 117 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
   version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 
@@ -550,3 +551,19 @@ there (over white paper) into the window, without changing the selection; Esc pu
 2026-12-19. The desktop app keeps several drawings open in tabs: File > New tab (Ctrl+T) and File > Open in new tab... (desktop; the browser build says it is not available there), with a document tab strip above the ribbon while more than one document is open. Each tab keeps its own engine, file path, baseline, dirty state, undo labels, selection, page index and page-link history; switching parks the shown document and restores the other (view reset to fit). A tab with no unsaved changes closes with its × (Ctrl+W is not bound); closing a tab with unsaved changes says so in the status line and keeps it open until it is saved (or its changes are undone). Closing the window with any tab dirty asks the existing quit question, saving or asking for each dirty tab in turn. Tests: `open_tabs_keep_their_own_documents_and_undo_history`, `a_file_opens_in_a_new_tab_and_a_tab_with_changes_is_not_closed`.
 
 Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).
+
+## Process simulation (docs/79, 2026-12-24)
+
+Process > Simulate (ribbon command **Simulate**, id `simulateProcess`, Process > Verify) opens the Process Simulation window for the shown
+page; the engine call is `Engine::simulate_page` (`layoutcraft-engine/src/simulation.rs`) over the crate `rust/layoutcraft-sim`, and the MCP
+server has `simulate_page` (117 tools in all).
+
+- **Built:** Level 1 Validation and Level 2 Time from the `SIM_*` Shape Data rows (`SIM_TriggerCount`, `SIM_Probability`, `SIM_Duration`,
+  `SIM_InterArrival`); the level strip, scenario name field, Run, Export CSV..., result tables, and findings with a link that selects the
+  shape or connector they are about; the window labels are translated. Results are estimates from one seeded run, not a guarantee; what was
+  not simulated or was simplified is under Notes, and unsupported constructs are errors naming the shape.
+- **Not built:** Levels 3 and 4 (resources, calendars), saved scenarios and what-if comparison, editing parameters or the seed in the window,
+  canvas animation, BPSim import/export, and translation of the engine's simulation messages. One process (the first with content) is
+  simulated per page; message flows between pools are not simulated.
+- **Not tried by hand in the app** (no release build opened) and not compared with another simulator; covered by engine, app frame and MCP
+  tests. It is not a BPMN execution engine and claims neither BPMN execution conformance nor BPSim conformance.

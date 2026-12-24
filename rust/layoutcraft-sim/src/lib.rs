@@ -1,0 +1,131 @@
+//! Process simulation core for LayoutCraft (docs/79-simulation.md).
+//!
+//! Pure code: no I/O, no clock and no threads, so it builds for the desktop app, the browser host and the MCP server alike and gives the same
+//! result for the same input and seed (rule 9 of `AGENTS.md`). The first level built here is **process validation** (`level1`): tokens generated
+//! at the start events travel through activities and gateways, routed by seeded probabilities, and the result counts what passed where.
+//!
+//! This is not a BPMN execution engine and makes no conformance claim. Unsupported constructs are refused with a plain error naming the
+//! element; a run limit stops a loop instead of hanging.
+#![forbid(unsafe_code)]
+
+pub mod distribution;
+pub mod graph;
+pub mod level1;
+pub mod level2;
+pub mod rng;
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+pub use distribution::{Distribution, DistributionError};
+pub use graph::{Flow, Node, NodeKind, ProcessGraph};
+pub use level1::{
+    simulate_level1, ActivityResult, EndEventResult, FlowResult, Level1Options, Level1Results, Stuck, DEFAULT_MAX_STEPS, DEFAULT_MAX_TOKENS,
+    DEFAULT_SEED,
+};
+pub use level2::{simulate_level2, ActivityTimeResult, Level2Options, Level2Results, Stats, DEFAULT_MAX_TIME};
+pub use rng::Rng;
+
+/// Why a simulation could not run, in words a person can act on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Error {
+    /// A parameter is missing, out of range or attached to an element where it is not used.
+    InvalidParameter { element: String, message: String },
+    /// The model uses a construct this version does not simulate.
+    Unsupported { element: String, message: String },
+    /// The model cannot be simulated as a process: no start or end event, a dangling flow, a sub-process without its entry or exit, ...
+    InvalidModel { element: String, message: String },
+    /// A run limit was reached: steps for one token, or tokens in all.
+    LimitReached { element: String, limit: u64, what: &'static str },
+    /// The simulated clock would pass the time limit, in minutes.
+    TimeLimitReached { element: String, limit: f64 },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::InvalidParameter { element, message } | Error::Unsupported { element, message } | Error::InvalidModel { element, message } => {
+                if element.is_empty() {
+                    f.write_str(message)
+                } else {
+                    write!(f, "{message} ({element})")
+                }
+            }
+            Error::LimitReached { element, limit, what } => {
+                write!(f, "The simulation stopped at {element}: the limit of {limit} {what} was reached.")
+            }
+            Error::TimeLimitReached { element, limit } => {
+                write!(f, "The simulation stopped at {element}: the limit of {limit} simulated minutes was reached.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Simulation parameters, keyed by BPMN element id. The engine glue reads these from Shape Data rows (docs/79-simulation.md).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Parameters {
+    /// Tokens generated at each top-level start event (`SIM_TriggerCount`).
+    pub trigger_counts: BTreeMap<String, u64>,
+    /// Probability in percent, 0 to 100, on a sequence flow out of an exclusive gateway (`SIM_Probability`).
+    pub probabilities: BTreeMap<String, f64>,
+    /// Service time of each timed activity (Level 2, `SIM_Duration`).
+    pub durations: BTreeMap<String, Distribution>,
+    /// Interval between token arrivals at each top-level start event (Level 2, `SIM_InterArrival`).
+    pub inter_arrivals: BTreeMap<String, Distribution>,
+}
+
+impl Parameters {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets how many tokens a top-level start event generates.
+    pub fn with_trigger_count(mut self, start_event: impl Into<String>, count: u64) -> Self {
+        self.set_trigger_count(start_event, count);
+        self
+    }
+
+    /// Sets the probability (percent, 0 to 100) of a sequence flow out of an exclusive gateway.
+    pub fn with_probability(mut self, flow: impl Into<String>, percent: f64) -> Self {
+        self.set_probability(flow, percent);
+        self
+    }
+
+    pub fn set_trigger_count(&mut self, start_event: impl Into<String>, count: u64) {
+        self.trigger_counts.insert(start_event.into(), count);
+    }
+
+    pub fn set_probability(&mut self, flow: impl Into<String>, percent: f64) {
+        self.probabilities.insert(flow.into(), percent);
+    }
+
+    /// Sets the service time of an activity (Level 2).
+    pub fn with_duration(mut self, activity: impl Into<String>, duration: Distribution) -> Self {
+        self.set_duration(activity, duration);
+        self
+    }
+
+    /// Sets the interval between token arrivals at a top-level start event (Level 2).
+    pub fn with_inter_arrival(mut self, start_event: impl Into<String>, interval: Distribution) -> Self {
+        self.set_inter_arrival(start_event, interval);
+        self
+    }
+
+    pub fn set_duration(&mut self, activity: impl Into<String>, duration: Distribution) {
+        self.durations.insert(activity.into(), duration);
+    }
+
+    pub fn set_inter_arrival(&mut self, start_event: impl Into<String>, interval: Distribution) {
+        self.inter_arrivals.insert(start_event.into(), interval);
+    }
+}
+
+/// Something the run did that the person should know and that is not an error (for example a call activity treated as an activity).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    /// The id of the element it is about.
+    pub element: String,
+    pub message: String,
+}

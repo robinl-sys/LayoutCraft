@@ -1,0 +1,322 @@
+# 79. Process simulation: scope and decisions
+
+Status: scope decision, Level 1 and Level 2 engine core, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24. Local note for the repository;
+the analysis that led here is in the private analysis workspace (not part of this repository). This note states what is built, what is
+decided, what is not built and how the feature is named. Suggestions about later phases are marked as later; the built sections describe code
+that exists.
+
+## What this adds
+
+A process simulation core in a new crate, `rust/layoutcraft-sim`, separate from `layoutcraft-bpmn` (which keeps its rule of holding the model only,
+with no I/O, no drawing and no execution engine). The crate is pure Rust: no I/O, no clock, no threads, no `Instant`, so it builds for
+WebAssembly like the engine crates (rule 9 of `AGENTS.md`) and gives the same result on the desktop app, the browser host and the MCP server for
+the same input and seed (rule 8). The engine calls it from `layoutcraft-engine/src/simulation.rs`.
+
+Built:
+
+- **The process graph** (`graph.rs`): built from `layoutcraft_bpmn::model::Process`, keeping element ids and names; it decides which BPMN
+  constructs are simulated and refuses the others with a plain error naming the element.
+- **Level 1, process validation** (`level1.rs`): tokens generated at the top-level start events travel through tasks, gateways and events; the
+  result counts what passed through every sequence flow, activity and end event, how many tokens finished and where tokens stopped. Routing at
+  an exclusive gateway uses the seeded generator and the probabilities of its outgoing flows.
+- **Level 2, time analysis** (`level2.rs`): a discrete-event queue over simulated minutes. Tokens arrive at the start events and at an interval;
+  activities take a sampled service time; parallel joins wait for the slower branch; the result reports throughput times, per-activity waiting,
+  service and throughput times, and the simulated time of the last finish.
+- **A seeded generator** (`rng.rs`, xoshiro256** seeded with SplitMix64, owned here so no dependency is added) and **duration distributions**
+  (`distribution.rs`: constant, uniform, normal clamped at zero, triangular, exponential, with a small text form and a parser).
+- **Engine glue** (`Engine::simulate_page`): reads the shown page as the BPMN model `export_bpmn` writes, reads the parameters from the `SIM_*`
+  Shape Data rows of the drawn elements, runs Level 1 or Level 2 and returns typed results with findings that name the shape or connector each
+  one is about, and as JSON (`SimulationRun::to_json`).
+- **Desktop window** (Process > Simulate, `layoutcraft-app/src/simulation_ui.rs`): the page name, the level strip (1 Validation, 2 Time), the
+  scenario name, Run and Export CSV, the results tables and every finding with a link that selects the shape it is about. It never changes the
+  drawing.
+- **MCP tool** (`simulate_page` in `layoutcraft-mcp`): runs the same engine call for a page with the level, seed and limits as arguments and
+  returns the run as JSON; an error finding is an `isError` result naming its rule and shape.
+- **Tests:** unit tests in `rng.rs` and `distribution.rs`, integration tests in `tests/level1.rs` and `tests/level2.rs` on hand-written BPMN
+  processes of our own, eight engine tests in `layoutcraft-engine/tests/simulation.rs` on hand-drawn and imported pages with Shape Data, an app
+  frame test in `layoutcraft-app` and an MCP test in `layoutcraft-mcp`.
+
+Not built yet: resources and cost (Level 3), calendars (Level 4), named scenarios and what-if comparison with saved scenarios, a seed field in
+the window, canvas animation, BPSim import or export, and translation of the engine's simulation messages (new messages show in English until
+added to the engine tables).
+
+## Naming and wording
+
+- The feature is a **process simulation**: a what-if analysis of a process diagram. The words "simulation" and "what-if analysis" are used
+  descriptively; a specific command name is checked against other products' names before it ships (rule 19).
+- This is **not** a BPMN execution engine and makes no BPMN 2.0 execution or conformance claim. `docs/72-bpmn.md` still says execution
+  semantics are out of scope; this crate does not change that.
+- It is **not** a BPSim implementation and makes no BPSim conformance claim. BPSim parameter names are used as the guide for our own Shape Data
+  names so that an import or export can be added later without renaming; nothing is read or written as BPSim yet.
+- Results are **estimates**: one run with a fixed seed is one sample. The UI and MCP output must show the seed and say that results are estimates;
+  no result is a guarantee, a service-level promise or a conformance check.
+
+## Levels
+
+The levels follow the usual process-simulation ladder (the analysis workspace describes the Bizagi Modeler view with the same four steps):
+
+| Level | Name | Extra data | Results | Status |
+| --- | --- | --- | --- | --- |
+| 1 | Process validation | Trigger count on each top-level start event; probabilities on exclusive-gateway ways out | Tokens through each sequence flow, activity and end event; paths activated (a flow with tokens above zero); tokens finished and unfinished with where they stopped | Built in `layoutcraft-sim`, `Engine::simulate_page`, the Process > Simulate window and MCP `simulate_page` |
+| 2 | Time analysis | Level 1 plus activity service times and the interval between token arrivals, constants or distributions | Throughput time per token and per activity: minimum, maximum, mean, sum; waiting and service time by activity; time of the last finish | Built in `layoutcraft-sim`, `Engine::simulate_page`, the Process > Simulate window and MCP `simulate_page` |
+| 3 | Resource analysis | Level 2 plus resources, their quantities and where they are used, fixed or unit cost | Level 2 plus busy time, idle time and utilisation per resource, waiting for a resource, cost | Later |
+| 4 | Calendar analysis | Level 3 plus availability calendars per resource | Level 3 results under calendars; 24/7 assumed when no calendar is defined | Later |
+
+The levels are not sequential dependencies: a user can run a level when its data is present. Levels 1 and 2 exist today, in the desktop window
+and through MCP.
+
+## Parameters and where they live
+
+The crate takes its parameters as `layoutcraft_sim::Parameters`: trigger counts, probabilities, durations and inter-arrival intervals keyed by
+BPMN element id. `Engine::simulate_page` reads them from Shape Data rows on the drawn BPMN elements, the same way `BPMN_Condition`,
+`BPMN_Timer` and `BPMN_Calls` are stored today. A connector's Shape Data is read from its sheet like the existing BPMN checks do.
+
+| Shape Data row | On | Value | Simulation parameter | BPSim name |
+| --- | --- | --- | --- | --- |
+| `SIM_TriggerCount` | Top-level start event | Whole number, at least 1 | `Parameters::trigger_counts` | `triggerCount` |
+| `SIM_Probability` | Sequence flow out of an exclusive gateway | Percent, 0 to 100 | `Parameters::probabilities` | `probability` |
+| `SIM_InterArrival` | Top-level start event (Level 2) | Distribution text in minutes, or a bare number of minutes | `Parameters::inter_arrivals` | `interTriggerTimer` |
+| `SIM_Duration` | Task, call activity or empty embedded sub-process (Level 2) | Distribution text in minutes | `Parameters::durations` | `processingTime` |
+| `SIM_Resource`, `SIM_ResourceCount`, `SIM_ResourceCost` (Level 3) | Activity, resource definition | Text, whole number, cost | Later | `role`, `quantity`, `unitCost` |
+| `SIM_Calendar` (Level 4) | Resource definition | Availability text | Later | iCalendar in BPSim; our own text first |
+
+The rows are found by the BPMN element they belong to: a shape or connector with a `BPMN_Id` row, or the id `export_bpmn` gives a hand-drawn
+shape (`Shape_<shape id>`) or connector (`Flow_<connector id>`). What `Engine::simulate_page` reports:
+
+- A text that is not the expected value (a trigger count that is not a whole number, a probability or duration that does not parse) is an error
+  finding with the shape or connector it is on; no run is made.
+- A missing trigger count, a missing duration on a timed activity, an unknown element, a probability on the wrong kind of flow or a duration on an
+  element with no service time is an error from the crate, mapped back to the shape or connector of that element.
+- A `SIM_Duration` or `SIM_InterArrival` row during a Level 1 run is a note: the row belongs to Level 2 and was not used.
+- Any other `SIM_*` row is a note: it is not a parameter of this version and was ignored.
+- Each note the export or the simulation produces (a call activity treated as an activity, an end event with a definition treated as plain, a
+  connector that is not glued to two BPMN shapes) is a note finding, with the shape when the element maps to one.
+
+Editing a parameter is an ordinary Shape Data edit on the drawing and undoes in one step like any other Shape Data change; `simulate_page` itself
+never changes the drawing.
+
+### Probability rules at an exclusive gateway
+
+1. A value on an outgoing flow is a percentage from 0 to 100. Values on the outgoing flows of one gateway may not add up to more than 100.
+2. A flow marked as the gateway's default flow takes what remains; it must not also carry a probability (that is an error).
+3. Explicit values are used as given. Whatever remains (100 minus the explicit values) is divided equally among the outgoing flows without a
+   value. The default flow is one of them when it has no value. With no values at all, every outgoing flow gets the same share.
+4. If every outgoing flow has a value, they must add up to 100 (within 0.000001). If no outgoing flow has a positive value, the run is refused.
+5. A condition expression (`BPMN_Condition`) on a flow out of an exclusive gateway is **not evaluated**: the simulation routes by the
+   probabilities above. A conditional flow out of anything else (a task, a start event, a parallel gateway) is refused as unsupported.
+6. The draw is made from the seeded generator, one draw per token arrival. The order of tokens is the order of the queue (Level 1) or of the
+   event queue (Level 2), so the same model, parameters and seed give identical results.
+
+## Level 1: what the run does
+
+- **Start.** Every top-level start event generates its trigger count of tokens. Start event definitions (none, timer, message, ...) do not
+  change the count at this level: any top-level start event is a source.
+- **Queue.** Tokens are processed one at a time in first-in-first-out order. A token that reaches an element counts as a visit to it (one step).
+  When it leaves along one flow the same token continues at the target; when a split sends it along several ways, the token is reused for the
+  first flow and forked for the others.
+- **Task, call activity, intermediate event.** The token is counted for the activity and leaves along every outgoing flow. A call activity is
+  simulated as a plain activity (no content is looked inside) and a note names it. Intermediate catch and throw events are plain pass-through
+  nodes at this level; their event definitions do not delay or wait for anything. Tasks of every type are treated the same at this level.
+- **Embedded sub-process.** Entering the sub-process counts it as an activity, then the token goes to each of its internal start events. When a
+  token reaches an internal end event it is counted at that end event and leaves along the sub-process's outgoing flows. A sub-process with no
+  content is a plain activity. An embedded sub-process that has content needs a start event and an end event; otherwise the model is refused.
+- **Exclusive gateway.** One outgoing flow is chosen by the probability rules above; with no outgoing flow the token stops.
+- **Parallel gateway.** Arriving along one incoming flow (or with a single incoming flow) a token leaves along every outgoing flow. With several
+  incoming flows the gateway waits until one token has arrived on each incoming flow, then consumes one from each and fires one token along
+  every outgoing flow. Tokens waiting for the other ways in are not lost; when the run ends they are reported as unfinished at the gateway.
+- **End events.** Reaching a top-level end event finishes the token. An end event with an event definition (terminate, error, message, ...) is
+  treated as a plain end event at this level and noted by the result; its special meaning waits for a later level.
+- **Dead ends.** A token at an element with no outgoing flow stops there and is reported as unfinished at that element. A run can therefore
+  finish with `all_finished = false`; that is a result, not an error, and names where the tokens stopped.
+- **Limits.** A run stops with a plain `LimitReached` error instead of hanging when a token exceeds `max_steps` visits (default 10,000) or when
+  the run creates more than `max_tokens` tokens (default 1,000,000). Trigger tokens and tokens forked by splits and sub-process entries count
+  toward the token limit.
+- **Cycle in the graph.** A back edge through a gateway is allowed; a loop that never leaves the cycle hits the step limit and stops with the
+  error. Loop and multi-instance markers on activities are refused as unsupported in this version.
+
+## Level 2: what the run does
+
+- **Arrivals.** Each top-level start event still generates its trigger count of tokens. The first token arrives at simulated time 0; each further
+  token arrives one sampled `SIM_InterArrival` after the one before it. Without an inter-arrival row all trigger tokens arrive at time 0. Arrival
+  times are in minutes.
+- **Event queue.** Events are processed in simulated-time order with a deterministic tie-break (the event created earlier goes first). The
+  machine clock is never read. A token that reaches an element counts a visit and one step, against the same step and token limits as Level 1.
+- **Service time.** A task, a call activity or an embedded sub-process with no content needs a `SIM_Duration`; each time a token enters, one
+  duration is sampled and the token leaves along every outgoing flow at arrival time plus that duration. Intermediate catch and throw events,
+  and an embedded sub-process with content, take no time of their own: the sub-process is timed by its internal activities, and a duration row on
+  the sub-process container or on an intermediate event is an error.
+- **Capacity and waiting.** Activities have unlimited capacity at this level, so a token starts service as soon as it arrives: waiting time at an
+  activity is zero. Waiting that does occur is a token held at a parallel join.
+- **Parallel gateway.** A join waits until one token has arrived on each incoming flow; when the last one arrives (the latest of their times) it
+  fires along every outgoing flow at that time. The fired token keeps the earliest arrival time at a top-level start event of the tokens it
+  joined, so its throughput time covers the whole instance. Tokens still waiting at a join when the run ends are unfinished, as in Level 1.
+- **End events, dead ends, sub-processes, gateways.** The rules of Level 1 hold, with times: an internal end event of an embedded sub-process
+  leaves at the same time along the sub-process's outgoing flows; a top-level end event records a finish at the token's time; a dead end leaves
+  the token unfinished at that moment; exclusive gateways draw a way out by the same probability rules.
+- **Throughput time.** For each finished top-level token, throughput time is its finish time minus its arrival time at its start event. For an
+  activity, throughput time is waiting time plus service time of that visit. Each set is reported as count, minimum, maximum, mean and sum.
+  `makespan` is the simulated time of the last finish at a top-level end event.
+- **Limits.** The step and token limits are those of Level 1. A time limit `max_time` (default 1,000,000 simulated minutes) stops the run with a
+  plain `TimeLimitReached` error naming the element that would be reached after the limit, whether it is a late arrival or an activity that
+  would finish too late. A loop that never leaves its cycle hits the step limit.
+
+## Supported and unsupported BPMN constructs (first version)
+
+| Construct | Behaviour at Levels 1 and 2 |
+| --- | --- |
+| Start events (none, timer, message, other definitions) | Token sources; trigger count required; inter-arrival interval at Level 2 |
+| Tasks: none, user, service, send, receive, manual, script, business rule | Plain activity; duration required at Level 2 |
+| Call activity | Plain activity, with a note that the called process is not simulated; duration required at Level 2 |
+| Embedded sub-process (with content) | Simulated in its parent; no time of its own at Level 2 |
+| Embedded sub-process (empty) | Plain activity; duration required at Level 2 |
+| Intermediate catch and throw events | Plain pass-through activity; definitions do not delay; no time at Level 2 |
+| End events (any definition) | Token finishes; a definition is noted and treated as plain |
+| Exclusive gateway | One way out by probability and default flow |
+| Parallel gateway | Split on every way out; join waits for one token on every way in |
+| Sequence flow | Traversed and counted |
+| Data objects, data store references, text annotations, associations, groups, lanes | Ignored: no effect on the token flow |
+| Boundary event | Refused: unsupported |
+| Inclusive, event-based, complex gateway | Refused: unsupported |
+| Event sub-process (`triggeredByEvent`), ad-hoc sub-process, transaction sub-process | Refused: unsupported |
+| Loop or multi-instance marker on an activity | Refused: unsupported |
+| Conditional sequence flow not out of an exclusive gateway | Refused: unsupported |
+| Default flow on a task, sub-process or call activity | Refused: unsupported (use an exclusive gateway) |
+| Flow element the BPMN model does not read | Refused: unsupported |
+| Process without a start event or an end event, a flow that starts or ends outside its scope, a duplicate id | Refused: invalid model |
+
+Every refusal is an `Error` with the element id and a sentence a person can act on; no construct is approximated without saying so. The whole
+process is checked before any token moves, so unsupported elements are refused even when no token would reach them.
+
+## Results
+
+A Level 1 run returns `Level1Results` and a Level 2 run returns `Level2Results`; each list is in graph order, in the order elements appear in the
+model. `Engine::simulate_page` wraps the chosen one in `SimulationResults::Validation` or `SimulationResults::Time`.
+
+| Field | Meaning |
+| --- | --- |
+| `seed` | The seed used; the same seed gives the same result |
+| `trigger_tokens` | Tokens generated at the top-level start events |
+| `tokens_created` | Trigger tokens plus tokens forked by splits and sub-process entries |
+| `finished_tokens` | Tokens that reached a top-level end event |
+| `unfinished_tokens` | Tokens that stopped at a dead end or wait at a parallel join |
+| `all_finished` | `unfinished_tokens == 0` |
+| `flows` | Per sequence flow: id, name, source id, target id, `tokens` traversed. A flow is activated when `tokens > 0` |
+| `activities` (Level 1) | Per task, sub-process, call activity and intermediate event: id, name, BPMN element name (`kind`), `tokens` entered |
+| `activities` (Level 2) | Same rows plus `wait`, `service` and `throughput` statistics (count, min, max, mean, sum), each empty when no token entered. A sub-process container and an intermediate event show zero time |
+| `end_events` | Per end event (including sub-process end events): id, name, `tokens` reached |
+| `stuck` | Only elements with unfinished tokens: id, name, `tokens`, `reason` (`no outgoing flow` or `waiting at a parallel join`) |
+| `notes` | Things that were done in a plain way: a call activity treated as an activity, an end event with a definition treated as plain |
+| `throughput` (Level 2) | Statistics of finished tokens' throughput time; empty when no token finished |
+| `makespan` (Level 2) | Simulated minutes at the last finish at a top-level end event; empty when no token finished |
+
+`finished_tokens` and `trigger_tokens` need not be equal: a parallel split can create more tokens and a parallel join consumes several into one.
+Whether everything finished is `all_finished`, which is true only when no token stopped or waits.
+
+## Engine glue
+
+`Engine::simulate_page(page, &SimulationOptions) -> Result<SimulationRun, String>` in `layoutcraft-engine/src/simulation.rs`:
+
+- Reads the page through `export_bpmn` and reads that text back with `layoutcraft_bpmn::read`, so the simulated model is the one the page
+  exports; a hand-drawn page needs no `.bpmn` file on disk. Nothing is written or changed on the page.
+- Picks the first process of the page that has nodes or flows; when the page has several, a note says which one was simulated and how many
+  there are. Flow nodes inside embedded sub-processes and their flows are included.
+- A page with no BPMN stencil shapes (or no process with content) is not an `Err`: the run has no results and one error finding, rule
+  `no-process`, with the plain message that the page has no BPMN process to simulate and that the process is drawn with the BPMN stencil. Only a
+  missing document or page, or an export or read failure other than "no BPMN stencil shapes", returns `Err`.
+- `SimulationOptions` has the level (`Validation` or `Time`), the seed, `max_steps`, `max_tokens` and `max_time`; `SimulationOptions::validation()`
+  and `SimulationOptions::time()` give the defaults, and `Default` is Validation.
+- `SimulationRun` has the level, the seed, `results` (`None` when an error finding stopped the run) and `issues`: findings with `severity`
+  (`error` or `note`), a short `rule`, a `message` and the `shape` (shape or connector id on the page) when there is one. Error rules:
+  `no-process`, `invalid-parameter`, `unsupported`, `invalid-model`, `limit`. Note rules: `export`, `process-chosen`, `unused-parameter`,
+  `simulation-note`.
+- A missing parameter or a bad Shape Data value is therefore reported with the shape or connector it is on, ready for a host to select it and
+  list it as missing data.
+- `SimulationRun::to_json` gives `{level, seed, results (null when an error stopped it), issues}` with camelCase fields; each issue is
+  `{severity, rule, message, shape}`.
+
+## Desktop window: Process > Simulate
+
+The ribbon's Process tab has a **Simulate** command next to Check Process (command id `simulateProcess`, in the Verify group). It opens the
+Process Simulation window (`layoutcraft-app/src/simulation_ui.rs`), which:
+
+- runs the shown page as soon as it opens and whenever the page shown changes, at the level picked in the strip: **1 Validation** or **2 Time**
+  (Levels 3 and 4 come later); clicking the other level runs it at that level;
+- shows the page name, a Scenario name field (one active parameter set for now; the name is shown and exported, named scenarios come later), a
+  **Run** button that runs the page again, and **Export CSV...**, enabled when the run has results;
+- shows the estimate line with the seed (a single seeded run; results are estimates, not a guarantee; what was not simulated is listed
+  under Notes), the summary in words (Level 1: tokens generated, finished and unfinished; Level 2: throughput minimum,
+  maximum, mean and sum and the time of the last finish), and tables of activities (Level 2 adds waiting, service and throughput as minimum /
+  mean / maximum), activated sequence flows, end events and unfinished tokens;
+- lists errors under "Missing or invalid data" and notes under "Notes (not simulated or simplified)", each with the shape or connector id and a link that selects that
+  shape on the page; an error finding leaves the results empty and the Export CSV button disabled;
+- has named controls for assistive technology (the Run and Export buttons, the level choices and the Scenario field labelled by its label) and
+  works by keyboard like the other windows;
+- never changes the drawing: opening, running, switching the level and exporting add no undo step. Editing a parameter is an ordinary Shape Data
+  edit on the page and undoes in one step; the window has no parameter editor of its own yet;
+- exports the results as CSV through the usual save dialog: a summary row, an activities table (with the time statistics at Level 2), sequence
+  flows, end events, unfinished tokens and notes.
+
+On a page without BPMN shapes the window shows the plain message that there is no BPMN process to simulate. The window does not remember a
+scenario between sessions yet.
+
+## MCP tool: `simulate_page`
+
+`simulate_page` takes `page` (default 0), `level` (`validation` the default, or `time`), `seed` (default 1), `maxSteps`, `maxTokens`, `maxTime`
+(simulated minutes) and the usual `expectedRevision`. It calls `Engine::simulate_page` on the open drawing and changes nothing. When the run has
+results it returns `SimulationRun::to_json` as pretty JSON; when an error finding stopped the run (a missing or invalid parameter, an
+unsupported element, an invalid model or a limit) it returns an `isError` result with the rule, the message and the shape or connector id. A
+page that does not exist, an unknown level or an out-of-range option is an error too. The tool is in `tests/oracle/tools-list.json` (117 tools
+in all) and in `docs/32-mcp.md`.
+
+## Durations
+
+`distribution::Distribution` holds a duration in minutes. Its text form accepts an optional unit for the whole value (`s`, `min` default, `h`):
+
+- `10 min`, `90 s`, `2 h`, or a bare number for minutes: constant.
+- `constant(x)`: constant.
+- `uniform(min, max)`: minimum not above maximum, both 0 or more.
+- `normal(mean, std_dev)`: samples below zero are drawn as zero; mean and standard deviation 0 or more.
+- `tri(min, mode, max)` (or `triangular`): 0 <= minimum <= mode <= maximum.
+- `exp(mean)` (or `exponential`): mean greater than 0.
+
+Anything else, including negative values or reversed ranges, is a plain `DistributionError`. Sampling is from the same seeded generator; the normal
+form uses the Box-Muller transform and clamps at zero; the triangular form uses the inverse cumulative method. The same seed draws the same
+samples. Level 2 calls these for service times and arrival intervals; Level 1 does not.
+
+## Tests and evidence
+
+- `cargo test -p layoutcraft-sim` runs 46 tests: 12 unit tests for the generator, the distribution text form and sampling; 23 integration tests
+  for Level 1 (`tests/level1.rs`) and 11 for Level 2 (`tests/level2.rs`) on hand-written BPMN processes of our own.
+- Level 1 fixtures are worked out by hand where the route is deterministic (single path, parallel split and join, embedded sub-process, dead end,
+  waiting join, loops at the step limit, token limit, each invalid parameter and each unsupported construct). Statistical results assert
+  relations (both branches above zero, roughly the expected share, totals equal) and repeatability for a seed, not chosen random values.
+- Level 2 fixtures are hand-calculated: a one-task constant duration gives exact minimum, maximum, mean and sum; two serial tasks sum their
+  means; three spaced arrivals give a makespan of 25 minutes; a parallel split and join waits for the slower branch; a seeded distribution run
+  repeats for the same seed and differs for another; missing and invalid durations and inter-arrivals, the time limit, the token limit, the step
+  limit, an embedded sub-process and an empty one, and intermediate and call activities are each covered.
+- `cargo test -p layoutcraft-engine --test simulation` runs 8 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
+  levels; Level 2 reads duration and inter-arrival text from Shape Data; a missing row or a bad value is reported with the shape it is about; a
+  blank page gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one step; an imported BPMN drawing reads its
+  Shape Data; unknown or higher-level rows are notes, not errors.
+- The app frame test `process_simulate_window_runs_the_page_from_shape_data_and_selects_a_missing_shape` (in `layoutcraft-app/src/main.rs`)
+  opens the window from the action, checks the plain no-BPMN message, loads a public fixture, checks the missing trigger count in words and
+  selects the start shape through the named link, checks that Run shows the Level 1 summary and table, checks the CSV text, adds a duration,
+  switches to 2 Time, checks the Level 2 summary and CSV, and checks that running, switching level and exporting add no undo step and no
+  drawing change. The ribbon tests check the new command's id, label, icon and grouping.
+- The MCP test `simulate_page_runs_from_shape_data_and_changes_nothing` imports a BPMN file, checks the error result naming the start shape when
+  the trigger count is missing, sets Shape Data through the tool, checks the Level 1 and Level 2 JSON, the revision staying the same, and the
+  refused arguments and pages.
+- Not run: the app was not looked at by hand (no release build was opened), and the Export CSV dialog was not clicked in a test (its CSV text
+  is checked directly). Nothing was compared with Bizagi Modeler or any other simulator. The distribution tests are unit tests with fixed seeds;
+  no timing of the machine is asserted.
+
+## Limits of this step
+
+- Levels 1 and 2 only; Levels 3 and 4, named scenarios, animation and BPSim interchange are later phases and are described here only as the
+  ladder they will follow.
+- The window has no parameter editor, no seed field, no saved scenarios and no Levels 3 or 4 yet; MCP has the one `simulate_page` tool.
+- One process (the first with content) is simulated per page; message flows between pools and other processes are not simulated.
+- The probability, joining and timing rules above are LayoutCraft's own product definition, not BPMN execution semantics. Level 2 assumes
+  unlimited activity capacity, so waiting time at an activity is zero until resources arrive in Level 3.
+- The engine's simulation messages are not translated in the German and Spanish engine tables yet (the window's own labels are).
+- Nothing in this note claims BPMN or BPSim conformance, and results are estimates from a seeded sample.

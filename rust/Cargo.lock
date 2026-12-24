@@ -2056,6 +2056,7 @@ dependencies = [
  "layoutcraft-bpmn",
  "layoutcraft-model",
  "layoutcraft-render",
+ "layoutcraft-sim",
  "layoutcraft-vsdx",
  "resvg",
  "roxmltree 0.21.3",
@@ -2115,6 +2116,13 @@ dependencies = [
  "serde_json",
  "ttf-parser",
  "zip",
+]
+
+[[package]]
+name = "layoutcraft-sim"
+version = "0.1.0"
+dependencies = [
+ "layoutcraft-bpmn",
 ]
 
 [[package]]

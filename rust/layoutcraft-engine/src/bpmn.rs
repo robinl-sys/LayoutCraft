@@ -1177,7 +1177,7 @@ impl Engine {
     }
 
     /// The Shape Data rows of a shape (a connector's are not in the model): name to value, read from its sheet.
-    fn shape_data(&self, page: usize, shape: &str) -> HashMap<String, String> {
+    pub(crate) fn shape_data(&self, page: usize, shape: &str) -> HashMap<String, String> {
         let mut rows = HashMap::new();
         let Ok(sheet) = self.shape_sheet_json(page, shape) else { return rows };
         let Ok(sheet) = serde_json::from_str::<Value>(&sheet) else { return rows };

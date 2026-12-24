@@ -9,6 +9,8 @@ the GitHub releases page.
 
 ## Not released yet
 
+- The connector under the pointer is marked with a wide soft line and a pointing hand, so you can see what a click selects.
+- A connector with a loose end can be clicked along the whole line as drawn, not only near its ends.
 - BPMN: compensation activities have their own shapes (tasks, collapsed sub-processes, call activities); they are drawn from a file and written back (#355).
 - Browser version: Open in new tab, choosing a template file and making a stencil from an SVG file work (#355).
 - German and Spanish can be chosen in Options. Both are machine translations, not yet read by a native speaker, and now include the engine's errors and notes (#355).

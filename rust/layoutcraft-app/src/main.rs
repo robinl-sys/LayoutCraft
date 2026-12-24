@@ -2038,6 +2038,9 @@ fn guide_lines(guides: &str) -> Vec<GuideLine> {
         .collect()
 }
 
+/// The width in screen points of the mark under a connector the pointer is on.
+const HOVER_LINE_WIDTH: f32 = 7.0;
+
 /// The guide nearest to the page point (inches), if one is within `tolerance`.
 fn guide_near(guides: &[GuideLine], x: f64, y: f64, tolerance: f64) -> Option<GuideLine> {
     let distance = |guide: &GuideLine| (if guide.1 { x } else { y } - guide.2).abs();
@@ -7699,6 +7702,30 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let stencils = driver.app.stencils.len();
         driver.app.take_read(&ctx, read(crate::host::Pick::StencilSvg, "box.svg", svg));
         assert_eq!(driver.app.stencils.len(), stencils + 1, "{}", driver.app.status);
+    }
+
+    #[test]
+    fn a_connector_with_a_loose_end_is_marked_and_picked_along_the_line_it_is_drawn_as() {
+        let (mut driver, ids) = Driver::new();
+        let connector = driver.app.engine.add_connector_between(0, &layoutcraft_engine::EndTarget::Glue(ids[0].clone(), None), &layoutcraft_engine::EndTarget::Free(6.0, 1.0)).unwrap();
+        let ctx = driver.ctx.clone();
+        driver.app.build_page(&ctx, true);
+        driver.app.selected = None;
+        driver.frames(3);
+        driver.wait_for_the_page();
+        let line = driver.app.drawn_connector_line(&connector).expect("the connector is drawn");
+        assert!(line.len() > 2, "the line turns: {line:?}");
+        for pair in line.windows(2) {
+            let at = pair[0] + (pair[1] - pair[0]) * 0.3;
+            assert_eq!(driver.app.pick_connector(at).as_deref(), Some(connector.as_str()), "{at:?} on {line:?}");
+        }
+        let marked = |driver: &Driver| driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Path(path) if (path.stroke.width - crate::HOVER_LINE_WIDTH).abs() < f32::EPSILON));
+        assert!(!marked(&driver));
+        let image = driver.app.image_rect(driver.app.last_viewport);
+        let on = driver.app.scene_to_screen(line[0] + (line[1] - line[0]) * 0.5, image);
+        driver.run(vec![egui::Event::PointerMoved(on)]);
+        driver.frames(2);
+        assert!(marked(&driver), "the line under the pointer is marked");
     }
 
     /// A drawing the browser read while the open one has unsaved changes waits for the discard question.
@@ -13986,7 +14013,36 @@ impl LayoutCraftApp {
         Some((shown.into_iter().map(|p| egui::pos2((p.0 * ppi) as f32, (p.1 * ppi) as f32)).collect(), offset, horizontal))
     }
 
-    /// The connector whose route passes within a few screen pixels of the point (scene px).
+    /// The line of connector `id` as the page shows it (scene px). A connector with a loose end is stored as a straight line and
+    /// only turned at right angles when it is drawn, so the stored route is not where the user sees it.
+    fn drawn_connector_line(&self, id: &str) -> Option<Vec<egui::Pos2>> {
+        let connector = self.scene.as_ref()?.items.iter().find_map(|item| match item {
+            SceneItem::Connector(connector) if connector.visio_id.as_deref() == Some(id) => Some(connector),
+            _ => None,
+        })?;
+        let pos = |x: f64, y: f64| egui::pos2(x as f32, y as f32);
+        let (from, to) = (pos(connector.from.x, connector.from.y), pos(connector.to.x, connector.to.y));
+        if let Some((c1, c2)) = connector.curve {
+            let (c1, c2) = (pos(c1.x, c1.y), pos(c2.x, c2.y));
+            let at = |t: f32| {
+                let u = 1.0 - t;
+                (from.to_vec2() * (u * u * u) + c1.to_vec2() * (3.0 * u * u * t) + c2.to_vec2() * (3.0 * u * t * t) + to.to_vec2() * (t * t * t)).to_pos2()
+            };
+            return Some((0..=24_u8).map(|step| at(f32::from(step) / 24.0)).collect());
+        }
+        Some(std::iter::once(from).chain(connector.waypoints.iter().map(|point| pos(point.x, point.y))).chain(std::iter::once(to)).collect())
+    }
+
+    /// The connector a click would select where the pointer rests: the one to mark while nothing is being dragged.
+    fn hovered_connector(&self, response: &egui::Response, image_rect: egui::Rect) -> Option<String> {
+        if self.tool != Tool::Select || self.armed_master.is_some() || self.drag.is_some() || self.panning || !response.hovered() {
+            return None;
+        }
+        let pointer = response.hover_pos().filter(|pointer| image_rect.contains(*pointer))?;
+        self.pick_connector(self.screen_to_scene(pointer, image_rect))
+    }
+
+    /// The connector whose line passes within a few screen pixels of the point (scene px).
     fn pick_connector(&self, scene_pointer: egui::Pos2) -> Option<String> {
         let tolerance = 6.0 / self.view_scale().max(0.01);
         let distance = |a: egui::Pos2, b: egui::Pos2| {
@@ -13997,7 +14053,8 @@ impl LayoutCraftApp {
         };
         self.connector_routes()
             .into_iter()
-            .map(|(id, points)| {
+            .map(|(id, route)| {
+                let points = self.drawn_connector_line(&id).unwrap_or(route);
                 let best = points.windows(2).map(|pair| distance(pair[0], pair[1])).fold(f32::MAX, f32::min);
                 (id, best)
             })
@@ -20595,6 +20652,7 @@ impl LayoutCraftApp {
         let mut boxes: Vec<egui::Rect> = ids.iter().filter_map(|id| self.selection_rect(id)).collect();
         for (id, route) in self.connector_routes() {
             if ids.contains(&id) {
+                boxes.extend(self.drawn_connector_line(&id).into_iter().flatten().map(|point| egui::Rect::from_min_size(point, egui::Vec2::ZERO)));
                 boxes.extend(route.iter().map(|point| egui::Rect::from_min_size(*point, egui::Vec2::ZERO)));
             }
         }
@@ -22216,8 +22274,15 @@ impl eframe::App for LayoutCraftApp {
                     }
                 }
 
+                // the connector under the pointer gets a wide soft line, so that it is clear what a click would take
+                if let Some(hovered) = self.hovered_connector(&response, image_rect).filter(|id| self.selected.as_ref() != Some(id)) {
+                    let line = self.drawn_connector_line(&hovered).into_iter().flatten().map(|point| self.scene_to_screen(point, image_rect)).collect();
+                    painter.add(egui::Shape::line(line, egui::Stroke::new(HOVER_LINE_WIDTH, appearance::mark::SELECTED.gamma_multiply(0.35))));
+                }
+
                 if let Some(selected) = self.selected.clone() {
-                    if let Some((_, points)) = self.connector_routes().into_iter().find(|(id, _)| *id == selected) {
+                    if let Some((_, route)) = self.connector_routes().into_iter().find(|(id, _)| *id == selected) {
+                        let points = self.drawn_connector_line(&selected).unwrap_or(route);
                         let screen: Vec<egui::Pos2> = points
                             .iter()
                             .map(|point| self.scene_rect_to_screen(egui::Rect::from_min_size(*point, egui::Vec2::ZERO), image_rect).min)
@@ -22669,14 +22734,10 @@ impl eframe::App for LayoutCraftApp {
                 } else if response.hovered() {
                     if let Some(pointer) = response.hover_pos() {
                         let scene_pointer = self.screen_to_scene(pointer, image_rect);
-                        if let Some(under) = self.pick_shape(scene_pointer) {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-                            let tip = self.hover_tip_of(&under);
-                            if !tip.is_empty() && self.drag.is_none() {
-                                response.clone().on_hover_text_at_pointer(tip);
-                            }
-                        } else if let Some(connector) = self.pick_connector(scene_pointer) {
-                            let tip = self.hover_tip_of(&connector);
+                        let connector = self.pick_connector(scene_pointer);
+                        if let Some(id) = connector.clone().or_else(|| self.pick_shape(scene_pointer)) {
+                            ui.ctx().set_cursor_icon(if connector.is_some() { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Grab });
+                            let tip = self.hover_tip_of(&id);
                             if !tip.is_empty() && self.drag.is_none() {
                                 response.clone().on_hover_text_at_pointer(tip);
                             }

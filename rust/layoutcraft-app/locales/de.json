@@ -2238,5 +2238,6 @@
   "bpmnshape.Send task, compensation": "Sendeaufgabe, Kompensation",
   "bpmnshape.Service task, compensation": "Service-Aufgabe, Kompensation",
   "bpmnshape.Task, compensation": "Aufgabe, Kompensation",
-  "bpmnshape.User task, compensation": "Benutzeraufgabe, Kompensation"
+  "bpmnshape.User task, compensation": "Benutzeraufgabe, Kompensation",
+  "export.header_and_footer": "Kopf- und Fußzeile (wie unter Drucken festgelegt)"
 }

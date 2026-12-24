@@ -2238,5 +2238,6 @@
   "bpmnshape.Send task, compensation": "Tarea de envío, compensación",
   "bpmnshape.Service task, compensation": "Tarea de servicio, compensación",
   "bpmnshape.Task, compensation": "Tarea, compensación",
-  "bpmnshape.User task, compensation": "Tarea de usuario, compensación"
+  "bpmnshape.User task, compensation": "Tarea de usuario, compensación",
+  "export.header_and_footer": "Encabezado y pie de página (los de Imprimir)"
 }

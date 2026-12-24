@@ -428,6 +428,15 @@ fn job_title(app: &super::LayoutCraftApp) -> String {
     app.loaded_path.as_ref().and_then(|path| path.file_name()).map_or_else(|| "drawing".to_string(), |name| name.to_string_lossy().into_owned())
 }
 
+impl super::LayoutCraftApp {
+    /// The header and footer of Print with today's date for `{date}`.
+    pub(super) fn dated_marks(&self) -> layoutcraft_engine::pdf::PageMarks {
+        let mut marks = self.print_marks.clone();
+        marks.date = today();
+        marks
+    }
+}
+
 /// Today's date as YYYY-MM-DD (UTC), for the `{date}` of a header or footer.
 fn today() -> String {
     let seconds = crate::host::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);

@@ -317,6 +317,29 @@ impl PageMarks {
         content
     }
 
+    /// The header and footer as SVG text for a page picture whose view box is `[x, y, width, height]` (96 to the inch): the
+    /// same places, size and grey as on a PDF page. Empty when no visible text is written.
+    pub(crate) fn svg(&self, [x, y, width, height]: [f64; 4], title: &str, number: usize, pages: usize) -> String {
+        const PX: f64 = 96.0 / 72.0;
+        let mut out = String::new();
+        for (parts, baseline) in [(&self.header, y + MARK_EDGE * PX), (&self.footer, y + height - (MARK_EDGE - MARK_SIZE) * PX)] {
+            for (place, part) in parts.iter().enumerate() {
+                let text = self.expand(part, title, number, pages);
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let (at, anchor) = match place {
+                    0 => (x + MARK_EDGE * PX, "start"),
+                    1 => (x + width / 2.0, "middle"),
+                    _ => (x + width - MARK_EDGE * PX, "end"),
+                };
+                let text: String = text.chars().filter(|c| !c.is_control()).collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                out.push_str(&format!("<text x=\"{}\" y=\"{}\" text-anchor=\"{anchor}\" font-family=\"Helvetica, Arial\" font-size=\"{}\" fill=\"#4d4d4d\">{text}</text>", num(at), num(baseline), num(MARK_SIZE * PX)));
+            }
+        }
+        out
+    }
+
     /// Add the header and the footer to the content of `page` (Helvetica, 9 pt, grey, 24 pt from the edges). Text outside Latin-1 prints as `?`.
     fn apply(&self, page: &mut PdfPage, title: &str, number: usize, pages: usize) {
         let content = self.commands(page.width_pt, page.height_pt, title, number, pages);

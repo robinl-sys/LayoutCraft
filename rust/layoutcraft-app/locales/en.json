@@ -2238,5 +2238,6 @@
   "bpmnshape.Send task, compensation": "Send task, compensation",
   "bpmnshape.Service task, compensation": "Service task, compensation",
   "bpmnshape.Task, compensation": "Task, compensation",
-  "bpmnshape.User task, compensation": "User task, compensation"
+  "bpmnshape.User task, compensation": "User task, compensation",
+  "export.header_and_footer": "Header and footer (as set in Print)"
 }

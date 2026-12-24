@@ -55,7 +55,7 @@ use std::collections::BTreeMap;
 
 pub use layoutcraft_vsdx::groupedit::EndTarget;
 use layoutcraft_model::Document;
-use layoutcraft_render::{render_png, render_png_with, render_region_png, scene_from_document_with_options, to_svg, Scene, SceneOptions};
+use layoutcraft_render::{render_png, render_png_overlaid, render_png_with, render_region_png, scene_from_document_with_options, to_svg, Scene, SceneOptions};
 use layoutcraft_vsdx::groupedit::GroupEditor;
 use layoutcraft_vsdx::{import_document, media_bytes, Package};
 
@@ -550,6 +550,31 @@ impl Engine {
     /// The page as a PNG, `scale` pixels for each of the 96 per inch of the page. `None` when no document is open.
     pub fn png(&self, page: usize, scale: f64) -> Option<Result<Vec<u8>, String>> {
         self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_png(&scene, scale)))
+    }
+
+    /// The header and footer of `marks` for page `page`, as SVG over the page picture of `scene`.
+    fn marks_svg(&self, scene: &Scene, page: usize, marks: &pdf::PageMarks) -> String {
+        let names: Vec<String> = self.page_names_json().ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let title = names.first().map(String::as_str).filter(|name| !name.is_empty()).unwrap_or("Drawing");
+        marks.svg([scene.min_x, scene.min_y, scene.width, scene.height], title, page + 1, names.len().max(1))
+    }
+
+    /// `png_with_options` with the header and footer of `marks` drawn on the picture.
+    pub fn png_marked(&self, page: usize, scale: f64, transparent: bool, marks: &pdf::PageMarks) -> Option<Result<Vec<u8>, String>> {
+        self.page_scene(page, false).map(|scene| scene.and_then(|scene| render_png_overlaid(&scene, scale, transparent, &self.marks_svg(&scene, page, marks))))
+    }
+
+    /// `svg_described` (for print) with the header and footer of `marks` drawn on the page.
+    pub fn svg_marked(&self, page: usize, marks: &pdf::PageMarks) -> Option<Result<String, String>> {
+        let svg = self.svg_described(page, true)?;
+        let scene = self.page_scene(page, true)?;
+        Some(svg.and_then(|mut svg| {
+            let scene = scene?;
+            if let Some(at) = svg.rfind("</svg>") {
+                svg.insert_str(at, &self.marks_svg(&scene, page, marks));
+            }
+            Ok(svg)
+        }))
     }
 
     /// `png` with `transparent` true: the page's paper is left out, so areas outside the shapes are transparent instead of the

@@ -124,10 +124,18 @@ fn render_pixmap(scene: &Scene, scale: f64) -> Result<resvg::tiny_skia::Pixmap, 
 
 /// `background` false leaves the paper rectangle out, so the pixels outside shapes are transparent.
 fn render_pixmap_with(scene: &Scene, scale: f64, background: bool) -> Result<resvg::tiny_skia::Pixmap, String> {
+    render_pixmap_overlaid(scene, scale, background, "")
+}
+
+/// `overlay` is SVG drawn over the page, in the coordinates of the page picture's view box.
+fn render_pixmap_overlaid(scene: &Scene, scale: f64, background: bool, overlay: &str) -> Result<resvg::tiny_skia::Pixmap, String> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err("scale must be a positive finite number".to_string());
     }
-    let svg = if background { to_svg_scaled(scene, scale) } else { to_svg_scaled_with_options(scene, scale, false) };
+    let mut svg = if background { to_svg_scaled(scene, scale) } else { to_svg_scaled_with_options(scene, scale, false) };
+    if let Some(at) = svg.rfind("</svg>") {
+        svg.insert_str(at, overlay);
+    }
     let tree = resvg::usvg::Tree::from_str(&svg, &Default::default(), &usvg_resolvers())
         .map_err(|error| format!("SVG parse failed: {error}"))?;
     let size = tree.size();
@@ -163,6 +171,11 @@ pub fn render_png_with(scene: &Scene, scale: f64, transparent: bool) -> Result<V
     render_pixmap_with(scene, scale, !transparent)?
         .encode_png()
         .map_err(|error| format!("PNG encode failed: {error}"))
+}
+
+/// `render_png_with` with the SVG `overlay` (in scene pixels) drawn over the page: the header and footer of an exported picture.
+pub fn render_png_overlaid(scene: &Scene, scale: f64, transparent: bool, overlay: &str) -> Result<Vec<u8>, String> {
+    render_pixmap_overlaid(scene, scale, !transparent, overlay)?.encode_png().map_err(|error| format!("PNG encode failed: {error}"))
 }
 
 /// Rasterize the whole page at `scale` device pixels per scene pixel. Returns (width, height, RGBA bytes, straight alpha, not premultiplied): the

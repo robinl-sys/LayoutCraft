@@ -4,7 +4,7 @@
 //!
 //! Without a diagram in the file the elements are laid out in layers, left to right; with one, the bounds of the diagram shapes are used. The routes
 //! of connectors are not taken from the file: a connector is glued to its two shapes and routed like any other connector of the editor.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use layoutcraft_bpmn::model::*;
 use layoutcraft_bpmn::notation::{self, DataKind, Spec};
@@ -12,6 +12,7 @@ use layoutcraft_bpmn::xml::{Attr, Element, Name};
 use layoutcraft_bpmn::{FindingKind, Report};
 use serde_json::{json, Value};
 
+use crate::bpmn_docs::{attribute_html, attribute_plain_text, documentation_plain, render_documentation_html, AttributeDef};
 use crate::Engine;
 
 const PX: f64 = 96.0;
@@ -419,7 +420,7 @@ fn apply_details(defs: &mut Definitions, rows: &HashMap<String, HashMap<String, 
     }
 }
 
-fn node_type(node: &FlowNode) -> String {
+pub(crate) fn node_type(node: &FlowNode) -> String {
     match &node.kind {
         NodeKind::Task(kind, _) => kind.xml_name().to_string(),
         NodeKind::SubProcess(sub) => match sub.kind {
@@ -891,10 +892,16 @@ impl Engine {
     }
 
     fn import_bpmn_with(&mut self, bytes: &[u8], name: &str, template_page: Option<(f64, f64)>, load: Option<&mut dyn FnMut(&str) -> Result<Vec<u8>, String>>) -> Result<BpmnImport, String> {
-        let (mut defs, report) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
-            layoutcraft_bpmn::bizagi::read_bpm(bytes).map_err(|e| e.to_string())?
+        let (mut defs, report, docs_meta, extra_rows, docs_notes) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
+            let (defs, report, raw) = layoutcraft_bpmn::bizagi::read_bpm_with_attributes(bytes).map_err(|e| e.to_string())?;
+            let mut notes = Vec::new();
+            let meta = crate::bpmn_docs_engine::meta_from_bpm(&defs, raw, &mut notes);
+            (defs, report, meta, HashMap::new(), notes)
         } else {
-            layoutcraft_bpmn::read(bytes).map_err(|e| e.to_string())?
+            let (mut defs, report) = layoutcraft_bpmn::read(bytes).map_err(|e| e.to_string())?;
+            let mut notes = Vec::new();
+            let imported = crate::bpmn_docs_engine::extract_from_defs(&mut defs, &mut notes);
+            (defs, report, imported.meta, imported.rows, notes)
         };
         let mut import_notes = match load {
             Some(load) => layoutcraft_bpmn::imports::resolve(&mut defs, load),
@@ -910,10 +917,17 @@ impl Engine {
                 index.participants.insert(&participant.id, participant);
             }
         }
-        let details = details_of(&defs);
-        let shape_data = properties_of(&defs);
+        let mut details = details_of(&defs);
+        for (id, rows) in crate::bpmn_docs_engine::documentation_rows(&defs) {
+            details.entry(id).or_default().extend(rows);
+        }
+        let mut shape_data = properties_of(&defs);
+        for (id, rows) in extra_rows {
+            shape_data.entry(id).or_default().extend(rows);
+        }
         let mut base_losses = report_lines(&report);
         base_losses.append(&mut import_notes);
+        base_losses.extend(docs_notes);
         let multiple = defs.diagrams.len() > 1;
         let plans: Vec<(String, Plan)> = if defs.diagrams.is_empty() {
             let mut plan = plan_without_diagram(&defs);
@@ -966,8 +980,51 @@ impl Engine {
             made_pages += 1;
         }
         self.link_drill_down(&defs, &placed, &mut losses)?;
+        // remember the process id on the drawing so a later export (after saving and reopening) keeps it, and with it the process documentation
+        let mut wrote_process_id: HashSet<(usize, String)> = HashSet::new();
+        for collaboration in defs.collaborations() {
+            for participant in &collaboration.participants {
+                if let (Some(process_ref), Some((page, shape))) = (&participant.process_ref, placed.shapes.get(&participant.id)) {
+                    if wrote_process_id.insert((*page, shape.clone())) {
+                        self.data_row(*page, shape, "BPMN_ProcessId", process_ref)?;
+                    }
+                }
+            }
+        }
+        for process in defs.processes() {
+            fn first_id(content: &FlowContent) -> Option<String> {
+                for item in &content.items {
+                    match item {
+                        FlowItem::Node(node) => {
+                            if let NodeKind::SubProcess(sub) = &node.kind {
+                                if let Some(id) = first_id(&sub.content) {
+                                    return Some(id);
+                                }
+                            }
+                            return Some(node.id.clone());
+                        }
+                        FlowItem::Flow(flow) => return Some(flow.id.clone()),
+                        FlowItem::DataObject(object) => return Some(object.id.clone()),
+                        FlowItem::DataObjectReference(reference) | FlowItem::DataStoreReference(reference) => return Some(reference.id.clone()),
+                        FlowItem::Artifact(artifact) => return Some(artifact.id().to_string()),
+                        FlowItem::Other(_) => {}
+                    }
+                }
+                None
+            }
+            if let Some(id) = first_id(&process.content) {
+                if let Some((page, shape)) = placed.shapes.get(&id) {
+                    if wrote_process_id.insert((*page, shape.clone())) {
+                        self.data_row(*page, shape, "BPMN_ProcessId", &process.id)?;
+                    }
+                }
+            }
+        }
         if made_pages > 1 {
             losses.push(format!("The file has {made_pages} diagram pages; each was drawn on its own page."));
+        }
+        if !docs_meta.is_empty() {
+            self.write_bpmn_meta(&docs_meta, false)?;
         }
         self.bpmn_source = Some(BpmnSource { defs, drawn });
         Ok(BpmnImport { page: 0, pages: made_pages, shapes, connectors, losses })
@@ -1222,6 +1279,8 @@ pub struct BpmnDocumentation {
     processes: Vec<String>,
     /// What the page cannot say as BPMN, carried over from the export.
     pub notes: Vec<String>,
+    /// The attribute definitions the elements table has columns for, in definition order.
+    attributes: Vec<AttributeDef>,
 }
 
 /// One finding of `check_bpmn`.
@@ -1258,35 +1317,72 @@ pub fn issues_to_csv(issues: &[BpmnIssue], page: &str) -> String {
     rows.iter().map(|r| r.iter().map(|f| field(f)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n") + "\r\n"
 }
 
+fn csv_field(value: &str) -> String {
+    let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
+    if value.contains(['"', ',', '\r', '\n']) {
+        format!("\"{guard}{}\"", value.replace('"', "\"\""))
+    } else {
+        format!("{guard}{value}")
+    }
+}
+
+fn column_letters(mut index: usize) -> String {
+    let mut out = String::new();
+    loop {
+        out.insert(0, (b'A' + (index % 26) as u8) as char);
+        if index < 26 {
+            return out;
+        }
+        index = index / 26 - 1;
+    }
+}
+
 /// The elements table of the process documentation as CSV (RFC 4180), for a spreadsheet: one row per flow node and sequence flow,
 /// with plain-text names, documentation joined by line breaks. A cell that a spreadsheet would read as a formula gets a leading `'`.
-fn elements_to_csv(rows: &[ElementRow]) -> String {
-    fn field(value: &str) -> String {
-        let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
-        if value.contains(['"', ',', '\r', '\n']) {
-            format!("\"{guard}{}\"", value.replace('"', "\"\""))
-        } else {
-            format!("{guard}{value}")
-        }
-    }
-    let mut lines = vec!["Name,Type,Pool / lane,Documentation".to_string()];
+fn elements_to_csv(rows: &[ElementRow], defs: &[AttributeDef]) -> String {
+    let mut lines = vec![["Name".to_string(), "Type".to_string(), "Pool / lane".to_string(), "Documentation".to_string()]
+        .into_iter()
+        .chain(defs.iter().map(|def| csv_field(def.name.trim())))
+        .collect::<Vec<_>>()
+        .join(",")];
     for row in rows {
-        lines.push([&row.name, &row.kind, &row.place, &row.documentation.join("\n")].map(|value| field(value)).join(","));
+        let mut cells = vec![row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")];
+        cells.extend(row.attributes.iter().map(|(_, plain, _)| plain.clone()));
+        lines.push(cells.iter().map(|value| csv_field(value)).collect::<Vec<_>>().join(","));
     }
     lines.join("\r\n") + "\r\n"
 }
 
 /// The elements table as an Excel workbook (`.xlsx`, one sheet "Elements", text cells only, so nothing in it is a formula).
-fn elements_to_xlsx(rows: &[ElementRow]) -> Result<Vec<u8>, String> {
+fn elements_to_xlsx(rows: &[ElementRow], defs: &[AttributeDef]) -> Result<Vec<u8>, String> {
     // a cell holds at most 32767 characters
     let escape = |text: &str| escape_html(&xml_text(text).chars().take(32_767).collect::<String>());
-    let mut table = vec![["Name", "Type", "Pool / lane", "Documentation"].map(str::to_string)];
-    table.extend(rows.iter().map(|row| [row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")]));
-    let mut sheet = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols><col min=\"1\" max=\"1\" width=\"32\" customWidth=\"1\"/><col min=\"2\" max=\"3\" width=\"24\" customWidth=\"1\"/><col min=\"4\" max=\"4\" width=\"60\" customWidth=\"1\"/></cols><sheetData>");
+    let mut table = vec![["Name".to_string(), "Type".to_string(), "Pool / lane".to_string(), "Documentation".to_string()]
+        .into_iter()
+        .chain(defs.iter().map(|def| def.name.trim().to_string()))
+        .collect::<Vec<_>>()];
+    for row in rows {
+        let mut cells = vec![row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")];
+        cells.extend(row.attributes.iter().map(|(_, plain, _)| plain.clone()));
+        table.push(cells);
+    }
+    let width = |column: usize| -> usize {
+        match column {
+            0 => 32,
+            1 | 2 => 24,
+            3 => 60,
+            _ => 32,
+        }
+    };
+    let mut sheet = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols>");
+    for column in 0..table[0].len() {
+        sheet.push_str(&format!("<col min=\"{}\" max=\"{}\" width=\"{}\" customWidth=\"1\"/>", column + 1, column + 1, width(column)));
+    }
+    sheet.push_str("</cols><sheetData>");
     for (r, cells) in table.iter().enumerate() {
         sheet.push_str(&format!("<row r=\"{}\">", r + 1));
         for (c, text) in cells.iter().enumerate() {
-            sheet.push_str(&format!("<c r=\"{}{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>", ['A', 'B', 'C', 'D'][c], r + 1, escape(text)));
+            sheet.push_str(&format!("<c r=\"{}{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>", column_letters(c), r + 1, escape(text)));
         }
         sheet.push_str("</row>");
     }
@@ -1319,7 +1415,7 @@ const GLOSSARY: [(&str, &str); 8] = [
 fn process_lines(defs: &layoutcraft_bpmn::model::Definitions) -> Vec<String> {
     let named = |name: &Option<String>, id: &str| name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.to_string());
     let with = |line: String, common: &layoutcraft_bpmn::model::Common| {
-        let docs: Vec<&str> = common.documentation.iter().map(|d| d.text.trim()).filter(|t| !t.is_empty()).collect();
+        let docs: Vec<String> = common.documentation.iter().map(|d| documentation_plain(d.text.trim())).filter(|t| !t.trim().is_empty()).collect();
         if docs.is_empty() { line } else { format!("{line} - {}", docs.join("\n")) }
     };
     let mut lines = Vec::new();
@@ -1358,7 +1454,7 @@ fn zip_parts<'a>(parts: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<Vec
 
 /// The process documentation as a Word document (`.docx`): title, processes, the picture of the page, elements table, notes, glossary.
 /// `picture` is a PNG with its size in pixels.
-fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[String], rows: &[ElementRow], notes: &[String]) -> Result<Vec<u8>, String> {
+fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[String], rows: &[ElementRow], notes: &[String], attrs: &[AttributeDef]) -> Result<Vec<u8>, String> {
     // lines of a text become line breaks inside one run
     let run = |text: &str, bold: bool| {
         let body = xml_text(text).split('\n').map(|line| format!("<w:t xml:space=\"preserve\">{}</w:t>", escape_html(line))).collect::<Vec<_>>().join("<w:br/>");
@@ -1382,14 +1478,28 @@ fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[S
     body.push_str(&format!("<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"1\" name=\"Diagram\" descr=\"The process diagram; its elements are listed in the table below\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"diagram.png\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId2\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"));
     body.push_str(&paragraph("Heading1", "Elements"));
     let borders: String = ["top", "left", "bottom", "right", "insideH", "insideV"].iter().map(|side| format!("<w:{side} w:val=\"single\" w:sz=\"4\" w:color=\"808080\"/>")).collect();
-    body.push_str(&format!("<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders>{borders}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"2300\"/><w:gridCol w:w=\"1800\"/><w:gridCol w:w=\"1800\"/><w:gridCol w:w=\"3460\"/></w:tblGrid>"));
-    let cells = |texts: [&str; 4], head: bool| {
+    let widths: Vec<u32> = if attrs.is_empty() {
+        vec![2300, 1800, 1800, 3460]
+    } else {
+        let fixed = 1800 + 1300 + 1300 + 1800;
+        let each = (9360u32.saturating_sub(fixed) / attrs.len() as u32).max(900);
+        let mut widths = vec![1800, 1300, 1300, 1800];
+        widths.extend(std::iter::repeat_n(each, attrs.len()));
+        widths
+    };
+    let grid: String = widths.iter().map(|width| format!("<w:gridCol w:w=\"{width}\"/>")).collect();
+    body.push_str(&format!("<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders>{borders}</w:tblBorders></w:tblPr><w:tblGrid>{grid}</w:tblGrid>"));
+    let cells = |texts: &[String], head: bool| {
         let cells: String = texts.iter().map(|text| format!("<w:tc><w:p>{}</w:p></w:tc>", run(text, head))).collect();
         format!("<w:tr>{}{cells}</w:tr>", if head { "<w:trPr><w:tblHeader/></w:trPr>" } else { "" })
     };
-    body.push_str(&cells(["Name", "Type", "Pool / lane", "Documentation"], true));
+    let mut head = vec!["Name".to_string(), "Type".to_string(), "Pool / lane".to_string(), "Documentation".to_string()];
+    head.extend(attrs.iter().map(|def| def.name.trim().to_string()));
+    body.push_str(&cells(&head, true));
     for row in rows {
-        body.push_str(&cells([&row.name, &row.kind, &row.place, &row.documentation.join("\n")], false));
+        let mut line = vec![row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")];
+        line.extend(row.attributes.iter().map(|(_, plain, _)| plain.clone()));
+        body.push_str(&cells(&line, false));
     }
     body.push_str("</w:tbl>");
     if !notes.is_empty() {
@@ -1417,13 +1527,40 @@ fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[S
     zip_parts(parts.iter().map(|(name, bytes)| (*name, bytes.as_slice())))
 }
 
-/// One row of the elements table: a flow node or a sequence flow, in plain text (not escaped).
+/// One row of the elements table: a flow node or a sequence flow, in plain text (not escaped) and safe HTML.
 #[derive(Debug, Clone, PartialEq)]
 struct ElementRow {
     name: String,
     kind: String,
     place: String,
+    /// Plain-text documentation, one entry per documentation element.
     documentation: Vec<String>,
+    /// Safe HTML of the documentation, ready for the page.
+    documentation_html: String,
+    /// One (name, plain text, safe HTML) per attribute definition, in definition order; empty when there are no attributes.
+    attributes: Vec<(String, String, String)>,
+}
+
+fn element_attributes(id: &str, defs: &[AttributeDef], values: &HashMap<String, BTreeMap<String, String>>) -> Vec<(String, String, String)> {
+    let Some(own) = values.get(id) else {
+        return defs.iter().map(|def| (def.name.clone(), String::new(), String::new())).collect();
+    };
+    defs.iter()
+        .map(|def| {
+            let stored = own.get(&def.id).map(String::as_str).unwrap_or("");
+            (def.name.clone(), attribute_plain_text(def, stored), attribute_html(def, stored))
+        })
+        .collect()
+}
+
+fn html_documentation(common: &layoutcraft_bpmn::model::Common) -> String {
+    common
+        .documentation
+        .iter()
+        .map(|doc| render_documentation_html(doc.text.trim()))
+        .filter(|text| !text.trim().is_empty() && text.trim() != "<p></p>")
+        .collect::<Vec<_>>()
+        .join("<br>")
 }
 
 /// A shape of the page that shows a BPMN element.
@@ -1950,6 +2087,9 @@ impl Engine {
     pub fn bpmn_documentation(&self, page: usize) -> Result<BpmnDocumentation, String> {
         let exported = self.export_bpmn(page)?;
         let (defs, _report) = layoutcraft_bpmn::read(exported.text.as_bytes()).map_err(|e| e.to_string())?;
+        let docs_page = self.bpmn_docs_page(page)?;
+        let attr_defs = &docs_page.attributes;
+        let attr_values: HashMap<String, BTreeMap<String, String>> = docs_page.elements.iter().map(|element| (element.id.clone(), element.attributes.clone())).collect();
         let title = self.document().and_then(|doc| doc.pages.get(page)).map(|p| p.name.clone()).unwrap_or_else(|| "Process".to_string());
         let svg = match self.svg(page, false) {
             Some(Ok(svg)) => {
@@ -1970,8 +2110,9 @@ impl Engine {
         for collaboration in defs.collaborations() {
             let name = format_collaboration(collaboration);
             html.push_str(&format!("<li><strong>{}</strong> (collaboration)", escape_html(&name)));
-            if let Some(doc) = documentation(&collaboration.common) {
-                html.push_str(&format!(" - {}", doc));
+            let doc = html_documentation(&collaboration.common);
+            if !doc.is_empty() {
+                html.push_str(&format!(" - {doc}"));
             }
             html.push_str("</li>\n");
             for participant in &collaboration.participants {
@@ -1980,8 +2121,9 @@ impl Engine {
                     Some(process_ref) => html.push_str(&format!("<li><strong>{}</strong> (pool) refers to process <code>{}</code>", escape_html(&name), escape_html(process_ref))),
                     None => html.push_str(&format!("<li><strong>{}</strong> (pool, black box: no process shown)", escape_html(&name))),
                 }
-                if let Some(doc) = documentation(&participant.common) {
-                    html.push_str(&format!(" - {}", doc));
+                let doc = html_documentation(&participant.common);
+                if !doc.is_empty() {
+                    html.push_str(&format!(" - {doc}"));
                 }
                 html.push_str("</li>\n");
             }
@@ -1993,8 +2135,9 @@ impl Engine {
             let name = process.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| process.id.clone());
             let pool = pool_of.get(process.id.as_str()).map(|p| format!(" in pool {}", escape_html(p))).unwrap_or_default();
             html.push_str(&format!("<li><strong>{}</strong> (process{}, id <code>{}</code>)", escape_html(&name), pool, escape_html(&process.id)));
-            if let Some(doc) = documentation(&process.common) {
-                html.push_str(&format!(" - {}", doc));
+            let doc = html_documentation(&process.common);
+            if !doc.is_empty() {
+                html.push_str(&format!(" - {doc}"));
             }
             html.push_str("</li>\n");
         }
@@ -2004,14 +2147,21 @@ impl Engine {
         html.push_str(&svg);
         html.push_str("\n</div>\n");
 
-        html.push_str("<h2>Elements</h2>\n<table>\n<thead><tr><th>Name</th><th>Type</th><th>Pool / lane</th><th>Documentation</th></tr></thead>\n<tbody>\n");
-        let rows = element_rows(&defs, &pool_of);
+        html.push_str("<h2>Elements</h2>\n<table>\n<thead><tr><th>Name</th><th>Type</th><th>Pool / lane</th><th>Documentation</th>");
+        for def in attr_defs {
+            html.push_str(&format!("<th>{}</th>", escape_html(def.name.trim())));
+        }
+        html.push_str("</tr></thead>\n<tbody>\n");
+        let rows = element_rows(&defs, &pool_of, attr_defs, &attr_values);
         for row in &rows {
-            let docs = row.documentation.iter().map(|text| escape_html(text)).collect::<Vec<_>>().join("<br>");
-            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n", escape_html(&row.name), escape_html(&row.kind), escape_html(&row.place), docs));
+            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td>", escape_html(&row.name), escape_html(&row.kind), escape_html(&row.place), row.documentation_html));
+            for (_, _, attr_html) in &row.attributes {
+                html.push_str(&format!("<td>{attr_html}</td>"));
+            }
+            html.push_str("</tr>\n");
         }
         if rows.is_empty() {
-            html.push_str("<tr><td colspan=\"4\">No flow nodes or sequence flows are shown on this page.</td></tr>\n");
+            html.push_str(&format!("<tr><td colspan=\"{}\">No flow nodes or sequence flows are shown on this page.</td></tr>\n", 4 + attr_defs.len()));
         }
         html.push_str("</tbody>\n</table>\n");
 
@@ -2028,7 +2178,7 @@ impl Engine {
             html.push_str(&format!("<dt><strong>{}</strong></dt><dd>{}</dd>\n", escape_html(term), escape_html(meaning)));
         }
         html.push_str("</dl>\n</body>\n</html>\n");
-        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows), xlsx: elements_to_xlsx(&rows)?, notes: exported.notes, title, rows, processes: process_lines(&defs) })
+        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows, attr_defs), xlsx: elements_to_xlsx(&rows, attr_defs)?, notes: exported.notes, title, rows, processes: process_lines(&defs), attributes: attr_defs.clone() })
     }
 
     /// The process documentation of `page` as a Word document (`.docx`): the sections of
@@ -2038,7 +2188,7 @@ impl Engine {
         let png = self.png_with_options(page, 2.0, false).ok_or_else(|| format!("no page {page}"))??;
         // the size stands at a fixed place in a PNG; the picture is twice the page's pixels
         let side = |at: usize| png.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).ok_or("the page picture has no size");
-        documentation_to_docx(&made.title, (&png, side(16)? / 2, side(20)? / 2), &made.processes, &made.rows, &made.notes)
+        documentation_to_docx(&made.title, (&png, side(16)? / 2, side(20)? / 2), &made.processes, &made.rows, &made.notes, &made.attributes)
     }
 
     /// Check the process `page` shows (what `export_bpmn` would write) and say what is wrong, in words, with the shape each finding is about.
@@ -2092,6 +2242,7 @@ impl Engine {
         }
         let mut drawn: Vec<Drawn> = Vec::new();
         let mut detail_rows: HashMap<String, HashMap<String, String>> = HashMap::new();
+        let mut all_rows: HashMap<String, HashMap<String, String>> = HashMap::new();
         let mut used: HashSet<String> = HashSet::new();
         for shape in &page_data.shapes {
             let Some(visio) = shape.visio_id.as_deref() else { continue };
@@ -2101,6 +2252,7 @@ impl Engine {
                 id = format!("{id}_{visio}");
                 used.insert(id.clone());
             }
+            all_rows.insert(id.clone(), shape.data.iter().map(|r| (r.name.clone(), r.value.clone())).collect());
             let extra: HashMap<String, String> = shape.data.iter().filter(|r| r.name.starts_with("BPMN_") && !matches!(r.name.as_str(), "BPMN_Id" | "BPMN_Type" | "BPMN_LabelOf")).map(|r| (r.name.clone(), r.value.clone())).collect();
             if !extra.is_empty() {
                 detail_rows.insert(id.clone(), extra);
@@ -2121,16 +2273,30 @@ impl Engine {
         let lanes: Vec<usize> = drawn.iter().enumerate().filter(|(_, d)| matches!(d.spec, Spec::Lane { .. })).map(|(k, _)| k).collect();
         let pool_of = |k: usize| -> Option<usize> { pools.iter().copied().filter(|&p| p != k && drawn[p].contains(drawn[k].centre())).min_by(|&a, &b| drawn[a].area().partial_cmp(&drawn[b].area()).unwrap_or(std::cmp::Ordering::Equal)) };
         let source = self.bpmn_source.as_ref();
+        // the process id a previous import wrote on the drawing, by the exported element id of the shape that carries it
+        let process_id_rows: HashMap<String, String> = drawn
+            .iter()
+            .filter_map(|d| self.shape_data(page, &d.visio).get("BPMN_ProcessId").filter(|id| !id.is_empty()).map(|id| (d.id.clone(), id.clone())))
+            .collect();
         let process_id = |pool: Option<usize>| -> String {
             match pool {
                 Some(p) => source
                     .and_then(|s| s.defs.collaborations().flat_map(|c| &c.participants).find(|part| part.id == drawn[p].id))
                     .and_then(|part| part.process_ref.clone())
+                    .or_else(|| process_id_rows.get(&drawn[p].id).cloned())
                     .unwrap_or_else(|| format!("Process_{}", drawn[p].id)),
                 None => source
                     .and_then(|s| {
                         let used: HashSet<&str> = s.defs.collaborations().flat_map(|c| &c.participants).filter_map(|part| part.process_ref.as_deref()).collect();
                         s.defs.processes().find(|process| !used.contains(process.id.as_str())).map(|process| process.id.clone())
+                    })
+                    .or_else(|| {
+                        drawn.iter().enumerate().find_map(|(k, d)| {
+                            if pools.iter().any(|&p| p == k || drawn[p].contains(d.centre())) {
+                                return None;
+                            }
+                            process_id_rows.get(&d.id).cloned()
+                        })
                     })
                     .unwrap_or_else(|| "Process_1".to_string()),
             }
@@ -2247,6 +2413,7 @@ impl Engine {
             if !extra.is_empty() {
                 detail_rows.insert(id.clone(), extra);
             }
+            all_rows.insert(id.clone(), rows);
             outs.push(Out { id, kind, from, to, name: label, route });
         }
         // lanes
@@ -2414,6 +2581,8 @@ impl Engine {
         }
         apply_details(&mut defs, &detail_rows);
         name_references(&mut defs, &detail_rows, &mut notes);
+        let meta = self.bpmn_meta();
+        crate::bpmn_docs_engine::apply_docs_and_attributes(&mut defs, &meta, &all_rows);
         // the diagram: shapes in the order of the page, then the edges
         let mut items: Vec<DiItem> = Vec::new();
         for d in &drawn {
@@ -2469,12 +2638,6 @@ fn format_collaboration(collaboration: &layoutcraft_bpmn::model::Collaboration) 
     collaboration.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| collaboration.id.clone())
 }
 
-/// The documentation texts of an element, escaped for HTML and separated by line breaks; empty when it has none.
-fn documentation(common: &layoutcraft_bpmn::model::Common) -> Option<String> {
-    let parts: Vec<String> = common.documentation.iter().map(|d| d.text.trim()).filter(|t| !t.is_empty()).map(escape_html).collect();
-    if parts.is_empty() { None } else { Some(parts.join("<br>")) }
-}
-
 fn collect_lanes(set: &layoutcraft_bpmn::model::LaneSet, prefix: Option<&str>, map: &mut HashMap<String, String>) {
     for lane in &set.lanes {
         let own = lane.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| lane.id.clone());
@@ -2514,35 +2677,49 @@ fn pool_names(defs: &layoutcraft_bpmn::model::Definitions) -> HashMap<&str, &str
 }
 
 /// The elements table of every process of `defs`.
-fn element_rows(defs: &layoutcraft_bpmn::model::Definitions, pool_of: &HashMap<&str, &str>) -> Vec<ElementRow> {
+fn element_rows(defs: &layoutcraft_bpmn::model::Definitions, pool_of: &HashMap<&str, &str>, attr_defs: &[AttributeDef], values: &HashMap<String, BTreeMap<String, String>>) -> Vec<ElementRow> {
     let mut rows = Vec::new();
     for process in defs.processes() {
         let mut lanes = HashMap::new();
         for set in &process.content.lane_sets {
             collect_lanes(set, None, &mut lanes);
         }
-        collect_elements(&process.content, pool_of.get(process.id.as_str()).copied(), None, &lanes, &mut rows);
+        collect_elements(&process.content, pool_of.get(process.id.as_str()).copied(), None, &lanes, attr_defs, values, &mut rows);
     }
     rows
 }
 
 /// The rows of the elements table for `content`: its flow nodes and sequence flows, and those inside its sub-processes, under the
 /// lane that holds the sub-process.
-fn collect_elements(content: &FlowContent, pool: Option<&str>, inherited: Option<&str>, lanes: &HashMap<String, String>, rows: &mut Vec<ElementRow>) {
-    let text = |common: &layoutcraft_bpmn::model::Common| common.documentation.iter().map(|d| d.text.trim().to_string()).filter(|t| !t.is_empty()).collect();
+fn collect_elements(content: &FlowContent, pool: Option<&str>, inherited: Option<&str>, lanes: &HashMap<String, String>, attr_defs: &[AttributeDef], values: &HashMap<String, BTreeMap<String, String>>, rows: &mut Vec<ElementRow>) {
+    let text = |common: &layoutcraft_bpmn::model::Common| common.documentation.iter().map(|d| documentation_plain(d.text.trim())).filter(|t| !t.trim().is_empty()).collect();
     for item in &content.items {
         match item {
             FlowItem::Node(node) => {
                 let lane = lanes.get(&node.id).map(String::as_str).or(inherited);
                 let name = node.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_default();
-                rows.push(ElementRow { name, kind: type_label(&node_type(node)).to_string(), place: place_name(pool, lane), documentation: text(&node.common) });
+                rows.push(ElementRow {
+                    name,
+                    kind: type_label(&node_type(node)).to_string(),
+                    place: place_name(pool, lane),
+                    documentation: text(&node.common),
+                    documentation_html: html_documentation(&node.common),
+                    attributes: element_attributes(&node.id, attr_defs, values),
+                });
                 if let NodeKind::SubProcess(sub) = &node.kind {
-                    collect_elements(&sub.content, pool, lane, lanes, rows);
+                    collect_elements(&sub.content, pool, lane, lanes, attr_defs, values, rows);
                 }
             }
             FlowItem::Flow(flow) => {
                 let name = flow.name.clone().unwrap_or_default();
-                rows.push(ElementRow { name, kind: "Sequence flow".to_string(), place: place_name(pool, inherited), documentation: text(&flow.common) });
+                rows.push(ElementRow {
+                    name,
+                    kind: "Sequence flow".to_string(),
+                    place: place_name(pool, inherited),
+                    documentation: text(&flow.common),
+                    documentation_html: html_documentation(&flow.common),
+                    attributes: element_attributes(&flow.id, attr_defs, values),
+                });
             }
             _ => {}
         }

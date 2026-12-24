@@ -25,11 +25,37 @@ pub fn looks_like_zip(bytes: &[u8]) -> bool {
     bytes.len() >= 4 && bytes[..4] == [0x50, 0x4B, 0x03, 0x04]
 }
 
+/// One custom attribute definition read from the outer `Documentation/*.xml` parts of a `.bpm` file, as Bizagi wrote it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RawAttributeDef {
+    pub name: String,
+    /// Bizagi's own type name (LongText, FileEmbedded, Combo, ...); the engine maps it to its supported types.
+    pub kind: String,
+    pub description: String,
+    pub options: Vec<String>,
+    pub columns: Vec<RawAttributeColumn>,
+    /// Bizagi element type selectors (for example AbstractTask).
+    pub applies_to: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RawAttributeColumn {
+    pub name: String,
+    pub kind: String,
+    pub options: Vec<String>,
+}
+
 /// Reads a Bizagi `.bpm` file into the BPMN model and its diagram interchange.
 ///
 /// Refuses anything that is not a Bizagi Modeler file with a plain message; a file that opens is read leniently and every repair,
 /// skipped part and unresolved reference is in the report.
 pub fn read_bpm(bytes: &[u8]) -> Result<(Definitions, Report), Error> {
+    let (defs, report, _) = read_bpm_with_attributes(bytes)?;
+    Ok((defs, report))
+}
+
+/// `read_bpm`, also returning the custom attribute definitions from `Documentation/*.xml` in file order (dedup by id).
+pub fn read_bpm_with_attributes(bytes: &[u8]) -> Result<(Definitions, Report, Vec<RawAttributeDef>), Error> {
     if !looks_like_zip(bytes) {
         return Err(Error::new("This is not a Bizagi Process Modeler .bpm file: it is not a ZIP archive. Unrelated formats that use the .bpm extension (statistics, game or tempo data) are refused."));
     }
@@ -101,6 +127,8 @@ pub fn read_bpm(bytes: &[u8]) -> Result<(Definitions, Report), Error> {
 
     // Custom attribute definitions live in Documentation/<attrId>.xml of the outer archive (c08).
     let mut attr_defs: HashMap<String, AttrDef> = HashMap::new();
+    let mut raw_attrs: Vec<RawAttributeDef> = Vec::new();
+    let mut seen_attr_ids: HashSet<String> = HashSet::new();
     for name in names.iter().filter(|name| name.starts_with("Documentation/") && name.ends_with(".xml")) {
         let Ok(bytes) = zip_entry(&mut outer, name, name) else { continue };
         let Ok((root, _)) = xml::parse(&bytes) else { continue };
@@ -110,7 +138,49 @@ pub fn read_bpm(bytes: &[u8]) -> Result<(Definitions, Report), Error> {
         let id = root.attr("Id").unwrap_or("");
         let attr_name = root.elements().find(|c| c.name.local == "Name").map(|c| c.text().trim().to_string()).unwrap_or_default();
         if !id.is_empty() && !attr_name.is_empty() {
-            attr_defs.insert(id.to_string(), AttrDef { name: attr_name, kind: root.attr("Type").unwrap_or("").to_string() });
+            let kind = root.attr("Type").unwrap_or("").to_string();
+            attr_defs.insert(id.to_string(), AttrDef { name: attr_name.clone(), kind: kind.clone() });
+            if seen_attr_ids.insert(id.to_string()) {
+                let description = root.elements().find(|c| c.name.local == "Description").map(|c| c.text().trim().to_string()).unwrap_or_default();
+                let options: Vec<String> = root
+                    .elements()
+                    .find(|c| c.name.local == "Options")
+                    .map(|c| {
+                        c.elements()
+                            .filter_map(|option| {
+                                let text = option.text().trim().to_string();
+                                if !text.is_empty() { Some(text) } else { option.attr("Value").or_else(|| option.attr("Name")).map(str::to_string) }
+                            })
+                            .filter(|text| !text.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let columns: Vec<RawAttributeColumn> = root
+                    .elements()
+                    .find(|c| c.name.local == "TableColumns")
+                    .map(|c| {
+                        c.elements()
+                            .map(|column| {
+                                let name = column.attr("Name").map(str::to_string).or_else(|| column.elements().find(|x| x.name.local == "Name").map(|x| x.text().trim().to_string())).unwrap_or_default();
+                                let kind = column.attr("Type").map(str::to_string).or_else(|| column.elements().find(|x| x.name.local == "Type").map(|x| x.text().trim().to_string())).unwrap_or_default();
+                                let options: Vec<String> = column
+                                    .elements()
+                                    .find(|x| x.name.local == "Options")
+                                    .map(|o| o.elements().filter_map(|option| { let t = option.text().trim().to_string(); if !t.is_empty() { Some(t) } else { option.attr("Value").or_else(|| option.attr("Name")).map(str::to_string) } }).filter(|t| !t.is_empty()).collect())
+                                    .unwrap_or_default();
+                                RawAttributeColumn { name, kind, options }
+                            })
+                            .filter(|column| !column.name.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let applies_to: Vec<String> = root
+                    .elements()
+                    .find(|c| c.name.local == "ElementTypes")
+                    .map(|c| c.elements().filter_map(|item| item.attr("Type").map(str::to_string).or_else(|| { let t = item.text().trim().to_string(); (!t.is_empty()).then_some(t) })).collect())
+                    .unwrap_or_default();
+                raw_attrs.push(RawAttributeDef { name: attr_name, kind, description, options, columns, applies_to });
+            }
         }
     }
 
@@ -223,7 +293,7 @@ pub fn read_bpm(bytes: &[u8]) -> Result<(Definitions, Report), Error> {
     if defs.diagrams.len() > 1 {
         report.add(FindingKind::Note, "", format!("The .bpm file has {} diagram page(s); each is kept as a diagram of the model.", defs.diagrams.len()));
     }
-    Ok((defs, report))
+    Ok((defs, report, raw_attrs))
 }
 
 fn zip_open<'a>(bytes: &'a [u8], what: &str) -> Result<zip::ZipArchive<Cursor<&'a [u8]>>, Error> {

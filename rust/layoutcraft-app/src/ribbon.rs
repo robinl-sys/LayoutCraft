@@ -469,7 +469,7 @@ impl RibbonSize {
 
 /// The commands shown large (icon over name, the full height of the group): the main command of a group.
 pub fn is_large(id: &str) -> bool {
-    matches!(id, "paste" | "pageSetup" | "pageAdd" | "changeShapeBtn" | "insertHyperlink" | "insertTextBox" | "dataBtn" | "checkDiagram" | "checkProcess" | "simulateProcess" | "spellCheck" | "newComment" | "reportBtn" | "fullScreen" | "newBtn" | "exportBtn" | "docPropsBtn")
+    matches!(id, "paste" | "pageSetup" | "pageAdd" | "changeShapeBtn" | "insertHyperlink" | "insertTextBox" | "dataBtn" | "checkDiagram" | "checkProcess" | "simulateProcess" | "bpmnDocs" | "spellCheck" | "newComment" | "reportBtn" | "fullScreen" | "newBtn" | "exportBtn" | "docPropsBtn")
 }
 
 /// The columns of a group, as lists of cell indices: a large cell has a column to itself, small cells go two to a column,
@@ -550,6 +550,8 @@ pub enum Native {
     CheckProcess,
     /// Simulate the BPMN process the shown page draws (Level 1 validation or Level 2 time analysis).
     Simulate,
+    /// Author the BPMN process and element documentation and the typed extended attributes.
+    BpmnDocs,
     /// Check the spelling of the shown page's texts (Review > Proofing, F7).
     Spelling,
     Compare,
@@ -709,6 +711,7 @@ pub fn native(id: &str) -> Option<Native> {
         "checkDiagram" => Native::CheckDiagram,
         "checkProcess" => Native::CheckProcess,
         "simulateProcess" => Native::Simulate,
+        "bpmnDocs" => Native::BpmnDocs,
         "spellCheck" => Native::Spelling,
         "compareBtn" => Native::Compare,
         "reportBtn" => Native::Reports,
@@ -769,6 +772,7 @@ fn english_label(id: &str) -> String {
         "checkDiagram" => "Check Drawing",
         "checkProcess" => "Check Process",
         "simulateProcess" => "Simulate",
+        "bpmnDocs" => "Documentation",
         "spellCheck" => "Spelling",
         "compareBtn" => "Compare File",
         "reportBtn" => "Reports",
@@ -1039,7 +1043,7 @@ mod tests {
         web_ids.extend(["save", "undo", "redo"].map(String::from));
         let expected = [
             "undo", "redo", "save", "copy", "cut", "paste", "dup", "del", "grp", "ungrp", "zFront", "zBack", "zFwd", "zBwd", "rotR", "rotL", "flipH", "flipV", "sameW", "sameH", "sameWH", "opUnion", "opCombine", "opFragment", "opIntersect", "opSubtract", "opJoin", "opTrim", "arrL", "arrCx", "arrRt", "arrT",
-            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "firstSteps", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "simulateProcess", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "paneOutline", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove", "insertTable", "addCallout", "makeList", "autoLayout",
+            "arrM", "arrB", "arrDistH", "arrDistV", "pageAdd", "pageDup", "pageRename", "pageDel", "pageLeft", "pageRight", "connectTool", "handTool", "snapGrid", "snapShapes", "snapGuides", "showGrid", "showRulers", "showGuides", "autoConnectToggle", "reverseEnds", "lockShape", "paperColor", "editPointsBtn", "fitCurveBtn", "showBreaks", "gridStep", "fit", "zoomWidth", "zoom100", "zin", "zout", "newBtn", "file", "docPropsBtn", "helpShortcuts", "helpAbout", "whatsNew", "firstSteps", "mcpInfo", "insertTextBox", "pageSetup", "showComments", "newComment", "checkDiagram", "checkProcess", "simulateProcess", "bpmnDocs", "spellCheck", "compareBtn", "reportBtn", "exportBtn", "paneShapes", "copyImgBtn", "paneSheet", "paneSizePos", "panePanZoom", "paneOutline", "connPointTool", "stylesBtn", "layersBtn", "fullScreen", "dataBtn", "findBtn", "insertPicture", "painter", "insertHyperlink", "changeShapeBtn", "borderStyle", "borderTitle", "borderApply", "borderRemove", "insertTable", "addCallout", "makeList", "autoLayout",
         ];
         for id in expected {
             assert!(web_ids.contains(id), "{id} is a command id of the web ribbon");

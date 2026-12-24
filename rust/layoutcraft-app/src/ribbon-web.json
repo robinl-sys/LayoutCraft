@@ -349,6 +349,9 @@
       },
       {
        "id": "simulateProcess"
+      },
+      {
+       "id": "bpmnDocs"
       }
      ]
     }
@@ -642,6 +645,7 @@
   "insertTable": "table",
   "addCallout": "new-comment",
   "makeList": "bullets",
-  "autoLayout": "auto-layout"
+  "autoLayout": "auto-layout",
+  "bpmnDocs": "check"
  }
 }

@@ -50,7 +50,7 @@ A file is read as `.bpm` when it starts with a ZIP local header and opens as a Z
 | `DataInput`/`DataOutput` + `InputSets`/`OutputSets` | activity `ioSpecification` (inputs, outputs, sets) and `dataInputAssociation`/`dataOutputAssociation` on the owning activity; inputs/outputs without a diagram shape are not drawn |
 | `Artifact` annotation/group, `Association`, `DataAssociation` | text annotation, group, associations; data associations become activity input/output associations (no separate connector drawn) |
 | `NodeGraphicsInfos`, `ConnectorGraphicsInfos` | `BPMNShape` bounds/labels, `BPMNEdge` waypoints (coordinates used as BPMN pixels) |
-| `ExtendedAttributeValues` LongText | Shape Data row named after the attribute, value as plain text (HTML stripped/entities decoded) |
+| `ExtendedAttributeValues` LongText | Shape Data row named after the attribute, value as plain text (HTML stripped/entities decoded); since 2026-12-24 the `Documentation/*.xml` definitions also become typed extended attribute definitions in the document metadata part and the values are shown there ([80](80-bpmn-documentation.md)) |
 | `Description` / `Documentation` | plain-text `Description` Shape Data row (and model documentation); HTML tags/entities decoded |
 | FileEmbedded attachment value | Shape Data row with its display name only; bytes and source path are not imported or shown; reported by name and size |
 
@@ -74,7 +74,7 @@ participants, so exporting one page does not import the other page's processes i
 - empty `CONDITION` transitions treated as unconditional;
 - attachments (display name and bytes, never the stored absolute path);
 - elements/data inputs/outputs not drawn, collapsed sub-process content not shown, routes re-routed;
-- custom/description rows are Shape Data on the imported page; they are not written into `.bpmn` extensions.
+- legacy custom/description Shape Data rows stay on the imported page; since 2026-12-24 the mapped extended attribute definitions and values are written into our own `lcd` extension in `.bpmn` ([80](80-bpmn-documentation.md)), while the old raw rows are not.
 
 ## Evidence and tests
 

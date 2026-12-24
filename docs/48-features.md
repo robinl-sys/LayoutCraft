@@ -292,7 +292,7 @@ unsupported constructs and the result fields.
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
 - **MCP:** `simulate_page` takes the page, level (`validation` or `time`), seed and run limits, changes nothing and returns the run as JSON;
-  an error finding is an `isError` result naming its rule and shape. The server has 117 tools.
+  an error finding is an `isError` result naming its rule and shape. The server has 125 tools.
 - **Wording and limits:** this is a what-if **estimate from one seeded run, not a guarantee**, and it is **not** a BPMN execution engine:
   it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
   under Notes (a call activity treated as an activity, an end event with a definition treated as plain, things the export could not say),
@@ -300,3 +300,26 @@ unsupported constructs and the result fields.
   saved scenarios, a parameter editor in the window, a seed field, canvas animation, BPSim import or export and translation of the engine's
   simulation messages are not built. Tested by engine, app frame and MCP tests; the window was not tried by hand and results were not
   compared with another simulator.
+
+## BPMN documentation and typed extended attributes (docs/80)
+
+2026-12-24. Process > Documentation (ribbon command **Documentation**, id `bpmnDocs`, Process > Verify) opens a window for the BPMN process
+and element documentation and for typed extended attributes; the engine calls are `Engine::bpmn_docs_page`, `set_bpmn_element_documentation`,
+`set_bpmn_process_documentation`, `apply_bpmn_docs_edits` and the attribute methods in `layoutcraft-engine/src/bpmn_docs_engine.rs`
+(pure rules in `bpmn_docs.rs`).
+
+- **Documentation:** process documentation (in the document metadata part `layoutcraft/bpmn-metadata.json`, carried in model JSON as
+  `bpmnMetadata`) and element documentation (`BPMN_Documentation` Shape Data row) can be written with a safe rich-text subset (paragraphs,
+  bullet and numbered lists, bold, italic, underline, http/https/mailto links), in the window and over MCP. Imported `.bpmn` and `.bpm`
+  documentation becomes the row and process entry, so saving and reopening keeps it; clearing overrides it. The BPMN export writes
+  standard `<documentation>` and the process documentation exports (HTML, Word, Excel, CSV) render the subset safely.
+- **Extended attributes:** definitions typed as text, longText, number (range), date, choice, multiChoice, url, file or table, shared
+  across element types with `appliesTo` groups or concrete BPMN types, ordered, exported and imported as attribute XML. Values are
+  validated and stored in Shape Data rows named by the definition; removing a definition removes its rows in one undo step; changing a
+  definition that would invalidate a stored value is refused. Bizagi `.bpm` and `.bpmn` attribute definitions and values are mapped and
+  rewritten in our own `lcd` extension; Image attributes and embedded bytes are not imported (reported).
+- **Exports and MCP:** the elements table gains one column per attribute when there are definitions. Eight MCP tools: `get_bpmn_docs`,
+  `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`,
+  `export_bpmn_attributes`, `import_bpmn_attributes` (125 tools in all).
+- **Wording and limits:** rich text is a documented subset; no tables, images or font styling; attribute schema manager is a list and form;
+  the window was not tried by hand (release build not opened) and Office files were not opened; see [80](80-bpmn-documentation.md).

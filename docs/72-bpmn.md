@@ -69,7 +69,7 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 
 ## What is not done yet
 
-The file layer and Phase 1 are built (below). Not built yet: Save as `.bpmn` as the normal save, a picker for the
+The file layer and Phase 1 are built (below). Documentation authoring and typed extended attributes are built since 2026-12-24 ([80](80-bpmn-documentation.md)): the `BPMN_Documentation` row, process documentation and attribute definitions in the document metadata part, typed values in Shape Data rows, the Process > Documentation window, eight MCP tools and attribute columns in the documentation exports. Not built yet: Save as `.bpmn` as the normal save, a picker for the
 reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, the compensation
 sign together with a repetition sign or on an open sub-process (activities without either have it since 2026-12-23; the ad-hoc
 marker belongs to ad-hoc sub-processes only, which have it), and data associations of events (shape names are German and Spanish since 2026-12-23,

@@ -11,6 +11,9 @@ as not tried rather than implied.
 ## Product
 
 - **Review:** accept part of a batch of edits.
+- **BPMN:** the loopable items of the manual analysis, one loop at a time ([docs/81](docs/81-bpmn-loop.md)); documentation and
+  extended attributes are built ([docs/80](docs/80-bpmn-documentation.md)), the properties window, connection-rule checks and model-wide
+  documentation follow.
 - **Diagrams in the app:** tables that can be created and edited on the page.
 - **Printing:** header and footer marks in Print Preview and on pages exported as pictures, multi-page tiling onto several
   sheets, and paper size or orientation choice where the printer allows.

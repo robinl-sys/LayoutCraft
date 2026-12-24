@@ -656,6 +656,10 @@ pub fn import_document_with_edit(
         });
     }
     media_collector.settle_display_widths(metafile_widths.iter());
+    let mut extra = layoutcraft_model::Extra::new();
+    if let Some(value) = crate::bpmnmeta::read(package) {
+        extra.insert(crate::bpmnmeta::EXTRA_KEY.to_string(), value);
+    }
     let document = Document {
         schema_version: SCHEMA_VERSION,
         version: 1,
@@ -664,7 +668,7 @@ pub fn import_document_with_edit(
         pages: out,
         theme: Some(document_theme.to_json()),
         media: media_collector.records.clone(),
-        extra: Default::default(),
+        extra,
     };
     Ok((document, ImportState { media: media_collector, shared: Some(shared), pages: new_page_caches, left_out, without_height, metafile_widths, connects: new_connects }))
 }

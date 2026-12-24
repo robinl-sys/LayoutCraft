@@ -1153,6 +1153,83 @@ impl Server {
                 }
                 Ok(pretty(&run.to_json()))
             }
+            "get_bpmn_docs" => {
+                let p = self.page(a)?;
+                let page = self.engine.bpmn_docs_page(p)?;
+                Ok(pretty(&serde_json::from_str::<Value>(&serde_json::to_string(&page).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?))
+            }
+            "set_bpmn_documentation" => {
+                let p = self.page(a)?;
+                let text = a.get("text").and_then(Value::as_str).ok_or("text is required (it may be empty to clear the documentation)")?;
+                let format = a.get("format").and_then(Value::as_str).unwrap_or("plain");
+                if let Some(shape) = a.get("shape").and_then(Value::as_str).filter(|shape| !shape.is_empty()) {
+                    self.engine.set_bpmn_element_documentation(p, shape, text, format)?;
+                } else if let Some(process) = a.get("process").filter(|value| !value.is_null()) {
+                    let process_id = match process {
+                        Value::String(id) if !id.is_empty() && id != "*" => Some(id.as_str()),
+                        Value::String(_) | Value::Bool(_) => None,
+                        other => return Err(format!("process must be a process id or true (the first process), not {other}")),
+                    };
+                    self.engine.set_bpmn_process_documentation(p, process_id, text, format)?;
+                } else {
+                    return Err("give shape (an element) or process (a process id, or true for the first process)".into());
+                }
+                Ok("ok".into())
+            }
+            "define_bpmn_attribute" => {
+                let mut spec = serde_json::Map::new();
+                for key in ["id", "name", "description", "type", "options", "min", "max", "columns", "appliesTo"] {
+                    if let Some(value) = a.get(key).filter(|value| !value.is_null()) {
+                        spec.insert(key.to_string(), value.clone());
+                    }
+                }
+                if spec.is_empty() {
+                    return Err("give the attribute definition (name, type, appliesTo and the type's options, min, max or columns)".into());
+                }
+                let stored = self.engine.define_bpmn_attribute(&Value::Object(spec))?;
+                let value: Value = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
+                Ok(pretty(&value))
+            }
+            "delete_bpmn_attribute" => {
+                let key = required_text(a, "attribute")?;
+                let removed = self.engine.remove_bpmn_attribute(&key)?;
+                Ok(format!("removed {removed}"))
+            }
+            "move_bpmn_attribute" => {
+                let key = required_text(a, "attribute")?;
+                let delta = a.get("delta").and_then(Value::as_i64).filter(|delta| (i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(delta)).ok_or("delta must be a whole number")?;
+                self.engine.move_bpmn_attribute(&key, delta as i32)?;
+                Ok("ok".into())
+            }
+            "set_bpmn_attribute_value" => {
+                let p = self.page(a)?;
+                let shape = required_text(a, "shape")?;
+                let attribute = required_text(a, "attribute")?;
+                let value = a.get("value").cloned().unwrap_or(Value::Null);
+                self.engine.set_bpmn_attribute_value(p, &shape, &attribute, &value)?;
+                Ok("ok".into())
+            }
+            "export_bpmn_attributes" => {
+                let xml = self.engine.export_bpmn_attributes_xml()?;
+                match a.get("path").filter(|value| !value.is_null()) {
+                    None => Ok(xml),
+                    Some(path) => {
+                        let full = self.inside(Some(path))?;
+                        if let Some(dir) = full.parent() {
+                            std::fs::create_dir_all(dir).map_err(|e| format!("could not create the folder for the attributes file: {e}"))?;
+                        }
+                        std::fs::write(&full, xml.as_bytes()).map_err(|e| format!("could not write the attributes file: {e}"))?;
+                        Ok(format!("wrote {} ({} bytes): the extended attribute definitions", a.get("path").and_then(Value::as_str).unwrap_or(""), xml.len()))
+                    }
+                }
+            }
+            "import_bpmn_attributes" => {
+                let full = self.inside(a.get("path"))?;
+                let bytes = std::fs::read(&full).map_err(|e| format!("could not read the attributes file: {e}"))?;
+                let append = a.get("append").map(truthy).unwrap_or(true);
+                let summary = self.engine.import_bpmn_attributes_xml(&bytes, append)?;
+                Ok(pretty(&serde_json::from_str::<Value>(&summary).map_err(|e| e.to_string())?))
+            }
             "check_spelling" => {
                 let all = a.get("allPages").is_some_and(truthy);
                 let p = if all { 0 } else { self.page(a)? };
@@ -1820,7 +1897,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 117);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 125);
         for tool in want["tools"].as_array().unwrap() {
             assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
         }
@@ -2235,6 +2312,98 @@ mod tests {
         assert!(!call(&mut s, "new_drawing", json!({})).0);
         let (err, text) = call(&mut s, "simulate_page", json!({}));
         assert!(err && text.contains("no BPMN process"), "a page without a BPMN process is explained: {text}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bpmn_documentation_and_typed_attributes_work_over_mcp() {
+        let dir = std::env::temp_dir().join(format!("lc-bpmndocs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/public/bpmn/order-process.bpmn"), dir.join("in.bpmn")).unwrap();
+        let mut s = Server::new(dir.clone());
+        assert!(!call(&mut s, "import_bpmn", json!({"path":"in.bpmn"})).0);
+        let (err, out) = call(&mut s, "get_bpmn_docs", json!({}));
+        assert!(!err, "{out}");
+        let docs: Value = serde_json::from_str(&out).unwrap();
+        assert!(docs["processes"].as_array().unwrap().iter().any(|p| p["id"] == "Process_Shop" && p["documentation"].as_str().unwrap_or("").contains("Handles one order")), "{out}");
+        let task = docs["elements"].as_array().unwrap().iter().find(|e| e["id"] == "Task_Check").unwrap()["shape"].as_str().unwrap().to_string();
+        let lane = docs["elements"].as_array().unwrap().iter().find(|e| e["id"] == "Lane_Sales").unwrap()["shape"].as_str().unwrap().to_string();
+
+        // documentation: process and element, rich HTML subset and plain; clearing works; refused calls leave the revision
+        assert!(!call(&mut s, "set_bpmn_documentation", json!({"process":"Process_Shop","text":"The <strong>shop</strong> process.","format":"html"})).0);
+        assert!(!call(&mut s, "set_bpmn_documentation", json!({"shape":task,"text":"Check the order."})).0);
+        let after_docs = revision(&mut s);
+        let (err, out) = call(&mut s, "get_bpmn_docs", json!({"expectedRevision":after_docs}));
+        assert!(!err, "{out}");
+        let docs: Value = serde_json::from_str(&out).unwrap();
+        assert!(docs["processes"].as_array().unwrap().iter().find(|p| p["id"] == "Process_Shop").unwrap()["documentation"].as_str().is_some_and(|text| text.contains("<strong>shop</strong>") && text.contains("process.")));
+        assert_eq!(docs["elements"].as_array().unwrap().iter().find(|e| e["id"] == "Task_Check").unwrap()["documentation"], "Check the order.");
+        let (err, out) = call(&mut s, "export", json!({"format":"bpmn-doc"}));
+        assert!(!err && out.contains("<strong>shop</strong>") && out.contains("Check the order."), "{out}");
+        let before_refusal = revision(&mut s);
+        assert!(call(&mut s, "set_bpmn_documentation", json!({"text":"nowhere"})).0, "needs shape or process");
+        assert!(call(&mut s, "set_bpmn_documentation", json!({"shape":task,"text":"<a href=\"javascript:alert(1)\">x</a>","format":"html"})).0, "unsafe link refused");
+        assert_eq!(revision(&mut s), before_refusal, "a refused documentation call changes nothing");
+        assert!(!call(&mut s, "set_bpmn_documentation", json!({"shape":task,"text":""})).0);
+
+        // typed attributes: define, sharing, values, validation, errors
+        let (err, out) = call(&mut s, "define_bpmn_attribute", json!({"name":"Cost centre","type":"choice","options":["A","B"],"appliesTo":["anyTask"],"description":"Booked to"}));
+        assert!(!err, "{out}");
+        let cost: Value = serde_json::from_str(&out).unwrap();
+        let cost_id = cost["id"].as_str().unwrap().to_string();
+        let (err, out) = call(&mut s, "define_bpmn_attribute", json!({"name":"Days","type":"number","min":0,"max":10,"appliesTo":["anyTask"]}));
+        assert!(!err, "{out}");
+        let days = serde_json::from_str::<Value>(&out).unwrap();
+        assert!(!call(&mut s, "define_bpmn_attribute", json!({"name":"Reviewer","type":"text","appliesTo":["lane"]})).0);
+        assert!(!call(&mut s, "set_bpmn_attribute_value", json!({"shape":task,"attribute":cost_id,"value":"B"})).0);
+        assert!(!call(&mut s, "set_bpmn_attribute_value", json!({"shape":task,"attribute":"Days","value":7.5})).0);
+        assert!(!call(&mut s, "set_bpmn_attribute_value", json!({"shape":lane,"attribute":"Reviewer","value":"Ada"})).0);
+        assert!(call(&mut s, "set_bpmn_attribute_value", json!({"shape":task,"attribute":"Reviewer","value":"Ada"})).0, "Reviewer does not apply to a task");
+        assert!(call(&mut s, "set_bpmn_attribute_value", json!({"shape":task,"attribute":cost_id,"value":"Z"})).0, "not an option");
+        assert!(call(&mut s, "set_bpmn_attribute_value", json!({"shape":task,"attribute":"Days","value":11})).0, "above the maximum");
+        assert!(call(&mut s, "define_bpmn_attribute", json!({"id":days["id"],"name":"Days","type":"number","max":5,"appliesTo":["anyTask"]})).0, "the stored 7.5 would be invalid");
+        let (err, out) = call(&mut s, "get_bpmn_docs", json!({}));
+        assert!(!err, "{out}");
+        let docs: Value = serde_json::from_str(&out).unwrap();
+        let element = docs["elements"].as_array().unwrap().iter().find(|e| e["id"] == "Task_Check").unwrap();
+        assert_eq!(element["attributes"][&cost_id], "B");
+        assert_eq!(element["attributes"][days["id"].as_str().unwrap()], "7.5");
+        assert_eq!(docs["elements"].as_array().unwrap().iter().find(|e| e["id"] == "Lane_Sales").unwrap()["attributes"]["attr_3"], "Ada");
+
+        // export the attribute XML (returned and written), import into another drawing, move and delete
+        let (err, xml) = call(&mut s, "export_bpmn_attributes", json!({}));
+        assert!(!err && xml.contains("Cost centre") && xml.contains("type=\"number\""), "{xml}");
+        let (err, out) = call(&mut s, "export_bpmn_attributes", json!({"path":"out/attributes.xml"}));
+        assert!(!err && std::fs::read_to_string(dir.join("out/attributes.xml")).unwrap().contains("Reviewer"), "{out}");
+        assert!(call(&mut s, "export_bpmn_attributes", json!({"path":"../attributes.xml"})).0, "outside the root");
+        assert!(!call(&mut s, "move_bpmn_attribute", json!({"attribute":cost_id,"delta":1})).0);
+        let (err, out) = call(&mut s, "get_bpmn_docs", json!({}));
+        assert!(!err, "{out}");
+        let docs: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(docs["attributes"][0]["name"], "Days");
+        let before_delete = revision(&mut s);
+        let (err, out) = call(&mut s, "delete_bpmn_attribute", json!({"attribute":"Reviewer"}));
+        assert!(!err && out.contains("Reviewer"), "{out}");
+        assert_ne!(revision(&mut s), before_delete);
+        let (err, out) = call(&mut s, "get_bpmn_docs", json!({}));
+        assert!(!err && !out.contains("Reviewer"), "{out}");
+        assert!(call(&mut s, "delete_bpmn_attribute", json!({"attribute":"No such"})).0);
+
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        assert!(!call(&mut s, "import_bpmn", json!({"path":"in.bpmn"})).0);
+        let (err, out) = call(&mut s, "import_bpmn_attributes", json!({"path":"out/attributes.xml"}));
+        assert!(!err, "{out}");
+        let summary: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(summary["added"], 3, "{out}");
+        assert!(call(&mut s, "import_bpmn_attributes", json!({"path":"../attributes.xml"})).0, "outside the root");
+        assert!(call(&mut s, "import_bpmn_attributes", json!({"path":"out/missing.xml"})).0, "a missing file is refused");
+        // the BPMN file keeps the definitions and values in the extension; the documentation table gains attribute columns
+        assert!(!call(&mut s, "set_bpmn_attribute_value", json!({"shape":task,"attribute":"Days","value":3})).0);
+        let (err, out) = call(&mut s, "export", json!({"format":"bpmn-csv"}));
+        assert!(!err && out.starts_with("Name,Type,Pool / lane,Documentation,Cost centre,Days,Reviewer"), "{out}");
+        assert!(!call(&mut s, "export_bpmn", json!({"path":"out/back.bpmn"})).0);
+        let text = std::fs::read_to_string(dir.join("out/back.bpmn")).unwrap();
+        assert!(text.contains("AttributeDefinitions") && text.contains("AttributeValues") && text.contains("Cost centre"), "{text:.500}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

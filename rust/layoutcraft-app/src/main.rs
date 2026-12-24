@@ -41,6 +41,7 @@ mod options;
 mod ribbon;
 mod settings;
 mod shortcuts;
+mod bpmn_docs_ui;
 mod simulation_ui;
 mod staging;
 mod templates;
@@ -9178,6 +9179,101 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(csv.contains("Service count,Service min"), "{csv}");
     }
 
+    /// Process > Documentation edits process and element documentation and typed extended attributes, saves all edited
+    /// documentation in one undo step, saves definitions and values, and shows the attributes in the window.
+    #[test]
+    fn process_documentation_window_saves_docs_attributes_and_values_in_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::BpmnDocs));
+        driver.frames(3);
+        assert!(driver.app.bpmn_docs.open, "the window is shown");
+        assert!(!driver.texts("BPMN Documentation and Attributes").is_empty(), "the window has its title");
+        assert!(!driver.texts("This page has no BPMN process.").is_empty(), "a page without BPMN shapes is explained");
+
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/order-process.bpmn");
+        driver.app.load(&ctx, &file);
+        let task = driver
+            .app
+            .engine
+            .bpmn_docs_page(0)
+            .unwrap()
+            .elements
+            .iter()
+            .find(|element| element.id == "Task_Check")
+            .and_then(|element| element.shape.clone())
+            .expect("the task is drawn");
+        driver.app.selected = Some(task.clone());
+        driver.app.bpmn_docs.open = true;
+        driver.app.bpmn_docs.process = 1;
+        driver.frames(3);
+        assert!(!driver.texts("Shop").is_empty(), "the process selector shows the second process");
+        assert!(!driver.texts("Element description").is_empty(), "the selected element's documentation field is labelled");
+        assert!(!driver.texts("Check order (userTask)").is_empty(), "the selected element is named with its type");
+
+        // both documentation drafts are saved in one undo step
+        driver.app.bpmn_docs.process_drafts.insert("Process_Shop".to_string(), (crate::bpmn_docs_ui::RichEditor::load("<p>Shop <strong>scope</strong>.</p>"), true));
+        driver.app.bpmn_docs.element_draft = Some(crate::bpmn_docs_ui::ElementDraft {
+            shape: task.clone(),
+            editor: crate::bpmn_docs_ui::RichEditor::load("Check the order."),
+            dirty: true,
+        });
+        let depth = driver.app.engine.undo_depth();
+        let save = *driver.texts("Save documentation").first().expect("the Save documentation button");
+        driver.click(save.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving process and element documentation is one undo step");
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        assert!(page.processes.iter().find(|process| process.id == "Process_Shop").unwrap().documentation.contains("<strong>scope</strong>"));
+        assert_eq!(page.elements.iter().find(|element| element.id == "Task_Check").unwrap().documentation, "Check the order.");
+        driver.app.engine.undo().unwrap();
+        let back = driver.app.engine.bpmn_docs_page(0).unwrap();
+        assert!(back.processes.iter().find(|process| process.id == "Process_Shop").unwrap().documentation.contains("Handles one order"));
+        assert!(back.elements.iter().find(|element| element.id == "Task_Check").unwrap().documentation.is_empty());
+        driver.frames(2);
+
+        // the Attributes tab defines a typed attribute and saves a value for the selected element
+        let attributes_tab = *driver.texts("Attributes").first().expect("the Attributes tab");
+        driver.click(attributes_tab.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(!driver.texts("Extended attributes").is_empty(), "the attributes section is shown");
+        assert!(!driver.texts("Values of the selected element").is_empty(), "the values section is shown");
+        driver.app.bpmn_docs.def_form = Some(crate::bpmn_docs_ui::DefForm {
+            id: None,
+            name: "Cost centre".to_string(),
+            description: "Booked to".to_string(),
+            kind: layoutcraft_engine::bpmn_docs::AttrType::Choice,
+            options: "A\nB".to_string(),
+            min: String::new(),
+            max: String::new(),
+            applies: vec!["anyTask".to_string()],
+            columns: Vec::new(),
+        });
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let save_def = *driver.texts("Save attribute").first().expect("the Save attribute button");
+        driver.click(save_def.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving a definition is one undo step");
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        let cost = page.attributes.iter().find(|def| def.name == "Cost centre").expect("the definition is stored").id.clone();
+        assert!(!page.elements.iter().find(|element| element.id == "Task_Check").unwrap().attributes.contains_key(&cost));
+        assert!(!driver.texts("Cost centre").is_empty(), "the new attribute is listed and its value editor is shown");
+        // a value saved from the window is written and shown; one undo takes it back
+        driver.app.bpmn_docs.value_drafts.insert((task.clone(), cost.clone()), crate::bpmn_docs_ui::ValueDraft::Choice("B".to_string()));
+        driver.app.bpmn_docs.value_dirty = true;
+        let depth = driver.app.engine.undo_depth();
+        let save_values = *driver.texts("Save values").first().expect("the Save values button");
+        driver.click(save_values.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving values is one undo step");
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        assert_eq!(page.elements.iter().find(|element| element.id == "Task_Check").unwrap().attributes.get(&cost).map(String::as_str), Some("B"));
+        driver.app.engine.undo().unwrap();
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        assert!(!page.elements.iter().find(|element| element.id == "Task_Check").unwrap().attributes.contains_key(&cost));
+    }
+
     #[test]
     fn opening_a_bizagi_bpm_file_draws_it_and_does_not_make_it_the_save_target() {
         let (mut driver, _) = Driver::new();
@@ -11247,6 +11343,20 @@ mod file_dialog {
         }
         run_ext(false, &crate::i18n::tr("filetype.open_model_json"), None, "LayoutCraft model files", "json")
     }
+
+    pub fn save_attributes(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        run_ext(true, &crate::i18n::tr("filetype.export_as"), Some(default_name), &crate::i18n::tr("filetype.attributes_xml"), "xml")
+    }
+
+    pub fn open_attributes() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        run_ext(false, &crate::i18n::tr("filetype.open_attributes"), None, &crate::i18n::tr("filetype.attributes_xml"), "xml")
+    }
 }
 
 /// In the browser there are no dialogs. A save answers with the suggested name, and the write that follows (`host::write_file`) becomes a
@@ -11266,6 +11376,8 @@ mod file_dialog {
     pub fn open_svg_files() -> Vec<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.adding_svg_files")); Vec::new() }
     pub fn open_picture() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.inserting_a_picture")); None }
     pub fn open_csv() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.choosing_a_table_file")); None }
+    pub fn save_attributes(default_name: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
+    pub fn open_attributes() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.opening_an_attributes_file")); None }
 }
 
 #[cfg(not(any(windows, target_arch = "wasm32")))]
@@ -11338,6 +11450,18 @@ mod file_dialog {
     }
     pub fn open_picture() -> Option<PathBuf> {
         FileDialog::new().set_title(&crate::i18n::tr("filetype.insert_picture")).add_filter(&crate::i18n::tr("filetype.pictures"), &["png", "jpg", "jpeg", "gif", "bmp", "svg"]).pick_file()
+    }
+    pub fn save_attributes(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        FileDialog::new().set_title(&crate::i18n::tr("filetype.export_as")).set_file_name(default_name).add_filter(&crate::i18n::tr("filetype.attributes_xml"), &["xml"]).save_file()
+    }
+    pub fn open_attributes() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        FileDialog::new().set_title(&crate::i18n::tr("filetype.open_attributes")).add_filter(&crate::i18n::tr("filetype.attributes_xml"), &["xml"]).pick_file()
     }
 }
 
@@ -12533,6 +12657,8 @@ struct LayoutCraftApp {
     check_bpmn_error: Option<String>,
     /// The Process > Simulate window and its last run (docs/79-simulation.md).
     simulate: simulation_ui::SimulationWindow,
+    /// The Process > Documentation window (docs/80-bpmn-documentation.md).
+    bpmn_docs: bpmn_docs_ui::BpmnDocsWindow,
     page_setup_size: (f64, f64),
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
@@ -12854,6 +12980,7 @@ impl LayoutCraftApp {
             check_bpmn_issues: Vec::new(),
             check_bpmn_error: None,
             simulate: simulation_ui::SimulationWindow::default(),
+            bpmn_docs: bpmn_docs_ui::BpmnDocsWindow::default(),
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             page_setup_jump: Default::default(),
@@ -17916,6 +18043,7 @@ impl LayoutCraftApp {
             N::CheckDiagram => Action::CheckDiagram,
             N::CheckProcess => Action::CheckProcess,
             N::Simulate => Action::Simulate,
+            N::BpmnDocs => Action::BpmnDocs,
             N::Spelling => Action::SpellCheck,
             N::Compare => Action::Compare,
             N::Reports => Action::Reports,
@@ -23444,6 +23572,20 @@ impl eframe::App for LayoutCraftApp {
                 }
             }
         }
+
+        if self.bpmn_docs.open {
+            let page_name = self
+                .engine
+                .document()
+                .and_then(|document| document.pages.get(self.page_index))
+                .map(|page| page.name.clone())
+                .unwrap_or_default();
+            let selected = self.selected.clone();
+            let outcome = bpmn_docs_ui::show(&ctx, &mut self.bpmn_docs, &mut self.engine, self.page_index, &page_name, selected.as_deref());
+            if outcome.changed {
+                self.status = i18n::tr("bpmndocs.saved");
+            }
+        }
         if self.page_setup_open {
             let mut open = true;
             let mut apply = false;
@@ -25022,6 +25164,9 @@ impl LayoutCraftApp {
                 self.simulate.open = true;
                 self.simulate.refresh(&self.engine, self.page_index);
             }
+            Some(Action::BpmnDocs) => {
+                self.bpmn_docs.open = true;
+            }
             Some(Action::ZoomIn) => {
                 self.zoom = (self.zoom * 1.25).min(16.0);
                 self.fit_pending = false;
@@ -25305,6 +25450,8 @@ enum Action {
     CheckProcess,
     /// Process > Simulate: the process simulation of the shown page (docs/79-simulation.md).
     Simulate,
+    /// Show the BPMN documentation and extended attribute window.
+    BpmnDocs,
     Compare,
     Reports,
     Borders,

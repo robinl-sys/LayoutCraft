@@ -191,6 +191,9 @@ Simulate (Process tab command), Process Simulation (window title) and Scenario (
 the process on the page; command id `simulateProcess`. No distinctive name was found by reading; no register or common-use search was run
 for them (added 2026-12-24, section 5), so this is provisional and the labels are kept by the reading check only.
 "AI assistant (MCP)": MCP names a protocol we support (rule 3).
+Documentation (Process tab command, id `bpmnDocs`), Extended attributes and "BPMN Documentation and Attributes" (window title): ordinary
+descriptive words for authoring process and element documentation and typed attributes; no register or common-use search was run (added
+2026-12-24), so they are kept by the reading check only.
 Stencil / master: `.vssx` stencil is a file-type word and stays in file-type contexts (rule 3). Where "stencil" or "master" names
 our own feature in a label (Shapes panel tooltips, "Shape source" lists), prefer `shape library` and `library shape`; evidence for
 the plain words was not collected, so this is **unclear: do not ship the Visio-specific wording until a Craft owner decides**.
@@ -218,6 +221,7 @@ and "unclear" rows.
 | Define Styles, Edit Points, Change Shape, Connection Point, Fit Curve | same | keep (ordinary words) |
 | Layers, Find, Group, Align, Distribute, Themes, Variants, Process, Verify, Reports and the rest of 3.15 | same | keep |
 | Simulate, Process Simulation, Scenario (ribbon, window, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| Documentation, Extended attributes, BPMN Documentation and Attributes (ribbon, window, 2026-12-24) | same | keep (ordinary words; register searches not run) |
 | Not in UI yet: Quick Shapes, Dynamic Grid, Data Graphics, SmartShapes, Key Tips, Tell me, Mini toolbar, Snap & Glue, Re-Layout Page, Auto Align & Space | Frequent Shapes, Live Alignment Guides, Data Visuals, (none), Key hints, Command Search, Floating Toolbar, Snap and Attach, Rearrange Page, Tidy Alignment and Spacing | do not use the Microsoft name |
 
 ## 5. Searches not run

@@ -72,6 +72,8 @@ is intended to be read before changing the importer or writer.
 - [77 BPMN MIWG reference results](77-bpmn-miwg.md) - pass, partial and fail for the reference files drawn, rendered and written back (`cargo xtask bpmn-miwg`)
 - [78 Translatable engine messages](78-translatable-engine-messages.md) - how the engine's errors and notes are shown in German and Spanish
 - [79 Process simulation: scope and decisions](79-simulation.md) - the `layoutcraft-sim` crate (Level 1 validation, Level 2 time analysis), the engine glue on the drawn page, the Process > Simulate window, the MCP `simulate_page` tool, Shape Data rows, probability and timing rules, supported constructs and wording
+- [80 BPMN documentation and typed extended attributes](80-bpmn-documentation.md) - Process > Documentation: process and element documentation with a safe rich-text subset, typed extended attributes shared across element types, storage in the drawing and `.bpmn`, attribute XML exchange, Bizagi mapping, MCP tools and exports
+- [81 BPMN implementation loop](81-bpmn-loop.md) - the working queue and rules for the in-scope BPMN items that can be built, tested offline and documented one loop at a time
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start
@@ -172,3 +174,5 @@ Further notes (research, working logs, legal and release preparation) are kept i
 - [72 BPMN 2.0](72-bpmn.md) - scope, decisions and evidence of the BPMN file layer; the wording "based on BPMN 2.0"
 - [73 BPMN 2.0 coverage](73-bpmn-coverage.md) - which elements are typed, kept as written, drawn or validated
 - [74 Bizagi .bpm import](74-bizagi-bpm.md) - read-only import of Bizagi Process Modeler `.bpm` files into the BPMN drawing model
+- [80 BPMN documentation and typed extended attributes](80-bpmn-documentation.md) - documentation and attribute authoring, storage and interchange (BP-75 and BP-76)
+- [81 BPMN implementation loop](81-bpmn-loop.md) - queue and rules for the loopable BPMN items

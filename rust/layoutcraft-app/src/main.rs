@@ -42,6 +42,7 @@ mod ribbon;
 mod settings;
 mod shortcuts;
 mod bpmn_docs_ui;
+mod bpmn_props_ui;
 mod simulation_ui;
 mod staging;
 mod templates;
@@ -9274,6 +9275,85 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!page.elements.iter().find(|element| element.id == "Task_Check").unwrap().attributes.contains_key(&cost));
     }
 
+    /// Process > BPMN Properties shows the dedicated fields of the selected BPMN element, saves a change in one undo step
+    /// (with the new shape id selected after a master transform), and runs a transform button.
+    #[test]
+    fn process_bpmn_properties_window_saves_and_transforms_in_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::BpmnProps));
+        driver.frames(3);
+        assert!(driver.app.bpmn_props.open, "the window is shown");
+        assert!(!driver.texts("BPMN Properties").is_empty(), "the window has its title");
+        assert!(!driver.texts("Select a BPMN shape or connection on the page.").is_empty(), "nothing selected is explained");
+
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/order-process.bpmn");
+        driver.app.load(&ctx, &file);
+        let task = driver
+            .app
+            .engine
+            .bpmn_docs_page(0)
+            .unwrap()
+            .elements
+            .iter()
+            .find(|element| element.id == "Task_Check")
+            .and_then(|element| element.shape.clone())
+            .expect("the task is drawn");
+        driver.app.selected = Some(task.clone());
+        driver.frames(3);
+        assert!(!driver.texts("Task type").is_empty(), "the task type field is shown");
+        assert!(!driver.texts("Loop").is_empty(), "the loop field is shown");
+
+        if let Some(draft) = driver.app.bpmn_props.draft.as_mut() {
+            draft.task_kind = "serviceTask".to_string();
+            draft.loop_kind = "standard".to_string();
+        }
+        let depth = driver.app.engine.undo_depth();
+        let apply = *driver.texts("Apply").first().expect("the Apply button");
+        driver.click(apply.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving the properties is one undo step");
+        let selected = driver.app.selected.clone().expect("a shape stays selected");
+        assert_ne!(selected, task, "the new master instance has a new shape id and is selected");
+        let changed = driver.app.engine.get_bpmn_properties(0, &selected).unwrap();
+        assert_eq!(changed["id"], "Task_Check");
+        assert_eq!(changed["values"]["taskKind"], "serviceTask");
+        assert_eq!(changed["values"]["loop"], "standard");
+
+        // the transform button turns the task into a collapsed sub-process; one undo step, and the selected shape follows
+        let transform = *driver.texts("Transform to sub-process").first().expect("the transform button");
+        driver.click(transform.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 2, "the transform button is one undo step");
+        let sub_selected = driver.app.selected.clone().expect("the transformed shape is selected");
+        let sub = driver.app.engine.get_bpmn_properties(0, &sub_selected).unwrap();
+        assert_eq!(sub["category"], "subProcess");
+        assert_eq!(sub["id"], "Task_Check");
+        assert_eq!(sub["values"]["loop"], "standard");
+        driver.app.engine.undo().unwrap();
+        driver.frames(2);
+        let back = driver.app.engine.get_bpmn_properties(0, &selected).unwrap();
+        assert_eq!(back["category"], "task");
+        assert_eq!(back["values"]["taskKind"], "serviceTask");
+
+        // an event shows its position, trigger and reference picker
+        let start = driver
+            .app
+            .engine
+            .bpmn_docs_page(0)
+            .unwrap()
+            .elements
+            .iter()
+            .find(|element| element.id == "Start_Order")
+            .and_then(|element| element.shape.clone())
+            .expect("the start event is drawn");
+        driver.app.selected = Some(start);
+        driver.frames(3);
+        assert!(!driver.texts("Event kind").is_empty(), "the event position field is shown");
+        assert!(!driver.texts("Trigger").is_empty(), "the trigger field is shown");
+        assert!(!driver.texts("Reference").is_empty(), "the reference picker is shown");
+    }
+
     #[test]
     fn opening_a_bizagi_bpm_file_draws_it_and_does_not_make_it_the_save_target() {
         let (mut driver, _) = Driver::new();
@@ -12659,6 +12739,8 @@ struct LayoutCraftApp {
     simulate: simulation_ui::SimulationWindow,
     /// The Process > Documentation window (docs/80-bpmn-documentation.md).
     bpmn_docs: bpmn_docs_ui::BpmnDocsWindow,
+    /// The Process > BPMN Properties window (docs/82-bpmn-properties.md).
+    bpmn_props: bpmn_props_ui::BpmnPropsWindow,
     page_setup_size: (f64, f64),
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
@@ -12981,6 +13063,7 @@ impl LayoutCraftApp {
             check_bpmn_error: None,
             simulate: simulation_ui::SimulationWindow::default(),
             bpmn_docs: bpmn_docs_ui::BpmnDocsWindow::default(),
+            bpmn_props: bpmn_props_ui::BpmnPropsWindow::default(),
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             page_setup_jump: Default::default(),
@@ -18044,6 +18127,7 @@ impl LayoutCraftApp {
             N::CheckProcess => Action::CheckProcess,
             N::Simulate => Action::Simulate,
             N::BpmnDocs => Action::BpmnDocs,
+            N::BpmnProps => Action::BpmnProps,
             N::Spelling => Action::SpellCheck,
             N::Compare => Action::Compare,
             N::Reports => Action::Reports,
@@ -22353,6 +22437,7 @@ impl eframe::App for LayoutCraftApp {
                                 self.begin_master();
                                 ui.close();
                             }
+                            pick(ui, &i18n::tr("menu.bpmn_properties"), true, Action::BpmnProps);
                             pick(ui, &i18n::tr("menu.style_settings"), true, Action::StyleSettings);
                             if connector_selected {
                                 ui.menu_button(i18n::tr("menu.insert_shape_on_connector"), |ui| {
@@ -23584,6 +23669,17 @@ impl eframe::App for LayoutCraftApp {
             let outcome = bpmn_docs_ui::show(&ctx, &mut self.bpmn_docs, &mut self.engine, self.page_index, &page_name, selected.as_deref());
             if outcome.changed {
                 self.status = i18n::tr("bpmndocs.saved");
+            }
+        }
+        if self.bpmn_props.open {
+            let selected = self.selected.clone();
+            let outcome = bpmn_props_ui::show(&ctx, &mut self.bpmn_props, &mut self.engine, self.page_index, selected.as_deref());
+            if let Some(id) = outcome.select {
+                self.selected = Some(id);
+                self.extra_selected.clear();
+            }
+            if outcome.changed {
+                self.status = i18n::tr("bpmnprops.saved");
             }
         }
         if self.page_setup_open {
@@ -25167,6 +25263,9 @@ impl LayoutCraftApp {
             Some(Action::BpmnDocs) => {
                 self.bpmn_docs.open = true;
             }
+            Some(Action::BpmnProps) => {
+                self.bpmn_props.open = true;
+            }
             Some(Action::ZoomIn) => {
                 self.zoom = (self.zoom * 1.25).min(16.0);
                 self.fit_pending = false;
@@ -25452,6 +25551,8 @@ enum Action {
     Simulate,
     /// Show the BPMN documentation and extended attribute window.
     BpmnDocs,
+    /// Show the dedicated BPMN element properties and transform window.
+    BpmnProps,
     Compare,
     Reports,
     Borders,

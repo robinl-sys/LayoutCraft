@@ -352,6 +352,9 @@
       },
       {
        "id": "bpmnDocs"
+      },
+      {
+       "id": "bpmnProps"
       }
      ]
     }
@@ -646,6 +649,7 @@
   "addCallout": "new-comment",
   "makeList": "bullets",
   "autoLayout": "auto-layout",
-  "bpmnDocs": "check"
+  "bpmnDocs": "check",
+  "bpmnProps": "check"
  }
 }

@@ -50,3 +50,12 @@ Each entry has:
 - **Check that would catch it.** `a_connector_with_a_loose_end_is_marked_and_picked_along_the_line_it_is_drawn_as` in
   `layoutcraft-app`.
 - **Cross-repository sync points.** None.
+
+## 2026-12-24: changing the shape of a BPMN element lost its BPMN id and Shape Data
+
+- **Symptom.** After a BPMN-aware transform (for example a user task to a service task) the element exported as `Shape_<new shape id>` instead of its BPMN id, and its shape data (id, type, documentation, attributes) disappeared.
+- **Cause.** BPMN stencil instances are group shapes: `writer::apply_data_edit` inserts a new `Property` section before the closing `</Shape>`, which is after the child `<Shapes>` block. `replace::scan_own` only scanned the part of the shape before `<Shapes>`, so the old Shape Data section was not carried to the new master instance. Shape Data on plain shapes (the probe case) sat before `<Shapes>` and hid the bug.
+- **Fix or current state.** `replace.rs` scans both the part before `<Shapes>` and the outer shape's own tail after `</Shapes>`, so own `Property`, `User` and other kept sections there survive a master replacement.
+- **Check that would catch it.** `task_subprocess_call_activity_and_loop_transforms_keep_data_and_are_one_undo_step` and the other tests in `layoutcraft-engine/tests/bpmn_properties.rs` check that the BPMN id, exported model element and outgoing flow stay after a transform; `layoutcraft-vsdx`'s replace tests cover plain shapes.
+- **Cross-repository sync points.** None.
+- **Links.** [82 BPMN properties](82-bpmn-properties.md).

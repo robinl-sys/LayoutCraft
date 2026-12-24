@@ -160,7 +160,7 @@ compatible with. Microsoft and Visio are trademarks of Microsoft Corporation.
 
 ## Use it with an AI assistant (MCP)
 
-LayoutCraft includes a local server (the same program, started with `--mcp`, 125 tools) that lets an AI assistant (for example Claude) work with your drawings. In the app,
+LayoutCraft includes a local server (the same program, started with `--mcp`, 128 tools) that lets an AI assistant (for example Claude) work with your drawings. In the app,
 open **Help > AI assistant (MCP)** to get the settings to paste into your assistant. The assistant can only read and write files
 in the folder you choose, so choose it with care. What the assistant reads
 from your drawings is handled by that assistant's provider. [Setup guide](docs/32-mcp.md).

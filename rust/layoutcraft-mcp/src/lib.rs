@@ -1209,6 +1209,30 @@ impl Server {
                 self.engine.set_bpmn_attribute_value(p, &shape, &attribute, &value)?;
                 Ok("ok".into())
             }
+            "get_bpmn_properties" => {
+                let p = self.page(a)?;
+                let shape = required_text(a, "shape")?;
+                Ok(pretty(&self.engine.get_bpmn_properties(p, &shape)?))
+            }
+            "set_bpmn_properties" => {
+                let p = self.page(a)?;
+                let shape = required_text(a, "shape")?;
+                let properties = a.get("properties").filter(|value| value.is_object()).ok_or("properties is required and must be an object of BPMN property names and values")?;
+                Ok(pretty(&self.engine.set_bpmn_properties(p, &shape, properties)?))
+            }
+            "transform_bpmn_element" => {
+                let p = self.page(a)?;
+                let shape = required_text(a, "shape")?;
+                let action = required_text(a, "action")?;
+                let value = match a.get("value") {
+                    None | Some(Value::Null) => "",
+                    Some(Value::String(text)) => text.as_str(),
+                    Some(Value::Bool(true)) => "true",
+                    Some(Value::Bool(false)) => "false",
+                    Some(other) => return Err(format!("value must be a string (or true/false for the to* actions), not {other}")),
+                };
+                Ok(pretty(&self.engine.transform_bpmn_element(p, &shape, &action, value)?))
+            }
             "export_bpmn_attributes" => {
                 let xml = self.engine.export_bpmn_attributes_xml()?;
                 match a.get("path").filter(|value| !value.is_null()) {
@@ -1897,7 +1921,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 125);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 128);
         for tool in want["tools"].as_array().unwrap() {
             assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
         }
@@ -2404,6 +2428,166 @@ mod tests {
         assert!(!call(&mut s, "export_bpmn", json!({"path":"out/back.bpmn"})).0);
         let text = std::fs::read_to_string(dir.join("out/back.bpmn")).unwrap();
         assert!(text.contains("AttributeDefinitions") && text.contains("AttributeValues") && text.contains("Cost centre"), "{text:.500}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bpmn_properties_transforms_and_markers_work_over_mcp() {
+        const SAMPLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_1" targetNamespace="https://layoutcraft.invalid/tests/properties">
+  <bpmn:message id="Message_Order" name="Order"/>
+  <bpmn:process id="Process_Test" name="Test process" isExecutable="false">
+    <bpmn:startEvent id="Start" name="Order arrives">
+      <bpmn:outgoing>F1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_1" messageRef="Message_Order"/>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Task_A" name="Check order">
+      <bpmn:incoming>F1</bpmn:incoming>
+      <bpmn:outgoing>F2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_A" name="In stock?" default="F4">
+      <bpmn:incoming>F2</bpmn:incoming>
+      <bpmn:outgoing>F3</bpmn:outgoing>
+      <bpmn:outgoing>F4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_B" name="Pack goods">
+      <bpmn:incoming>F3</bpmn:incoming>
+      <bpmn:outgoing>F5</bpmn:outgoing>
+      <bpmn:standardLoopCharacteristics/>
+    </bpmn:serviceTask>
+    <bpmn:boundaryEvent id="Timer_B" name="2 days" attachedToRef="Task_B" cancelActivity="false">
+      <bpmn:timerEventDefinition id="TimerEventDefinition_1">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">P2D</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="End_1" name="Done"><bpmn:incoming>F5</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="End_2" name="Rejected"><bpmn:incoming>F4</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="F1" sourceRef="Start" targetRef="Task_A"/>
+    <bpmn:sequenceFlow id="F2" sourceRef="Task_A" targetRef="Gateway_A"/>
+    <bpmn:sequenceFlow id="F3" name="yes" sourceRef="Gateway_A" targetRef="Task_B">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">stock &gt; 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F4" name="no" sourceRef="Gateway_A" targetRef="End_2"/>
+    <bpmn:sequenceFlow id="F5" sourceRef="Task_B" targetRef="End_1"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_1" name="Test">
+    <bpmndi:BPMNPlane id="Plane_1" bpmnElement="Process_Test">
+      <bpmndi:BPMNShape id="Shape_Start" bpmnElement="Start"><dc:Bounds x="70" y="140" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_A" bpmnElement="Task_A"><dc:Bounds x="160" y="120" width="100" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Gateway_A" bpmnElement="Gateway_A" isMarkerVisible="true"><dc:Bounds x="300" y="130" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Task_B" bpmnElement="Task_B"><dc:Bounds x="420" y="120" width="100" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Timer_B" bpmnElement="Timer_B"><dc:Bounds x="452" y="192" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_1" bpmnElement="End_1"><dc:Bounds x="600" y="140" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_End_2" bpmnElement="End_2"><dc:Bounds x="600" y="40" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_F1" bpmnElement="F1"><di:waypoint x="106" y="158"/><di:waypoint x="160" y="160"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F2" bpmnElement="F2"><di:waypoint x="260" y="160"/><di:waypoint x="300" y="155"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F3" bpmnElement="F3"><di:waypoint x="325" y="180"/><di:waypoint x="420" y="160"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F4" bpmnElement="F4"><di:waypoint x="325" y="130"/><di:waypoint x="600" y="58"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F5" bpmnElement="F5"><di:waypoint x="520" y="160"/><di:waypoint x="600" y="158"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
+"#;
+        let dir = std::env::temp_dir().join(format!("lc-bpmnprops-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("in.bpmn"), SAMPLE).unwrap();
+        let mut s = Server::new(dir.clone());
+        assert!(!call(&mut s, "import_bpmn", json!({"path":"in.bpmn"})).0);
+        let (err, out) = call(&mut s, "get_bpmn_docs", json!({}));
+        assert!(!err, "{out}");
+        let docs: Value = serde_json::from_str(&out).unwrap();
+        let shape = |id: &str| docs["elements"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap()["shape"].as_str().unwrap().to_string();
+        let task = shape("Task_A");
+        let gateway = shape("Gateway_A");
+        let flow_s3 = shape("F3");
+        let flow_s4 = shape("F4");
+        let start = shape("Start");
+
+        let (err, out) = call(&mut s, "get_bpmn_properties", json!({"shape":task}));
+        assert!(!err, "{out}");
+        let task_props: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(task_props["category"], "task");
+        assert_eq!(task_props["values"]["taskKind"], "userTask");
+        assert_eq!(task_props["outgoing"][0]["id"], "F2");
+        let before = revision(&mut s);
+        assert!(call(&mut s, "get_bpmn_properties", json!({"shape":task,"expectedRevision":"not-a-revision"})).0, "a stale revision is refused");
+        assert_eq!(revision(&mut s), before);
+
+        // set properties and transform in one call; the result has the new shape id and changed
+        let (err, out) = call(&mut s, "set_bpmn_properties", json!({"shape":task,"properties":{"taskKind":"serviceTask"}}));
+        assert!(!err, "{out}");
+        let changed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(changed["changed"], true);
+        assert_eq!(changed["values"]["taskKind"], "serviceTask");
+        let service = changed["shape"].as_str().unwrap().to_string();
+        assert_ne!(service, task);
+        let (err, out) = call(&mut s, "transform_bpmn_element", json!({"shape":service,"action":"loop","value":"parallel"}));
+        assert!(!err, "{out}");
+        let looped: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(looped["changed"], true);
+        assert_eq!(looped["values"]["loop"], "parallel");
+        let service = looped["shape"].as_str().unwrap().to_string();
+        let (err, out) = call(&mut s, "transform_bpmn_element", json!({"shape":service,"action":"toCallActivity"}));
+        assert!(!err, "{out}");
+        let call_activity: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(call_activity["category"], "callActivity");
+        assert_eq!(call_activity["changed"], true);
+        let call_shape = call_activity["shape"].as_str().unwrap().to_string();
+        let (err, out) = call(&mut s, "set_bpmn_properties", json!({"shape":call_shape,"properties":{"callTarget":"Process_Test"}}));
+        assert!(!err, "{out}");
+        let called: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(called["values"]["callTarget"], "Process_Test");
+        assert!(called["callTargets"].as_array().unwrap().iter().any(|target| target["id"] == "Process_Test"));
+
+        // the reference picker and event transform over MCP
+        let (err, out) = call(&mut s, "get_bpmn_properties", json!({"shape":start}));
+        assert!(!err, "{out}");
+        let start_props: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(start_props["values"]["eventSign"], "message");
+        assert_eq!(start_props["values"]["reference"], "Message_Order");
+        assert!(start_props["references"]["message"].as_array().unwrap().iter().any(|r| r["name"] == "Order"));
+        let (err, out) = call(&mut s, "transform_bpmn_element", json!({"shape":start,"action":"eventPosition","value":"intermediateThrow"}));
+        assert!(!err, "{out}");
+        let thrown: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(thrown["values"]["eventPosition"], "intermediateThrow");
+        let thrown_shape = thrown["shape"].as_str().unwrap().to_string();
+        let (err, out) = call(&mut s, "transform_bpmn_element", json!({"shape":thrown_shape,"action":"eventSign","value":"timer"}));
+        assert!(err, "a timer sign is not available on a throw event: {out}");
+        let before_refusal = revision(&mut s);
+        assert!(call(&mut s, "set_bpmn_properties", json!({"shape":thrown_shape,"properties":{"eventSign":"timer"}})).0);
+        assert!(call(&mut s, "transform_bpmn_element", json!({"shape":thrown_shape,"action":"nonsense"})).0);
+        assert!(call(&mut s, "transform_bpmn_element", json!({"shape":thrown_shape,"action":"eventSign","value":"timer"})).0);
+        assert_eq!(revision(&mut s), before_refusal, "a refused transform leaves nothing changed");
+
+        // the default flow and condition, and Check Process sees the rows
+        let (err, out) = call(&mut s, "set_bpmn_properties", json!({"shape":flow_s3,"properties":{"condition":"stock >= 1","default":true}}));
+        assert!(!err, "{out}");
+        let flow: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(flow["values"]["condition"], "stock >= 1");
+        assert_eq!(flow["values"]["default"], true);
+        let (err, out) = call(&mut s, "get_bpmn_properties", json!({"shape":gateway}));
+        assert!(!err, "{out}");
+        let gateway_props: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(gateway_props["values"]["defaultFlow"], "F3");
+        let (err, out) = call(&mut s, "get_bpmn_properties", json!({"shape":flow_s4}));
+        assert!(!err, "{out}");
+        let old_default: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(old_default["values"]["default"], false, "the previous default flow lost the mark");
+        let (err, out) = call(&mut s, "check_bpmn", json!({}));
+        assert!(!err, "{out}");
+        let issues: Value = serde_json::from_str(&out).unwrap();
+        assert!(!issues.as_array().unwrap().iter().any(|issue| issue["rule"] == "default-flow"), "{out}");
+        assert!(!issues.as_array().unwrap().iter().any(|issue| issue["rule"] == "gateway-condition" && issue["message"].as_str().unwrap_or("").contains("F3")), "F3 is now the default flow and is not reported: {out}");
+        assert!(call(&mut s, "set_bpmn_properties", json!({"shape":task,"properties":{"condition":"x > 1"}})).0, "a task cannot have a condition");
+        assert!(call(&mut s, "set_bpmn_properties", json!({"shape":gateway,"properties":{"loop":"standard"}})).0, "a gateway has no loop");
+        assert!(call(&mut s, "set_bpmn_properties", json!({"shape":gateway,"properties":{"unknown":"x"}})).0, "unknown property refused");
+
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        let (err, out) = call(&mut s, "draw_shape", json!({"kind":"rectangle","x0":1,"y0":1,"x1":2,"y1":2}));
+        assert!(!err, "{out}");
+        let other_id = serde_json::from_str::<Value>(&out).unwrap()["id"].as_str().unwrap().to_string();
+        let (err, out) = call(&mut s, "get_bpmn_properties", json!({"shape":other_id}));
+        assert!(!err && out.contains("\"bpmn\": false"), "{out}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -69,8 +69,7 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 
 ## What is not done yet
 
-The file layer and Phase 1 are built (below). Documentation authoring and typed extended attributes are built since 2026-12-24 ([80](80-bpmn-documentation.md)): the `BPMN_Documentation` row, process documentation and attribute definitions in the document metadata part, typed values in Shape Data rows, the Process > Documentation window, eight MCP tools and attribute columns in the documentation exports. Not built yet: Save as `.bpmn` as the normal save, a picker for the
-reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, the compensation
+The file layer and Phase 1 are built (below). Documentation authoring and typed extended attributes are built since 2026-12-24 ([80](80-bpmn-documentation.md)): the `BPMN_Documentation` row, process documentation and attribute definitions in the document metadata part, typed values in Shape Data rows, the Process > Documentation window, eight MCP tools and attribute columns in the documentation exports. Dedicated element properties, transform commands and flow markers are built since 2026-12-24 ([82](82-bpmn-properties.md)): the Process > BPMN Properties window and context menu entry, reference and reusable-target pickers, task/event/sub-process/loop/gateway transforms and the default/conditional line ends. Not built yet: Save as `.bpmn` as the normal save, editing root definitions (messages, signals, errors, escalations, processes, global tasks), the compensation
 sign together with a repetition sign or on an open sub-process (activities without either have it since 2026-12-23; the ad-hoc
 marker belongs to ad-hoc sub-processes only, which have it), and data associations of events (shape names are German and Spanish since 2026-12-23,
 not reviewed by a native speaker; XSD validation runs weekly in CI since 2026-12-23). A message, signal, error or escalation
@@ -135,8 +134,10 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
 - **Details as Shape Data.** A drawn element carries rows a person can read and edit: `BPMN_Condition` (a sequence flow, or a conditional event),
   `BPMN_Default` ("true" on the flow that is the default of its source), `BPMN_Timer` and `BPMN_TimerKind` (timeDate, timeCycle, timeDuration),
   `BPMN_Ref` (the message, error, escalation or signal an event refers to, by id) and `BPMN_Calls` (the element a call activity calls). An export
-  writes what the rows say, over what the opened file said; a page drawn by hand gets its conditions and default flows this way. Not built: a
-  picker for the references (the root elements are not listed on the page), and the details of elements other than these.
+  writes what the rows say, over what the opened file said; a page drawn by hand gets its conditions and default flows this way. Process >
+  BPMN Properties ([82](82-bpmn-properties.md)) shows these rows with dedicated fields and pickers for references and reusable targets, transforms
+  an element to another BPMN master, and draws the slash on the default flow and the hollow diamond on a conditional flow as line ends. Not built:
+  editing the root definitions themselves (a reference can name an existing root or type a new name).
 - **Sub-processes without a diagram.** The automatic layout draws a sub-process that holds elements open, as big as what it holds (the columns of
   its content inside it, nested sub-processes the same way), and the export writes the content back inside it. Not done yet: compensation and
   ad-hoc markers on every activity, data associations as such (a data association is drawn as a dotted link; since 2026-12-23 one between data and a task, sub-process or call activity is

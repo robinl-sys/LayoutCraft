@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 125 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 128 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -79,6 +79,9 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `add_page`, `rename_page`, `duplicate_page`, `delete_page`, `set_page_size` | pages (the last page stays) |
 | `add_layer`, `list_layers`, `set_layer`, `assign_layer`, `delete_layer` | layers by name: rename, show / hide, print, lock, colour; put shapes on a layer or take them off |
 | `simulate_page` | simulate the BPMN process the page shows from its `SIM_*` Shape Data rows, changing nothing: `level` `validation` (Level 1, default) or `time` (Level 2), `seed` (default 1), `maxSteps`, `maxTokens`, `maxTime` (simulated minutes); returns `{level, seed, results, issues}` with the counts or time statistics and findings that name the shape or connector; an error finding is a tool error naming its rule and shape ([79](79-simulation.md)) |
+| `get_bpmn_properties` | the BPMN element properties of one selected shape or connection: element kind, current condition/default/timer/reference/call target and outgoing flows, transform choices, references and reusable targets in the page model; a non-BPMN shape returns `bpmn: false`; changes nothing ([82](82-bpmn-properties.md)) |
+| `set_bpmn_properties` | change BPMN Shape Data and/or transform one BPMN element or sequence flow in one undo step: `properties` accepts `condition`, `default`, `defaultFlow`, `timer`, `timerKind`, `reference`, `callTarget`, `toTask`, `toSubProcess`, `toCallActivity`, `taskKind`, `subProcessKind`, `loop`, `eventPosition`, `eventSign`, `eventInterrupting`, `gatewayKind`; validated before writing; refused calls change nothing |
+| `transform_bpmn_element` | apply one BPMN-aware transform to an element in one undo step: `action` (one of the transform names) and `value` (the choice); refused transforms change nothing; returns the properties with `changed` |
 | `get_bpmn_docs` | the BPMN documentation and extended attributes of a page: processes, elements as drawn with their documentation and applicable attribute values, and the attribute definitions in order ([80](80-bpmn-documentation.md)) |
 | `set_bpmn_documentation` | set or clear the documentation of one BPMN element (`shape`) or process (`process`: an id, or true for the first process), `format` plain or html (safe subset; unsafe links refused), empty clears; one undo step |
 | `define_bpmn_attribute` | add or update (with `id`) a typed extended attribute definition: name, type, description, options, min, max, columns, appliesTo; a change that would invalidate a stored value is refused; one undo step; returns the stored definition |

@@ -292,7 +292,7 @@ unsupported constructs and the result fields.
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
 - **MCP:** `simulate_page` takes the page, level (`validation` or `time`), seed and run limits, changes nothing and returns the run as JSON;
-  an error finding is an `isError` result naming its rule and shape. The server has 125 tools.
+  an error finding is an `isError` result naming its rule and shape. The server has 128 tools.
 - **Wording and limits:** this is a what-if **estimate from one seeded run, not a guarantee**, and it is **not** a BPMN execution engine:
   it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
   under Notes (a call activity treated as an activity, an end event with a definition treated as plain, things the export could not say),
@@ -320,6 +320,28 @@ and element documentation and for typed extended attributes; the engine calls ar
   rewritten in our own `lcd` extension; Image attributes and embedded bytes are not imported (reported).
 - **Exports and MCP:** the elements table gains one column per attribute when there are definitions. Eight MCP tools: `get_bpmn_docs`,
   `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`,
-  `export_bpmn_attributes`, `import_bpmn_attributes` (125 tools in all).
+  `export_bpmn_attributes`, `import_bpmn_attributes` (128 tools in all).
 - **Wording and limits:** rich text is a documented subset; no tables, images or font styling; attribute schema manager is a list and form;
   the window was not tried by hand (release build not opened) and Office files were not opened; see [80](80-bpmn-documentation.md).
+
+## BPMN properties, transforms and flow markers (docs/82)
+
+2026-12-24. Process > BPMN Properties (ribbon command **BPMN Properties**, id `bpmnProps`, Process > Verify, and the shape/connection context menu)
+opens a window over the selected BPMN element or sequence flow; the engine calls are `Engine::get_bpmn_properties`, `set_bpmn_properties` and
+`transform_bpmn_element` in `layoutcraft-engine/src/bpmn_props_engine.rs`, with the pure notation transforms and marker rule in
+`layoutcraft-bpmn/src/notation.rs`.
+
+- **Properties:** dedicated fields for task type and loop, sub-process type and loop when collapsed, call activity reusable target and loop,
+  event position, trigger (with the trigger signs the stencil can show for that kind of event), interrupting for start and boundary events,
+  timer kind and value, condition for a conditional event, reference picker for message, signal, error and escalation events, gateway type,
+  default flow on activities and gateways, and condition plus default flag on sequence flows. Reference and target pickers list the roots in the
+  page's exported model; a name or id can also be typed. Saving writes the rows in one undo step.
+- **Transforms:** to task, to sub-process, to call activity, task type, sub-process type, event position, trigger, interrupting, loop type and
+  gateway type. A transform replaces the shape by the matching BPMN stencil master, keeping Shape Data (including documentation and attributes),
+  style, text, z-order and connectors; the window selects the new shape id. Refused transforms and values change nothing; unsupported
+  combinations (for example an expanded sub-process transformed while it holds shapes) are refused with a sentence.
+- **Markers:** the default sequence flow gets the slash line end (9) at its start, a conditional flow the hollow diamond (22); set at BPMN
+  import and refreshed when condition or default changes. They are ordinary line ends, so every exporter and the saved file show them.
+- **MCP:** `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (128 tools in all).
+- **Limits:** root definitions are not edited here; an expanded sub-process has no repeat marker in this notation; the window and markers were
+  not checked by eye in a release build and nothing was compared with Bizagi Modeler or Visio; see [82](82-bpmn-properties.md).

@@ -30,52 +30,68 @@ fn keep_cell(name: &str) -> bool {
 /// Split the own part of a shape (before its `<Shapes>`) into what is kept.
 fn scan_own(shape: &str) -> Kept {
     let mut kept = Kept::default();
-    let own_end = shape.find("<Shapes").unwrap_or(shape.len());
-    let own = &shape[..own_end];
-    let Some(open_end) = own.find('>') else { return kept };
-    let open_tag = &own[..=open_end];
-    for style in ["LineStyle", "FillStyle", "TextStyle"] {
-        let key = format!(" {style}='");
-        if let Some(at) = open_tag.find(&key) {
-            let value_start = at + key.len();
-            if let Some(len) = open_tag[value_start..].find('\'') {
-                kept.attrs.push_str(&format!(" {style}='{}'", &open_tag[value_start..value_start + len]));
+    let shapes_start = shape.find("<Shapes").unwrap_or(shape.len());
+    let after_shapes = shape.rfind("</Shapes>").map(|at| at + "</Shapes>".len()).filter(|at| *at > shapes_start);
+    let mut scan = |own: &str, first: bool, kept: &mut Kept| -> bool {
+        let mut at;
+        if first {
+            let Some(open_end) = own.find('>') else { return false };
+            let open_tag = &own[..=open_end];
+            for style in ["LineStyle", "FillStyle", "TextStyle"] {
+                let key = format!(" {style}='");
+                if let Some(at) = open_tag.find(&key) {
+                    let value_start = at + key.len();
+                    if let Some(len) = open_tag[value_start..].find('\'') {
+                        kept.attrs.push_str(&format!(" {style}='{}'", &open_tag[value_start..value_start + len]));
+                    }
+                }
+            }
+            at = open_end + 1;
+        } else {
+            at = 0;
+        }
+        while at < own.len() {
+            let Some(rel) = own[at..].find('<') else { break };
+            let start = at + rel;
+            let rest = &own[start..];
+            if rest.starts_with("<Cell ") {
+                let Some(end) = rest.find("/>").map(|e| e + 2).or_else(|| rest.find("</Cell>").map(|e| e + 7)) else { break };
+                let tag = &rest[..end];
+                let name = tag.find(" N='").and_then(|i| tag[i + 4..].find('\'').map(|j| &tag[i + 4..i + 4 + j])).unwrap_or("");
+                if keep_cell(name) {
+                    kept.cells.push_str(tag);
+                }
+                at = start + end;
+            } else if rest.starts_with("<Section ") {
+                let Some(end) = rest.find("</Section>").map(|e| e + "</Section>".len()) else { break };
+                let tag = &rest[..end];
+                let name = tag.find(" N='").and_then(|i| tag[i + 4..].find('\'').map(|j| &tag[i + 4..i + 4 + j])).unwrap_or("");
+                if matches!(name, "Character" | "Paragraph" | "Tabs" | "Property" | "User" | "Hyperlink") {
+                    kept.sections.push_str(tag);
+                }
+                at = start + end;
+            } else if rest.starts_with("<Text>") || rest.starts_with("<Text ") {
+                let Some(end) = rest.find("</Text>").map(|e| e + "</Text>".len()) else { break };
+                kept.text = rest[..end].to_string();
+                at = start + end;
+            } else {
+                // some other element (a self-closing tag or an element with a body): skip over it
+                let Some(gt) = rest.find('>') else { break };
+                at = if rest[..gt].ends_with('/') { start + gt + 1 } else {
+                    let name: String = rest[1..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                    let close = format!("</{name}>");
+                    rest.find(&close).map_or(start + gt + 1, |e| start + e + close.len())
+                };
             }
         }
-    }
-    let mut at = open_end + 1;
-    while at < own.len() {
-        let Some(rel) = own[at..].find('<') else { break };
-        let start = at + rel;
-        let rest = &own[start..];
-        if rest.starts_with("<Cell ") {
-            let Some(end) = rest.find("/>").map(|e| e + 2).or_else(|| rest.find("</Cell>").map(|e| e + 7)) else { break };
-            let tag = &rest[..end];
-            let name = tag.find(" N='").and_then(|i| tag[i + 4..].find('\'').map(|j| &tag[i + 4..i + 4 + j])).unwrap_or("");
-            if keep_cell(name) {
-                kept.cells.push_str(tag);
-            }
-            at = start + end;
-        } else if rest.starts_with("<Section ") {
-            let Some(end) = rest.find("</Section>").map(|e| e + "</Section>".len()) else { break };
-            let tag = &rest[..end];
-            let name = tag.find(" N='").and_then(|i| tag[i + 4..].find('\'').map(|j| &tag[i + 4..i + 4 + j])).unwrap_or("");
-            if matches!(name, "Character" | "Paragraph" | "Tabs" | "Property" | "User" | "Hyperlink") {
-                kept.sections.push_str(tag);
-            }
-            at = start + end;
-        } else if rest.starts_with("<Text>") || rest.starts_with("<Text ") {
-            let Some(end) = rest.find("</Text>").map(|e| e + "</Text>".len()) else { break };
-            kept.text = rest[..end].to_string();
-            at = start + end;
-        } else {
-            // some other element (a self-closing tag or an element with a body): skip over it
-            let Some(gt) = rest.find('>') else { break };
-            at = if rest[..gt].ends_with('/') { start + gt + 1 } else {
-                let name: String = rest[1..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-                let close = format!("</{name}>");
-                rest.find(&close).map_or(start + gt + 1, |e| start + e + close.len())
-            };
+        true
+    };
+    if scan(&shape[..shapes_start], true, &mut kept) {
+        // a group shape can carry its own sections after its child shapes (Shape Data written there): those are the outer shape's too
+        if let Some(after) = after_shapes {
+            let tail = &shape[after..];
+            let end = tail.rfind("</Shape>").unwrap_or(tail.len());
+            scan(&tail[..end], false, &mut kept);
         }
     }
     kept

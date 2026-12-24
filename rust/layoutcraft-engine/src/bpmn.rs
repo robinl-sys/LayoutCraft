@@ -1196,7 +1196,18 @@ impl Engine {
                 }
             };
             let style = match link.kind {
-                LinkKind::Sequence => json!({"endArrow": 4}),
+                LinkKind::Sequence => {
+                    // the default flow carries the slash at its start, one with a condition the hollow diamond (BP-77)
+                    let details = plan.details.get(&link.id).map(Vec::as_slice).unwrap_or(&[]);
+                    let is_default = details.iter().any(|(name, value)| *name == "BPMN_Default" && value.trim().eq_ignore_ascii_case("true"));
+                    let has_condition = details.iter().any(|(name, value)| *name == "BPMN_Condition" && !value.trim().is_empty());
+                    let begin = match notation::flow_marker(is_default, has_condition) {
+                        notation::FlowMarker::None => 0,
+                        notation::FlowMarker::DefaultSlash => 9,
+                        notation::FlowMarker::ConditionalDiamond => 22,
+                    };
+                    json!({"endArrow": 4, "beginArrow": begin})
+                }
                 LinkKind::Message => json!({"pattern": 2, "beginArrow": 20, "endArrow": 14}),
                 LinkKind::Association => json!({"pattern": 3, "endArrow": 0}),
                 LinkKind::DataAssociation => json!({"pattern": 3, "endArrow": 1}),

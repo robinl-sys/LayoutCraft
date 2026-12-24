@@ -384,3 +384,19 @@ simulation defaults.
   `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers`), 134 tools in all.
 - **Simulation:** the definitions are returned as `defaultResources` for the later simulation Level 3 (SIM-30); Level 3 itself is
   not built. Limits: not checked by eye in a release build, not compared with Bizagi Modeler or Visio; see [84](84-bpmn-performers.md).
+
+## BPMN multi-page export and data/collaboration drawing (docs/85)
+
+2026-12-24. Multi-page `.bpmn` export behaviour, data input/output drawing and event data associations.
+
+- **Per-page export:** `BpmnSource` remembers the drawn ids of each imported page; `Engine::export_bpmn(page)` treats elements drawn on
+  other pages as undrawn on this page and keeps them in the written model (only the exported page's diagram is written). A model-wide
+  multi-diagram export command is not built. Hidden-element notes are scoped to the diagram's own process or collaboration.
+- **Data drawing:** process/activity `ioSpecification` data inputs/outputs are drawn from their diagram shapes (Data input/Data output
+  masters) without becoming flow nodes; data input/output associations of activities and events are drawn, and the opened file's raw
+  io associations are kept. The reader's dangling-reference check counts every id in the XML, including raw kept elements.
+- **MIWG:** `cargo xtask bpmn-miwg` on 2026-12-24: 14 pass, 8 partial, 0 fail, 0 lost flow nodes in all 22 local reference files;
+  C.4.0 and C.5.0 pass, C.10.0 loses no node (one note remains for a linked `.sdmn` file not present). The strict test
+  `the_reference_files_are_drawn_and_written_back_without_losing_an_element` passes over the local set. See [77](77-bpmn-miwg.md).
+- **Limits:** per-page export does not reflect edits on other pages of an opened file; linked import files must be beside the opened
+  file; remaining partial loss notes stay; nothing was compared with Bizagi Modeler or Visio; see [85](85-bpmn-multipage.md).

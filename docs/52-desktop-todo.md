@@ -185,6 +185,7 @@ Rows where all three hosts have the feature are left out.
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
 | BPMN performers and resources | `bpmn_performers_page`, definition/assignment methods | Process > Performers window (2026-12-24) | same app (not tried) | `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers` (2026-12-24) |
+| BPMN multi-page export and data/collaboration drawing | `export_bpmn` per-page source merge, data I/O drawing | per-page export keeps other pages' elements in the model (2026-12-24) | same app (not tried) | through `export_bpmn`/`check_bpmn` (2026-12-24) |
 
 Two notes for the people who change the hosts:
 
@@ -637,3 +638,16 @@ six MCP tools were added (134 tools in all).
   not in the German/Spanish engine tables yet.
 - **Not tried by hand** (no release build opened); covered by app frame test
   `process_performers_window_defines_and_assigns_performers_in_one_undo_step`, engine test `tests/bpmn_performers.rs` and MCP tests.
+
+## BPMN multi-page export and data/collaboration drawing (docs/85, 2026-12-24)
+
+Per-page export of a multi-page `.bpmn` now keeps the other pages' elements in the written model (only the exported page's diagram is
+written); process and activity data inputs/outputs and event data associations are drawn and kept; the reader's dangling check
+counts raw kept element ids. See [85](85-bpmn-multipage.md) and the MIWG table in [77](77-bpmn-miwg.md).
+
+- **Built:** per-page drawn sets in `BpmnSource`; process-scoped hidden-element notes; data input/output indexing and drawing from
+  `ioSpecification`; event `dataInputAssociation`/`dataOutputAssociation` links; no duplicate flow items for data inputs/outputs;
+  raw id reference checking; MIWG runner no longer counts the multi-page split note as a loss.
+- **Not built:** a model-wide multi-diagram `.bpmn` export command; linked import files missing beside the file stay unread.
+- **Not tried by hand** (no release build opened); covered by engine tests `tests/bpmn_multipage.rs`, the strict MIWG test when
+  `.cache/miwg-bpmn` exists, and existing BPMN/documentation/MCP/app suites.

@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- BPMN multi-page export and data/collaboration drawing: exporting one page of a multi-page file keeps the other pages' elements in the written model; hidden-element notes follow the diagram's process; process/activity data inputs/outputs and event data associations are drawn and kept; raw kept ids no longer look dangling to the reference check.
 - BPMN performers and resources: Process > Performers defines Role and Entity performers with a name and description, assigns them to a process (pool) and to activities, shows them in process documentation and the elements table, reads and writes standard `.bpmn` `<resource>` roots and performer references, and exposes the definitions as default simulation resources.
 - MCP tools `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers` and `set_bpmn_element_performers` (134 tools in all).
 - BPMN connection rules and drawing advice: while a connector is pulled from a BPMN shape, legal targets are outlined and an illegal one is refused with the reason; Check Process gains message-flow endpoint, same-pool/process and no-pool checks, event-based start gateway incoming checks, always-interrupting boundary triggers and cancel host checks, and same-scope boundary hosts.

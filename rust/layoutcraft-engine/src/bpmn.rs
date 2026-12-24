@@ -43,7 +43,9 @@ impl BpmnImport {
 /// page stays deleted.
 pub(crate) struct BpmnSource {
     defs: Definitions,
-    drawn: HashSet<String>,
+    /// The elements drawn on each page the file was imported onto; an export of one page treats the other pages' elements as
+    /// not drawn on that page, so the source model keeps them (docs/85-bpmn-multipage.md).
+    pages: Vec<HashSet<String>>,
 }
 
 /// One thing to draw: a shape in pixels, y down, absolute on the page.
@@ -444,16 +446,50 @@ struct Index<'a> {
     lanes: HashMap<&'a str, &'a Lane>,
     data: HashMap<&'a str, (&'a str, Option<&'a str>, DataKind, bool)>,
     stores: HashMap<&'a str, Option<&'a str>>,
+    /// Process, activity and event data inputs/outputs (their names, kind and isCollection), by id.
+    io_data: HashMap<&'a str, (String, DataKind, bool)>,
     artifacts: HashMap<&'a str, &'a Artifact>,
     flows: Vec<(&'a str, &'a SequenceFlow)>,
 }
 
+fn collect_io<'a>(element: &'a Element, index: &mut Index<'a>) {
+    match element.name.local.as_str() {
+        "ioSpecification" => {
+            for child in element.elements() {
+                collect_io(child, index);
+            }
+        }
+        "dataInput" | "dataOutput" => {
+            if let Some(id) = element.attr("id") {
+                let kind = if element.name.local == "dataInput" { DataKind::Input } else { DataKind::Output };
+                let collection = element.attr("isCollection") == Some("true");
+                let name = element.attr("name").map(str::to_string).unwrap_or_else(|| id.to_string());
+                index.io_data.insert(id, (name, kind, collection));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn collect_content<'a>(content: &'a FlowContent, index: &mut Index<'a>, process_of: &mut HashMap<&'a str, &'a str>, owner: &'a str) {
+    for head in &content.head {
+        collect_io(head, index);
+    }
     for item in &content.items {
         match item {
             FlowItem::Node(node) => {
                 index.nodes.insert(&node.id, node);
                 process_of.insert(&node.id, owner);
+                if let Some(activity) = node.kind.activity() {
+                    for element in &activity.io {
+                        collect_io(element, index);
+                    }
+                }
+                if let NodeKind::Event(event) = &node.kind {
+                    for element in &event.io {
+                        collect_io(element, index);
+                    }
+                }
                 if let NodeKind::SubProcess(sub) = &node.kind {
                     collect_content(&sub.content, index, process_of, owner);
                 }
@@ -521,6 +557,9 @@ fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&st
             Some((Spec::Data { kind: *kind, collection: *collection }, name.unwrap_or_default().to_string(), "dataObject".to_string()))
         } else if let Some(name) = index.stores.get(target) {
             Some((Spec::DataStore, name.unwrap_or_default().to_string(), "dataStoreReference".to_string()))
+        } else if let Some((name, kind, collection)) = index.io_data.get(target) {
+            let type_name = if *kind == DataKind::Input { "dataInput" } else { "dataOutput" };
+            Some((Spec::Data { kind: *kind, collection: *collection }, name.clone(), type_name.to_string()))
         } else if let Some(artifact) = index.artifacts.get(target) {
             match artifact {
                 Artifact::TextAnnotation { text, .. } => Some((Spec::TextAnnotation, text.clone(), "textAnnotation".to_string())),
@@ -536,13 +575,26 @@ fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&st
             plan.items.push(Item { id: target.to_string(), type_name, spec, rect, name, label_rect });
         }
     }
-    // what the diagram does not show is not drawn: say which (only the processes of this diagram's collaboration)
-    let diagram_processes: HashSet<&str> = defs
-        .collaborations()
-        .filter(|collaboration| diagram.plane.bpmn_element.as_deref() == Some(collaboration.id.as_str()))
-        .flat_map(|collaboration| collaboration.participants.iter())
-        .filter_map(|participant| participant.process_ref.as_deref())
-        .collect();
+    // what the diagram does not show is not drawn: say which (only the processes of this diagram: a collaboration's participants,
+    // or the process the diagram plane names; a single-process diagram must not report another process's elements as hidden)
+    let shown = diagram.plane.bpmn_element.as_deref();
+    let mut diagram_processes: HashSet<&str> = HashSet::new();
+    if let Some(shown) = shown {
+        if defs.collaborations().any(|collaboration| collaboration.id == shown) {
+            for collaboration in defs.collaborations().filter(|collaboration| collaboration.id == shown) {
+                for participant in &collaboration.participants {
+                    if let Some(process_ref) = participant.process_ref.as_deref() {
+                        diagram_processes.insert(process_ref);
+                    }
+                }
+            }
+        } else if defs.processes().any(|process| process.id == shown) {
+            diagram_processes.insert(shown);
+        } else if let Some(owner) = process_of.get(shown) {
+            // a diagram of a sub-process belongs to its process; the hidden nodes listed are those of that process
+            diagram_processes.insert(owner);
+        }
+    }
     let mut hidden: Vec<&str> = index
         .nodes
         .keys()
@@ -563,17 +615,48 @@ fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&st
         .filter_map(|item| if let DiItem::Shape(shape) = item { shape.bpmn_element.as_deref().map(|element| (shape.id.as_str(), element)) } else { None })
         .collect();
     // a data association's ends are declared on its activity; the diagram edge usually does not repeat them
-    let mut data_ends: HashMap<&str, (&str, &str)> = HashMap::new();
-    for (&activity_id, node) in &index.nodes {
-        let Some(activity) = node.kind.activity() else { continue };
-        for input in &activity.data_inputs {
-            if let (Some(id), Some(source)) = (input.id.as_deref(), input.sources.first()) {
-                data_ends.insert(id, (source.as_str(), activity_id));
+    let mut data_ends: HashMap<&str, (String, String)> = HashMap::new();
+    for (&node_id, node) in &index.nodes {
+        if let Some(activity) = node.kind.activity() {
+            for input in &activity.data_inputs {
+                if let (Some(id), Some(source)) = (input.id.as_deref(), input.sources.first()) {
+                    data_ends.insert(id, (source.to_string(), node_id.to_string()));
+                }
+            }
+            for output in &activity.data_outputs {
+                if let (Some(id), Some(target)) = (output.id.as_deref(), output.target.as_deref()) {
+                    data_ends.insert(id, (node_id.to_string(), target.to_string()));
+                }
             }
         }
-        for output in &activity.data_outputs {
-            if let (Some(id), Some(target)) = (output.id.as_deref(), output.target.as_deref()) {
-                data_ends.insert(id, (activity_id, target));
+        // data associations of events are raw io elements: a data input comes from the data element and enters the event, an
+        // output leaves the event and goes to the data element
+        if let NodeKind::Event(event) = &node.kind {
+            for element in &event.io {
+                let is_input = element.name.local == "dataInputAssociation";
+                let is_output = element.name.local == "dataOutputAssociation";
+                if !is_input && !is_output {
+                    continue;
+                }
+                let Some(id) = element.attr("id") else { continue };
+                let mut sources = Vec::new();
+                let mut targets = Vec::new();
+                for child in element.elements() {
+                    match child.name.local.as_str() {
+                        "sourceRef" => sources.push(child.text().trim().to_string()),
+                        "targetRef" => targets.push(child.text().trim().to_string()),
+                        _ => {}
+                    }
+                }
+                if is_input {
+                    for source in sources.iter().filter(|source| !source.is_empty()) {
+                        data_ends.insert(id, (source.clone(), node_id.to_string()));
+                    }
+                } else {
+                    for target in targets.iter().filter(|target| !target.is_empty()) {
+                        data_ends.insert(id, (node_id.to_string(), target.clone()));
+                    }
+                }
             }
         }
     }
@@ -588,7 +671,7 @@ fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&st
             Some((LinkKind::Message, ends(&flow.source_ref, &flow.target_ref), flow.name.clone().unwrap_or_default()))
         } else if let Some(Artifact::Association { source_ref, target_ref, .. }) = index.artifacts.get(target) {
             Some((LinkKind::Association, ends(source_ref, target_ref), String::new()))
-        } else if let Some(&(from, to)) = data_ends.get(target) {
+        } else if let Some((from, to)) = data_ends.get(target) {
             Some((LinkKind::DataAssociation, ends(from, to), String::new()))
         } else {
             // a data association of an event (or a conversation or choreography link): its ends are the diagram shapes the edge names
@@ -961,15 +1044,16 @@ impl Engine {
             }
             return Err(format!("The file has nothing to draw.{}", if base_losses.is_empty() { String::new() } else { format!(" ({})", base_losses.join(" ")) }));
         }
-        let mut drawn: HashSet<String> = HashSet::new();
+        let mut drawn_pages: Vec<HashSet<String>> = Vec::new();
         let mut shapes = 0usize;
         let mut connectors = 0usize;
         let mut made_pages = 0usize;
         let mut losses = Vec::new();
         let mut placed = Landed::default();
         for (page_index, (page_name, plan)) in plans.iter().enumerate() {
-            drawn.extend(plan.items.iter().map(|item| item.id.clone()));
+            let mut drawn: HashSet<String> = plan.items.iter().map(|item| item.id.clone()).collect();
             drawn.extend(plan.links.iter().map(|link| link.id.clone()));
+            drawn_pages.push(drawn);
             let mut page_losses = if page_index == 0 { std::mem::take(&mut base_losses) } else { Vec::new() };
             let page_name = if made_pages == 0 { page_name.clone() } else { self.unique_page_name(page_name) };
             let page_notes: Vec<String> = if multiple { plan.notes.iter().map(|note| format!("Page \"{page_name}\": {note}")).collect() } else { plan.notes.clone() };
@@ -1027,7 +1111,7 @@ impl Engine {
         if !docs_meta.is_empty() {
             self.write_bpmn_meta(&docs_meta, false)?;
         }
-        self.bpmn_source = Some(BpmnSource { defs, drawn });
+        self.bpmn_source = Some(BpmnSource { defs, pages: drawn_pages });
         Ok(BpmnImport { page: 0, pages: made_pages, shapes, connectors, losses })
     }
 
@@ -2529,7 +2613,35 @@ impl Engine {
                 node.incoming.push(out.id.clone());
             }
         }
-        // a connector between data and an activity is that activity's input or output, by its direction
+        // a connector between data and an activity is that activity's input or output, by its direction; a connector to an
+        // event's data association is kept through the event's own io elements (merged from the opened file)
+        let source_event_assocs: HashSet<String> = self
+            .bpmn_source
+            .as_ref()
+            .map(|source| {
+                fn walk(content: &FlowContent, out: &mut HashSet<String>) {
+                    for node in content.nodes() {
+                        if let NodeKind::Event(event) = &node.kind {
+                            for element in &event.io {
+                                if matches!(element.name.local.as_str(), "dataInputAssociation" | "dataOutputAssociation") {
+                                    if let Some(id) = element.attr("id") {
+                                        out.insert(id.to_string());
+                                    }
+                                }
+                            }
+                        }
+                        if let NodeKind::SubProcess(sub) = &node.kind {
+                            walk(&sub.content, out);
+                        }
+                    }
+                }
+                let mut out = HashSet::new();
+                for process in source.defs.processes() {
+                    walk(&process.content, &mut out);
+                }
+                out
+            })
+            .unwrap_or_default();
         let mut on_activity: HashSet<usize> = HashSet::new();
         for (n, out) in outs.iter().enumerate() {
             if out.kind != LinkKind::DataAssociation {
@@ -2543,6 +2655,12 @@ impl Engine {
             }
             let data_id = drawn[data].id.clone();
             let Some(node) = flow_nodes.get_mut(&other) else { continue };
+            if matches!(node.kind, NodeKind::Event(_)) {
+                if source_event_assocs.contains(&out.id) {
+                    on_activity.insert(n);
+                }
+                continue;
+            }
             let activity = match &mut node.kind {
                 NodeKind::Task(_, activity) | NodeKind::CallActivity { activity, .. } => activity,
                 NodeKind::SubProcess(sub) => &mut sub.activity,
@@ -2571,6 +2689,9 @@ impl Engine {
                 continue;
             }
             let item = match d.spec {
+                // data inputs/outputs of a process or activity are drawn from their ioSpecification and kept there as written;
+                // they are not flow elements of their own
+                Spec::Data { kind: DataKind::Input, .. } | Spec::Data { kind: DataKind::Output, .. } => continue,
                 Spec::Data { .. } => {
                     let object = Simple { id: format!("DataObject_{}", drawn[k].id), name: (!drawn[k].name.is_empty()).then(|| drawn[k].name.clone()), common: Common::default() };
                     keyed.push((k, FlowItem::DataObject(object.clone())));
@@ -2652,7 +2773,8 @@ impl Engine {
             defs.roots.insert(0, Root::Collaboration(collaboration));
         }
         if let Some(source) = &self.bpmn_source {
-            merge_source(&mut defs, &source.defs, &source.drawn, &mut notes);
+            let drawn_on_page: HashSet<String> = source.pages.get(page).cloned().unwrap_or_default();
+            merge_source(&mut defs, &source.defs, &drawn_on_page, &mut notes);
         }
         apply_details(&mut defs, &detail_rows);
         name_references(&mut defs, &detail_rows, &mut notes);

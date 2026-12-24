@@ -14,6 +14,7 @@ layoutcraft-bpmn = { path = "../layoutcraft-bpmn" }
 layoutcraft-model = { path = "../layoutcraft-model" }
 layoutcraft-vsdx = { path = "../layoutcraft-vsdx" }
 layoutcraft-render = { path = "../layoutcraft-render" }
+layoutcraft-sim = { path = "../layoutcraft-sim" }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 roxmltree = "0.21"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

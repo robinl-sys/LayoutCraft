@@ -346,6 +346,9 @@
       },
       {
        "id": "checkProcess"
+      },
+      {
+       "id": "simulateProcess"
       }
      ]
     }
@@ -616,6 +619,7 @@
   "insertPicture": "picture",
   "checkDiagram": "check",
   "checkProcess": "check",
+  "simulateProcess": "check",
   "compareBtn": "compare",
   "insertTextBox": "text-box",
   "pageSetup": "page-setup",

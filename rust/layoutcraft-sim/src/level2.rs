@@ -1,0 +1,559 @@
+//! Level 2, time analysis: tokens arrive over time, activities take a sampled service time and the result reports throughput times
+//! (docs/79-simulation.md).
+//!
+//! A discrete-event queue advances the simulated clock in minutes; no clock of the machine is read and no thread is used. Activities have
+//! unlimited capacity at this level, so a token starts its service as soon as it arrives (waiting time at an activity is zero); waiting that
+//! does occur is a token held at a parallel join. Resources and their queues come with Level 3.
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, VecDeque};
+
+use layoutcraft_bpmn::model::Process;
+
+use crate::graph::{NodeKind, ProcessGraph};
+use crate::level1::{
+    pick_flow, validate_and_compute_weights, validate_trigger_counts, EndEventResult, FlowResult, GatewayWeights, Stuck, DEFAULT_MAX_STEPS,
+    DEFAULT_MAX_TOKENS, DEFAULT_SEED,
+};
+use crate::rng::Rng;
+use crate::{Error, Note, Parameters};
+
+/// The default maximum simulated time, in minutes (about two years of continuous running).
+pub const DEFAULT_MAX_TIME: f64 = 1_000_000.0;
+
+/// Options of a Level 2 run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Level2Options {
+    /// Seed of the random generator that chooses routes and draws durations and arrival intervals.
+    pub seed: u64,
+    /// How many nodes one token may visit; reaching it stops the run with an error.
+    pub max_steps: u64,
+    /// How many tokens the run may create in all; reaching it stops the run with an error.
+    pub max_tokens: u64,
+    /// The latest simulated time, in minutes, an event may be scheduled at; going past it stops the run with an error.
+    pub max_time: f64,
+}
+
+impl Default for Level2Options {
+    fn default() -> Self {
+        Self { seed: DEFAULT_SEED, max_steps: DEFAULT_MAX_STEPS, max_tokens: DEFAULT_MAX_TOKENS, max_time: DEFAULT_MAX_TIME }
+    }
+}
+
+/// Minimum, maximum, mean and sum of a set of values, and how many there were.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stats {
+    pub count: u64,
+    pub min: f64,
+    pub max: f64,
+    pub mean: f64,
+    pub sum: f64,
+}
+
+/// Time spent at one activity (task, sub-process, call activity or intermediate event).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivityTimeResult {
+    pub id: String,
+    pub name: Option<String>,
+    /// The BPMN element name: a task type, `subProcess`, `callActivity`, `intermediateCatchEvent` or `intermediateThrowEvent`.
+    pub kind: &'static str,
+    /// Tokens that entered the activity.
+    pub tokens: u64,
+    /// Time between arriving and starting service, in minutes. None when no token entered. At Level 2 an activity has unlimited capacity,
+    /// so this is zero for every token; it becomes meaningful with resources in Level 3.
+    pub wait: Option<Stats>,
+    /// Service time sampled for each token, in minutes.
+    pub service: Option<Stats>,
+    /// Time between arriving at the activity and leaving it (wait plus service), in minutes.
+    pub throughput: Option<Stats>,
+}
+
+/// The result of a Level 2 run (time analysis).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Level2Results {
+    pub seed: u64,
+    /// Tokens generated at the top-level start events (the sum of their trigger counts).
+    pub trigger_tokens: u64,
+    /// Tokens created in all: the trigger tokens plus the tokens forked by splits and sub-process entries.
+    pub tokens_created: u64,
+    /// Tokens that reached a top-level end event.
+    pub finished_tokens: u64,
+    /// Tokens that stopped at a dead end or wait at a parallel join.
+    pub unfinished_tokens: u64,
+    /// Whether every token generated or forked finished (`unfinished_tokens == 0`).
+    pub all_finished: bool,
+    /// Time from a token's arrival at its top-level start event to its reaching a top-level end event, in minutes, over finished tokens.
+    /// None when no token finished.
+    pub throughput: Option<Stats>,
+    /// The simulated time, in minutes, at which the last token finished at a top-level end event. None when no token finished.
+    pub makespan: Option<f64>,
+    /// One entry per sequence flow, in graph order.
+    pub flows: Vec<FlowResult>,
+    /// One entry per task, sub-process, call activity and intermediate event, in graph order.
+    pub activities: Vec<ActivityTimeResult>,
+    /// One entry per end event, in graph order.
+    pub end_events: Vec<EndEventResult>,
+    /// Only the elements where tokens did not finish.
+    pub stuck: Vec<Stuck>,
+    /// Things the graph or the run did that the person should know; not errors.
+    pub notes: Vec<Note>,
+}
+
+/// Runs Level 2 (time analysis) on `process` with `parameters` and `options`.
+pub fn simulate_level2(process: &Process, parameters: &Parameters, options: &Level2Options) -> Result<Level2Results, Error> {
+    let graph = ProcessGraph::from_process(process)?;
+    let weights = validate_and_compute_weights(&graph, parameters)?;
+    validate_trigger_counts(&graph, parameters)?;
+    validate_durations(&graph, parameters)?;
+    validate_inter_arrivals(&graph, parameters)?;
+    Runner::new(&graph, &weights, parameters, *options).run()
+}
+
+/// Whether an activity node takes a service time of its own: a task, a call activity or an empty embedded sub-process. An embedded
+/// sub-process with content is timed by its internal activities and an intermediate event takes no time at this level.
+fn needs_duration(kind: &NodeKind) -> bool {
+    match kind {
+        NodeKind::Activity { kind, entry } => entry.is_empty() && !matches!(*kind, "intermediateCatchEvent" | "intermediateThrowEvent"),
+        _ => false,
+    }
+}
+
+fn validate_durations(graph: &ProcessGraph, parameters: &Parameters) -> Result<(), Error> {
+    for (id, duration) in &parameters.durations {
+        let Some(node) = graph.nodes.iter().find(|node| &node.id == id) else {
+            return Err(Error::InvalidParameter {
+                element: id.clone(),
+                message: "A duration was given for an element that is not an activity of the process.".to_string(),
+            });
+        };
+        if !needs_duration(&node.kind) {
+            return Err(Error::InvalidParameter {
+                element: id.clone(),
+                message: "A duration was given for an element that has no service time of its own; only tasks, call activities and empty sub-processes take a duration.".to_string(),
+            });
+        }
+        duration
+            .validate()
+            .map_err(|error| Error::InvalidParameter { element: id.clone(), message: format!("The duration is not valid: {error}") })?;
+    }
+    for node in &graph.nodes {
+        if needs_duration(&node.kind) && !parameters.durations.contains_key(&node.id) {
+            return Err(Error::InvalidParameter {
+                element: node.id.clone(),
+                message: "The activity has no service time; set its duration.".to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_inter_arrivals(graph: &ProcessGraph, parameters: &Parameters) -> Result<(), Error> {
+    for (id, interval) in &parameters.inter_arrivals {
+        if !graph.starts.iter().any(|&start| &graph.nodes[start].id == id) {
+            return Err(Error::InvalidParameter {
+                element: id.clone(),
+                message: "An inter-arrival was given for an element that is not a top-level start event.".to_string(),
+            });
+        }
+        interval
+            .validate()
+            .map_err(|error| Error::InvalidParameter { element: id.clone(), message: format!("The inter-arrival is not valid: {error}") })?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Token {
+    at: usize,
+    via: Option<usize>,
+    steps: u64,
+    /// The simulated time at which this token arrived at its top-level start event; forked and joined tokens keep the earliest one.
+    start_time: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Event {
+    time: f64,
+    seq: u64,
+    token: Token,
+}
+
+impl PartialEq for Event {
+    fn eq(&self, other: &Self) -> bool {
+        self.time.total_cmp(&other.time) == Ordering::Equal && self.seq == other.seq
+    }
+}
+impl Eq for Event {}
+
+impl Ord for Event {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Reversed for the max-heap of BinaryHeap: the earliest time, then the earliest event, comes out first.
+        other.time.total_cmp(&self.time).then_with(|| other.seq.cmp(&self.seq))
+    }
+}
+impl PartialOrd for Event {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct StatsAcc {
+    count: u64,
+    min: f64,
+    max: f64,
+    sum: f64,
+}
+
+impl StatsAcc {
+    fn add(&mut self, value: f64) {
+        if self.count == 0 {
+            self.min = value;
+            self.max = value;
+        } else {
+            self.min = self.min.min(value);
+            self.max = self.max.max(value);
+        }
+        self.count += 1;
+        self.sum += value;
+    }
+
+    fn finish(&self) -> Option<Stats> {
+        (self.count > 0).then(|| Stats { count: self.count, min: self.min, max: self.max, mean: self.sum / self.count as f64, sum: self.sum })
+    }
+}
+
+struct Runner<'a> {
+    graph: &'a ProcessGraph,
+    weights: &'a GatewayWeights,
+    parameters: &'a Parameters,
+    options: Level2Options,
+    rng: Rng,
+    heap: BinaryHeap<Event>,
+    seq: u64,
+    flow_counts: Vec<u64>,
+    visits: Vec<u64>,
+    waits: Vec<StatsAcc>,
+    services: Vec<StatsAcc>,
+    activity_throughput: Vec<StatsAcc>,
+    stuck: Vec<u64>,
+    stuck_reason: Vec<Option<&'static str>>,
+    /// At a parallel gateway with several incoming flows: for each incoming flow, the start times of the tokens waiting on it.
+    pending: Vec<Vec<VecDeque<f64>>>,
+    created: u64,
+    finished: u64,
+    process_throughput: StatsAcc,
+    last_finish: Option<f64>,
+}
+
+impl<'a> Runner<'a> {
+    fn new(graph: &'a ProcessGraph, weights: &'a GatewayWeights, parameters: &'a Parameters, options: Level2Options) -> Self {
+        let count = graph.nodes.len();
+        let pending = graph
+            .nodes
+            .iter()
+            .map(|node| {
+                if matches!(node.kind, NodeKind::ParallelGateway) && node.incoming.len() > 1 {
+                    vec![VecDeque::new(); node.incoming.len()]
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
+        Self {
+            graph,
+            weights,
+            parameters,
+            options,
+            rng: Rng::seeded(options.seed),
+            heap: BinaryHeap::new(),
+            seq: 0,
+            flow_counts: vec![0; graph.flows.len()],
+            visits: vec![0; count],
+            waits: vec![StatsAcc::default(); count],
+            services: vec![StatsAcc::default(); count],
+            activity_throughput: vec![StatsAcc::default(); count],
+            stuck: vec![0; count],
+            stuck_reason: vec![None; count],
+            pending,
+            created: 0,
+            finished: 0,
+            process_throughput: StatsAcc::default(),
+            last_finish: None,
+        }
+    }
+
+    fn mark_stuck(&mut self, index: usize, reason: &'static str) {
+        self.stuck[index] += 1;
+        if self.stuck_reason[index].is_none() {
+            self.stuck_reason[index] = Some(reason);
+        }
+    }
+
+    fn check_token_limit(&self, element: &str) -> Result<(), Error> {
+        if self.created > self.options.max_tokens {
+            return Err(Error::LimitReached { element: element.to_string(), limit: self.options.max_tokens, what: "tokens in all" });
+        }
+        Ok(())
+    }
+
+    fn check_time(&self, element: &str, time: f64) -> Result<(), Error> {
+        if !time.is_finite() || time > self.options.max_time {
+            return Err(Error::TimeLimitReached { element: element.to_string(), limit: self.options.max_time });
+        }
+        Ok(())
+    }
+
+    fn schedule(&mut self, node: usize, token: Token, time: f64) -> Result<(), Error> {
+        let element = self.graph.nodes[node].id.clone();
+        self.check_time(&element, time)?;
+        let seq = self.seq;
+        self.seq += 1;
+        self.heap.push(Event { time, seq, token: Token { at: node, ..token } });
+        Ok(())
+    }
+
+    /// Sends `token` along one sequence flow at `time`: counts the flow and schedules the token at the target.
+    fn send_along(&mut self, flow_index: usize, token: Token, time: f64) -> Result<(), Error> {
+        self.flow_counts[flow_index] += 1;
+        let target = self.graph.flows[flow_index].target;
+        self.schedule(target, Token { via: Some(flow_index), ..token }, time)
+    }
+
+    /// Sends `token` along every outgoing flow of `source` at `time` (the token is reused for the first flow; the others are forked).
+    fn emit_all(&mut self, source: usize, token: Token, time: f64) -> Result<(), Error> {
+        let outgoing = self.graph.nodes[source].outgoing.clone();
+        if outgoing.is_empty() {
+            self.mark_stuck(source, "no outgoing flow");
+            return Ok(());
+        }
+        let mut flows = outgoing.into_iter();
+        if let Some(first) = flows.next() {
+            self.send_along(first, token, time)?;
+        }
+        for flow_index in flows {
+            self.created += 1;
+            let element = self.graph.nodes[source].id.clone();
+            self.check_token_limit(&element)?;
+            self.send_along(flow_index, token, time)?;
+        }
+        Ok(())
+    }
+
+    /// Sends `token` to every entry start event of an embedded sub-process at `time` (the token is reused for the first entry).
+    fn emit_entry(&mut self, source: usize, entry: &[usize], token: Token, time: f64) -> Result<(), Error> {
+        let mut targets = entry.iter();
+        if let Some(&first) = targets.next() {
+            let next = Token { via: None, ..token };
+            self.schedule(first, next, time)?;
+        }
+        for &target in targets {
+            self.created += 1;
+            let element = self.graph.nodes[source].id.clone();
+            self.check_token_limit(&element)?;
+            self.schedule(target, Token { via: None, ..token }, time)?;
+        }
+        Ok(())
+    }
+
+    fn record_activity(&mut self, index: usize, wait: f64, service: f64) {
+        self.waits[index].add(wait);
+        self.services[index].add(service);
+        self.activity_throughput[index].add(wait + service);
+    }
+
+    fn run(mut self) -> Result<Level2Results, Error> {
+        // Arrivals: the first token of each start event arrives at time 0; each further token arrives one sampled interval after the one
+        // before it. Without an inter-arrival all trigger tokens arrive at time 0.
+        for &start in &self.graph.starts {
+            let id = self.graph.nodes[start].id.clone();
+            let count = self.parameters.trigger_counts.get(&id).copied().unwrap_or(0);
+            let mut arrival = 0.0;
+            for index in 0..count {
+                if index > 0 {
+                    if let Some(interval) = self.parameters.inter_arrivals.get(&id) {
+                        arrival += interval.sample(&mut self.rng);
+                    }
+                }
+                self.created += 1;
+                self.check_token_limit(&id)?;
+                self.check_time(&id, arrival)?;
+                self.schedule(start, Token { at: start, via: None, steps: 0, start_time: arrival }, arrival)?;
+            }
+        }
+        let trigger_tokens = self.created;
+
+        while let Some(event) = self.heap.pop() {
+            let time = event.time;
+            let mut token = event.token;
+            token.steps += 1;
+            if token.steps > self.options.max_steps {
+                return Err(Error::LimitReached {
+                    element: self.graph.nodes[token.at].id.clone(),
+                    limit: self.options.max_steps,
+                    what: "steps for one token",
+                });
+            }
+            let index = token.at;
+            let kind = self.graph.nodes[index].kind.clone();
+            match kind {
+                NodeKind::Start => self.emit_all(index, token, time)?,
+                NodeKind::Activity { kind, entry } => {
+                    self.visits[index] += 1;
+                    if !entry.is_empty() {
+                        self.record_activity(index, 0.0, 0.0);
+                        self.emit_entry(index, &entry, token, time)?;
+                    } else if matches!(kind, "intermediateCatchEvent" | "intermediateThrowEvent") {
+                        self.record_activity(index, 0.0, 0.0);
+                        self.emit_all(index, token, time)?;
+                    } else {
+                        let element = self.graph.nodes[index].id.clone();
+                        let duration = self.parameters.durations.get(&element).ok_or_else(|| Error::InvalidParameter {
+                            element: element.clone(),
+                            message: "The activity has no service time; set its duration.".to_string(),
+                        })?;
+                        let service = duration.sample(&mut self.rng);
+                        let wait = 0.0;
+                        self.record_activity(index, wait, service);
+                        let finish = time + service;
+                        self.check_time(&element, finish)?;
+                        self.emit_all(index, token, finish)?;
+                    }
+                }
+                NodeKind::ExclusiveGateway { .. } => {
+                    let chosen = {
+                        let weights = self.weights[index].as_deref().unwrap_or(&[]);
+                        if weights.is_empty() {
+                            None
+                        } else {
+                            Some(pick_flow(weights, &mut self.rng))
+                        }
+                    };
+                    match chosen {
+                        Some(flow_index) => self.send_along(flow_index, token, time)?,
+                        None => self.mark_stuck(index, "no outgoing flow"),
+                    }
+                }
+                NodeKind::ParallelGateway => {
+                    let incoming = self.graph.nodes[index].incoming.clone();
+                    if incoming.len() <= 1 {
+                        self.emit_all(index, token, time)?;
+                    } else {
+                        let Some(position) = incoming.iter().position(|&flow| Some(flow) == token.via) else {
+                            return Err(Error::InvalidModel {
+                                element: self.graph.nodes[index].id.clone(),
+                                message: format!(
+                                    "A token reached the parallel gateway \"{}\" not by one of its incoming sequence flows.",
+                                    self.graph.nodes[index].id
+                                ),
+                            });
+                        };
+                        self.pending[index][position].push_back(token.start_time);
+                        if self.pending[index].iter().all(|queue| !queue.is_empty()) {
+                            let mut earliest = token.start_time;
+                            for queue in &mut self.pending[index] {
+                                if let Some(start_time) = queue.pop_front() {
+                                    earliest = earliest.min(start_time);
+                                }
+                            }
+                            token.start_time = earliest;
+                            self.emit_all(index, token, time)?;
+                        }
+                    }
+                }
+                NodeKind::End { owner } => {
+                    self.visits[index] += 1;
+                    match owner {
+                        Some(owner_index) => self.emit_all(owner_index, token, time)?,
+                        None => {
+                            self.finished += 1;
+                            self.process_throughput.add(time - token.start_time);
+                            self.last_finish = Some(self.last_finish.map_or(time, |last| last.max(time)));
+                        }
+                    }
+                }
+            }
+        }
+
+        for (index, pending) in self.pending.iter().enumerate() {
+            let waiting: u64 = pending.iter().map(|queue| queue.len() as u64).sum();
+            if waiting > 0 {
+                self.stuck[index] += waiting;
+                if self.stuck_reason[index].is_none() {
+                    self.stuck_reason[index] = Some("waiting at a parallel join");
+                }
+            }
+        }
+
+        let flows = self
+            .graph
+            .flows
+            .iter()
+            .enumerate()
+            .map(|(index, flow)| FlowResult {
+                id: flow.id.clone(),
+                name: flow.name.clone(),
+                source: self.graph.nodes[flow.source].id.clone(),
+                target: self.graph.nodes[flow.target].id.clone(),
+                tokens: self.flow_counts[index],
+            })
+            .collect();
+        let activities = self
+            .graph
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| match &node.kind {
+                NodeKind::Activity { kind, .. } => Some(ActivityTimeResult {
+                    id: node.id.clone(),
+                    name: node.name.clone(),
+                    kind,
+                    tokens: self.visits[index],
+                    wait: self.waits[index].finish(),
+                    service: self.services[index].finish(),
+                    throughput: self.activity_throughput[index].finish(),
+                }),
+                _ => None,
+            })
+            .collect();
+        let end_events = self
+            .graph
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| match &node.kind {
+                NodeKind::End { .. } => Some(EndEventResult { id: node.id.clone(), name: node.name.clone(), tokens: self.visits[index] }),
+                _ => None,
+            })
+            .collect();
+        let stuck: Vec<Stuck> = self
+            .graph
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| self.stuck[*index] > 0)
+            .map(|(index, node)| Stuck {
+                element: node.id.clone(),
+                name: node.name.clone(),
+                tokens: self.stuck[index],
+                reason: self.stuck_reason[index].unwrap_or("no outgoing flow"),
+            })
+            .collect();
+        let unfinished_tokens: u64 = self.stuck.iter().sum();
+
+        Ok(Level2Results {
+            seed: self.options.seed,
+            trigger_tokens,
+            tokens_created: self.created,
+            finished_tokens: self.finished,
+            unfinished_tokens,
+            all_finished: unfinished_tokens == 0,
+            throughput: self.process_throughput.finish(),
+            makespan: self.last_finish,
+            flows,
+            activities,
+            end_events,
+            stuck,
+            notes: self.graph.notes.clone(),
+        })
+    }
+}

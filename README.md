@@ -67,8 +67,9 @@ estimates. What is still missing is listed under [known gaps](docs/07-known-gaps
   files, and from My Shapes — the wider your stencil library, the more of it you can use.
 - **Work beyond Visio:** open and save draw.io and Excalidraw files (draw.io labels, containers and annotation stencils come in as
   themselves), and bring SVG in as a picture or as editable shapes.
-- **BPMN and Bizagi:** open and export `.bpmn` process diagrams, open Bizagi `.bpm` files read-only, and check process diagrams
-  for common mistakes with Process > Check Process.
+- **BPMN and Bizagi:** open and export `.bpmn` process diagrams, open Bizagi `.bpm` files read-only, check process diagrams
+  for common mistakes with Process > Check Process, and run a Level 1 validation or Level 2 time analysis of a BPMN process with
+  Process > Simulate (results are estimates, not a guarantee; [docs/79](docs/79-simulation.md)).
 - **Check your work:** find loose connectors and overlapping shapes, compare two files, list the data on your shapes.
 - **Share the result:** save as `.vsdx`, or export to PDF, PNG, SVG, DXF, draw.io, Excalidraw, a presentation (`.pptx`, one slide per page), a web page, or one read-only HTML file with page tabs and comments.
 - **Bring data in:** a diagram from a CSV table, Mermaid flowcharts and Graphviz DOT and GraphML graphs (File > Open or an AI assistant), AutoCAD drawings, and your table's columns as shape data. Start from a built-in template of our own (flowchart, org chart, timeline, network, floor plan, cross-functional flowchart or basic electrical).
@@ -159,7 +160,7 @@ compatible with. Microsoft and Visio are trademarks of Microsoft Corporation.
 
 ## Use it with an AI assistant (MCP)
 
-LayoutCraft includes a local server (the same program, started with `--mcp`, 107 tools) that lets an AI assistant (for example Claude) work with your drawings. In the app,
+LayoutCraft includes a local server (the same program, started with `--mcp`, 117 tools) that lets an AI assistant (for example Claude) work with your drawings. In the app,
 open **Help > AI assistant (MCP)** to get the settings to paste into your assistant. The assistant can only read and write files
 in the folder you choose, so choose it with care. What the assistant reads
 from your drawings is handled by that assistant's provider. [Setup guide](docs/32-mcp.md).

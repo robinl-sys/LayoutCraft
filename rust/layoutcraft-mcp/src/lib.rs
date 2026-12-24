@@ -2,6 +2,7 @@
 //! it is edited here, together with the tool it describes, and served as is. The retired Node server (last in commit c9aa852) had the same list.
 use std::path::{Component, Path, PathBuf};
 
+use layoutcraft_engine::simulation::{SimulationLevel, SimulationOptions};
 use layoutcraft_engine::{ConnectorRouteStyle, EndTarget, Engine};
 use serde_json::{json, Value};
 
@@ -1121,6 +1122,37 @@ impl Server {
                 let issues = self.engine.check_bpmn(self.page(a)?)?;
                 Ok(pretty(&Value::Array(issues.iter().map(|i| i.to_json()).collect())))
             }
+            "simulate_page" => {
+                let p = self.page(a)?;
+                let level = match a.get("level") {
+                    None | Some(Value::Null) => SimulationLevel::Validation,
+                    Some(Value::String(text)) if text == "validation" => SimulationLevel::Validation,
+                    Some(Value::String(text)) if text == "time" => SimulationLevel::Time,
+                    Some(other) => return Err(format!("level must be \"validation\" or \"time\", not {other}")),
+                };
+                let mut options = match level {
+                    SimulationLevel::Validation => SimulationOptions::validation(),
+                    SimulationLevel::Time => SimulationOptions::time(),
+                };
+                if let Some(given) = a.get("seed").filter(|v| !v.is_null()) {
+                    options.seed = given.as_u64().ok_or("seed must be a whole number, 0 or more")?;
+                }
+                if let Some(given) = a.get("maxSteps").filter(|v| !v.is_null()) {
+                    options.max_steps = given.as_u64().filter(|n| *n > 0).ok_or("maxSteps must be a whole number, 1 or more")?;
+                }
+                if let Some(given) = a.get("maxTokens").filter(|v| !v.is_null()) {
+                    options.max_tokens = given.as_u64().filter(|n| *n > 0).ok_or("maxTokens must be a whole number, 1 or more")?;
+                }
+                if let Some(given) = a.get("maxTime").filter(|v| !v.is_null()) {
+                    options.max_time = given.as_f64().filter(|value| value.is_finite() && *value > 0.0).ok_or("maxTime must be a number greater than 0")?;
+                }
+                let run = self.engine.simulate_page(p, &options)?;
+                if let Some(error) = run.error() {
+                    let shape = error.shape.as_deref().map(|shape| format!(" [shape {shape}]")).unwrap_or_default();
+                    return Err(format!("{}: {}{shape}", error.rule, error.message));
+                }
+                Ok(pretty(&run.to_json()))
+            }
             "check_spelling" => {
                 let all = a.get("allPages").is_some_and(truthy);
                 let p = if all { 0 } else { self.page(a)? };
@@ -1788,7 +1820,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 116);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 117);
         for tool in want["tools"].as_array().unwrap() {
             assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
         }
@@ -2140,6 +2172,70 @@ mod tests {
         assert_eq!(all.as_array().unwrap().len(), 3, "{out}");
         assert_eq!((all[0]["page"].as_u64(), all[2]["page"].as_u64()), (Some(0), Some(1)));
         assert_eq!(all[2]["word"], "recieve");
+    }
+
+    #[test]
+    fn simulate_page_runs_from_shape_data_and_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("lc-sim-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/public/bpmn/minimal-no-diagram.bpmn"), dir.join("in.bpmn")).unwrap();
+        let mut s = Server::new(dir.clone());
+        let (err, out) = call(&mut s, "import_bpmn", json!({"path":"in.bpmn"}));
+        assert!(!err, "{out}");
+        let shapes = |s: &mut Server, bpmn: &str| -> String {
+            let (err, out) = call(s, "find_shapes", json!({"dataName":"BPMN_Id","dataValue":bpmn}));
+            assert!(!err, "{out}");
+            let rows: Value = serde_json::from_str(&out).unwrap();
+            rows.as_array().and_then(|rows| rows.first()).expect("the BPMN shape is found")["id"].as_str().expect("a shape id").to_string()
+        };
+        let start = shapes(&mut s, "s");
+        let task = shapes(&mut s, "t");
+        let before = revision(&mut s);
+
+        // missing parameters are an error result that names the shape
+        let (err, text) = call(&mut s, "simulate_page", json!({}));
+        assert!(err && text.contains("no trigger count") && text.contains(&format!("[shape {start}]")), "{text}");
+        assert_eq!(revision(&mut s), before, "a refused simulation changes nothing");
+
+        assert!(!call(&mut s, "set_shape_data", json!({"id":start,"name":"SIM_TriggerCount","value":"3"})).0);
+        let after_rows = revision(&mut s);
+        let (err, out) = call(&mut s, "simulate_page", json!({"level":"validation","expectedRevision": after_rows}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["level"], "validation");
+        assert_eq!(out["seed"], 1);
+        assert_eq!(out["results"]["triggerTokens"], 3);
+        assert_eq!(out["results"]["finishedTokens"], 3);
+        assert_eq!(out["results"]["allFinished"], true);
+        assert_eq!(out["results"]["activities"][0]["id"], "t");
+        assert_eq!(out["results"]["activities"][0]["tokens"], 3);
+        assert_eq!(revision(&mut s), after_rows, "simulating returns to the same revision");
+
+        // level time needs the task's duration: still an error naming the task shape
+        let (err, text) = call(&mut s, "simulate_page", json!({"level":"time"}));
+        assert!(err && text.contains("no service time") && text.contains(&format!("[shape {task}]")), "{text}");
+        assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_Duration","value":"5 min"})).0);
+        let (err, out) = call(&mut s, "simulate_page", json!({"level":"time","seed":7}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["level"], "time");
+        assert_eq!(out["seed"], 7);
+        assert_eq!(out["results"]["makespan"], 5.0);
+        assert_eq!(out["results"]["throughput"]["mean"], 5.0);
+        assert_eq!(out["results"]["activities"][0]["service"]["min"], 5.0);
+        assert_eq!(out["results"]["activities"][0]["wait"]["max"], 0.0);
+
+        assert!(call(&mut s, "simulate_page", json!({"level":"speed"})).0, "an unknown level is refused");
+        assert!(call(&mut s, "simulate_page", json!({"maxSteps":0})).0, "maxSteps must be at least 1");
+        assert!(call(&mut s, "simulate_page", json!({"maxTokens":-1})).0, "maxTokens must be a whole number");
+        assert!(call(&mut s, "simulate_page", json!({"maxTime":0})).0, "maxTime must be greater than 0");
+        assert!(call(&mut s, "simulate_page", json!({"seed":-1})).0, "seed must be a whole number");
+        assert!(call(&mut s, "simulate_page", json!({"page":3})).0, "a page that does not exist is refused");
+
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        let (err, text) = call(&mut s, "simulate_page", json!({}));
+        assert!(err && text.contains("no BPMN process"), "a page without a BPMN process is explained: {text}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

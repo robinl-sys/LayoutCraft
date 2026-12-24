@@ -1,0 +1,327 @@
+//! Level 2 (time analysis) on small hand-written BPMN processes of our own (docs/79-simulation.md).
+use layoutcraft_bpmn::model::Process;
+use layoutcraft_sim::{
+    simulate_level2, ActivityTimeResult, Distribution, Error, FlowResult, Level2Options, Level2Results, Parameters, Stats, DEFAULT_MAX_TIME,
+    DEFAULT_SEED,
+};
+
+fn document(body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+{body}
+  </bpmn:process>
+</bpmn:definitions>
+"#
+    )
+}
+
+fn parse_process(body: &str) -> Process {
+    let text = document(body);
+    let (definitions, report) = layoutcraft_bpmn::read_str(&text).expect("the test process should be read");
+    assert!(report.is_empty(), "the test process should read as written: {:?}", report.findings);
+    let process = definitions.processes().next().expect("the test process should have a process").clone();
+    process
+}
+
+fn flow<'a>(result: &'a Level2Results, id: &str) -> &'a FlowResult {
+    result.flows.iter().find(|flow| flow.id == id).unwrap_or_else(|| panic!("no flow result for {id}"))
+}
+
+fn activity<'a>(result: &'a Level2Results, id: &str) -> &'a ActivityTimeResult {
+    result.activities.iter().find(|activity| activity.id == id).unwrap_or_else(|| panic!("no activity result for {id}"))
+}
+
+fn stats<'a>(value: Option<&'a Stats>, what: &str) -> &'a Stats {
+    value.unwrap_or_else(|| panic!("no {what} stats"))
+}
+
+fn constant(minutes: f64) -> Distribution {
+    Distribution::Constant(minutes)
+}
+
+fn one_task() -> &'static str {
+    r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f1</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work" name="Work"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f1" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="work" targetRef="end"/>"#
+}
+
+fn two_tasks() -> &'static str {
+    r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f1</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="first" name="First"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:task>
+    <bpmn:task id="second" name="Second"><bpmn:incoming>f2</bpmn:incoming><bpmn:outgoing>f3</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f3</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f1" sourceRef="start" targetRef="first"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="first" targetRef="second"/>
+    <bpmn:sequenceFlow id="f3" sourceRef="second" targetRef="end"/>"#
+}
+
+#[test]
+fn one_task_with_a_constant_duration_gives_exact_min_max_mean_and_sum() {
+    let process = parse_process(one_task());
+    let parameters = Parameters::new().with_trigger_count("start", 3).with_duration("work", constant(10.0));
+    let result = simulate_level2(&process, &parameters, &Level2Options::default()).expect("the one-task process should run");
+
+    assert_eq!(result.seed, DEFAULT_SEED);
+    assert_eq!(result.trigger_tokens, 3);
+    assert_eq!(result.finished_tokens, 3);
+    assert_eq!(result.unfinished_tokens, 0);
+    assert!(result.all_finished);
+    assert_eq!(result.makespan, Some(10.0), "without an inter-arrival all three tokens start at time 0");
+    let throughput = stats(result.throughput.as_ref(), "process throughput");
+    assert_eq!((throughput.count, throughput.min, throughput.max, throughput.mean, throughput.sum), (3, 10.0, 10.0, 10.0, 30.0));
+
+    let work = activity(&result, "work");
+    assert_eq!(work.tokens, 3);
+    let wait = stats(work.wait.as_ref(), "work wait");
+    assert_eq!((wait.count, wait.min, wait.max, wait.mean, wait.sum), (3, 0.0, 0.0, 0.0, 0.0));
+    let service = stats(work.service.as_ref(), "work service");
+    assert_eq!((service.count, service.min, service.max, service.mean, service.sum), (3, 10.0, 10.0, 10.0, 30.0));
+    let activity_throughput = stats(work.throughput.as_ref(), "work throughput");
+    assert_eq!(
+        (activity_throughput.count, activity_throughput.min, activity_throughput.max, activity_throughput.mean, activity_throughput.sum),
+        (3, 10.0, 10.0, 10.0, 30.0)
+    );
+    assert_eq!(flow(&result, "f1").tokens, 3);
+    assert_eq!(flow(&result, "f2").tokens, 3);
+}
+
+#[test]
+fn two_serial_tasks_sum_their_means() {
+    let process = parse_process(two_tasks());
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 2)
+        .with_inter_arrival("start", constant(20.0))
+        .with_duration("first", constant(5.0))
+        .with_duration("second", constant(7.0));
+    let result = simulate_level2(&process, &parameters, &Level2Options::default()).expect("the two-task process should run");
+
+    let throughput = stats(result.throughput.as_ref(), "process throughput");
+    assert_eq!((throughput.count, throughput.min, throughput.max, throughput.mean, throughput.sum), (2, 12.0, 12.0, 12.0, 24.0));
+    assert_eq!(result.makespan, Some(32.0), "arrivals at 0 and 20, each taking 12");
+    assert_eq!(stats(activity(&result, "first").service.as_ref(), "first service").mean, 5.0);
+    assert_eq!(stats(activity(&result, "second").service.as_ref(), "second service").mean, 7.0);
+    assert_eq!(stats(activity(&result, "first").throughput.as_ref(), "first throughput").mean, 5.0);
+    assert_eq!(stats(activity(&result, "second").throughput.as_ref(), "second throughput").mean, 7.0);
+    assert_eq!(stats(activity(&result, "second").wait.as_ref(), "second wait").max, 0.0);
+    assert_eq!(stats(activity(&result, "first").wait.as_ref(), "first wait").max, 0.0);
+}
+
+#[test]
+fn arrivals_follow_the_inter_arrival_interval_and_default_to_all_at_once() {
+    let process = parse_process(one_task());
+    let batch = Parameters::new().with_trigger_count("start", 3).with_duration("work", constant(5.0));
+    let batch_result = simulate_level2(&process, &batch, &Level2Options::default()).expect("the batch should run");
+    assert_eq!(batch_result.makespan, Some(5.0));
+
+    let spaced = batch.with_inter_arrival("start", constant(10.0));
+    let spaced_result = simulate_level2(&process, &spaced, &Level2Options::default()).expect("the spaced arrivals should run");
+    assert_eq!(spaced_result.makespan, Some(25.0), "arrivals at 0, 10 and 20, each taking 5");
+    let throughput = stats(spaced_result.throughput.as_ref(), "process throughput");
+    assert_eq!((throughput.count, throughput.min, throughput.max, throughput.mean, throughput.sum), (3, 5.0, 5.0, 5.0, 15.0));
+}
+
+#[test]
+fn a_parallel_split_and_join_wait_for_the_slower_branch() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:parallelGateway id="split"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f_a</bpmn:outgoing><bpmn:outgoing>f_b</bpmn:outgoing></bpmn:parallelGateway>
+    <bpmn:task id="branch_a"><bpmn:incoming>f_a</bpmn:incoming><bpmn:outgoing>f_ja</bpmn:outgoing></bpmn:task>
+    <bpmn:task id="branch_b"><bpmn:incoming>f_b</bpmn:incoming><bpmn:outgoing>f_jb</bpmn:outgoing></bpmn:task>
+    <bpmn:parallelGateway id="join"><bpmn:incoming>f_ja</bpmn:incoming><bpmn:incoming>f_jb</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:parallelGateway>
+    <bpmn:task id="after"><bpmn:incoming>f2</bpmn:incoming><bpmn:outgoing>f3</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f3</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="split"/>
+    <bpmn:sequenceFlow id="f_a" sourceRef="split" targetRef="branch_a"/>
+    <bpmn:sequenceFlow id="f_b" sourceRef="split" targetRef="branch_b"/>
+    <bpmn:sequenceFlow id="f_ja" sourceRef="branch_a" targetRef="join"/>
+    <bpmn:sequenceFlow id="f_jb" sourceRef="branch_b" targetRef="join"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="join" targetRef="after"/>
+    <bpmn:sequenceFlow id="f3" sourceRef="after" targetRef="end"/>"#;
+    let process = parse_process(body);
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("branch_a", constant(5.0))
+        .with_duration("branch_b", constant(12.0))
+        .with_duration("after", constant(3.0));
+    let result = simulate_level2(&process, &parameters, &Level2Options::default()).expect("the parallel process should run");
+
+    assert_eq!(result.makespan, Some(15.0), "the join waits for branch_b at 12, then after takes 3");
+    let throughput = stats(result.throughput.as_ref(), "process throughput");
+    assert_eq!((throughput.count, throughput.min, throughput.max, throughput.mean, throughput.sum), (1, 15.0, 15.0, 15.0, 15.0));
+    assert_eq!(stats(activity(&result, "branch_a").service.as_ref(), "branch_a service").mean, 5.0);
+    assert_eq!(stats(activity(&result, "branch_b").service.as_ref(), "branch_b service").mean, 12.0);
+    assert_eq!(stats(activity(&result, "after").service.as_ref(), "after service").mean, 3.0);
+    assert_eq!(activity(&result, "after").tokens, 1);
+    assert_eq!(flow(&result, "f2").tokens, 1);
+    assert_eq!(result.finished_tokens, 1);
+    assert!(result.all_finished);
+}
+
+#[test]
+fn a_seeded_distribution_run_is_stable_and_reproducible() {
+    let process = parse_process(one_task());
+    let duration = Distribution::parse("uniform(5, 15) min").expect("the duration text should parse");
+    let parameters = Parameters::new().with_trigger_count("start", 100).with_duration("work", duration);
+    let options = Level2Options { seed: 42, ..Level2Options::default() };
+    let first = simulate_level2(&process, &parameters, &options).expect("the distribution run should run");
+    let second = simulate_level2(&process, &parameters, &options).expect("the distribution run should run");
+    let other = simulate_level2(&process, &parameters, &Level2Options { seed: 43, ..options }).expect("the distribution run should run");
+
+    assert_eq!(first, second, "the same seed gives the same result");
+    assert_ne!(first.throughput, other.throughput, "a different seed gives another sample");
+    let service = stats(first.throughput.as_ref(), "process throughput");
+    assert_eq!(service.count, 100);
+    assert!(service.min >= 5.0 && service.max <= 15.0, "samples stay in the range: {} to {}", service.min, service.max);
+    assert!(service.min < service.max, "a distribution run should not give one value");
+    let activity_service = stats(activity(&first, "work").service.as_ref(), "work service");
+    assert_eq!(activity_service, service, "with one task the activity time is the process time");
+}
+
+#[test]
+fn a_missing_duration_is_a_plain_error_naming_the_activity() {
+    let process = parse_process(one_task());
+    let parameters = Parameters::new().with_trigger_count("start", 1);
+    let error = simulate_level2(&process, &parameters, &Level2Options::default()).expect_err("an activity needs a service time");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "work"), "{error}");
+    assert!(error.to_string().contains("no service time"), "{error}");
+}
+
+#[test]
+fn invalid_or_misplaced_durations_and_inter_arrivals_are_plain_errors() {
+    let process = parse_process(one_task());
+    let run = |parameters: Parameters| simulate_level2(&process, &parameters, &Level2Options::default());
+
+    let on_start = run(Parameters::new().with_trigger_count("start", 1).with_duration("work", constant(2.0)).with_duration("start", constant(2.0)))
+        .expect_err("a start event has no service time");
+    assert!(matches!(on_start, Error::InvalidParameter { ref element, .. } if element == "start"), "{on_start}");
+
+    let unknown = run(Parameters::new().with_trigger_count("start", 1).with_duration("work", constant(2.0)).with_duration("nowhere", constant(2.0)))
+        .expect_err("a duration on an unknown element is refused");
+    assert!(matches!(unknown, Error::InvalidParameter { ref element, .. } if element == "nowhere"), "{unknown}");
+
+    let reversed = Distribution::Uniform { min: 10.0, max: 5.0 };
+    let bad_duration =
+        run(Parameters::new().with_trigger_count("start", 1).with_duration("work", reversed)).expect_err("an invalid distribution is refused");
+    assert!(matches!(bad_duration, Error::InvalidParameter { ref element, .. } if element == "work"), "{bad_duration}");
+    assert!(bad_duration.to_string().contains("not valid"), "{bad_duration}");
+
+    let inter_on_task =
+        run(Parameters::new().with_trigger_count("start", 1).with_duration("work", constant(2.0)).with_inter_arrival("work", constant(3.0)))
+            .expect_err("an inter-arrival belongs on a top-level start event");
+    assert!(matches!(inter_on_task, Error::InvalidParameter { ref element, .. } if element == "work"), "{inter_on_task}");
+
+    let bad_inter = run(Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("work", constant(2.0))
+        .with_inter_arrival("start", Distribution::Exponential { mean: 0.0 }))
+    .expect_err("an invalid inter-arrival distribution is refused");
+    assert!(matches!(bad_inter, Error::InvalidParameter { ref element, .. } if element == "start"), "{bad_inter}");
+}
+
+#[test]
+fn the_time_limit_stops_a_run_with_a_plain_error() {
+    let process = parse_process(one_task());
+    let parameters = Parameters::new().with_trigger_count("start", 1).with_duration("work", constant(10.0));
+    let options = Level2Options { max_time: 5.0, ..Level2Options::default() };
+    let error = simulate_level2(&process, &parameters, &options).expect_err("the task ends after the time limit");
+    assert!(matches!(error, Error::TimeLimitReached { ref element, limit } if element == "work" && limit == 5.0), "{error}");
+    assert!(error.to_string().contains("limit of 5 simulated minutes"), "{error}");
+
+    let arriving = Parameters::new().with_trigger_count("start", 2).with_inter_arrival("start", constant(10.0)).with_duration("work", constant(1.0));
+    let error = simulate_level2(&process, &arriving, &Level2Options { max_time: 5.0, ..Level2Options::default() })
+        .expect_err("the second arrival is after the time limit");
+    assert!(matches!(error, Error::TimeLimitReached { ref element, limit } if element == "start" && limit == 5.0), "{error}");
+    assert_eq!(DEFAULT_MAX_TIME, 1_000_000.0);
+}
+
+#[test]
+fn the_token_limit_stops_a_run_and_a_loop_stops_at_the_step_limit() {
+    let process = parse_process(one_task());
+    let parameters = Parameters::new().with_trigger_count("start", 5).with_duration("work", constant(1.0));
+    let error = simulate_level2(&process, &parameters, &Level2Options { max_tokens: 3, ..Level2Options::default() }).expect_err("too many tokens");
+    assert!(matches!(error, Error::LimitReached { limit: 3, what: "tokens in all", .. }), "{error}");
+
+    let loop_body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:incoming>f_back</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:exclusiveGateway id="g"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f_back</bpmn:outgoing><bpmn:outgoing>f_exit</bpmn:outgoing></bpmn:exclusiveGateway>
+    <bpmn:endEvent id="end"><bpmn:incoming>f_exit</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="g"/>
+    <bpmn:sequenceFlow id="f_back" sourceRef="g" targetRef="work"/>
+    <bpmn:sequenceFlow id="f_exit" sourceRef="g" targetRef="end"/>"#;
+    let loop_process = parse_process(loop_body);
+    let loop_parameters = Parameters::new().with_trigger_count("start", 1).with_probability("f_back", 100.0).with_duration("work", constant(1.0));
+    let error = simulate_level2(&loop_process, &loop_parameters, &Level2Options { max_steps: 25, ..Level2Options::default() })
+        .expect_err("an endless loop stops at the step limit");
+    assert!(matches!(error, Error::LimitReached { limit: 25, what: "steps for one token", .. }), "{error}");
+}
+
+#[test]
+fn an_embedded_sub_process_is_timed_by_its_internal_activities_and_an_empty_one_needs_a_duration() {
+    let with_content = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:subProcess id="sub" name="Sub">
+      <bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing>
+      <bpmn:startEvent id="inner_start"><bpmn:outgoing>fs</bpmn:outgoing></bpmn:startEvent>
+      <bpmn:task id="inner_task"><bpmn:incoming>fs</bpmn:incoming><bpmn:outgoing>fe</bpmn:outgoing></bpmn:task>
+      <bpmn:endEvent id="inner_end"><bpmn:incoming>fe</bpmn:incoming></bpmn:endEvent>
+      <bpmn:sequenceFlow id="fs" sourceRef="inner_start" targetRef="inner_task"/>
+      <bpmn:sequenceFlow id="fe" sourceRef="inner_task" targetRef="inner_end"/>
+    </bpmn:subProcess>
+    <bpmn:endEvent id="end"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="sub"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="sub" targetRef="end"/>"#;
+    let process = parse_process(with_content);
+    let parameters = Parameters::new().with_trigger_count("start", 1).with_duration("inner_task", constant(7.0));
+    let result = simulate_level2(&process, &parameters, &Level2Options::default()).expect("the embedded sub-process should run");
+
+    assert_eq!(result.makespan, Some(7.0));
+    let sub = activity(&result, "sub");
+    assert_eq!(sub.tokens, 1);
+    assert_eq!(stats(sub.service.as_ref(), "sub service").mean, 0.0, "the container takes no time of its own");
+    assert_eq!(stats(activity(&result, "inner_task").service.as_ref(), "inner task service").mean, 7.0);
+    assert_eq!(result.finished_tokens, 1);
+
+    let container_duration =
+        Parameters::new().with_trigger_count("start", 1).with_duration("inner_task", constant(7.0)).with_duration("sub", constant(3.0));
+    let error =
+        simulate_level2(&process, &container_duration, &Level2Options::default()).expect_err("a sub-process with content has no own duration");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "sub"), "{error}");
+
+    let empty = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:subProcess id="sub"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:subProcess>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="sub"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="sub" targetRef="end"/>"#;
+    let empty_process = parse_process(empty);
+    let missing = Parameters::new().with_trigger_count("start", 1);
+    let error = simulate_level2(&empty_process, &missing, &Level2Options::default()).expect_err("an empty sub-process needs a duration");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "sub"), "{error}");
+    let given = missing.with_duration("sub", constant(4.0));
+    let result = simulate_level2(&empty_process, &given, &Level2Options::default()).expect("the empty sub-process should run");
+    assert_eq!(result.makespan, Some(4.0));
+}
+
+#[test]
+fn intermediate_events_and_call_activities_follow_the_level_2_rules() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:intermediateCatchEvent id="wait_one"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:callActivity id="call" name="Call"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:callActivity>
+    <bpmn:endEvent id="end"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="wait_one"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="wait_one" targetRef="call"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="call" targetRef="end"/>"#;
+    let process = parse_process(body);
+    let parameters = Parameters::new().with_trigger_count("start", 1).with_duration("call", constant(6.0)).with_duration("wait_one", constant(2.0));
+    let error = simulate_level2(&process, &parameters, &Level2Options::default()).expect_err("an intermediate event takes no time of its own");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "wait_one"), "{error}");
+
+    let parameters = Parameters::new().with_trigger_count("start", 1).with_duration("call", constant(6.0));
+    let result = simulate_level2(&process, &parameters, &Level2Options::default()).expect("the process should run");
+    assert_eq!(result.makespan, Some(6.0));
+    assert_eq!(stats(activity(&result, "wait_one").service.as_ref(), "event service").mean, 0.0);
+    assert_eq!(stats(activity(&result, "call").service.as_ref(), "call service").mean, 6.0);
+    assert!(result.notes.iter().any(|note| note.element == "call"), "the call activity is noted");
+}

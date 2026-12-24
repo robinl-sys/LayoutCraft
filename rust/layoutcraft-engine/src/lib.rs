@@ -27,6 +27,7 @@ pub mod pdf;
 pub mod review;
 pub mod sharefile;
 pub mod bpmn;
+pub mod simulation;
 pub mod mermaid;
 pub mod mermaid_export;
 pub mod graph_export;

@@ -187,6 +187,9 @@ Duplicate, Styles, Themes, Variants, Show/Hide, Palette, Illustrations, Borders 
 Documents, Page Setup, Document properties, Comments, Keyboard shortcuts, Export, Text Box, Fit to Window. Tab names File, Home,
 Insert, Draw, Design, Data, Process, Review, View, Help are ordinary words; the layout follows Visio's (allowed), the names are
 not a feature mark. "Process" as a tab name is kept; the "Flow" idea in docs/43 is optional.
+Simulate (Process tab command), Process Simulation (window title) and Scenario (field): ordinary descriptive words for a what-if analysis of
+the process on the page; command id `simulateProcess`. No distinctive name was found by reading; no register or common-use search was run
+for them (added 2026-12-24, section 5), so this is provisional and the labels are kept by the reading check only.
 "AI assistant (MCP)": MCP names a protocol we support (rule 3).
 Stencil / master: `.vssx` stencil is a file-type word and stays in file-type contexts (rule 3). Where "stencil" or "master" names
 our own feature in a label (Shapes panel tooltips, "Shape source" lists), prefer `shape library` and `library shape`; evidence for
@@ -214,6 +217,7 @@ and "unclear" rows.
 | Size & Position | Size and Position | keep |
 | Define Styles, Edit Points, Change Shape, Connection Point, Fit Curve | same | keep (ordinary words) |
 | Layers, Find, Group, Align, Distribute, Themes, Variants, Process, Verify, Reports and the rest of 3.15 | same | keep |
+| Simulate, Process Simulation, Scenario (ribbon, window, 2026-12-24) | same | keep (ordinary words; register searches not run) |
 | Not in UI yet: Quick Shapes, Dynamic Grid, Data Graphics, SmartShapes, Key Tips, Tell me, Mini toolbar, Snap & Glue, Re-Layout Page, Auto Align & Space | Frequent Shapes, Live Alignment Guides, Data Visuals, (none), Key hints, Command Search, Floating Toolbar, Snap and Attach, Rearrange Page, Tidy Alignment and Spacing | do not use the Microsoft name |
 
 ## 5. Searches not run
@@ -226,6 +230,8 @@ and "unclear" rows.
   not collected for the other names.
 - USPTO searches read only the first results page of a fuzzy word search; marks outside it and non-text (design) marks were not
   reviewed. Replacement names marked "not checked" were not searched at all.
+- Simulate, Process Simulation and Scenario (introduced 2026-12-24, section 3.15): no register or common-use search was run; ordinary
+  descriptive words.
 
 ## 6. Follow-up
 

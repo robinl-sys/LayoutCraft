@@ -41,6 +41,7 @@ mod options;
 mod ribbon;
 mod settings;
 mod shortcuts;
+mod simulation_ui;
 mod staging;
 mod templates;
 mod textlook;
@@ -9102,6 +9103,81 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.selected, target.shape, "the shape of the finding is selected");
     }
 
+    /// Process > Simulate shows the findings and results of the shown page from its Shape Data rows, selects a shape a finding is
+    /// about, switches between Level 1 and Level 2, exports the results as CSV, and never changes the drawing.
+    #[test]
+    fn process_simulate_window_runs_the_page_from_shape_data_and_selects_a_missing_shape() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Simulate));
+        driver.frames(3);
+        assert!(driver.app.simulate.open, "the window is shown");
+        assert!(
+            !driver.texts("This page has no BPMN process to simulate: it has no shapes of the BPMN stencil. Draw the process with the BPMN stencil and give it a start event and an end event.").is_empty(),
+            "a page without BPMN shapes is explained"
+        );
+
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/minimal-no-diagram.bpmn");
+        driver.app.load(&ctx, &file);
+        driver.app.run_action(&ctx, None, Some(crate::Action::Simulate));
+        driver.ctx.enable_accesskit();
+        driver.frames(3);
+        let shape_by_bpmn = |engine: &layoutcraft_engine::Engine, bpmn: &str| -> String {
+            engine
+                .document()
+                .unwrap()
+                .pages[0]
+                .shapes
+                .iter()
+                .find(|shape| shape.data.iter().any(|row| row.name == "BPMN_Id" && row.value == bpmn) && !shape.data.iter().any(|row| row.name == "BPMN_LabelOf"))
+                .unwrap_or_else(|| panic!("no shape for {bpmn}"))
+                .visio_id
+                .clone()
+                .unwrap()
+        };
+        let start_shape = shape_by_bpmn(&driver.app.engine, "s");
+        let task_shape = shape_by_bpmn(&driver.app.engine, "t");
+
+        // the missing trigger count is shown in words and offers to select the start shape by a named link
+        assert!(!driver.texts("The start event has no trigger count; set how many tokens it generates. (s)").is_empty(), "the missing data is explained");
+        let link = driver.named(&format!("Select shape {start_shape}"));
+        assert_eq!(link.len(), 1, "the finding offers a named link for its shape");
+        driver.click(link[0].0.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.selected.as_deref(), Some(start_shape.as_str()), "the shape of the finding is selected");
+        assert!(!driver.named("Run").is_empty(), "the Run button has a name for assistive technology");
+        assert!(!driver.texts("Scenario").is_empty(), "the Scenario field is labelled");
+        assert!(!driver.texts("Export CSV...").is_empty(), "the export button is drawn");
+
+        // Shape Data rows drive the run: Run shows Level 1 results
+        let row = |name: &str, value: &str| serde_json::json!({"name":name,"label":name,"value":value,"type":0,"invisible":true}).to_string();
+        driver.app.engine.edit(0, 17, &format!("{start_shape}\n{}", row("SIM_TriggerCount", "4")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let depth = driver.app.engine.undo_depth();
+        let run_button = *driver.texts("Run").first().expect("the Run button");
+        driver.click(run_button.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.texts("Tokens: 4 generated, 4 finished, 0 unfinished.").is_empty(), "the Level 1 summary is shown");
+        assert!(!driver.texts("Do it (t)").is_empty(), "the activity table names the task");
+        assert_eq!(driver.app.engine.undo_depth(), depth, "simulating changes no drawing state and adds no undo step");
+
+        let csv = driver.app.simulate.csv("Page-1").expect("the results as CSV");
+        assert!(csv.contains("Page-1,Scenario 1,validation,1,4,4,0,true"), "{csv}");
+        assert!(csv.contains("Do it,task,4"), "{csv}");
+        assert!(csv.contains("f1,,") || csv.contains("Sequence flows"), "{csv}");
+
+        // Level 2 reads the task's duration from Shape Data and switching the level runs it
+        driver.app.engine.edit(0, 17, &format!("{task_shape}\n{}", row("SIM_Duration", "5 min")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let before_level = driver.app.engine.undo_depth();
+        let time_level = *driver.texts("2 Time").first().expect("the Time level in the strip");
+        driver.click(time_level.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.texts("Throughput time (min): min 5, max 5, mean 5, sum 20; last finish 5 min.").is_empty(), "the Level 2 summary is shown");
+        assert_eq!(driver.app.engine.undo_depth(), before_level, "switching the level changes no drawing state");
+        let csv = driver.app.simulate.csv("Page-1").expect("the Level 2 results as CSV");
+        assert!(csv.contains("Page-1,Scenario 1,time,1,4,4,0,true,4,5,5,5,20,5"), "{csv}");
+        assert!(csv.contains("Service count,Service min"), "{csv}");
+    }
+
     #[test]
     fn opening_a_bizagi_bpm_file_draws_it_and_does_not_make_it_the_save_target() {
         let (mut driver, _) = Driver::new();
@@ -12455,6 +12531,8 @@ struct LayoutCraftApp {
     check_bpmn_page: Option<usize>,
     check_bpmn_issues: Vec<layoutcraft_engine::bpmn::BpmnIssue>,
     check_bpmn_error: Option<String>,
+    /// The Process > Simulate window and its last run (docs/79-simulation.md).
+    simulate: simulation_ui::SimulationWindow,
     page_setup_size: (f64, f64),
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
@@ -12775,6 +12853,7 @@ impl LayoutCraftApp {
             check_bpmn_page: None,
             check_bpmn_issues: Vec::new(),
             check_bpmn_error: None,
+            simulate: simulation_ui::SimulationWindow::default(),
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             page_setup_jump: Default::default(),
@@ -17836,6 +17915,7 @@ impl LayoutCraftApp {
             N::Comments => Action::Comments,
             N::CheckDiagram => Action::CheckDiagram,
             N::CheckProcess => Action::CheckProcess,
+            N::Simulate => Action::Simulate,
             N::Spelling => Action::SpellCheck,
             N::Compare => Action::Compare,
             N::Reports => Action::Reports,
@@ -23341,6 +23421,29 @@ impl eframe::App for LayoutCraftApp {
             }
             self.check_bpmn_open = open;
         }
+        if self.simulate.open {
+            let page_name = self
+                .engine
+                .document()
+                .and_then(|document| document.pages.get(self.page_index))
+                .map(|page| page.name.clone())
+                .unwrap_or_default();
+            let outcome = simulation_ui::show(&ctx, &mut self.simulate, &self.engine, self.page_index, &page_name);
+            if let Some(id) = outcome.select_shape {
+                self.selected = Some(id);
+            }
+            if outcome.export_csv {
+                if let Some(csv) = self.simulate.csv(&page_name) {
+                    match file_dialog::save_csv("simulation.csv") {
+                        Some(path) => match host::write_file(&path, csv.as_bytes()) {
+                            Ok(()) => self.status = i18n::trf("app.saved_the_list_to", &[("path", &path.display().to_string())]),
+                            Err(error) => self.status = i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())]),
+                        },
+                        None => {}
+                    }
+                }
+            }
+        }
         if self.page_setup_open {
             let mut open = true;
             let mut apply = false;
@@ -24915,6 +25018,10 @@ impl LayoutCraftApp {
                 self.check_bpmn_open = true;
                 self.refresh_bpmn_check();
             }
+            Some(Action::Simulate) => {
+                self.simulate.open = true;
+                self.simulate.refresh(&self.engine, self.page_index);
+            }
             Some(Action::ZoomIn) => {
                 self.zoom = (self.zoom * 1.25).min(16.0);
                 self.fit_pending = false;
@@ -25196,6 +25303,8 @@ enum Action {
     CheckDiagram,
     /// Process > Check Process: the BPMN check of the shown page.
     CheckProcess,
+    /// Process > Simulate: the process simulation of the shown page (docs/79-simulation.md).
+    Simulate,
     Compare,
     Reports,
     Borders,

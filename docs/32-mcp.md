@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 116 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 117 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -78,6 +78,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `set_hyperlinks`, `set_shape_data` | replace a shape's links (address, subAddress, description); write a Shape Data row |
 | `add_page`, `rename_page`, `duplicate_page`, `delete_page`, `set_page_size` | pages (the last page stays) |
 | `add_layer`, `list_layers`, `set_layer`, `assign_layer`, `delete_layer` | layers by name: rename, show / hide, print, lock, colour; put shapes on a layer or take them off |
+| `simulate_page` | simulate the BPMN process the page shows from its `SIM_*` Shape Data rows, changing nothing: `level` `validation` (Level 1, default) or `time` (Level 2), `seed` (default 1), `maxSteps`, `maxTokens`, `maxTime` (simulated minutes); returns `{level, seed, results, issues}` with the counts or time statistics and findings that name the shape or connector; an error finding is a tool error naming its rule and shape ([79](79-simulation.md)) |
 | `check_diagram` | problems on a page: loose connector ends, duplicate connectors, shapes nothing connects to, overlaps, shapes outside the page, and with `altText: true` shapes with neither text nor alt text; changes nothing ; `allPages: true` checks every page (each problem then has a page index); `csv: path` also writes the list as a CSV file (Page, Problem, Shape, Message, Fix) |
 | `inventory` | the Report of the application: a row per shape (page, shape id, text, one column per Shape Data name; `columns` picks and orders them, `allPages`, optional `csv` file) |
 | `find_shapes` | find shapes by a part of the text, alt text, name or Shape Data value (`query`), or by a Shape Data row (`dataName`, optional exact `dataValue`); one page or `allPages`; the rows of `list_shapes` plus the page index |

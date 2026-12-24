@@ -71,6 +71,7 @@ is intended to be read before changing the importer or writer.
 - [76 Regression write-ups](76-regressions.md) â one dated note per non-obvious regression, with the check that would catch it; first entry: obstacle avoidance off by default
 - [77 BPMN MIWG reference results](77-bpmn-miwg.md) - pass, partial and fail for the reference files drawn, rendered and written back (`cargo xtask bpmn-miwg`)
 - [78 Translatable engine messages](78-translatable-engine-messages.md) - how the engine's errors and notes are shown in German and Spanish
+- [79 Process simulation: scope and decisions](79-simulation.md) - the `layoutcraft-sim` crate (Level 1 validation, Level 2 time analysis), the engine glue on the drawn page, the Process > Simulate window, the MCP `simulate_page` tool, Shape Data rows, probability and timing rules, supported constructs and wording
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

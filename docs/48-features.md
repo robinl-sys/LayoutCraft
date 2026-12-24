@@ -272,3 +272,31 @@ relationship that part needs; with all of them empty there is no `docProps/core.
 
 Not built: speaker notes, editable shapes on the slides, a choice of pages, hyperlinks.
 
+## Process simulation (docs/79)
+
+2026-12-24. Process > Simulate (ribbon command **Simulate**, id `simulateProcess`, Process > Verify) opens the Process Simulation window for the
+shown page, and the MCP tool `simulate_page` runs the same analysis for an assistant. Engine: `Engine::simulate_page`
+(`layoutcraft-engine/src/simulation.rs`); core crate `rust/layoutcraft-sim`. Parameters come from Shape Data rows on the BPMN shapes and
+connectors: `SIM_TriggerCount` on start events, `SIM_Probability` on sequence flows out of exclusive gateways, and for Time analysis
+`SIM_Duration` on timed activities and `SIM_InterArrival` on start events. `docs/79-simulation.md` has the rules, the supported and
+unsupported constructs and the result fields.
+
+- **Level 1, Validation:** a trigger count of tokens per top-level start event travels through tasks, gateways and events; the result counts
+  tokens through each sequence flow, activity and end event, shows which flows were activated, and reports tokens that did not finish and
+  where they stopped.
+- **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
+  for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
+  time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
+  resources and calendars (Levels 3 and 4) are not built.
+- **Window:** level strip (1 Validation, 2 Time), scenario name, Run, Export CSV..., result tables, and findings with a link that selects
+  the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
+  the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
+- **MCP:** `simulate_page` takes the page, level (`validation` or `time`), seed and run limits, changes nothing and returns the run as JSON;
+  an error finding is an `isError` result naming its rule and shape. The server has 117 tools.
+- **Wording and limits:** this is a what-if **estimate from one seeded run, not a guarantee**, and it is **not** a BPMN execution engine:
+  it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
+  under Notes (a call activity treated as an activity, an end event with a definition treated as plain, things the export could not say),
+  and unsupported constructs are refused with errors naming the element. Only one process (the first with content) is simulated per page;
+  saved scenarios, a parameter editor in the window, a seed field, canvas animation, BPSim import or export and translation of the engine's
+  simulation messages are not built. Tested by engine, app frame and MCP tests; the window was not tried by hand and results were not
+  compared with another simulator.

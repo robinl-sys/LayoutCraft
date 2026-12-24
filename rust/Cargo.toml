@@ -9,6 +9,7 @@ members = [
     "layoutcraft-mcp",
     "layoutcraft-model",
     "layoutcraft-render",
+    "layoutcraft-sim",
     "layoutcraft-vsdx",
     "xtask",
 ]

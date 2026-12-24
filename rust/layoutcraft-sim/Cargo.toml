@@ -1,0 +1,10 @@
+[package]
+name = "layoutcraft-sim"
+version = "0.1.0"
+edition = "2021"
+description = "Process simulation core for LayoutCraft: process graph, seeded distributions and Level 1 token validation (docs/79-simulation.md)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+layoutcraft-bpmn = { path = "../layoutcraft-bpmn" }

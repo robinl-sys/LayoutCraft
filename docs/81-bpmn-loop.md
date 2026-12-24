@@ -27,7 +27,7 @@ message-flow, pool, event-based-gateway and boundary-event checks, and legal-tar
 
 Iteration log:
 - 2026-12-24, iteration 2: **BP-77** built on branch `bpmn/properties-transforms` (PR #361, stacked on #360), see [82](82-bpmn-properties.md); next: **BP-78**.
-- 2026-12-24, iteration 3: **BP-78** built on branch `bpmn/connections` (PR to open), see [83](83-bpmn-connections.md); next: **BP-79**.
+- 2026-12-24, iteration 3: **BP-78** built on branch `bpmn/connections` (PR #362, stacked on #361), see [83](83-bpmn-connections.md); next: **BP-79**.
 
 Next loopable items, in a suggested order (each gets its own branch/PR and a loop note entry when built):
 

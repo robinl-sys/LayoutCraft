@@ -400,3 +400,20 @@ simulation defaults.
   `the_reference_files_are_drawn_and_written_back_without_losing_an_element` passes over the local set. See [77](77-bpmn-miwg.md).
 - **Limits:** per-page export does not reflect edits on other pages of an opened file; linked import files must be beside the opened
   file; remaining partial loss notes stay; nothing was compared with Bizagi Modeler or Visio; see [85](85-bpmn-multipage.md).
+
+## Model-wide BPMN documentation (docs/86, BP-60/BP-80 first slice)
+
+2026-12-24. Publishing selected pages of a drawing as one document, built from the per-page documentation builders.
+
+- **Engine:** `Engine::bpmn_model_documentation` returns a title, included page names, one interactive HTML document (process list
+  linking to pages, search box filtering processes and elements, element anchors and deep links, inline diagrams, notes, glossary and
+  print CSS), one CSV and one XLSX elements table with a Page column first, Performers when present and the attribute columns;
+  `bpmn_model_documentation_docx` returns a Word document with a section and diagram picture per selected page and one glossary.
+  `pages` selects and orders pages (default all); a page without BPMN shapes is skipped; empty, duplicate or unknown selections and a
+  drawing with no BPMN page are refused. `title` sets the document title.
+- **App and MCP:** File > Export offers Model documentation (HTML/Word) and Model elements (CSV/Excel), exporting all pages in order;
+  MCP `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx` and `bpmn-model-docx` accept optional `pages` and
+  `title` (xlsx/docx need a path). Tool count stays 134.
+- **Limits:** no selection/order wizard window, user templates/styles, separate model-wide PDF writer (HTML has print CSS) or
+  batch/CLI publisher yet; search is a plain substring filter over rendered text; Word files were not opened in Word and the HTML was
+  not checked by eye; see [86](86-bpmn-model-docs.md).

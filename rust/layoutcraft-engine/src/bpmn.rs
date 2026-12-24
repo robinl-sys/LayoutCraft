@@ -1369,14 +1369,14 @@ pub struct BpmnDocumentation {
     pub csv: String,
     /// The elements table as an Excel workbook.
     pub xlsx: Vec<u8>,
-    /// The page's name, and the table's rows, for `bpmn_documentation_docx`.
-    title: String,
-    rows: Vec<ElementRow>,
-    processes: Vec<String>,
+    /// The page's name, and the table's rows, for `bpmn_documentation_docx` and the model-wide document.
+    pub(crate) title: String,
+    pub(crate) rows: Vec<ElementRow>,
+    pub(crate) processes: Vec<String>,
     /// What the page cannot say as BPMN, carried over from the export.
     pub notes: Vec<String>,
     /// The attribute definitions the elements table has columns for, in definition order.
-    attributes: Vec<AttributeDef>,
+    pub(crate) attributes: Vec<AttributeDef>,
 }
 
 /// One finding of `check_bpmn`.
@@ -1413,7 +1413,7 @@ pub fn issues_to_csv(issues: &[BpmnIssue], page: &str) -> String {
     rows.iter().map(|r| r.iter().map(|f| field(f)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n") + "\r\n"
 }
 
-fn csv_field(value: &str) -> String {
+pub(crate) fn csv_field(value: &str) -> String {
     let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
     if value.contains(['"', ',', '\r', '\n']) {
         format!("\"{guard}{}\"", value.replace('"', "\"\""))
@@ -1422,7 +1422,7 @@ fn csv_field(value: &str) -> String {
     }
 }
 
-fn column_letters(mut index: usize) -> String {
+pub(crate) fn column_letters(mut index: usize) -> String {
     let mut out = String::new();
     loop {
         out.insert(0, (b'A' + (index % 26) as u8) as char);
@@ -1519,7 +1519,7 @@ fn elements_to_xlsx(rows: &[ElementRow], defs: &[AttributeDef]) -> Result<Vec<u8
 }
 
 /// The terms both process documents explain.
-const GLOSSARY: [(&str, &str); 8] = [
+pub(crate) const GLOSSARY: [(&str, &str); 8] = [
     ("Pool (participant)", "A participant of a collaboration: the container of a process; a black box pool has no process shown."),
     ("Lane", "A division inside a pool grouping the work of one role or area."),
     ("Event", "Something that happens during a process: start, intermediate, end or boundary."),
@@ -1559,12 +1559,12 @@ fn process_lines(defs: &layoutcraft_bpmn::model::Definitions, performers: &HashM
 }
 
 /// `text` without the control characters XML 1.0 cannot hold.
-fn xml_text(text: &str) -> String {
+pub(crate) fn xml_text(text: &str) -> String {
     text.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}'))).collect()
 }
 
 /// A ZIP package (an Office file) of the named parts.
-fn zip_parts<'a>(parts: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<Vec<u8>, String> {
+pub(crate) fn zip_parts<'a>(parts: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<Vec<u8>, String> {
     use std::io::Write;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -1662,18 +1662,19 @@ fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[S
 
 /// One row of the elements table: a flow node or a sequence flow, in plain text (not escaped) and safe HTML.
 #[derive(Debug, Clone, PartialEq)]
-struct ElementRow {
-    name: String,
-    kind: String,
-    place: String,
+pub(crate) struct ElementRow {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) place: String,
     /// Plain-text documentation, one entry per documentation element.
-    documentation: Vec<String>,
+    pub(crate) documentation: Vec<String>,
     /// Safe HTML of the documentation, ready for the page.
-    documentation_html: String,
+    pub(crate) documentation_html: String,
     /// Performer names with their kind, in assignment order; empty when the element has none.
-    performers: Vec<String>,
+    pub(crate) performers: Vec<String>,
     /// One (name, plain text, safe HTML) per attribute definition, in definition order; empty when there are no attributes.
-    attributes: Vec<(String, String, String)>,
+    pub(crate) attributes: Vec<(String, String, String)>,
 }
 
 fn element_attributes(id: &str, defs: &[AttributeDef], values: &HashMap<String, BTreeMap<String, String>>) -> Vec<(String, String, String)> {
@@ -2444,17 +2445,19 @@ impl Engine {
                     .and_then(|part| part.process_ref.clone())
                     .or_else(|| process_id_rows.get(&drawn[p].id).cloned())
                     .unwrap_or_else(|| format!("Process_{}", drawn[p].id)),
-                None => source
-                    .and_then(|s| {
-                        let used: HashSet<&str> = s.defs.collaborations().flat_map(|c| &c.participants).filter_map(|part| part.process_ref.as_deref()).collect();
-                        s.defs.processes().find(|process| !used.contains(process.id.as_str())).map(|process| process.id.clone())
+                None => drawn
+                    .iter()
+                    .enumerate()
+                    .find_map(|(k, d)| {
+                        if pools.iter().any(|&p| p == k || drawn[p].contains(d.centre())) {
+                            return None;
+                        }
+                        process_id_rows.get(&d.id).cloned()
                     })
                     .or_else(|| {
-                        drawn.iter().enumerate().find_map(|(k, d)| {
-                            if pools.iter().any(|&p| p == k || drawn[p].contains(d.centre())) {
-                                return None;
-                            }
-                            process_id_rows.get(&d.id).cloned()
+                        source.and_then(|s| {
+                            let used: HashSet<&str> = s.defs.collaborations().flat_map(|c| &c.participants).filter_map(|part| part.process_ref.as_deref()).collect();
+                            s.defs.processes().find(|process| !used.contains(process.id.as_str())).map(|process| process.id.clone())
                         })
                     })
                     .unwrap_or_else(|| "Process_1".to_string()),
@@ -2828,7 +2831,7 @@ impl Engine {
 }
 
 /// The reader's findings as plain sentences.
-fn escape_html(text: &str) -> String {
+pub(crate) fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
@@ -2897,6 +2900,7 @@ fn collect_elements(content: &FlowContent, pool: Option<&str>, inherited: Option
                 let lane = lanes.get(&node.id).map(String::as_str).or(inherited);
                 let name = node.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_default();
                 rows.push(ElementRow {
+                    id: node.id.clone(),
                     name,
                     kind: type_label(&node_type(node)).to_string(),
                     place: place_name(pool, lane),
@@ -2912,6 +2916,7 @@ fn collect_elements(content: &FlowContent, pool: Option<&str>, inherited: Option
             FlowItem::Flow(flow) => {
                 let name = flow.name.clone().unwrap_or_default();
                 rows.push(ElementRow {
+                    id: flow.id.clone(),
                     name,
                     kind: "Sequence flow".to_string(),
                     place: place_name(pool, inherited),

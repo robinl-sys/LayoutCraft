@@ -873,6 +873,10 @@
   "export.format_csv_doc": "Elementos del proceso (CSV para hoja de cálculo: la tabla de elementos de la página actual como BPMN)",
   "export.format_xlsx_doc": "Elementos del proceso (libro de Excel .xlsx: la tabla de elementos de la página actual como BPMN)",
   "export.format_docx_doc": "Documentación del proceso (Word .docx: la imagen del diagrama y la tabla de elementos de la página actual)",
+  "export.format_docx_model_doc": "Documentación del modelo (Word .docx: una sección y diagrama por página)",
+  "export.format_xlsx_model_doc": "Elementos del modelo (Excel .xlsx: todas las páginas, con una columna Página)",
+  "export.format_csv_model_doc": "Elementos del modelo (CSV: todas las páginas, con una columna Página)",
+  "export.format_html_model_doc": "Documentación del modelo (HTML: todas las páginas, lista de procesos, búsqueda, enlaces directos y tablas de elementos)",
   "export.format_mmd_seq": "Diagrama de secuencia Mermaid (página actual: formas Lifeline y Actor y los mensajes entre ellas)",
   "export.format_mmd_class": "Diagrama de clases Mermaid (página actual: formas Class e Interface y sus relaciones)",
   "export.title": "Exportar",
@@ -2440,5 +2444,9 @@
   "bpmnperformers.no_changes": "No se ha cambiado ninguna asignación de responsables.",
   "bpmnperformers.removed": "Se quitó {name}.",
   "bpmnperformers.definition_saved": "Responsable {name} guardado.",
-  "bpmnperformers.default_resources": "Recursos de simulación predeterminados: {names}"
+  "bpmnperformers.default_resources": "Recursos de simulación predeterminados: {names}",
+  "app.the_model_as_bpmn_process_documentation": "el dibujo como documentación HTML del proceso BPMN de todo el modelo ({pages} páginas)",
+  "app.the_model_s_bpmn_elements_as_csv": "los elementos BPMN del dibujo como CSV ({pages} páginas)",
+  "app.the_model_s_bpmn_elements_as_xlsx": "los elementos BPMN del dibujo como libro de Excel ({pages} páginas)",
+  "app.the_model_as_bpmn_process_documentation_word": "el dibujo como documentación del proceso BPMN de todo el modelo (Word, {pages} páginas)"
 }

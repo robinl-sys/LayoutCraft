@@ -873,6 +873,10 @@
   "export.format_csv_doc": "Prozesselemente (CSV für eine Tabellenkalkulation: die Elementtabelle der aktuellen Seite als BPMN)",
   "export.format_xlsx_doc": "Prozesselemente (Excel-Arbeitsmappe .xlsx: die Elementtabelle der aktuellen Seite als BPMN)",
   "export.format_docx_doc": "Prozessdokumentation (Word .docx: das Diagrammbild und die Elementtabelle der aktuellen Seite)",
+  "export.format_docx_model_doc": "Modelldokumentation (Word .docx: ein Abschnitt und Diagramm pro Seite)",
+  "export.format_xlsx_model_doc": "Modellelemente (Excel .xlsx: alle Seiten, mit einer Spalte Seite)",
+  "export.format_csv_model_doc": "Modellelemente (CSV: alle Seiten, mit einer Spalte Seite)",
+  "export.format_html_model_doc": "Modelldokumentation (HTML: alle Seiten, Prozessliste, Suche, Deeplinks und Elementtabellen)",
   "export.format_mmd_seq": "Mermaid-Sequenzdiagramm (aktuelle Seite: Lifeline- und Actor-Formen und die Nachrichten zwischen ihnen)",
   "export.format_mmd_class": "Mermaid-Klassendiagramm (aktuelle Seite: Class- und Interface-Formen und die Beziehungen zwischen ihnen)",
   "export.title": "Exportieren",
@@ -2440,5 +2444,9 @@
   "bpmnperformers.no_changes": "Keine Zuweisungen von Ausführenden geändert.",
   "bpmnperformers.removed": "{name} entfernt.",
   "bpmnperformers.definition_saved": "Ausführenden {name} gespeichert.",
-  "bpmnperformers.default_resources": "Standard-Simulationsressourcen: {names}"
+  "bpmnperformers.default_resources": "Standard-Simulationsressourcen: {names}",
+  "app.the_model_as_bpmn_process_documentation": "die Zeichnung als seitenübergreifende BPMN-Prozessdokumentation (HTML, {pages} Seiten)",
+  "app.the_model_s_bpmn_elements_as_csv": "die BPMN-Elemente der Zeichnung als CSV ({pages} Seiten)",
+  "app.the_model_s_bpmn_elements_as_xlsx": "die BPMN-Elemente der Zeichnung als Excel-Arbeitsmappe ({pages} Seiten)",
+  "app.the_model_as_bpmn_process_documentation_word": "die Zeichnung als seitenübergreifende BPMN-Prozessdokumentation (Word, {pages} Seiten)"
 }

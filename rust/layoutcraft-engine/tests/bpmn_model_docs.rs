@@ -1,0 +1,157 @@
+//! Model-wide BPMN documentation (BP-60/BP-80 slice): page selection and order, one interactive HTML document with process list,
+//! search, element anchors and deep links, one Word document with a section per page, and CSV/XLSX elements tables with a Page column.
+use std::io::Read;
+
+use layoutcraft_engine::bpmn_docs::AttributeDef;
+use layoutcraft_engine::Engine;
+use serde_json::json;
+
+const TWO_PAGES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Defs" targetNamespace="https://layoutcraft.invalid/tests/modeldocs">
+  <bpmn:process id="Process_Order" name="Order process">
+    <bpmn:startEvent id="Start_Order" name="Start"/><bpmn:userTask id="Task_Check" name="Check order"/><bpmn:endEvent id="End_Order" name="End"/>
+    <bpmn:sequenceFlow id="F_Order_1" sourceRef="Start_Order" targetRef="Task_Check"/><bpmn:sequenceFlow id="F_Order_2" sourceRef="Task_Check" targetRef="End_Order"/>
+  </bpmn:process>
+  <bpmn:process id="Process_Ship" name="Ship process">
+    <bpmn:startEvent id="Start_Ship" name="Start"/><bpmn:serviceTask id="Task_Ship" name="Ship goods"/><bpmn:endEvent id="End_Ship" name="End"/>
+    <bpmn:sequenceFlow id="F_Ship_1" sourceRef="Start_Ship" targetRef="Task_Ship"/><bpmn:sequenceFlow id="F_Ship_2" sourceRef="Task_Ship" targetRef="End_Ship"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="D1" name="Order page">
+    <bpmndi:BPMNPlane id="Plane1" bpmnElement="Process_Order">
+      <bpmndi:BPMNShape id="Sh_Start_Order" bpmnElement="Start_Order"><dc:Bounds x="40" y="40" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Task_Check" bpmnElement="Task_Check"><dc:Bounds x="120" y="20" width="100" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_End_Order" bpmnElement="End_Order"><dc:Bounds x="260" y="40" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Ed_F_Order_1" bpmnElement="F_Order_1"><di:waypoint x="76" y="58"/><di:waypoint x="120" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_F_Order_2" bpmnElement="F_Order_2"><di:waypoint x="220" y="60"/><di:waypoint x="260" y="58"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="D2" name="Ship page">
+    <bpmndi:BPMNPlane id="Plane2" bpmnElement="Process_Ship">
+      <bpmndi:BPMNShape id="Sh_Start_Ship" bpmnElement="Start_Ship"><dc:Bounds x="40" y="40" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Task_Ship" bpmnElement="Task_Ship"><dc:Bounds x="120" y="20" width="100" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_End_Ship" bpmnElement="End_Ship"><dc:Bounds x="260" y="40" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Ed_F_Ship_1" bpmnElement="F_Ship_1"><di:waypoint x="76" y="58"/><di:waypoint x="120" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_F_Ship_2" bpmnElement="F_Ship_2"><di:waypoint x="220" y="60"/><di:waypoint x="260" y="58"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>"#;
+
+fn shape(engine: &Engine, page: usize, bpmn_id: &str) -> String {
+    engine.document().unwrap().pages[page]
+        .shapes
+        .iter()
+        .find(|item| item.data.iter().any(|row| row.name == "BPMN_Id" && row.value == bpmn_id) && !item.data.iter().any(|row| row.name == "BPMN_LabelOf"))
+        .and_then(|item| item.visio_id.clone())
+        .unwrap_or_else(|| panic!("{bpmn_id} is drawn on page {page}"))
+}
+
+fn model_engine() -> Engine {
+    let mut engine = Engine::new();
+    engine.import_bpmn(TWO_PAGES.as_bytes(), "Model").unwrap();
+    let order_task = shape(&engine, 0, "Task_Check");
+    let ship_task = shape(&engine, 1, "Task_Ship");
+    engine.set_bpmn_process_documentation(0, Some("Process_Order"), "Handles <strong>orders</strong>.", "html").unwrap();
+    engine.set_bpmn_process_documentation(1, Some("Process_Ship"), "Ships goods.", "plain").unwrap();
+    engine.set_bpmn_element_documentation(0, &order_task, "Check <the order> before packing.", "plain").unwrap();
+    engine.set_bpmn_element_documentation(1, &ship_task, "Ship the packed goods.", "plain").unwrap();
+    let cost: AttributeDef = serde_json::from_str(&engine.define_bpmn_attribute(&json!({"name":"Cost centre","type":"choice","options":["A","B"],"appliesTo":["anyTask"]})).unwrap()).unwrap();
+    engine.set_bpmn_attribute_value(0, &order_task, &cost.id, &json!("B")).unwrap();
+    let buyer = serde_json::from_str::<serde_json::Value>(&engine.define_bpmn_performer(&json!({"name":"Buyer","kind":"role"})).unwrap()).unwrap();
+    let warehouse = serde_json::from_str::<serde_json::Value>(&engine.define_bpmn_performer(&json!({"name":"Warehouse","kind":"entity"})).unwrap()).unwrap();
+    engine.set_bpmn_process_performers(0, Some("Process_Order"), &[buyer["id"].as_str().unwrap().to_string()]).unwrap();
+    engine.set_bpmn_element_performers(0, &order_task, &[buyer["id"].as_str().unwrap().to_string()]).unwrap();
+    engine.set_bpmn_process_performers(1, Some("Process_Ship"), &[warehouse["id"].as_str().unwrap().to_string()]).unwrap();
+    engine.set_bpmn_element_performers(1, &ship_task, &[warehouse["id"].as_str().unwrap().to_string()]).unwrap();
+    engine
+}
+
+fn unzip_text(bytes: &[u8], name: &str) -> String {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a zip package");
+    let mut file = archive.by_name(name).unwrap_or_else(|_| panic!("the package has {name}"));
+    let mut text = String::new();
+    file.read_to_string(&mut text).unwrap();
+    text
+}
+
+fn unzip_names(bytes: &[u8]) -> Vec<String> {
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a zip package");
+    archive.file_names().filter_map(Result::ok).map(|name| name.into_owned()).collect()
+}
+
+#[test]
+fn model_wide_html_csv_and_xlsx_cover_selected_pages_in_order_with_search_and_deep_links() {
+    let engine = model_engine();
+    let doc = engine.bpmn_model_documentation(None, Some("Order & Ship <Model>")).unwrap();
+    assert_eq!(doc.pages, ["Order page", "Ship page"]);
+    assert!(doc.html.contains("<h1>Order &amp; Ship &lt;Model&gt;</h1>"));
+    assert!(doc.html.contains("id=\"doc-search\"") && doc.html.contains("addEventListener('input'"), "search box and filter script");
+    assert!(doc.html.contains("<nav class=\"process-list\"") && doc.html.contains("href=\"#page-1\"") && doc.html.contains("href=\"#page-2\""));
+    assert!(doc.html.contains("id=\"page-1\"") && doc.html.contains("id=\"page-2\""));
+    assert!(doc.html.contains("class=\"element\" id=\"page-1-el-Task_Check-"), "element anchors carry page and element id");
+    assert!(doc.html.contains("data-search=") && doc.html.contains("Search"), "rows and processes are searchable");
+    assert!(doc.html.contains("Check &lt;the order&gt; before packing."), "plain documentation is escaped");
+    assert!(doc.html.contains("Handles <strong>orders</strong>."), "safe rich documentation stays rich");
+    assert!(doc.html.contains("<th>Performers</th>") && doc.html.contains("Buyer (Role)") && doc.html.contains("Warehouse (Entity)"));
+    assert!(doc.html.contains("<th>Cost centre</th>"));
+    assert!(doc.html.contains("Ship the packed goods.") && doc.html.contains("Ships goods."));
+    let order_page = doc.html.find("id=\"page-1\"").unwrap();
+    let ship_page = doc.html.find("id=\"page-2\"").unwrap();
+    assert!(order_page < ship_page);
+    assert!(doc.html.find("Order page").unwrap() < doc.html.find("Ship page").unwrap());
+
+    // a different selection and order
+    let reversed = engine.bpmn_model_documentation(Some(&[1, 0]), Some("Reversed")).unwrap();
+    assert_eq!(reversed.pages, ["Ship page", "Order page"]);
+    assert!(reversed.html.find("id=\"page-1\"").unwrap() < reversed.html.find("id=\"page-2\"").unwrap());
+    assert!(reversed.html[reversed.html.find("id=\"page-1\"").unwrap()..reversed.html.find("id=\"page-2\"").unwrap()].contains("Ship the packed goods."));
+    let only_ship = engine.bpmn_model_documentation(Some(&[1]), None).unwrap();
+    assert_eq!(only_ship.pages, ["Ship page"]);
+    assert!(!only_ship.html.contains("Check &lt;the order&gt;"));
+
+    // CSV: a Page column first, both pages' rows in the chosen order
+    assert!(doc.csv.starts_with("Page,Name,Type,Pool / lane,Documentation,Performers,Cost centre\r\n"), "{}", doc.csv.lines().next().unwrap());
+    let order_row = doc.csv.lines().find(|line| line.starts_with("Order page,Check order,")).expect("the order task row");
+    assert!(order_row.contains("Check <the order> before packing.") && order_row.contains("Buyer (Role)") && order_row.contains(",B"), "{order_row}");
+    let ship_row = doc.csv.lines().find(|line| line.starts_with("Ship page,Ship goods,")).expect("the ship task row");
+    assert!(ship_row.contains("Ship the packed goods.") && ship_row.contains("Warehouse (Entity)"));
+    assert!(reversed.csv.find("Ship page,Ship goods,").unwrap() < reversed.csv.find("Order page,Check order,").unwrap());
+
+    // XLSX: one sheet "Elements" with the same rows and a Page column
+    assert!(doc.xlsx.starts_with(b"PK"));
+    let sheet = unzip_text(&doc.xlsx, "xl/worksheets/sheet1.xml");
+    assert!(sheet.contains(">Page</t>") && sheet.contains(">Order page</t>") && sheet.contains(">Ship page</t>"));
+    assert!(sheet.contains(">Check order</t>") && sheet.contains(">Buyer (Role)</t>") && sheet.contains(">Cost centre</t>"));
+}
+
+#[test]
+fn model_wide_word_document_has_one_section_and_picture_per_selected_page() {
+    let engine = model_engine();
+    let bytes = engine.bpmn_model_documentation_docx(Some(&[1, 0]), Some("Model & Report")).unwrap();
+    assert!(bytes.starts_with(b"PK"));
+    let names = unzip_names(&bytes);
+    assert!(names.contains(&"word/media/diagram1.png".to_string()) && names.contains(&"word/media/diagram2.png".to_string()), "{names:?}");
+    let document = unzip_text(&bytes, "word/document.xml");
+    assert!(document.contains("Model &amp; Report"));
+    assert!(document.contains("Ship page") && document.contains("Order page"));
+    let ship_at = document.find("Ship page").unwrap();
+    let order_at = document.find("Order page").unwrap();
+    assert!(ship_at < order_at, "the selected order is kept in the Word document");
+    assert!(document.contains("Buyer (Role)") && document.contains("Cost centre") && document.contains("Ship the packed goods."));
+    assert!(document.contains("rId3"), "the second page picture has its own relationship");
+    let rels = unzip_text(&bytes, "word/_rels/document.xml.rels");
+    assert!(rels.contains("media/diagram1.png") && rels.contains("media/diagram2.png"));
+    let only_order = engine.bpmn_model_documentation_docx(Some(&[0]), None).unwrap();
+    let only_document = unzip_text(&only_order, "word/document.xml");
+    assert!(only_document.contains("Order page") && !only_document.contains("Ship page"));
+}
+
+#[test]
+fn model_wide_documentation_refuses_bad_selections_and_a_drawing_without_a_bpmn_page() {
+    let engine = model_engine();
+    assert!(engine.bpmn_model_documentation(Some(&[]), None).is_err());
+    assert!(engine.bpmn_model_documentation(Some(&[0, 0]), None).unwrap_err().contains("more than once"));
+    assert!(engine.bpmn_model_documentation(Some(&[5]), None).unwrap_err().contains("does not exist"));
+    let mut blank = Engine::new();
+    blank.new_blank(11.0, 8.5, false, "Blank").unwrap();
+    assert!(blank.bpmn_model_documentation(None, None).unwrap_err().contains("BPMN process"));
+}

@@ -78,6 +78,7 @@ is intended to be read before changing the importer or writer.
 - [83 BPMN connection rules and message-flow checks](83-bpmn-connections.md) - shared connection legality table, Check Process rules for message-flow endpoints, pools, event-based gateways and boundary hosts, and legal-target advice while drawing (BP-78)
 - [84 BPMN performers and resources](84-bpmn-performers.md) - Role/Entity performer definitions, process and activity assignments, `.bpmn` resource roles, documentation columns and default simulation resources (BP-79)
 - [85 BPMN multi-page export, data inputs/outputs and event associations](85-bpmn-multipage.md) - per-page export keeping other pages' elements in the model, data input/output drawing, event data associations, reference ids (BP-82)
+- [86 Model-wide BPMN documentation (first slice)](86-bpmn-model-docs.md) - model-wide interactive HTML, Word, CSV and Excel documentation with page selection/order, search, element anchors and deep links (BP-60/BP-80)
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start
@@ -184,3 +185,4 @@ Further notes (research, working logs, legal and release preparation) are kept i
 - [83 BPMN connection rules and message-flow checks](83-bpmn-connections.md) - connection rules, checks and drawing advice (BP-78)
 - [84 BPMN performers and resources](84-bpmn-performers.md) - performers, resources and assignment model (BP-79)
 - [85 BPMN multi-page export, data inputs/outputs and event associations](85-bpmn-multipage.md) - multi-page export and data/event drawing (BP-82)
+- [86 Model-wide BPMN documentation](86-bpmn-model-docs.md) - model-wide HTML/Word/CSV/Excel documentation (BP-60/BP-80 first slice)

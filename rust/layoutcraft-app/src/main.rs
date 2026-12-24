@@ -34,6 +34,7 @@ mod help;
 mod masteredit;
 mod mcpinfo;
 mod myshapes;
+mod reviewstore;
 mod print;
 mod quick_shapes;
 mod options;
@@ -7728,6 +7729,38 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(marked(&driver), "the line under the pointer is marked");
     }
 
+    #[test]
+    fn a_review_left_open_is_there_when_the_drawing_is_opened_again() {
+        let folder = std::env::temp_dir().join(format!("layoutcraft-review-{}", std::process::id()));
+        let drawing = folder.join("plan.vsdx");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut maker = layoutcraft_engine::Engine::new();
+        maker.new_blank(8.0, 6.0, false, "Plan").unwrap();
+        std::fs::write(&drawing, maker.export().unwrap()).unwrap();
+        let start = || {
+            let (mut driver, _) = Driver::new();
+            driver.app.review_dir = Some(folder.join("reviews"));
+            let ctx = driver.ctx.clone();
+            driver.app.dirty = false;
+            driver.app.load_bytes(&ctx, &drawing, std::fs::read(&drawing).unwrap());
+            driver
+        };
+        let mut first = start();
+        assert!(!first.app.engine.review_active());
+        let ctx = first.ctx.clone();
+        first.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        first.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        first.app.save();
+        drop(first);
+        let mut again = start();
+        assert!(again.app.engine.review_active(), "{}", again.app.status);
+        assert_eq!(again.app.engine.review_changes().unwrap().added, 1);
+        again.app.engine.review_accept().unwrap();
+        again.app.forget_kept_review();
+        assert!(!start().app.engine.review_active(), "a finished review is not kept");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     /// A drawing the browser read while the open one has unsaved changes waits for the discard question.
     #[test]
     fn a_chosen_file_over_unsaved_changes_asks_before_it_replaces_the_drawing() {
@@ -12402,6 +12435,8 @@ struct LayoutCraftApp {
     export_png_transparent: bool,
     /// Draw the header and footer of Print on an exported SVG or PNG picture.
     export_marks: bool,
+    /// Where the Before drawing of an open review is kept over a restart; `None` keeps nothing.
+    review_dir: Option<PathBuf>,
     borders_open: bool,
     border_style: usize,
     border_title: String,
@@ -12722,6 +12757,7 @@ impl LayoutCraftApp {
             export_png_dpi: 192.0,
             export_png_transparent: false,
             export_marks: false,
+            review_dir: if cfg!(test) { None } else { settings::file("reviews") },
             borders_open: false,
             border_style: 0,
             border_title: String::new(),
@@ -13433,6 +13469,36 @@ impl LayoutCraftApp {
         } else {
             i18n::trf("app.pages_of_file", &[("path", &path.display().to_string()), ("pages", &pages.to_string())])
         };
+        self.resume_kept_review();
+    }
+
+    /// Keep the Before drawing of an open review, so that the review is there when the drawing is opened again.
+    fn keep_review(&mut self) {
+        let (Some(root), Some(path), Some(before)) = (&self.review_dir, &self.loaded_path, self.engine.review_before_bytes()) else { return };
+        if saves_in_place(path) {
+            if let Err(error) = reviewstore::keep(root, path, before) {
+                self.status = i18n::trf("app.the_review_will_not_be_kept", &[("error", &error.to_string())]);
+            }
+        }
+    }
+
+    fn forget_kept_review(&mut self) {
+        if let (Some(root), Some(path)) = (&self.review_dir, &self.loaded_path) {
+            reviewstore::forget(root, path);
+        }
+    }
+
+    /// Take up the review kept for the drawing just opened.
+    fn resume_kept_review(&mut self) {
+        let (Some(root), Some(path)) = (&self.review_dir, &self.loaded_path) else { return };
+        if !saves_in_place(path) || self.engine.review_active() {
+            return;
+        }
+        if let Some(before) = reviewstore::kept(root, path) {
+            if self.engine.review_resume(before).is_ok() {
+                self.status = format!("{} {}", self.status, i18n::tr("app.the_review_is_still_open"));
+            }
+        }
     }
 
     /// A new empty drawing (one page, 11 x 8.5 in), as the web's New.
@@ -16209,6 +16275,7 @@ impl LayoutCraftApp {
                 self.baseline = self.engine.document.clone();
                 self.dirty = false;
                 self.status = i18n::trf("app.saved", &[("path", &path.display().to_string())]);
+                self.keep_review();
             }
             Err(error) => {
                 self.status = i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
@@ -24012,6 +24079,7 @@ impl eframe::App for LayoutCraftApp {
             if let Some(chosen) = keep_some {
                 match self.engine.review_accept_partial(&chosen) {
                     Ok(_) => {
+                        self.forget_kept_review();
                         self.review_open = false;
                         self.review_pictures = None;
                         self.review_marks.clear();
@@ -24023,6 +24091,7 @@ impl eframe::App for LayoutCraftApp {
                 }
             } else if keep {
                 let result = self.engine.review_accept().map(|_| ());
+                self.forget_kept_review();
                 self.review_open = false;
                 self.review_pictures = None;
                 self.review_marks.clear();
@@ -24031,6 +24100,7 @@ impl eframe::App for LayoutCraftApp {
                 self.finish_edit(&ctx, result, &i18n::tr("edit.changes_kept"), selected);
             } else if reject {
                 let result = self.engine.review_reject().map(|_| ());
+                self.forget_kept_review();
                 self.review_open = false;
                 self.review_pictures = None;
                 self.review_marks.clear();
@@ -24038,6 +24108,7 @@ impl eframe::App for LayoutCraftApp {
                 self.review_error.clear();
                 self.finish_edit(&ctx, result, &i18n::tr("edit.changes_rejected"), None);
             } else if changes.is_err() {
+                self.forget_kept_review();
                 self.review_open = false;
                 self.review_pictures = None;
                 self.review_marks.clear();
@@ -24651,6 +24722,7 @@ impl LayoutCraftApp {
                                 self.review_keep.clear();
                                 self.review_error.clear();
                                 self.status = i18n::tr("app.review_started_the_drawing_as_it");
+                                self.keep_review();
                             }
                             Err(error) => self.status = i18n::trf("app.could_not_start_a_review", &[("error", &error.to_string())]),
                         }

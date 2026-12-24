@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- A review that is still open when the app is closed is there again when the drawing is opened (desktop, saved drawings).
 - Edit text shows characters that are larger or smaller than the rest at a matching size (the font itself is still seen on the page only).
 - Export to SVG or PNG can draw the header and footer set in Print (a checkbox in the Export pane, off by default).
 - Table import and Link data to shapes read OpenDocument spreadsheets (`.ods`) too, in the app and over MCP.

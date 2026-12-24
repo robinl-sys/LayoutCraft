@@ -10,7 +10,7 @@ as not tried rather than implied.
 
 ## Product
 
-- **Review:** accept part of a batch of edits, and a review that outlives a restart.
+- **Review:** accept part of a batch of edits.
 - **Diagrams in the app:** tables that can be created and edited on the page.
 - **Printing:** header and footer marks in Print Preview and on pages exported as pictures, multi-page tiling onto several
   sheets, and paper size or orientation choice where the printer allows.

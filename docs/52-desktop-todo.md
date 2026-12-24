@@ -288,8 +288,13 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
   optional `keep` array; the Review window ticks each difference and has Keep selected differences. Tests: engine review tests `a_partial_keep_applies_only_the_chosen_differences_and_undo_brings_the_batch_back`,
   `a_partial_keep_of_an_added_connector_copies_its_glue_and_all_or_none_match_accept_and_reject`,
   `a_partial_keep_refuses_bad_positions_and_page_changes_leaving_the_review_going`; MCP `review_accept_with_keep_keeps_only_the_chosen_differences`; app `the_review_window_keeps_only_the_ticked_differences`.
-- **Not built:** marks for removed shapes on the canvas, a review that survives closing the app, and a review that starts by itself
+- **Not built:** marks for removed shapes on the canvas and a review that starts by itself
   when an assistant connects (the person starts it, or the assistant calls `review_begin`).
+
+**A review survives closing the app (2026-12-24, desktop).** When a review begins on a saved `.vsdx` drawing (or the drawing is
+saved as one while it runs) the Before drawing is kept in `reviews/` of the settings folder (`layoutcraft-app/src/reviewstore.rs`)
+and taken up again when that path is opened; keeping or rejecting deletes it. A drawing that was never saved, a review an
+assistant started over MCP and the browser build keep nothing. The copy is a full copy of the drawing as it was.
 
 ## A file changed on disk (todo T3-12 step 5)
 

@@ -2241,5 +2241,7 @@
   "bpmnshape.User task, compensation": "Tarea de usuario, compensación",
   "export.header_and_footer": "Encabezado y pie de página (los de Imprimir)",
   "connpoints.no_size": "Esta forma no tiene tamaño donde poner un punto de conexión.",
-  "shortcuts.needs_ctrl_or_alt": "Un atajo necesita Ctrl o Alt (una tecla sola o Mayús+tecla escribe texto)."
+  "shortcuts.needs_ctrl_or_alt": "Un atajo necesita Ctrl o Alt (una tecla sola o Mayús+tecla escribe texto).",
+  "app.the_review_is_still_open": "La revisión que inició antes sigue abierta.",
+  "app.the_review_will_not_be_kept": "La revisión no estará disponible tras reiniciar: {error}"
 }

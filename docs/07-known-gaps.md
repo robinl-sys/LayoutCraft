@@ -69,7 +69,6 @@ layers; guides; ungrouping imported groups.
 | Some copy, turn and group operations are refused for connectors in turned or flipped groups | Code | |
 | Adding or removing lanes of an imported cross-functional chart | Unverified | |
 | `docProps/thumbnail` is not regenerated | Code | Nothing writes it when an opened drawing is edited |
-| Page titles in `docProps/app.xml` are not updated when pages change | Code | No code writes `TitlesOfParts` |
 | No full schema or Visio validation of saved files | Code | Check a file (`validate_package`, [53](53-package-check.md)) covers the package (ZIP, content types, relationships, XML well-formed), a drawing-element layer (root elements, required IDs and relationships, missing cell names, connect ends) and a reference layer (duplicate shape IDs, dangling connects, missing masters) as warnings; no XSD validation against [MS-VSDX] (section 7) |
 
 ## 4. Building a package from the model

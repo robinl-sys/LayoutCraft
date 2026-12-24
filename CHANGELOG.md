@@ -9,11 +9,13 @@ the GitHub releases page.
 
 ## Not released yet
 
+- BPMN performers and resources: Process > Performers defines Role and Entity performers with a name and description, assigns them to a process (pool) and to activities, shows them in process documentation and the elements table, reads and writes standard `.bpmn` `<resource>` roots and performer references, and exposes the definitions as default simulation resources.
+- MCP tools `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers` and `set_bpmn_element_performers` (134 tools in all).
 - BPMN connection rules and drawing advice: while a connector is pulled from a BPMN shape, legal targets are outlined and an illegal one is refused with the reason; Check Process gains message-flow endpoint, same-pool/process and no-pool checks, event-based start gateway incoming checks, always-interrupting boundary triggers and cancel host checks, and same-scope boundary hosts.
 - BPMN properties, transforms and flow markers: Process > BPMN Properties (also in the shape and connection context menu) edits the `BPMN_*` details with dedicated fields and pickers for references and reusable targets, transforms tasks, events, sub-processes, call activities, loops and gateways to the matching BPMN shapes, and shows the default-flow slash and conditional-flow diamond as line ends; changing a master keeps Shape Data, documentation, attributes and connectors.
-- MCP tools `get_bpmn_properties`, `set_bpmn_properties` and `transform_bpmn_element` (128 tools in all).
+- MCP tools `get_bpmn_properties`, `set_bpmn_properties` and `transform_bpmn_element` (134 tools in all).
 - BPMN documentation and extended attributes: Process > Documentation edits process and element documentation (a safe rich-text subset: bold, italic, underline, lists, links) and typed attributes shared across element types (text, long text, number, date, choice, multiple choice, URL, file, table), saved with the drawing and in `.bpmn`, exchanged as attribute XML, and shown as columns in the process documentation exports.
-- MCP tools `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes` and `import_bpmn_attributes` (128 tools in all).
+- MCP tools `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes` and `import_bpmn_attributes` (134 tools in all).
 - A review that is still open when the app is closed is there again when the drawing is opened (desktop, saved drawings).
 - Edit text shows characters that are larger or smaller than the rest at a matching size (the font itself is still seen on the page only).
 - Export to SVG or PNG can draw the header and footer set in Print (a checkbox in the Export pane, off by default).

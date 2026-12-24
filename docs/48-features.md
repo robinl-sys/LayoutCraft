@@ -292,7 +292,7 @@ unsupported constructs and the result fields.
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
 - **MCP:** `simulate_page` takes the page, level (`validation` or `time`), seed and run limits, changes nothing and returns the run as JSON;
-  an error finding is an `isError` result naming its rule and shape. The server has 128 tools.
+  an error finding is an `isError` result naming its rule and shape. The server has 134 tools.
 - **Wording and limits:** this is a what-if **estimate from one seeded run, not a guarantee**, and it is **not** a BPMN execution engine:
   it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
   under Notes (a call activity treated as an activity, an end event with a definition treated as plain, things the export could not say),
@@ -320,7 +320,7 @@ and element documentation and for typed extended attributes; the engine calls ar
   rewritten in our own `lcd` extension; Image attributes and embedded bytes are not imported (reported).
 - **Exports and MCP:** the elements table gains one column per attribute when there are definitions. Eight MCP tools: `get_bpmn_docs`,
   `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`,
-  `export_bpmn_attributes`, `import_bpmn_attributes` (128 tools in all).
+  `export_bpmn_attributes`, `import_bpmn_attributes` (134 tools in all; 128 when this section was written).
 - **Wording and limits:** rich text is a documented subset; no tables, images or font styling; attribute schema manager is a list and form;
   the window was not tried by hand (release build not opened) and Office files were not opened; see [80](80-bpmn-documentation.md).
 
@@ -342,7 +342,7 @@ opens a window over the selected BPMN element or sequence flow; the engine calls
   combinations (for example an expanded sub-process transformed while it holds shapes) are refused with a sentence.
 - **Markers:** the default sequence flow gets the slash line end (9) at its start, a conditional flow the hollow diamond (22); set at BPMN
   import and refreshed when condition or default changes. They are ordinary line ends, so every exporter and the saved file show them.
-- **MCP:** `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (128 tools in all).
+- **MCP:** `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (134 tools in all; 128 when this section was written).
 - **Limits:** root definitions are not edited here; an expanded sub-process has no repeat marker in this notation; the window and markers were
   not checked by eye in a release build and nothing was compared with Bizagi Modeler or Visio; see [82](82-bpmn-properties.md).
 
@@ -363,3 +363,24 @@ opens a window over the selected BPMN element or sequence flow; the engine calls
   source is refused.
 - **Limits:** the quick-connect shape picker is not filtered; export inference for connectors without `BPMN_Type` is unchanged; the advice
   was not checked by eye in a release build and nothing was compared with Bizagi Modeler or Visio; see [83](83-bpmn-connections.md).
+
+## BPMN performers and resources (docs/84)
+
+2026-12-24. Model-wide performer definitions, process and activity assignments, and their place in documentation, `.bpmn` and the
+simulation defaults.
+
+- **Model and storage:** `PerformerDef` (id, name, kind `role` or `entity`, description) in `layoutcraft-engine/src/bpmn_performers.rs`;
+  definitions and process assignments in the document metadata part (`bpmnMetadata`), activity assignments in the `BPMN_Performers`
+  Shape Data row. Engine methods in `bpmn_performers_engine.rs`: `bpmn_performers_page`, `bpmn_performers_json`,
+  `define_bpmn_performer`, `remove_bpmn_performer`, `move_bpmn_performer`, `apply_bpmn_performer_edits`,
+  `set_bpmn_process_performers`, `set_bpmn_element_performers`. One undo step per accepted edit and batch; refusals change nothing.
+- **Documentation:** process documentation lists process performers; the elements table gains a Performers column (HTML, CSV, XLSX,
+  DOCX) when any element has performers; no column when none, so existing documents keep their columns.
+- **`.bpmn` interchange:** standard `<resource>` roots (description as `<documentation>`, kind as `lcd:kind`) and
+  `<performer><resourceRef>…</resourceRef></performer>` on processes and activities; import maps them back, ignores unknown references
+  with a note and `.bpm` performer import stays out.
+- **UI:** Process > Performers (ribbon command **Performers**, id `bpmnPerformers`); labels in
+  English, German and Spanish. **MCP:** six tools (`get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`,
+  `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers`), 134 tools in all.
+- **Simulation:** the definitions are returned as `defaultResources` for the later simulation Level 3 (SIM-30); Level 3 itself is
+  not built. Limits: not checked by eye in a release build, not compared with Bizagi Modeler or Visio; see [84](84-bpmn-performers.md).

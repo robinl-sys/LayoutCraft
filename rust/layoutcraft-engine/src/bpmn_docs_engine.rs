@@ -901,7 +901,7 @@ fn raw_to_def(raw: &layoutcraft_bpmn::bizagi::RawAttributeDef, schema: &Attribut
 /// Attribute definitions of a `.bpm` file (from `Documentation/*.xml`), mapped to LayoutCraft's attribute types. Notes name what was
 /// skipped or changed; the legacy value rows of the `.bpm` reader stay on the shapes.
 pub(crate) fn meta_from_bpm(defs: &Definitions, raw: Vec<layoutcraft_bpmn::bizagi::RawAttributeDef>, notes: &mut Vec<String>) -> BpmnMeta {
-    let mut meta = BpmnMeta { version: 1, processes: process_docs(defs), attributes: Vec::new() };
+    let mut meta = BpmnMeta { version: 1, processes: process_docs(defs), ..Default::default() };
     let mut schema = AttributeSchema::default();
     for item in &raw {
         if schema.attributes.iter().any(|known| known.name.eq_ignore_ascii_case(item.name.trim())) {
@@ -1069,7 +1069,7 @@ fn value_text(value: &Element) -> String {
 /// Read our own and Bizagi's extension attributes and the documentation from a BPMN model, and strip those extension nodes so a
 /// re-export writes the current metadata instead of the old copy.
 pub(crate) fn extract_from_defs(defs: &mut Definitions, notes: &mut Vec<String>) -> ImportedDocs {
-    let mut meta = BpmnMeta { version: 1, processes: process_docs(defs), attributes: Vec::new() };
+    let mut meta = BpmnMeta { version: 1, processes: process_docs(defs), ..Default::default() };
     let mut schema = AttributeSchema::default();
     let mut bizagi_rows: HashMap<String, (String, AttrType)> = HashMap::new();
     let mut rows: HashMap<String, Vec<(String, String)>> = HashMap::new();
@@ -1237,6 +1237,7 @@ pub(crate) fn extract_from_defs(defs: &mut Definitions, notes: &mut Vec<String>)
         }
     }
     meta.attributes = schema.attributes;
+    crate::bpmn_performers_engine::extract_performers(defs, &mut meta, &mut rows, notes);
     // values collected for elements not in the page are harmless: the importer only draws what it finds
     ImportedDocs { meta, rows }
 }

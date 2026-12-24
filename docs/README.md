@@ -76,6 +76,7 @@ is intended to be read before changing the importer or writer.
 - [81 BPMN implementation loop](81-bpmn-loop.md) - the working queue and rules for the in-scope BPMN items that can be built, tested offline and documented one loop at a time
 - [82 BPMN properties, transforms and flow markers](82-bpmn-properties.md) - Process > BPMN Properties, dedicated `BPMN_*` fields and pickers, BPMN-aware transform commands and the default/conditional sequence-flow markers (BP-77)
 - [83 BPMN connection rules and message-flow checks](83-bpmn-connections.md) - shared connection legality table, Check Process rules for message-flow endpoints, pools, event-based gateways and boundary hosts, and legal-target advice while drawing (BP-78)
+- [84 BPMN performers and resources](84-bpmn-performers.md) - Role/Entity performer definitions, process and activity assignments, `.bpmn` resource roles, documentation columns and default simulation resources (BP-79)
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start
@@ -180,3 +181,4 @@ Further notes (research, working logs, legal and release preparation) are kept i
 - [81 BPMN implementation loop](81-bpmn-loop.md) - queue and rules for the loopable BPMN items
 - [82 BPMN properties, transforms and flow markers](82-bpmn-properties.md) - properties, transforms and markers (BP-77)
 - [83 BPMN connection rules and message-flow checks](83-bpmn-connections.md) - connection rules, checks and drawing advice (BP-78)
+- [84 BPMN performers and resources](84-bpmn-performers.md) - performers, resources and assignment model (BP-79)

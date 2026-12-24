@@ -25,6 +25,8 @@ pub const META_NS: &str = "https://layoutcraft.invalid/bpmn/metadata";
 pub const META_PREFIX: &str = "lcd";
 pub const ATTR_XML_NS: &str = "https://layoutcraft.invalid/bpmn/attributes";
 
+use crate::bpmn_performers::{PerformerDef, PERFORMERS_ROW};
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -951,7 +953,7 @@ impl AttributeDef {
 pub fn reserved_row(row: &str) -> bool {
     matches!(
         row,
-        "BPMN_Id" | "BPMN_Type" | "BPMN_LabelOf" | "BPMN_ProcessId" | "BPMN_Condition" | "BPMN_Default" | "BPMN_Timer" | "BPMN_TimerKind" | "BPMN_Ref" | "BPMN_Calls" | DOC_ROW
+        "BPMN_Id" | "BPMN_Type" | "BPMN_LabelOf" | "BPMN_ProcessId" | "BPMN_Condition" | "BPMN_Default" | "BPMN_Timer" | "BPMN_TimerKind" | "BPMN_Ref" | "BPMN_Calls" | DOC_ROW | PERFORMERS_ROW
     ) || row.starts_with("SIM_")
 }
 
@@ -1518,6 +1520,12 @@ pub struct BpmnMeta {
     pub processes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attributes: Vec<AttributeDef>,
+    /// Performer/resource definitions (roles and entities), model-wide.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub performers: Vec<PerformerDef>,
+    /// Process-level performer ids by process id (pools and processes without a pool).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub process_performers: BTreeMap<String, Vec<String>>,
 }
 
 fn meta_version() -> u32 {
@@ -1526,7 +1534,7 @@ fn meta_version() -> u32 {
 
 impl BpmnMeta {
     pub fn is_empty(&self) -> bool {
-        self.processes.is_empty() && self.attributes.is_empty()
+        self.processes.is_empty() && self.attributes.is_empty() && self.performers.is_empty() && self.process_performers.is_empty()
     }
 
     pub fn schema(&self) -> AttributeSchema {
@@ -1534,7 +1542,30 @@ impl BpmnMeta {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        self.schema().validate()
+        self.schema().validate()?;
+        let mut ids = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        for def in &self.performers {
+            def.validate()?;
+            if !ids.insert(def.id.clone()) {
+                return Err(format!("the performer id \"{}\" is defined more than once", def.id));
+            }
+            if !names.insert(def.name.trim().to_ascii_lowercase()) {
+                return Err(format!("the performer name \"{}\" is defined more than once", def.name.trim()));
+            }
+        }
+        for (process, assigned) in &self.process_performers {
+            let mut seen = BTreeSet::new();
+            for id in assigned {
+                if !ids.contains(id) {
+                    return Err(format!("the process {process} names a performer \"{id}\" that is not defined"));
+                }
+                if !seen.insert(id.as_str()) {
+                    return Err(format!("the performer \"{id}\" is assigned more than once to the process {process}"));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn to_value(&self) -> Value {

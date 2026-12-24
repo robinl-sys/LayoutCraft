@@ -184,12 +184,13 @@ Rows where all three hosts have the feature are left out.
 | BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
+| BPMN performers and resources | `bpmn_performers_page`, definition/assignment methods | Process > Performers window (2026-12-24) | same app (not tried) | `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers` (2026-12-24) |
 
 Two notes for the people who change the hosts:
 
 - The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
   `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
-- The MCP server has 128 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
+- The MCP server has 134 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
   version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 
@@ -559,7 +560,7 @@ Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recover
 
 Process > Simulate (ribbon command **Simulate**, id `simulateProcess`, Process > Verify) opens the Process Simulation window for the shown
 page; the engine call is `Engine::simulate_page` (`layoutcraft-engine/src/simulation.rs`) over the crate `rust/layoutcraft-sim`, and the MCP
-server has `simulate_page` (128 tools in all).
+server has `simulate_page` (134 tools in all).
 
 - **Built:** Level 1 Validation and Level 2 Time from the `SIM_*` Shape Data rows (`SIM_TriggerCount`, `SIM_Probability`, `SIM_Duration`,
   `SIM_InterArrival`); the level strip, scenario name field, Run, Export CSV..., result tables, and findings with a link that selects the
@@ -575,7 +576,7 @@ server has `simulate_page` (128 tools in all).
 
 Process > Documentation (ribbon command **Documentation**, id `bpmnDocs`, Process > Verify) opens a window with two tabs for the shown page.
 The engine calls are in `layoutcraft-engine/src/bpmn_docs.rs` (rules) and `bpmn_docs_engine.rs` (glue), the window in
-`layoutcraft-app/src/bpmn_docs_ui.rs`; eight MCP tools were added (128 tools in all).
+`layoutcraft-app/src/bpmn_docs_ui.rs`; eight MCP tools were added (134 tools in all).
 
 - **Built:** process and element documentation with a rich-text subset (B/I/U, link, bullet/numbered list), a process selector, a
   selected-element editor, Save documentation (all edited documentation in one undo step); attribute definitions list and form (name,
@@ -593,7 +594,7 @@ The engine calls are in `layoutcraft-engine/src/bpmn_docs.rs` (rules) and `bpmn_
 
 Process > BPMN Properties (ribbon command **BPMN Properties**, id `bpmnProps`, Process > Verify; also the shape or connection context menu) opens
 a window over the selected BPMN element or sequence flow. The engine calls live in `layoutcraft-engine/src/bpmn_props_engine.rs` and the window in
-`layoutcraft-app/src/bpmn_props_ui.rs`; three MCP tools were added (128 tools in all).
+`layoutcraft-app/src/bpmn_props_ui.rs`; three MCP tools were added (134 tools in all).
 
 - **Built:** dedicated form per element kind (task type, sub-process type, call activity reusable target, event position/trigger/interrupting,
   timer kind and value, conditional text, reference picker, gateway type, default flow picker, sequence-flow condition and default checkbox);
@@ -620,3 +621,19 @@ target in red, with the reason in the status bar; releasing on a refused target 
 - **Not built:** filtering the quick-connect shape picker; changing export inference for connectors without `BPMN_Type`.
 - **Not tried by hand** (no release build opened); covered by app frame test
   `pulling_a_bpmn_connector_guides_to_legal_targets_and_refuses_an_illegal_one`, engine test `tests/bpmn_connections.rs` and bpmn crate tests.
+
+## BPMN performers and resources (docs/84, 2026-12-24)
+
+Process > Performers (ribbon command **Performers**, id `bpmnPerformers`, Process > Verify) opens
+a window for Role/Entity definitions, process and activity assignments and the default simulation resources. Engine methods live in
+`layoutcraft-engine/src/bpmn_performers.rs` and `bpmn_performers_engine.rs`, the window in `layoutcraft-app/src/bpmn_performers_ui.rs`;
+six MCP tools were added (134 tools in all).
+
+- **Built:** definitions list and form (name, kind, description), New/Remove/Move up/Move down, process selector and check boxes,
+  activity performer check boxes for the selected activity, Save performer and Save assignments (one undo step for process and
+  activity together), default simulation resources line; performers in process documentation and an elements-table column when
+  present; `.bpmn` resource roots and performer references; labels in English, German and Spanish.
+- **Not built:** `.bpm` performer/resource import; simulation Level 3 resource analysis (SIM-30); performer engine error messages are
+  not in the German/Spanish engine tables yet.
+- **Not tried by hand** (no release build opened); covered by app frame test
+  `process_performers_window_defines_and_assigns_performers_in_one_undo_step`, engine test `tests/bpmn_performers.rs` and MCP tests.

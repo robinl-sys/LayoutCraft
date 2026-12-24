@@ -89,6 +89,16 @@ fn now() -> String {
     layoutcraft_engine::comment_date(seconds)
 }
 
+fn performer_ids(a: &Value, key: &str) -> Result<Vec<String>, String> {
+    match a.get(key).and_then(Value::as_array) {
+        Some(list) => list
+            .iter()
+            .map(|item| item.as_str().map(str::to_string).ok_or_else(|| format!("{key} must hold performer ids as text")))
+            .collect(),
+        None => Err(format!("{key} is required and must be a list of performer ids")),
+    }
+}
+
 fn ids_of(a: &Value) -> Result<Vec<String>, String> {
     match a.get("ids").and_then(Value::as_array) {
         Some(list) if !list.is_empty() => Ok(list.iter().map(id_text).collect()),
@@ -1233,6 +1243,51 @@ impl Server {
                 };
                 Ok(pretty(&self.engine.transform_bpmn_element(p, &shape, &action, value)?))
             }
+            "get_bpmn_performers" => {
+                let p = self.page(a)?;
+                let page = self.engine.bpmn_performers_page(p)?;
+                let value = serde_json::from_str::<Value>(&serde_json::to_string(&page).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                Ok(pretty(&value))
+            }
+            "define_bpmn_performer" => {
+                let mut spec = serde_json::Map::new();
+                for key in ["id", "name", "kind", "description"] {
+                    if let Some(value) = a.get(key).filter(|value| !value.is_null()) {
+                        spec.insert(key.to_string(), value.clone());
+                    }
+                }
+                if spec.is_empty() {
+                    return Err("give the performer definition (name, kind and optional id or description)".into());
+                }
+                let stored = self.engine.define_bpmn_performer(&Value::Object(spec))?;
+                let value: Value = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
+                Ok(pretty(&value))
+            }
+            "delete_bpmn_performer" => {
+                let key = required_text(a, "performer")?;
+                let removed = self.engine.remove_bpmn_performer(&key)?;
+                Ok(format!("removed {removed}"))
+            }
+            "move_bpmn_performer" => {
+                let key = required_text(a, "performer")?;
+                let delta = a.get("delta").and_then(Value::as_i64).filter(|delta| (i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(delta)).ok_or("delta must be a whole number")?;
+                self.engine.move_bpmn_performer(&key, delta as i32)?;
+                Ok("ok".into())
+            }
+            "set_bpmn_process_performers" => {
+                let p = self.page(a)?;
+                let process = a.get("process").and_then(Value::as_str).filter(|process| !process.trim().is_empty());
+                let ids = performer_ids(a, "performers")?;
+                self.engine.set_bpmn_process_performers(p, process, &ids)?;
+                Ok("ok".into())
+            }
+            "set_bpmn_element_performers" => {
+                let p = self.page(a)?;
+                let shape = required_text(a, "shape")?;
+                let ids = performer_ids(a, "performers")?;
+                self.engine.set_bpmn_element_performers(p, &shape, &ids)?;
+                Ok("ok".into())
+            }
             "export_bpmn_attributes" => {
                 let xml = self.engine.export_bpmn_attributes_xml()?;
                 match a.get("path").filter(|value| !value.is_null()) {
@@ -1921,7 +1976,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 128);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 134);
         for tool in want["tools"].as_array().unwrap() {
             assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
         }
@@ -2588,6 +2643,82 @@ mod tests {
         let other_id = serde_json::from_str::<Value>(&out).unwrap()["id"].as_str().unwrap().to_string();
         let (err, out) = call(&mut s, "get_bpmn_properties", json!({"shape":other_id}));
         assert!(!err && out.contains("\"bpmn\": false"), "{out}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bpmn_performers_work_over_mcp() {
+        let dir = std::env::temp_dir().join(format!("lc-bpmnperformers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/public/bpmn/order-process.bpmn"), dir.join("in.bpmn")).unwrap();
+        let mut s = Server::new(dir.clone());
+        assert!(!call(&mut s, "import_bpmn", json!({"path":"in.bpmn"})).0);
+        let (err, out) = call(&mut s, "get_bpmn_docs", json!({}));
+        assert!(!err, "{out}");
+        let docs: Value = serde_json::from_str(&out).unwrap();
+        let shape = |id: &str| docs["elements"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap()["shape"].as_str().unwrap().to_string();
+        let task = shape("Task_Check");
+        let gateway = shape("Gateway_Stock");
+        let (err, out) = call(&mut s, "get_bpmn_performers", json!({}));
+        assert!(!err, "{out}");
+        let page: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(page["definitions"].as_array().unwrap().len(), 0);
+        assert!(page["processes"].as_array().unwrap().iter().any(|p| p["id"] == "Process_Shop"), "{out}");
+        assert!(page["elements"].as_array().unwrap().iter().any(|e| e["id"] == "Task_Check" && e["activity"] == true), "{out}");
+        assert!(page["elements"].as_array().unwrap().iter().any(|e| e["id"] == "Gateway_Stock" && e["activity"] == false), "{out}");
+
+        let (err, out) = call(&mut s, "define_bpmn_performer", json!({"name":"Buyer","kind":"role","description":"Places orders"}));
+        assert!(!err, "{out}");
+        let buyer: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(buyer["kind"], "role");
+        let (err, out) = call(&mut s, "define_bpmn_performer", json!({"name":"Warehouse","kind":"entity"}));
+        assert!(!err, "{out}");
+        let warehouse: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(warehouse["kind"], "entity");
+        let before = revision(&mut s);
+        assert!(call(&mut s, "define_bpmn_performer", json!({"name":"buyer","kind":"role"})).0, "names are unique without case");
+        assert!(call(&mut s, "define_bpmn_performer", json!({"name":"Team","kind":"group"})).0, "kind must be role or entity");
+        assert_eq!(revision(&mut s), before, "refused definitions change nothing");
+
+        let buyer_id = buyer["id"].as_str().unwrap();
+        let warehouse_id = warehouse["id"].as_str().unwrap();
+        assert!(!call(&mut s, "set_bpmn_process_performers", json!({"process":"Process_Shop","performers":[buyer_id, warehouse_id]})).0);
+        assert!(!call(&mut s, "set_bpmn_element_performers", json!({"shape":task,"performers":[buyer_id]})).0);
+        let (err, out) = call(&mut s, "get_bpmn_performers", json!({}));
+        assert!(!err, "{out}");
+        let page: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(page["defaultResources"].as_array().unwrap().len(), 2, "definitions are the default simulation resources");
+        assert_eq!(page["processes"].as_array().unwrap().iter().find(|p| p["id"] == "Process_Shop").unwrap()["performers"], json!([buyer_id, warehouse_id]));
+        assert_eq!(page["elements"].as_array().unwrap().iter().find(|e| e["id"] == "Task_Check").unwrap()["performers"], json!([buyer_id]));
+        let before = revision(&mut s);
+        assert!(call(&mut s, "set_bpmn_element_performers", json!({"shape":gateway,"performers":[buyer_id]})).0, "a gateway is not an activity");
+        assert!(call(&mut s, "set_bpmn_element_performers", json!({"shape":task,"performers":["missing"]})).0, "unknown performer");
+        assert!(call(&mut s, "set_bpmn_process_performers", json!({"performers":7})).0, "performers must be a list");
+        assert_eq!(revision(&mut s), before, "refused assignments change nothing");
+
+        // the documentation table and the BPMN file carry performers
+        let (err, out) = call(&mut s, "export", json!({"format":"bpmn-csv"}));
+        assert!(!err && out.starts_with("Name,Type,Pool / lane,Documentation,Performers\r\n") && out.contains("Buyer (Role)"), "{out}");
+        assert!(!call(&mut s, "export_bpmn", json!({"path":"out/back.bpmn"})).0);
+        let text = std::fs::read_to_string(dir.join("out/back.bpmn")).unwrap();
+        assert!(text.contains(&format!("resource id=\"{buyer_id}\"")) && text.contains("resourceRef") && text.contains("lcd:kind=\"role\""), "{text:.600}");
+
+        // order and removal
+        assert!(!call(&mut s, "move_bpmn_performer", json!({"performer":buyer_id,"delta":1})).0);
+        assert!(call(&mut s, "move_bpmn_performer", json!({"performer":buyer_id,"delta":"x"})).0, "delta must be a number");
+        let (err, out) = call(&mut s, "get_bpmn_performers", json!({}));
+        assert!(!err, "{out}");
+        let page: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(page["definitions"][0]["id"], warehouse_id);
+        let (err, out) = call(&mut s, "delete_bpmn_performer", json!({"performer":buyer_id}));
+        assert!(!err && out.contains("Buyer"), "{out}");
+        let (err, out) = call(&mut s, "get_bpmn_performers", json!({}));
+        assert!(!err, "{out}");
+        let page: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(page["definitions"].as_array().unwrap().len(), 1);
+        assert_eq!(page["elements"].as_array().unwrap().iter().find(|e| e["id"] == "Task_Check").unwrap()["performers"], json!([]));
+        assert!(call(&mut s, "delete_bpmn_performer", json!({"performer":"No such"})).0);
         std::fs::remove_dir_all(&dir).ok();
     }
 

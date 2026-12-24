@@ -265,7 +265,7 @@ scenario between sessions yet.
 (simulated minutes) and the usual `expectedRevision`. It calls `Engine::simulate_page` on the open drawing and changes nothing. When the run has
 results it returns `SimulationRun::to_json` as pretty JSON; when an error finding stopped the run (a missing or invalid parameter, an
 unsupported element, an invalid model or a limit) it returns an `isError` result with the rule, the message and the shape or connector id. A
-page that does not exist, an unknown level or an out-of-range option is an error too. The tool is in `tests/oracle/tools-list.json` (128 tools
+page that does not exist, an unknown level or an out-of-range option is an error too. The tool is in `tests/oracle/tools-list.json` (134 tools
 in all) and in `docs/32-mcp.md`.
 
 ## Durations

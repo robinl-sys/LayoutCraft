@@ -21,7 +21,7 @@ properties window, the BPMN-aware transform commands and the default/conditional
 - **Default and conditional flow markers**: the default sequence flow shows the slash at its start; a sequence flow with a condition
   (and not the default) shows the hollow diamond. Both use the stencil's existing line ends (`BeginArrow` 9 and 22), so every exporter
   and the saved drawing show them. The markers are set at BPMN import and refreshed when the condition or default changes.
-- **MCP**: three tools, making 128 in all: `get_bpmn_properties`, `set_bpmn_properties` and `transform_bpmn_element`.
+- **MCP**: three tools (134 tools in all today): `get_bpmn_properties`, `set_bpmn_properties` and `transform_bpmn_element`.
 
 ## Storage and model
 

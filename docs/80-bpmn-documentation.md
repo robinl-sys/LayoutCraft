@@ -53,7 +53,7 @@ is in the private analysis workspace (not part of this repository).
   columns, appliesTo); and edits the typed values of the selected element (text, rich long text, number, date, choice combo, multiple
   check boxes, URL/file, table rows). Saving documentation calls the engine's batch edit once; saving values does too. The window
   labels are in English, German and Spanish (machine translations).
-- **MCP tools: 128 in all (125 when this note was written; three more in [82](82-bpmn-properties.md)).** `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`,
+- **MCP tools: 134 in all (125 when this note was written; three more in [82](82-bpmn-properties.md), three in [83](83-bpmn-connections.md) and six in [84](84-bpmn-performers.md)).** `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`,
   `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes`. All paths stay below the root;
   refused calls are `isError` results and change nothing.
 
@@ -93,7 +93,7 @@ part is part of every revision token and every undo step.
 - **Not tried by hand:** the window was not opened by eye (no release build looked at); covered by an app frame test that drives the
   window state and the save buttons. The rich editor has unit tests for its text/HTML conversions and formatting ranges. Nothing was
   compared with Bizagi Modeler's results.
-- **MCP:** the eight new tools are in `tests/oracle/tools-list.json` (128 tools today), `docs/32` and the README count.
+- **MCP:** the eight new tools are in `tests/oracle/tools-list.json` (134 tools today), `docs/32` and the README count.
 
 ## Tests
 

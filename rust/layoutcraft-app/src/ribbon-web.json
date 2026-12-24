@@ -355,6 +355,9 @@
       },
       {
        "id": "bpmnProps"
+      },
+      {
+       "id": "bpmnPerformers"
       }
      ]
     }
@@ -650,6 +653,7 @@
   "makeList": "bullets",
   "autoLayout": "auto-layout",
   "bpmnDocs": "check",
-  "bpmnProps": "check"
+  "bpmnProps": "check",
+  "bpmnPerformers": "check"
  }
 }

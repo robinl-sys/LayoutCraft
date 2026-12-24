@@ -43,6 +43,7 @@ mod settings;
 mod shortcuts;
 mod bpmn_docs_ui;
 mod bpmn_props_ui;
+mod bpmn_performers_ui;
 mod simulation_ui;
 mod staging;
 mod templates;
@@ -9444,6 +9445,90 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(connector_count(&driver), before + 1, "a same-pool task gets a sequence flow: {}", driver.app.status);
     }
 
+    /// Process > Performers defines a role and an entity, assigns them to a process and to the selected activity in one undo step,
+    /// shows the definitions as default simulation resources, and explains a non-activity selection.
+    #[test]
+    fn process_performers_window_defines_and_assigns_performers_in_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::BpmnPerformers));
+        driver.frames(3);
+        assert!(driver.app.bpmn_performers.open, "the window is shown");
+        assert!(!driver.texts("BPMN Performers").is_empty(), "the window has its title");
+        assert!(!driver.texts("Select a BPMN activity on the page to assign its performers.").is_empty(), "nothing selected is explained");
+
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/order-process.bpmn");
+        driver.app.load(&ctx, &file);
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        let task = page.elements.iter().find(|element| element.id == "Task_Check").and_then(|element| element.shape.clone()).expect("the task is drawn");
+        let gateway = page.elements.iter().find(|element| element.id == "Gateway_Stock").and_then(|element| element.shape.clone()).expect("the gateway is drawn");
+        driver.app.selected = Some(task.clone());
+        driver.frames(3);
+        assert!(!driver.texts("Performers and resources").is_empty(), "the definitions section is shown");
+        assert!(!driver.texts("Performers of the selected activity").is_empty(), "the activity performers section is shown");
+
+        // define a role and an entity from the form, one undo step each
+        driver.app.bpmn_performers.def_form = Some(crate::bpmn_performers_ui::PerformerForm {
+            id: None,
+            name: "Buyer".to_string(),
+            kind: layoutcraft_engine::bpmn_performers::PerformerKind::Role,
+            description: "Places orders".to_string(),
+        });
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let save = *driver.texts("Save performer").first().expect("the Save performer button");
+        driver.click(save.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving a performer definition is one undo step");
+        let snapshot = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert_eq!(snapshot.definitions.len(), 1);
+        assert_eq!(snapshot.definitions[0].name, "Buyer");
+        assert_eq!(snapshot.default_resources.len(), 1, "the definition is the default simulation resource");
+        let buyer = snapshot.definitions[0].id.clone();
+        driver.app.bpmn_performers.def_form = Some(crate::bpmn_performers_ui::PerformerForm {
+            id: None,
+            name: "Warehouse".to_string(),
+            kind: layoutcraft_engine::bpmn_performers::PerformerKind::Entity,
+            description: "Stores goods".to_string(),
+        });
+        driver.frames(2);
+        let save = *driver.texts("Save performer").first().expect("the Save performer button");
+        driver.click(save.center(), Modifiers::NONE);
+        driver.frames(3);
+        let snapshot = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert_eq!(snapshot.definitions.len(), 2);
+        let warehouse = snapshot.definitions.iter().find(|def| def.name == "Warehouse").unwrap().id.clone();
+        assert!(!driver.texts("Buyer (Role)").is_empty() && !driver.texts("Warehouse (Entity)").is_empty(), "the definitions are listed with their kind");
+
+        // assign both to Process_Shop and the Buyer to Task_Check in one undo step
+        let shop = snapshot.processes.iter().position(|process| process.id == "Process_Shop").expect("the shop process");
+        driver.app.bpmn_performers.process = shop;
+        driver.app.bpmn_performers.process_draft = vec![buyer.clone(), warehouse.clone()];
+        driver.app.bpmn_performers.element_draft = vec![buyer.clone()];
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let apply = *driver.texts("Save assignments").first().expect("the Save assignments button");
+        driver.click(apply.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "process and activity assignments are one undo step");
+        let snapshot = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert_eq!(snapshot.processes.iter().find(|process| process.id == "Process_Shop").unwrap().performers, [buyer.clone(), warehouse.clone()]);
+        assert_eq!(snapshot.elements.iter().find(|element| element.id == "Task_Check").unwrap().performers, [buyer.clone()]);
+        assert!(!driver.texts("Default simulation resources: Buyer (Role), Warehouse (Entity)").is_empty(), "the default simulation resources are shown");
+
+        // undo takes both assignments back
+        driver.app.engine.undo().unwrap();
+        driver.frames(2);
+        let back = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert!(back.processes.iter().find(|process| process.id == "Process_Shop").unwrap().performers.is_empty());
+        assert!(back.elements.iter().find(|element| element.id == "Task_Check").unwrap().performers.is_empty());
+
+        // a gateway shows why performers cannot be assigned to it
+        driver.app.selected = Some(gateway);
+        driver.frames(3);
+        assert!(!driver.texts("Performers can be assigned to activities (tasks, sub-processes and call activities); the selected element (exclusiveGateway) is not an activity.").is_empty(), "a non-activity is explained");
+    }
+
     #[test]
     fn opening_a_bizagi_bpm_file_draws_it_and_does_not_make_it_the_save_target() {
         let (mut driver, _) = Driver::new();
@@ -12846,6 +12931,8 @@ struct LayoutCraftApp {
     bpmn_docs: bpmn_docs_ui::BpmnDocsWindow,
     /// The Process > BPMN Properties window (docs/82-bpmn-properties.md).
     bpmn_props: bpmn_props_ui::BpmnPropsWindow,
+    /// The Process > Performers window (docs/84-bpmn-performers.md).
+    bpmn_performers: bpmn_performers_ui::BpmnPerformersWindow,
     page_setup_size: (f64, f64),
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
@@ -13170,6 +13257,7 @@ impl LayoutCraftApp {
             simulate: simulation_ui::SimulationWindow::default(),
             bpmn_docs: bpmn_docs_ui::BpmnDocsWindow::default(),
             bpmn_props: bpmn_props_ui::BpmnPropsWindow::default(),
+            bpmn_performers: bpmn_performers_ui::BpmnPerformersWindow::default(),
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             page_setup_jump: Default::default(),
@@ -18270,6 +18358,7 @@ impl LayoutCraftApp {
             N::Simulate => Action::Simulate,
             N::BpmnDocs => Action::BpmnDocs,
             N::BpmnProps => Action::BpmnProps,
+            N::BpmnPerformers => Action::BpmnPerformers,
             N::Spelling => Action::SpellCheck,
             N::Compare => Action::Compare,
             N::Reports => Action::Reports,
@@ -23845,6 +23934,13 @@ impl eframe::App for LayoutCraftApp {
                 self.status = i18n::tr("bpmnprops.saved");
             }
         }
+        if self.bpmn_performers.open {
+            let selected = self.selected.clone();
+            let outcome = bpmn_performers_ui::show(&ctx, &mut self.bpmn_performers, &mut self.engine, self.page_index, selected.as_deref());
+            if outcome.changed {
+                self.status = i18n::tr("bpmnperformers.saved");
+            }
+        }
         if self.page_setup_open {
             let mut open = true;
             let mut apply = false;
@@ -25429,6 +25525,9 @@ impl LayoutCraftApp {
             Some(Action::BpmnProps) => {
                 self.bpmn_props.open = true;
             }
+            Some(Action::BpmnPerformers) => {
+                self.bpmn_performers.open = true;
+            }
             Some(Action::ZoomIn) => {
                 self.zoom = (self.zoom * 1.25).min(16.0);
                 self.fit_pending = false;
@@ -25716,6 +25815,8 @@ enum Action {
     BpmnDocs,
     /// Show the dedicated BPMN element properties and transform window.
     BpmnProps,
+    /// Show the BPMN performers and resources window.
+    BpmnPerformers,
     Compare,
     Reports,
     Borders,

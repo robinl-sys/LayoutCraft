@@ -28,6 +28,8 @@ pub mod review;
 pub mod sharefile;
 pub mod bpmn;
 pub mod bpmn_docs;
+pub mod bpmn_performers;
+mod bpmn_performers_engine;
 mod bpmn_docs_engine;
 mod bpmn_props_engine;
 mod bpmn_connections_engine;

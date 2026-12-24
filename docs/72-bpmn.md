@@ -130,7 +130,7 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
   interrupting; cancel only on a transaction sub-process), gateway ways out with a condition or a default, event-based gateway targets and
   process-starting event-based gateways without incoming flows, sequence flows that stay inside their process, message flows between pools with
   valid endpoint types (pools, activities, events) and a pool at each end, default flows, unique ids. `Engine::check_bpmn`
-  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (134 tools), and the desktop app's Process > Check Process
+  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (135 tools), and the desktop app's Process > Check Process
   window shows them for the shown page (each with its severity and rule in words, a link that selects the shape, and a CSV list to save). While a
   connector is pulled from a BPMN shape, the drawing advice from the same rules outlines legal targets in green and refuses an illegal one with the
   reason in words ([83](83-bpmn-connections.md)). Passing the checks does not make a model complete or executable, and the checks are not a conformance claim.

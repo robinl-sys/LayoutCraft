@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 134 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 135 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -68,7 +68,8 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `set_connector_route` / `move_connector_segment` | keep (`keep`) or give back (`auto`) the routes of connectors (no `ids` = the page); move one segment of a route sideways by `offset` inches (docs/66) |
 | `document_properties` | read the document properties and change the ones given (title, subject, creator, keywords, description, category, manager, company); one undo step |
 | `insert_container`, `fit_container`, `container_settings`, `disband_container` | a container round shapes (returns its id); fit it round its members; read and change its margin (inches, 0-5), grow-as-needed and membership lock (one undo step for the changes of one call; answers the settings and the members); take it away and keep the members |
-| `list_comments`, `add_comment`, `edit_comment`, `delete_comment` | the drawing's comments; add one to a page or a shape (author defaults to "AI assistant", the date is now in UTC; returns its id); `edit_comment` changes what is given of a comment — its text, its author and initials, or `resolved` true/false (a resolved comment lists `resolved: true`) — in one undo step; delete it |
+| `list_comments`, `add_comment`, `edit_comment`, `delete_comment` | the drawing's comments; add one to a page or a shape (author defaults to "AI assistant", the date is now in UTC; returns its id); `edit_comment` changes what is given of a comment — its text, its author and initials, `resolved` true/false (a resolved comment lists `resolved: true`) or `category` (a defined category name; `null` or empty clears it) — in one undo step; delete it; a tagged comment lists `category` |
+| `comment_categories` | list the drawing's comment categories, or change them in one undo step: `add` a name, `rename` `{from, to}` (retags its comments), or `delete` a name (clears its tags); one action at a time; returns the categories in order ([88](88-comment-categories.md)) |
 | `list_guides`, `add_guide`, `move_guide`, `delete_guide` | the ruler guides of a page; add a vertical guide at x or a horizontal one at y (inches; returns its id); move one; delete one |
 | `change_shape` | replace a shape by an instance of a master of an open stencil (`stencil`) or of the drawing (`master` ID); glued connectors are routed again; returns the new id |
 | `tidy_spacing` | straighten and evenly space two or more shapes in the rows and columns they roughly form (our own rule, not compared with another product); returns how many moved |

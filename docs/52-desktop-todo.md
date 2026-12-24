@@ -186,6 +186,7 @@ Rows where all three hosts have the feature are left out.
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
 | BPMN performers and resources | `bpmn_performers_page`, definition/assignment methods | Process > Performers window (2026-12-24) | same app (not tried) | `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers` (2026-12-24) |
 | BPMN multi-page export and data/collaboration drawing | `export_bpmn` per-page source merge, data I/O drawing | per-page export keeps other pages' elements in the model (2026-12-24) | same app (not tried) | through `export_bpmn`/`check_bpmn` (2026-12-24) |
+| Comment categories | `comment_categories_json`, `add/rename/delete_comment_category`, `set_comment_category`, `edit_comment_with_category` | Comments pane `Filter by`, `Categories...` editor and per-comment category (2026-12-25) | same app (not tried by hand) | `comment_categories`; `edit_comment` `category`; `list_comments` shows `category` (2026-12-25; 135 tools) |
 | Plain XPDL 2.2 import (read-only) | `layoutcraft_bpmn::xpdl::read_xpdl`, `Engine::import_xpdl`, `import_bpmn` content detection | app open/drop `.xpdl` (2026-12-25) | same app (not tried by hand) | through `import_bpmn` `.xpdl` and `--publish-doc` `.xpdl` (2026-12-25) |
 | Model-wide BPMN documentation (six slices) | `bpmn_model_documentation`, `bpmn_model_documentation_docx`, `bpmn_model_documentation_pdf`, `*_with_style`, `*_with_options`, `bpmn_model_documentation_elements`, `bpmn_model_documentation_export`, `BpmnModelDocStyle::parse_json` | File > Export: model documentation HTML/Word/PDF and model elements CSV/Excel, `Pages and title...` wizard (title, built-in or loaded style file, ordered pages, per-page element checklist), and `--publish-doc` batch CLI (`--style-file`) (2026-12-24) | same app (not tried by hand; style file chooser not tried) | through `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx`, `bpmn-model-pdf` with `pages`, `title`, `style` (name or object), `styleFile`, `elements` (2026-12-24) |
 
@@ -193,7 +194,7 @@ Two notes for the people who change the hosts:
 
 - The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
   `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
-- The MCP server has 134 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
+- The MCP server has 135 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
   version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 
@@ -653,6 +654,22 @@ counts raw kept element ids. See [85](85-bpmn-multipage.md) and the MIWG table i
 - **Not built:** a model-wide multi-diagram `.bpmn` export command; linked import files missing beside the file stay unread.
 - **Not tried by hand** (no release build opened); covered by engine tests `tests/bpmn_multipage.rs`, the strict MIWG test when
   `.cache/miwg-bpmn` exists, and existing BPMN/documentation/MCP/app suites.
+
+## Comment categories (docs/88, 2026-12-25)
+
+BP-83 standalone slice: categories stored in `visio/comments.xml` (`LayoutCraftCategories` root JSON array, `LayoutCraftCategory` on a
+`CommentEntry`); engine `comment_categories_json`, `add_comment_category`, `rename_comment_category` (retags comments),
+`delete_comment_category` (clears tags), `set_comment_category`, `edit_comment_with_category`; Comments pane `Filter by`, `Categories...`
+editor (add/rename/delete) and per-comment category choice; MCP `comment_categories` tool (135 tools in all) and `edit_comment`
+`category`; `list_comments` shows `category` on tagged comments; labels in en/de/es and engine messages in the de/es tables.
+
+- **Built:** storage with save/reopen and special-character escaping, one undo step per change, refusals write nothing, category names
+  trimmed/unique without case/1-64 chars, tag cleared on category delete, tag kept on comment delete, filter showing whole threads, app
+  frame test, engine tests and MCP test.
+- **Not built:** lock/unlock, sync, conflict resolution, user profiles, per-user categories, cloud, bulk tagging, category on
+  `add_comment` in one click.
+- **Not tried by hand** (no release build opened, not measured in Visio); covered by `comment_categories.rs`, `comments_resolve_author.rs`,
+  the app frame test and MCP tests.
 
 ## Plain XPDL 2.2 import, read-only (docs/87, 2026-12-25)
 

@@ -1808,6 +1808,31 @@ impl Server {
                 Ok("ok".into())
             }
             "list_comments" => Ok(pretty(&serde_json::from_str::<Value>(&self.engine.comments_json()?).map_err(|e| e.to_string())?)),
+            "comment_categories" => {
+                let add = a.get("add").filter(|value| !value.is_null());
+                let rename = a.get("rename").filter(|value| !value.is_null());
+                let delete = a.get("delete").filter(|value| !value.is_null());
+                let actions = usize::from(add.is_some()) + usize::from(rename.is_some()) + usize::from(delete.is_some());
+                if actions > 1 {
+                    return Err("give add, rename or delete, one at a time".into());
+                }
+                if let Some(add) = add {
+                    let name = add.as_str().ok_or("add must be a category name")?;
+                    self.engine.add_comment_category(name)?;
+                } else if let Some(rename) = rename {
+                    let object = rename.as_object().ok_or("rename must be {from, to}")?;
+                    if object.keys().any(|key| key != "from" && key != "to") {
+                        return Err("rename accepts only from and to".into());
+                    }
+                    let from = object.get("from").and_then(Value::as_str).ok_or("rename needs from and to category names")?;
+                    let to = object.get("to").and_then(Value::as_str).ok_or("rename needs from and to category names")?;
+                    self.engine.rename_comment_category(from, to)?;
+                } else if let Some(delete) = delete {
+                    let name = delete.as_str().ok_or("delete must be a category name")?;
+                    self.engine.delete_comment_category(name)?;
+                }
+                Ok(pretty(&serde_json::from_str::<Value>(&self.engine.comment_categories_json()?).map_err(|e| e.to_string())?))
+            }
             "add_comment" => {
                 let p = self.page(a)?;
                 let text = required_text(a, "text")?;
@@ -1838,8 +1863,17 @@ impl Server {
                     None | Some(Value::Null) => None,
                     Some(value) => Some(value.as_bool().ok_or("resolved must be true or false")?),
                 };
-                if text.is_none() && author.is_none() && resolved.is_none() {
-                    return Err("give text, author or resolved to change a comment".into());
+                let category: Option<Option<String>> = match a.get("category") {
+                    None => None,
+                    Some(Value::Null) => Some(None),
+                    Some(Value::String(text)) => {
+                        let trimmed = text.trim();
+                        Some((!trimmed.is_empty()).then(|| trimmed.to_string()))
+                    }
+                    Some(_) => return Err("category must be text or null".into()),
+                };
+                if text.is_none() && author.is_none() && resolved.is_none() && category.is_none() {
+                    return Err("give text, author, resolved or category to change a comment".into());
                 }
                 let pair: Option<(String, String)> = author.map(|name| {
                     let derived = initials.map(str::to_string).unwrap_or_else(|| name.split_whitespace().filter_map(|word| word.chars().next()).flat_map(char::to_uppercase).collect());
@@ -1848,7 +1882,7 @@ impl Server {
                 if pair.as_ref().is_some_and(|(name, init)| name.contains('|') || init.contains('|')) {
                     return Err("author and initials cannot contain |".into());
                 }
-                self.engine.edit_comment(&id, text, pair.as_ref().map(|(name, init)| (name.as_str(), init.as_str())), resolved, &now())?;
+                self.engine.edit_comment_with_category(&id, text, pair.as_ref().map(|(name, init)| (name.as_str(), init.as_str())), resolved, category.as_ref().map(|category| category.as_deref()), &now())?;
                 Ok("ok".into())
             }
             "review_begin" => {
@@ -2066,7 +2100,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 134);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 135);
         for tool in want["tools"].as_array().unwrap() {
             assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
         }
@@ -2502,6 +2536,40 @@ mod tests {
         assert!(!err, "{saved}");
         let written = std::fs::read_to_string(dir.join("out/model.bpmn")).unwrap();
         assert!(written.contains("<bpmn:definitions") && written.contains("Do the work"), "{}", &written[..written.len().min(400)]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn comment_categories_work_over_mcp() {
+        let dir = std::env::temp_dir().join(format!("lc-commentcats-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Server::new(dir.clone());
+        assert!(!call(&mut s, "new_drawing", json!({"name":"Categories"})).0);
+        let (err, added) = call(&mut s, "add_comment", json!({"text":"Check this","shape":""}));
+        assert!(!err, "{added}");
+        let id: Value = serde_json::from_str(&added).unwrap();
+        let id = id["id"].as_str().unwrap().to_string();
+        assert_eq!(call(&mut s, "comment_categories", json!({})).1.trim(), "[]");
+        let (err, listed) = call(&mut s, "comment_categories", json!({"add":"Urgent"}));
+        assert!(!err && listed.contains("Urgent"), "{listed}");
+        let (err, listed) = call(&mut s, "comment_categories", json!({"add":"Review"}));
+        assert!(!err && listed.contains("Review"), "{listed}");
+        assert!(call(&mut s, "comment_categories", json!({"add":"urgent"})).0, "a duplicate category without case is refused");
+        assert!(!call(&mut s, "edit_comment", json!({"id":id,"category":"Urgent"})).0);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
+        assert_eq!(list[0]["category"], "Urgent", "{list}");
+        assert!(call(&mut s, "edit_comment", json!({"id":id,"category":"Missing"})).0, "an unknown category is refused");
+        assert!(call(&mut s, "edit_comment", json!({"id":id,"category":5})).0, "category must be text or null");
+        assert!(!call(&mut s, "edit_comment", json!({"id":id,"category":null})).0);
+        let list: Value = serde_json::from_str(&call(&mut s, "list_comments", json!({})).1).unwrap();
+        assert!(list[0].get("category").is_none(), "null clears the tag: {list}");
+        let (err, listed) = call(&mut s, "comment_categories", json!({"rename":{"from":"Review","to":"Peer review"}}));
+        assert!(!err && listed.contains("Peer review") && !listed.contains("Review"), "{listed}");
+        let (err, listed) = call(&mut s, "comment_categories", json!({"delete":"Urgent"}));
+        assert!(!err && !listed.contains("Urgent") && listed.contains("Peer review"), "{listed}");
+        assert!(call(&mut s, "comment_categories", json!({"add":"X","delete":"Y"})).0, "one action at a time");
+        assert!(call(&mut s, "comment_categories", json!({"rename":{"from":"Peer review"}})).0, "rename needs both names");
+        assert!(call(&mut s, "comment_categories", json!({"delete":"Missing"})).0, "an unknown category is refused");
         std::fs::remove_dir_all(&dir).ok();
     }
 

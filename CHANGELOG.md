@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Comment categories: define, rename and delete categories for the drawing's comments, tag a comment with one category, and filter the Comments pane by category (threads with a matching comment stay whole); MCP `comment_categories` and `edit_comment` `category` (135 tools in all).
 - Plain XPDL 2.2 import (read-only): open `.xpdl` files in the app, through MCP `import_bpmn` or through `--publish-doc`; XPDL pools, lanes, tasks, events, gateways, sub-processes, data, conditions and graphics are drawn with the BPMN stencil, inline extended attributes become Shape Data, attachment paths become file name only, unsupported XPDL workflow parts are reported, and the drawing exports as `.bpmn`. No `.xpdl` writer.
 - User documentation styles: load a JSON style file (name, base default or classic, serif choice and colours paper, body, heading, muted, rule, grid, headFill) in File > Export's `Pages and title...` wizard, by MCP `style` object or `styleFile`, or by `--publish-doc --style-file`; HTML, Word and PDF follow the custom look.
 - Batch BPMN documentation publisher: `layoutcraft-app --publish-doc <file>... --out <folder>` publishes `.bpmn`, `.bpm`, `.vsdx` and `.layoutcraft.json` files without a window as HTML, PDF, Word, CSV or Excel (default style or classic, optional title), writes `<folder>/publish.log`, continues past a failing file and exits 0/1/2.

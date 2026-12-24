@@ -23,6 +23,9 @@ const ROOT_OPEN: &str = "<Comments ShowCommentTags='1' xmlns='http://schemas.mic
 const MAX_COMMENTS: usize = 2000;
 const MAX_TEXT: usize = 32_000;
 const MAX_NAME: usize = 255;
+const MAX_CATEGORY: usize = 64;
+const CATEGORIES_ATTR: &str = "LayoutCraftCategories";
+const CATEGORY_ATTR: &str = "LayoutCraftCategory";
 
 /// A comment as the shell shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +44,8 @@ pub struct CommentInfo {
     pub parent_id: Option<String>,
     /// Marked resolved in LayoutCraft (`LayoutCraftResolved='1'`), an attribute Visio does not know and ignores.
     pub resolved: bool,
+    /// The comment category in LayoutCraft (`LayoutCraftCategory`), a name from the drawing's category list; None when untagged.
+    pub category: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +78,8 @@ struct Parsed {
     root_open: String,
     authors: Vec<Author>,
     entries: Vec<Entry>,
+    /// User-defined comment category names, in their order (`LayoutCraftCategories` on the root, a JSON array of strings).
+    categories: Vec<String>,
 }
 
 fn parse(xml: &str) -> Result<Parsed> {
@@ -101,7 +108,101 @@ fn parse(xml: &str) -> Result<Parsed> {
             _ => {}
         }
     }
-    Ok(Parsed { root_open: xml[start..end].to_string(), authors, entries })
+    let categories = root.attribute(CATEGORIES_ATTR).map(clean_categories).unwrap_or_default();
+    Ok(Parsed { root_open: xml[start..end].to_string(), authors, entries, categories })
+}
+
+/// Category names from a parsed list: trimmed, non-empty, unique without case, in order.
+fn clean_categories(json: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(list) = serde_json::from_str::<Vec<String>>(json) {
+        for name in list {
+            let name = name.trim();
+            if !name.is_empty() && !names.iter().any(|existing| existing.eq_ignore_ascii_case(name)) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
+}
+
+/// The byte range of attribute `name` (with the whitespace before it and its quoted value) in a start tag such as `<Comments ...>`.
+fn find_attr_in_tag(tag: &str, name: &str) -> Option<(usize, usize)> {
+    let bytes = tag.as_bytes();
+    let n = name.len();
+    let mut i = 1usize;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j + n <= bytes.len() && &tag[j..j + n] == name {
+                let mut k = j + n;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if k < bytes.len() && bytes[k] == b'=' {
+                    let mut v = k + 1;
+                    while v < bytes.len() && bytes[v].is_ascii_whitespace() {
+                        v += 1;
+                    }
+                    if v < bytes.len() && (bytes[v] == b'\'' || bytes[v] == b'"') {
+                        let q = bytes[v];
+                        let start = v + 1;
+                        let mut end = start;
+                        while end < bytes.len() && bytes[end] != q {
+                            end += 1;
+                        }
+                        if end < bytes.len() {
+                            return Some((i, end + 1));
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The root start tag with attribute `name` set to `value` (escaped), or removed when `value` is None.
+fn set_root_attr(root_open: &str, name: &str, value: Option<&str>) -> String {
+    let open_end = root_open.rfind('>').unwrap_or(root_open.len());
+    let self_close = root_open[..open_end].trim_end().ends_with('/');
+    let body_end = if self_close { root_open[..open_end].trim_end().len() - 1 } else { open_end };
+    let mut tag = root_open[..body_end].to_string();
+    while let Some((start, end)) = find_attr_in_tag(&tag, name) {
+        tag.replace_range(start..end, "");
+    }
+    if let Some(value) = value {
+        tag.push(' ');
+        tag.push_str(name);
+        tag.push_str("='");
+        tag.push_str(&escape_attr(value));
+        tag.push('\'');
+    }
+    let mut out = tag;
+    if self_close {
+        out.push('/');
+    }
+    out.push('>');
+    out.push_str(&root_open[open_end + 1..]);
+    out
 }
 
 fn escape_text(value: &str) -> String {
@@ -110,7 +211,9 @@ fn escape_text(value: &str) -> String {
 
 fn serialize(p: &Parsed) -> String {
     let mut out = String::from("<?xml version='1.0' encoding='utf-8' ?>\n");
-    out.push_str(&p.root_open);
+    let categories = if p.categories.is_empty() { None } else { serde_json::to_string(&p.categories).ok() };
+    let root_open = set_root_attr(&p.root_open, CATEGORIES_ATTR, categories.as_deref());
+    out.push_str(&root_open);
     out.push_str("<AuthorList>");
     for a in &p.authors {
         out.push_str("<AuthorEntry");
@@ -159,6 +262,7 @@ pub fn list_comments(package: &Package) -> Result<Vec<CommentInfo>> {
             text: e.text.clone(),
             parent_id: e.get("ParentCommentID").map(str::to_string),
             resolved: e.get("LayoutCraftResolved") == Some("1"),
+            category: e.get("LayoutCraftCategory").map(str::trim).filter(|category| !category.is_empty()).map(str::to_string),
         });
     }
     Ok(out)
@@ -257,7 +361,7 @@ pub fn add_comment(package: &Package, page_index: usize, shape_id: Option<&str>,
     }
     let mut parsed = match load(package)? {
         Some(p) => p,
-        None => Parsed { root_open: ROOT_OPEN.to_string(), authors: Vec::new(), entries: Vec::new() },
+        None => Parsed { root_open: ROOT_OPEN.to_string(), authors: Vec::new(), entries: Vec::new(), categories: Vec::new() },
     };
     if parsed.entries.len() >= MAX_COMMENTS {
         return Err(Error(format!("a drawing can have at most {MAX_COMMENTS} comments")));
@@ -374,11 +478,100 @@ pub fn set_comment_author(package: &Package, id: &str, author: &str, initials: &
     write_back(package, &parsed)
 }
 
-/// Change what is given of comment `id` in ONE package write: its text, its author and initials, and whether it is resolved.
-/// The edit date becomes `now` when the text or the author changes. Returns an error when nothing is given.
-pub fn edit_comment(package: &Package, id: &str, text: Option<&str>, author: Option<(&str, &str)>, resolved: Option<bool>, now: &str) -> Result<Vec<u8>> {
-    if text.is_none() && author.is_none() && resolved.is_none() {
-        return Err(Error("give text, author or resolved to change a comment".to_string()));
+fn check_category(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error("a comment category needs a name".to_string()));
+    }
+    if name.chars().count() > MAX_CATEGORY || name.chars().any(char::is_control) {
+        return Err(Error(format!("a comment category name is limited to {MAX_CATEGORY} characters and cannot have control characters")));
+    }
+    Ok(name.to_string())
+}
+
+/// The user-defined comment categories of the drawing, in their order.
+pub fn list_comment_categories(package: &Package) -> Result<Vec<String>> {
+    Ok(load(package)?.map(|parsed| parsed.categories).unwrap_or_default())
+}
+
+/// Add a comment category (trimmed; unique without case). Creates the comments part when the drawing has none yet. One undo step
+/// in the engine; Visio ignores the unknown root attribute and opens the file.
+pub fn add_comment_category(package: &Package, name: &str) -> Result<(Vec<u8>, String)> {
+    let name = check_category(name)?;
+    let mut parsed = match load(package)? {
+        Some(parsed) => parsed,
+        None => Parsed { root_open: ROOT_OPEN.to_string(), authors: Vec::new(), entries: Vec::new(), categories: Vec::new() },
+    };
+    if parsed.categories.iter().any(|existing| existing.eq_ignore_ascii_case(&name)) {
+        return Err(Error(format!("the comment category \"{name}\" already exists")));
+    }
+    parsed.categories.push(name.clone());
+    Ok((write_back(package, &parsed)?, name))
+}
+
+/// Rename a comment category and retag every comment that carries it, in one package write.
+pub fn rename_comment_category(package: &Package, from: &str, to: &str) -> Result<Vec<u8>> {
+    let from = check_category(from)?;
+    let to = check_category(to)?;
+    let mut parsed = load(package)?.ok_or_else(|| Error("the drawing has no comments".to_string()))?;
+    let Some(index) = parsed.categories.iter().position(|category| category == &from) else {
+        return Err(Error(format!("no comment category \"{from}\"")));
+    };
+    if from == to {
+        return Err(Error("the comment category already has that name".to_string()));
+    }
+    if parsed.categories.iter().enumerate().any(|(other, category)| other != index && category.eq_ignore_ascii_case(&to)) {
+        return Err(Error(format!("the comment category \"{to}\" already exists")));
+    }
+    parsed.categories[index] = to.clone();
+    for entry in &mut parsed.entries {
+        if entry.get(CATEGORY_ATTR) == Some(from.as_str()) {
+            entry.set(CATEGORY_ATTR, &to);
+        }
+    }
+    write_back(package, &parsed)
+}
+
+/// Delete a comment category and clear its tag from every comment that carried it, in one package write.
+pub fn delete_comment_category(package: &Package, name: &str) -> Result<Vec<u8>> {
+    let name = check_category(name)?;
+    let mut parsed = load(package)?.ok_or_else(|| Error("the drawing has no comments".to_string()))?;
+    let Some(index) = parsed.categories.iter().position(|category| category == &name) else {
+        return Err(Error(format!("no comment category \"{name}\"")));
+    };
+    parsed.categories.remove(index);
+    for entry in &mut parsed.entries {
+        if entry.get(CATEGORY_ATTR) == Some(name.as_str()) {
+            entry.attrs.retain(|(key, _)| key != CATEGORY_ATTR);
+        }
+    }
+    write_back(package, &parsed)
+}
+
+/// Tag comment `id` with category `category` (a defined category name) or clear its tag with None. Its edit date does not change.
+pub fn set_comment_category(package: &Package, id: &str, category: Option<&str>) -> Result<Vec<u8>> {
+    let mut parsed = load(package)?.ok_or_else(|| Error("the drawing has no comments".to_string()))?;
+    let canonical = match category {
+        Some(name) => {
+            let name = check_category(name)?;
+            let found = parsed.categories.iter().find(|existing| existing.as_str() == name.as_str()).cloned();
+            Some(found.ok_or_else(|| Error(format!("no comment category \"{name}\"")))?)
+        }
+        None => None,
+    };
+    let entry = parsed.entries.iter_mut().find(|e| e.get("CommentID") == Some(id)).ok_or_else(|| Error(format!("no comment {id}")))?;
+    match canonical {
+        Some(category) => entry.set(CATEGORY_ATTR, &category),
+        None => entry.attrs.retain(|(key, _)| key != CATEGORY_ATTR),
+    }
+    write_back(package, &parsed)
+}
+
+/// Change what is given of comment `id` in ONE package write: its text, its author and initials, whether it is resolved and its
+/// category (`Some(None)` clears the tag). The edit date becomes `now` when the text or the author changes.
+pub fn edit_comment_with_category(package: &Package, id: &str, text: Option<&str>, author: Option<(&str, &str)>, resolved: Option<bool>, category: Option<Option<&str>>, now: &str) -> Result<Vec<u8>> {
+    if text.is_none() && author.is_none() && resolved.is_none() && category.is_none() {
+        return Err(Error("give text, author, resolved or category to change a comment".to_string()));
     }
     if let Some(text) = text {
         check_text(text)?;
@@ -391,6 +584,15 @@ pub fn edit_comment(package: &Package, id: &str, text: Option<&str>, author: Opt
         check_date(now)?;
     }
     let mut parsed = load(package)?.ok_or_else(|| Error("the drawing has no comments".to_string()))?;
+    let canonical_category = match category {
+        Some(Some(name)) => {
+            let name = check_category(name)?;
+            let found = parsed.categories.iter().find(|existing| existing.as_str() == name.as_str()).cloned();
+            Some(Some(found.ok_or_else(|| Error(format!("no comment category \"{name}\"")))?))
+        }
+        Some(None) => Some(None),
+        None => None,
+    };
     let author_id = author.map(|(name, initials)| ensure_author(&mut parsed, name, initials));
     if let (Some((_, initials)), Some(author_id)) = (author, author_id.as_deref()) {
         if let Some(existing) = parsed.authors.iter_mut().find(|a| a.id == author_id) {
@@ -410,8 +612,19 @@ pub fn edit_comment(package: &Package, id: &str, text: Option<&str>, author: Opt
         Some(false) => entry.attrs.retain(|(name, _)| name != "LayoutCraftResolved"),
         None => {}
     }
+    match canonical_category {
+        Some(Some(category)) => entry.set(CATEGORY_ATTR, &category),
+        Some(None) => entry.attrs.retain(|(name, _)| name != CATEGORY_ATTR),
+        None => {}
+    }
     if (text.is_some() || author.is_some()) && !now.is_empty() {
         entry.set("EditDate", now);
     }
     write_back(package, &parsed)
+}
+
+/// Change what is given of comment `id` in ONE package write: its text, its author and initials, and whether it is resolved.
+/// The edit date becomes `now` when the text or the author changes. Returns an error when nothing is given.
+pub fn edit_comment(package: &Package, id: &str, text: Option<&str>, author: Option<(&str, &str)>, resolved: Option<bool>, now: &str) -> Result<Vec<u8>> {
+    edit_comment_with_category(package, id, text, author, resolved, None, now)
 }

@@ -80,6 +80,7 @@ is intended to be read before changing the importer or writer.
 - [85 BPMN multi-page export, data inputs/outputs and event associations](85-bpmn-multipage.md) - per-page export keeping other pages' elements in the model, data input/output drawing, event data associations, reference ids (BP-82)
 - [86 Model-wide BPMN documentation](86-bpmn-model-docs.md) - model-wide interactive HTML, Word, PDF, CSV and Excel documentation with page selection/order, styles, element selection, wizard, batch CLI and style files (BP-60/BP-80)
 - [87 Plain XPDL 2.2 import (read-only)](87-xpdl.md) - plain `.xpdl` files read into the BPMN model (BP-62 slice): content detection, mapping, inline attributes, attachment privacy, reported unsupported parts and limits
+- [88 Comment categories](88-comment-categories.md) - user-defined comment categories, tagging, filtering in the Comments pane, and the MCP `comment_categories` tool (BP-83 slice)
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

@@ -292,7 +292,7 @@ unsupported constructs and the result fields.
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
 - **MCP:** `simulate_page` takes the page, level (`validation` or `time`), seed and run limits, changes nothing and returns the run as JSON;
-  an error finding is an `isError` result naming its rule and shape. The server has 134 tools.
+  an error finding is an `isError` result naming its rule and shape. The server has 135 tools.
 - **Wording and limits:** this is a what-if **estimate from one seeded run, not a guarantee**, and it is **not** a BPMN execution engine:
   it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
   under Notes (a call activity treated as an activity, an end event with a definition treated as plain, things the export could not say),
@@ -400,6 +400,25 @@ simulation defaults.
   `the_reference_files_are_drawn_and_written_back_without_losing_an_element` passes over the local set. See [77](77-bpmn-miwg.md).
 - **Limits:** per-page export does not reflect edits on other pages of an opened file; linked import files must be beside the opened
   file; remaining partial loss notes stay; nothing was compared with Bizagi Modeler or Visio; see [85](85-bpmn-multipage.md).
+
+## Comment categories (docs/88, BP-83 slice)
+
+2026-12-25. User-defined categories for the drawing's comments, tagging, filtering and editing them in the Comments pane, and MCP
+support.
+
+- **Storage and engine:** categories are a JSON name array in `LayoutCraftCategories` on the `visio/comments.xml` root and a comment's
+  category is `LayoutCraftCategory` on its `CommentEntry` (absent when untagged; untagged `list_comments` JSON is unchanged). Engine
+  methods: `comment_categories_json`, `add_comment_category`, `rename_comment_category` (retags comments), `delete_comment_category`
+  (clears tags), `set_comment_category` and `edit_comment_with_category`; each change is one undo step, refusals write nothing, names are
+  1-64 characters without controls and unique without case, and tagging does not change the edit date.
+- **App:** Comments pane has a `Filter by` choice (All categories + defined categories), a `Categories...` editor (add, rename, delete)
+  and a category choice on each comment. With a filter, a thread with a matching comment stays whole; `No comments in this category` when
+  none match. Labels in en/de/es.
+- **MCP:** `comment_categories` lists or adds/renames/deletes categories (135 tools in all); `edit_comment` accepts `category` (name tags,
+  `null`/empty clears, omitted leaves) and `list_comments` shows `category` on tagged comments.
+- **Limits:** one category per comment, model-wide plain names; no lock/sync/conflict/profiles or cloud; LayoutCraft attributes are
+  expected to be ignored by Visio and dropped when Visio saves (not measured); no bulk tagging or category on `add_comment` in one step;
+  not checked by eye; see [88](88-comment-categories.md).
 
 ## Plain XPDL 2.2 import, read-only (docs/87, BP-62 slice)
 

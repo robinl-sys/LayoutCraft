@@ -6046,6 +6046,41 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.app.comments_open);
     }
 
+    /// Comment categories can be defined, assigned to a comment and used to filter the comments pane.
+    #[test]
+    fn comment_categories_are_defined_assigned_and_filtered_in_the_pane() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.comments_open = true;
+        driver.app.engine.add_comment_category("Urgent").unwrap();
+        driver.app.engine.add_comment_category("Review").unwrap();
+        driver.frames(3);
+        let press = |driver: &mut Driver, label: &str| {
+            let button = *driver.texts(label).first().unwrap_or_else(|| panic!("no {label:?} button"));
+            driver.click(button.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        driver.app.comment_text = "Tagged".to_string();
+        driver.frames(2);
+        press(&mut driver, "Add comment");
+        let id = serde_json::from_str::<serde_json::Value>(&driver.app.engine.comments_json().unwrap()).unwrap()[0]["id"].as_str().unwrap().to_string();
+        driver.app.engine.set_comment_category(&id, Some("Urgent")).unwrap();
+        driver.app.comment_text = "Untagged".to_string();
+        driver.frames(2);
+        press(&mut driver, "Add comment");
+        assert!(!driver.texts("Filter by").is_empty() && !driver.texts("All categories").is_empty(), "the filter is in the comments pane");
+        assert!(!driver.texts("Categories...").is_empty(), "the category editor button is in the comments pane");
+        press(&mut driver, "Categories...");
+        assert!(!driver.texts("Add category").is_empty(), "the category editor opens");
+        assert!(!driver.texts("Urgent").is_empty() && !driver.texts("Review").is_empty(), "the defined categories are listed");
+        driver.app.comment_category_filter = Some("Urgent".to_string());
+        driver.frames(3);
+        assert!(!driver.texts("Tagged").is_empty(), "the tagged comment stays under its category");
+        assert!(driver.texts("Untagged").is_empty(), "the untagged comment is filtered out");
+        driver.app.comment_category_filter = None;
+        driver.frames(3);
+        assert!(!driver.texts("Untagged").is_empty(), "clearing the filter shows every comment again");
+    }
+
     /// A comment thread can be resolved and reopened and its author changed; a new comment takes the author typed in Your name.
     #[test]
     fn a_comment_thread_can_be_resolved_reopened_and_its_author_changed() {
@@ -13092,6 +13127,14 @@ struct LayoutCraftApp {
     comment_author_edit: Option<(String, String, String)>,
     /// The comment whose text is being changed: its ID and the text in the field.
     comment_edit: Option<(String, String)>,
+    /// Whether the comment categories editor is open in the Comments pane.
+    comment_categories_open: bool,
+    /// The comment category the Comments pane filters by, or None for every comment.
+    comment_category_filter: Option<String>,
+    /// The name typed for a new comment category.
+    comment_new_category: String,
+    /// A comment category being renamed: the old name and the new name in the field.
+    comment_category_rename: Option<(String, String)>,
     help_about_open: bool,
     /// Help > What's New is shown: the notes of this build from the changelog.
     whats_new_open: bool,
@@ -13403,6 +13446,10 @@ impl LayoutCraftApp {
             comment_author: settings::read_text("comment-author.txt").map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).unwrap_or_else(|| i18n::tr("app.me")),
             comment_author_edit: None,
             comment_edit: None,
+            comment_categories_open: false,
+            comment_category_filter: None,
+            comment_new_category: String::new(),
+            comment_category_rename: None,
             help_about_open: false,
             whats_new_open: false,
             welcome_open: initial.is_none() && settings::read_text("welcome-seen.txt").is_none(),
@@ -14245,6 +14292,10 @@ impl LayoutCraftApp {
         }
         self.comment_edit = None;
         self.comment_text.clear();
+        self.comment_categories_open = false;
+        self.comment_category_filter = None;
+        self.comment_new_category.clear();
+        self.comment_category_rename = None;
         self.layer_rename = None;
         self.layer_colour = None;
         self.chosen_point = None;
@@ -19109,7 +19160,42 @@ impl LayoutCraftApp {
             if self.comment_author_edit.as_ref().is_some_and(|(id, _, _)| list.iter().all(|comment| &id_of(comment) != id)) {
                 self.comment_author_edit = None;
             }
-            let threads = comment_threads(&list);
+            let categories: Vec<String> = self.engine.comment_categories_json().ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+            if self.comment_category_filter.as_ref().is_some_and(|filter| !categories.contains(filter)) {
+                self.comment_category_filter = None;
+            }
+            let filtered: Vec<serde_json::Value> = match &self.comment_category_filter {
+                None => list.clone(),
+                Some(filter) => {
+                    let mut keep: std::collections::HashSet<String> = list.iter().filter(|comment| comment["category"].as_str() == Some(filter.as_str())).map(id_of).collect();
+                    if !keep.is_empty() {
+                        loop {
+                            let before = keep.len();
+                            for comment in &list {
+                                let id = id_of(comment);
+                                if let Some(parent) = comment["parent"].as_str() {
+                                    if keep.contains(&id) {
+                                        keep.insert(parent.to_string());
+                                    } else if keep.contains(parent) {
+                                        keep.insert(id);
+                                    }
+                                }
+                            }
+                            if keep.len() == before {
+                                break;
+                            }
+                        }
+                    }
+                    list.iter().filter(|comment| keep.contains(&id_of(comment))).cloned().collect()
+                }
+            };
+            let threads = comment_threads(&filtered);
+            let mut category_add = false;
+            let mut category_edit_start: Option<String> = None;
+            let mut category_edit_cancel = false;
+            let mut category_rename_action: Option<(String, String)> = None;
+            let mut category_delete_action: Option<String> = None;
+            let mut category_change: Option<(String, Option<String>)> = None;
             let (mut reply_to, mut send_reply, mut cancel_reply): (Option<String>, bool, bool) = (None, false, false);
             let mut change: Option<(String, String)> = None;
             let mut delete: Option<String> = None;
@@ -19131,9 +19217,69 @@ impl LayoutCraftApp {
                         });
                     });
                     ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(i18n::tr("comments.filter_by"));
+                        let current = self.comment_category_filter.clone().unwrap_or_else(|| i18n::tr("comments.all_categories"));
+                        egui::ComboBox::from_id_salt("comments-filter").selected_text(current).show_ui(ui, |ui| {
+                            if ui.selectable_label(self.comment_category_filter.is_none(), i18n::tr("comments.all_categories")).clicked() {
+                                self.comment_category_filter = None;
+                            }
+                            for category in &categories {
+                                let selected = self.comment_category_filter.as_deref() == Some(category.as_str());
+                                if ui.selectable_label(selected, category).clicked() {
+                                    self.comment_category_filter = Some(category.clone());
+                                }
+                            }
+                        });
+                        if ui.small_button(i18n::tr("comments.categories")).clicked() {
+                            self.comment_categories_open = !self.comment_categories_open;
+                        }
+                    });
+                    if self.comment_categories_open {
+                        ui.group(|ui| {
+                            ui.label(egui::RichText::new(i18n::tr("comments.categories_title")).strong());
+                            if categories.is_empty() {
+                                ui.label(i18n::tr("comments.no_categories"));
+                            }
+                            for category in &categories {
+                                ui.horizontal(|ui| {
+                                    ui.label(category);
+                                    if ui.small_button(i18n::tr("comments.rename_category")).clicked() {
+                                        category_edit_start = Some(category.clone());
+                                    }
+                                    if ui.small_button(i18n::tr("comments.delete_category")).clicked() {
+                                        category_delete_action = Some(category.clone());
+                                    }
+                                });
+                                if let Some((old, draft)) = self.comment_category_rename.as_mut() {
+                                    if old == category {
+                                        ui.horizontal(|ui| {
+                                            let label = ui.label(i18n::tr("comments.new_name"));
+                                            ui.add(egui::TextEdit::singleline(draft).desired_width(180.0)).labelled_by(label.id);
+                                            if ui.add_enabled(!draft.trim().is_empty() && draft.trim() != category.as_str(), egui::Button::new(i18n::tr("comments.save_category"))).clicked() {
+                                                category_rename_action = Some((old.clone(), draft.trim().to_string()));
+                                            }
+                                            if ui.button(i18n::tr("comments.cancel_category")).clicked() {
+                                                category_edit_cancel = true;
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                            ui.horizontal(|ui| {
+                                let label = ui.label(i18n::tr("comments.new_category"));
+                                ui.add(egui::TextEdit::singleline(&mut self.comment_new_category).desired_width(180.0)).labelled_by(label.id);
+                                if ui.add_enabled(!self.comment_new_category.trim().is_empty(), egui::Button::new(i18n::tr("comments.add_category"))).clicked() {
+                                    category_add = true;
+                                }
+                            });
+                        });
+                    }
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                if list.is_empty() {
+                if threads.is_empty() && categories.is_empty() {
                     ui.label(i18n::tr("comments.none"));
+                } else if threads.is_empty() {
+                    ui.label(if self.comment_category_filter.is_some() { i18n::tr("comments.none_in_category") } else { i18n::tr("comments.none") });
                 }
                 for (depth, comment) in &threads {
                     ui.horizontal_top(|ui| {
@@ -19150,6 +19296,19 @@ impl LayoutCraftApp {
                                 }
                             });
                             ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
+                            ui.horizontal(|ui| {
+                                let current = comment["category"].as_str().unwrap_or("");
+                                egui::ComboBox::from_id_salt(("comment-category", id_of(comment))).selected_text(if current.is_empty() { i18n::tr("comments.no_category") } else { current.to_string() }).show_ui(ui, |ui| {
+                                    if ui.selectable_label(current.is_empty(), i18n::tr("comments.no_category")).clicked() {
+                                        category_change = Some((id_of(comment), None));
+                                    }
+                                    for category in &categories {
+                                        if ui.selectable_label(current == category.as_str(), category).clicked() {
+                                            category_change = Some((id_of(comment), Some(category.clone())));
+                                        }
+                                    }
+                                });
+                            });
                             ui.horizontal(|ui| {
                                 if ui.small_button(i18n::tr("comments.reply")).on_hover_text(i18n::trf("comments.reply_hint", &[("author", author)])).clicked() {
                                     reply_to = Some(id_of(comment));
@@ -19241,7 +19400,42 @@ impl LayoutCraftApp {
                     let _ = settings::write_text("comment-author.txt", trimmed);
                 }
             }
-            if add {
+            if category_edit_cancel {
+                self.comment_category_rename = None;
+            }
+            if let Some(name) = category_edit_start {
+                self.comment_category_rename = Some((name.clone(), name));
+            }
+            if category_add {
+                let result = self.engine.add_comment_category(self.comment_new_category.trim()).map(|_| ());
+                if result.is_ok() {
+                    self.comment_new_category.clear();
+                }
+                self.finish_edit(&ctx, result, &i18n::tr("comments.category_added"), selected);
+            } else if let Some((old, new)) = category_rename_action {
+                let result = self.engine.rename_comment_category(&old, &new);
+                if result.is_ok() {
+                    self.comment_category_rename = None;
+                    if self.comment_category_filter.as_deref() == Some(old.as_str()) {
+                        self.comment_category_filter = Some(new);
+                    }
+                }
+                self.finish_edit(&ctx, result, &i18n::tr("comments.category_renamed"), selected);
+            } else if let Some(name) = category_delete_action {
+                let result = self.engine.delete_comment_category(&name);
+                if result.is_ok() {
+                    if self.comment_category_filter.as_deref() == Some(name.as_str()) {
+                        self.comment_category_filter = None;
+                    }
+                    if self.comment_category_rename.as_ref().is_some_and(|(old, _)| old == &name) {
+                        self.comment_category_rename = None;
+                    }
+                }
+                self.finish_edit(&ctx, result, &i18n::tr("comments.category_deleted"), selected);
+            } else if let Some((cid, category)) = category_change {
+                let result = self.engine.set_comment_category(&cid, category.as_deref());
+                self.finish_edit(&ctx, result, &i18n::tr("comments.category_changed"), selected);
+            } else if add {
                 let shape = self.selected.clone().unwrap_or_default();
                 // the text comes last, so it may contain the separator
                 let text = format!("{shape}|{author_name}|{author_initials}|{}|{}", iso_now(), self.comment_text.trim());

@@ -2239,5 +2239,7 @@
   "bpmnshape.Service task, compensation": "Service task, compensation",
   "bpmnshape.Task, compensation": "Task, compensation",
   "bpmnshape.User task, compensation": "User task, compensation",
-  "export.header_and_footer": "Header and footer (as set in Print)"
+  "export.header_and_footer": "Header and footer (as set in Print)",
+  "connpoints.no_size": "This shape has no size to put a connection point on.",
+  "shortcuts.needs_ctrl_or_alt": "A shortcut needs Ctrl or Alt (a plain key or Shift+key types text)."
 }

@@ -2239,5 +2239,7 @@
   "bpmnshape.Service task, compensation": "Tarea de servicio, compensación",
   "bpmnshape.Task, compensation": "Tarea, compensación",
   "bpmnshape.User task, compensation": "Tarea de usuario, compensación",
-  "export.header_and_footer": "Encabezado y pie de página (los de Imprimir)"
+  "export.header_and_footer": "Encabezado y pie de página (los de Imprimir)",
+  "connpoints.no_size": "Esta forma no tiene tamaño donde poner un punto de conexión.",
+  "shortcuts.needs_ctrl_or_alt": "Un atajo necesita Ctrl o Alt (una tecla sola o Mayús+tecla escribe texto)."
 }

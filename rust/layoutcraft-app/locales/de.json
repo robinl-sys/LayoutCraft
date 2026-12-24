@@ -2239,5 +2239,7 @@
   "bpmnshape.Service task, compensation": "Service-Aufgabe, Kompensation",
   "bpmnshape.Task, compensation": "Aufgabe, Kompensation",
   "bpmnshape.User task, compensation": "Benutzeraufgabe, Kompensation",
-  "export.header_and_footer": "Kopf- und Fußzeile (wie unter Drucken festgelegt)"
+  "export.header_and_footer": "Kopf- und Fußzeile (wie unter Drucken festgelegt)",
+  "connpoints.no_size": "Diese Form hat keine Größe, auf die ein Verbindungspunkt gesetzt werden kann.",
+  "shortcuts.needs_ctrl_or_alt": "Eine Tastenkombination braucht Strg oder Alt (eine einzelne Taste oder Umschalt+Taste schreibt Text)."
 }

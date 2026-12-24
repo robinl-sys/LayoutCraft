@@ -401,7 +401,7 @@ simulation defaults.
 - **Limits:** per-page export does not reflect edits on other pages of an opened file; linked import files must be beside the opened
   file; remaining partial loss notes stay; nothing was compared with Bizagi Modeler or Visio; see [85](85-bpmn-multipage.md).
 
-## Model-wide BPMN documentation (docs/86, BP-60/BP-80 first slice)
+## Model-wide BPMN documentation (docs/86, BP-60/BP-80 first and second slices)
 
 2026-12-24. Publishing selected pages of a drawing as one document, built from the per-page documentation builders.
 
@@ -411,9 +411,14 @@ simulation defaults.
   `bpmn_model_documentation_docx` returns a Word document with a section and diagram picture per selected page and one glossary.
   `pages` selects and orders pages (default all); a page without BPMN shapes is skipped; empty, duplicate or unknown selections and a
   drawing with no BPMN page are refused. `title` sets the document title.
-- **App and MCP:** File > Export offers Model documentation (HTML/Word) and Model elements (CSV/Excel), exporting all pages in order;
-  MCP `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx` and `bpmn-model-docx` accept optional `pages` and
-  `title` (xlsx/docx need a path). Tool count stays 134.
-- **Limits:** no selection/order wizard window, user templates/styles, separate model-wide PDF writer (HTML has print CSS) or
-  batch/CLI publisher yet; search is a plain substring filter over rendered text; Word files were not opened in Word and the HTML was
-  not checked by eye; see [86](86-bpmn-model-docs.md).
+- **Styles and wizard (second slice, 2026-12-24):** `MODEL_DOC_STYLES` offers the built-in `default` and `classic` looks through
+  `bpmn_model_documentation_with_style` and `bpmn_model_documentation_docx_with_style`; `classic` adds serif/deep-blue CSS overrides
+  in HTML and Georgia/deep-blue heading styles in Word, with the same content. File > Export offers a `Pages and title...` wizard
+  (title, style, ordered page list with Move up/Move down/Remove, All pages, Other pages Add, Done) and a summary line; the choices
+  reach `desktop_export_model` and change nothing in the drawing.
+- **App and MCP:** File > Export offers Model documentation (HTML/Word) and Model elements (CSV/Excel); without the wizard the app
+  exports all pages in order. MCP `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx` and `bpmn-model-docx`
+  accept optional `pages`, `title` and `style` (xlsx/docx need a path). Tool count stays 134.
+- **Limits:** no user-editable templates/styles, separate model-wide PDF writer (HTML has print CSS), per-page element selection or
+  batch/CLI publisher yet; search is a plain substring filter over rendered text; Word files were not opened in Word and the HTML
+  and wizard were not checked by eye; see [86](86-bpmn-model-docs.md).

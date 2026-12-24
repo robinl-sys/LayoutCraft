@@ -30,7 +30,9 @@ elements in the model, scope of hidden-element notes, process/activity data inpu
 checking for kept elements), see [85](85-bpmn-multipage.md). Done in the sixth loop iteration, first slice of **BP-60/BP-80**: model-wide BPMN documentation in one
 interactive HTML document (process list, search, element anchors and deep links), one Word document with a section and diagram per
 page, and one CSV/Excel table with a Page column, with page selection and order, app Export entries and MCP `export` formats, see
-[86](86-bpmn-model-docs.md).
+[86](86-bpmn-model-docs.md). Done in the seventh loop iteration, second slice of **BP-60/BP-80**: built-in `default` and `classic`
+documentation styles for HTML and Word, the app `Pages and title...` wizard (title, style, ordered page list with move/remove/add)
+and MCP `style`, see [86](86-bpmn-model-docs.md).
 
 Iteration log:
 - 2026-12-24, iteration 2: **BP-77** built on branch `bpmn/properties-transforms` (PR #361, stacked on #360), see [82](82-bpmn-properties.md); next: **BP-78**.
@@ -38,12 +40,13 @@ Iteration log:
 - 2026-12-24, iteration 4: **BP-79** built on branch `bpmn/performers` (PR #363, stacked on #362), see [84](84-bpmn-performers.md); next: **BP-82**.
 - 2026-12-24, iteration 5: **BP-82** built on branch `bpmn/multipage` (PR #364, stacked on #363), see [85](85-bpmn-multipage.md); next: **BP-60/BP-80**.
 - 2026-12-24, iteration 6: **BP-60/BP-80 (first slice)** built on branch `bpmn/model-docs` (PR #365, stacked on #364), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (templates/styles, PDF, selection wizard)**.
+- 2026-12-24, iteration 7: **BP-60/BP-80 (second slice)** built on branch `bpmn/model-docs-wizard` (PR to open, stacked on #365), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user templates, model-wide PDF, per-page element selection, batch publisher)**.
 
 Next loopable items, in a suggested order (each gets its own branch/PR and a loop note entry when built):
 
 | Order | Item | What is left | Loopable? | Notes / dependencies |
 | --- | --- | --- | --- | --- |
-| 1 | **BP-60/BP-80. Model-wide documentation publishing (first slice built)** | Built: model-wide interactive HTML (process list, search, element anchors, deep links), Word with a section/picture per page, CSV/XLSX with a Page column, page selection/order, app Export entries and MCP formats. What is left: selection/order wizard window, user templates/styles, a model-wide PDF writer (HTML print styles exist), element selection within a page, and a separate batch/CLI publisher. | Yes in slices; see [86](86-bpmn-model-docs.md). | Wiki/SharePoint/cloud are out of scope unless the maintainer asks. |
+| 1 | **BP-60/BP-80. Model-wide documentation publishing (two slices built)** | Built: model-wide interactive HTML (process list, search, element anchors, deep links), Word with a section/picture per page, CSV/XLSX with a Page column, page selection/order, app Export entries and MCP formats; built-in `default`/`classic` styles, app `Pages and title...` wizard (title, style, order, remove/add) and MCP `style`. What is left: user-editable templates, a model-wide PDF writer (HTML print styles exist), element selection within a page, and a separate batch/CLI publisher. | Yes in slices; see [86](86-bpmn-model-docs.md). | Wiki/SharePoint/cloud are out of scope unless the maintainer asks. |
 | 2 | **BP-81. Presentation actions and Bizagi-style artifacts** | Open image/Open file/Show text presentation actions in a read-only presentation mode; Header/Formatted Text/Custom Artifact types and `.bca` exchange. | Yes if the maintainer wants parity; product decision first. | Bizagi extensions, not BPMN 2.0; keep our own names and no copied artwork. |
 | 3 | **BP-83. On-premise collaboration** | Lock/unlock, sync, conflict resolution, comment categories and user profiles. | Not loopable without a design for shared files and conflict handling; comment categories could be a small standalone slice. | Cloud stays out of scope. |
 | 4 | **BP-61 / BP-62 / BP-63.** Visio BPMN import, XPDL, `.bpm` | Visio BPMN-stencil mapping, `.xpdl` open/save, `.bpm` native writing (last one likely stays out). | Partly: XPDL open/export is loopable from the standard schemas and public fixtures; Visio mapping needs public/own fixtures and a measurement; `.bpm` writer is a product decision. | See `BPMN2-vs-LayoutCraft.md` sections 7 and 7a. |

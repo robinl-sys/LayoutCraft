@@ -186,7 +186,7 @@ Rows where all three hosts have the feature are left out.
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
 | BPMN performers and resources | `bpmn_performers_page`, definition/assignment methods | Process > Performers window (2026-12-24) | same app (not tried) | `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers` (2026-12-24) |
 | BPMN multi-page export and data/collaboration drawing | `export_bpmn` per-page source merge, data I/O drawing | per-page export keeps other pages' elements in the model (2026-12-24) | same app (not tried) | through `export_bpmn`/`check_bpmn` (2026-12-24) |
-| Model-wide BPMN documentation (first slice) | `bpmn_model_documentation`, `bpmn_model_documentation_docx` | File > Export: model documentation HTML/Word and model elements CSV/Excel, all pages (2026-12-24) | same app (not tried; page selection/order is engine/MCP only) | through `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx` (2026-12-24) |
+| Model-wide BPMN documentation (two slices) | `bpmn_model_documentation`, `bpmn_model_documentation_docx`, `*_with_style` | File > Export: model documentation HTML/Word and model elements CSV/Excel, plus `Pages and title...` wizard (title, `default`/`classic` style, ordered pages) (2026-12-24) | same app (not tried by hand) | through `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx` with `pages`, `title`, `style` (2026-12-24) |
 
 Two notes for the people who change the hosts:
 
@@ -655,15 +655,17 @@ counts raw kept element ids. See [85](85-bpmn-multipage.md) and the MIWG table i
 
 ## Model-wide BPMN documentation (docs/86, 2026-12-24)
 
-First slice of BP-60/BP-80: File > Export offers Model documentation (HTML: process list, search, element anchors, deep links) and Word
-(a section and picture per page), and Model elements CSV/Excel with a Page column; the app exports all pages in drawing order. Engine
-calls in `layoutcraft-engine/src/bpmn_model_docs.rs`; MCP `export` gains `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx` and
-`bpmn-model-docx` with optional `pages` and `title`.
+First and second slices of BP-60/BP-80: File > Export offers Model documentation (HTML: process list, search, element anchors, deep
+links) and Word (a section and picture per page), and Model elements CSV/Excel with a Page column; a `Pages and title...` wizard
+chooses title, `default`/`classic` style and page order. Engine calls in `layoutcraft-engine/src/bpmn_model_docs.rs` (including
+`*_with_style`); MCP `export` gains `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx` and `bpmn-model-docx` with optional
+`pages`, `title` and `style`.
 
-- **Built:** interactive single-file HTML with process list, search, element anchors/deep links and print CSS; Word document with one
-  section, picture and table per selected page; CSV/XLSX Page column; page selection/order and title in engine/MCP; refusals for bad
-  selections and drawings without a BPMN page.
-- **Not built:** selection/order wizard window, user templates/styles, separate model-wide PDF writer (print the HTML in a browser),
-  per-page element selection, batch/CLI publisher.
-- **Not tried by hand** (no release build opened, Word not opened); covered by engine test `tests/bpmn_model_docs.rs`, MCP and app
-  tests.
+- **Built:** interactive single-file HTML with process list, search, element anchors/deep links, print CSS and the classic CSS
+  overrides; Word document with one section, picture and table per selected page and classic heading styles; CSV/XLSX Page column;
+  page selection/order, title and style in engine/MCP; refusals for bad selections/styles and drawings without a BPMN page; app
+  wizard keeping choices out of the drawing.
+- **Not built:** user-editable templates/styles, separate model-wide PDF writer (print the HTML in a browser), per-page element
+  selection, batch/CLI publisher.
+- **Not tried by hand** (no release build opened, wizard and HTML not checked by eye, Word not opened); covered by engine test
+  `tests/bpmn_model_docs.rs`, MCP and app tests.

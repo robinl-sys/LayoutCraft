@@ -44,6 +44,7 @@ mod shortcuts;
 mod bpmn_docs_ui;
 mod bpmn_props_ui;
 mod bpmn_performers_ui;
+mod model_docs_ui;
 mod simulation_ui;
 mod staging;
 mod templates;
@@ -8068,6 +8069,21 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(bytes.starts_with(b"PK"), "{what}");
         let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "docx-model-doc", false, 2.0, false, None).expect("model Word document");
         assert!(bytes.starts_with(b"PK"), "{what}");
+        // The wizard's choices reach the export path: selected pages in the chosen order, title and built-in style.
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", Some("Orders Classic"), Some(&[0]), "classic").expect("styled model documentation");
+        let html = String::from_utf8(bytes).unwrap();
+        assert!(html.contains("<h1>Orders Classic</h1>") && html.contains("font-family:Georgia") && html.contains("id=\"page-1\"") && html.contains("id=\"doc-search\""), "{what}: {html:.300}");
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "docx-model-doc", Some("Orders Classic"), Some(&[0]), "classic").expect("styled model Word document");
+        assert!(bytes.starts_with(b"PK"), "{what}");
+        let why = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", None, None, "neon").expect_err("an unknown style is refused");
+        assert!(why.contains("unknown documentation style"), "{why}");
+        // Opening the wizard shows its title, style and page controls and changes nothing in the drawing.
+        driver.app.model_docs.title = "Orders Classic".to_string();
+        driver.app.model_docs.template = "classic".to_string();
+        driver.app.model_docs.open = true;
+        driver.frames(3);
+        assert!(!driver.texts("Model documentation pages and style").is_empty(), "the wizard window is shown");
+        assert!(!driver.texts("Classic (serif)").is_empty(), "the wizard offers the classic style");
     }
 
     /// The Export window offers a presentation (.pptx), and the desktop export path writes a presentation package, not the SVG fallback.
@@ -12399,28 +12415,33 @@ fn open_diagram_text(kind: &str, text: &str, name: &str) -> Result<(Engine, Stri
     Ok((engine, notice))
 }
 
+fn desktop_export_model(engine: &mut Engine, ext: &str, title: Option<&str>, pages: Option<&[usize]>, template: &str) -> Result<(Vec<u8>, String), String> {
+    match ext {
+        "html-model-doc" => engine.bpmn_model_documentation_with_style(pages, title, template).map(|doc| {
+            let count = doc.pages.len().to_string();
+            (doc.html.into_bytes(), i18n::trf("app.the_model_as_bpmn_process_documentation", &[("pages", &count)]))
+        }),
+        "csv-model-doc" => engine.bpmn_model_documentation_with_style(pages, title, template).map(|doc| {
+            let count = doc.pages.len().to_string();
+            (doc.csv.into_bytes(), i18n::trf("app.the_model_s_bpmn_elements_as_csv", &[("pages", &count)]))
+        }),
+        "xlsx-model-doc" => engine.bpmn_model_documentation_with_style(pages, title, template).map(|doc| {
+            let count = doc.pages.len().to_string();
+            (doc.xlsx, i18n::trf("app.the_model_s_bpmn_elements_as_xlsx", &[("pages", &count)]))
+        }),
+        "docx-model-doc" => engine.bpmn_model_documentation_with_style(pages, title, template).and_then(|doc| {
+            let count = doc.pages.len().to_string();
+            engine.bpmn_model_documentation_docx_with_style(pages, title, template).map(|bytes| (bytes, i18n::trf("app.the_model_as_bpmn_process_documentation_word", &[("pages", &count)])))
+        }),
+        _ => Err("not a model-wide documentation format".to_string()),
+    }
+}
+
 fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool, png_scale: f64, png_transparent: bool, marks: Option<&layoutcraft_engine::pdf::PageMarks>) -> Result<(Vec<u8>, String), String> {
-    if ext == "html-model-doc" {
-        engine.bpmn_model_documentation(None, None).map(|doc| {
-            let pages = doc.pages.len().to_string();
-            (doc.html.into_bytes(), i18n::trf("app.the_model_as_bpmn_process_documentation", &[("pages", &pages)]))
-        })
-    } else if ext == "csv-model-doc" {
-        engine.bpmn_model_documentation(None, None).map(|doc| {
-            let pages = doc.pages.len().to_string();
-            (doc.csv.into_bytes(), i18n::trf("app.the_model_s_bpmn_elements_as_csv", &[("pages", &pages)]))
-        })
-    } else if ext == "xlsx-model-doc" {
-        engine.bpmn_model_documentation(None, None).map(|doc| {
-            let pages = doc.pages.len().to_string();
-            (doc.xlsx, i18n::trf("app.the_model_s_bpmn_elements_as_xlsx", &[("pages", &pages)]))
-        })
-    } else if ext == "docx-model-doc" {
-        engine.bpmn_model_documentation(None, None).and_then(|doc| {
-            let pages = doc.pages.len().to_string();
-            engine.bpmn_model_documentation_docx(None, None).map(|bytes| (bytes, i18n::trf("app.the_model_as_bpmn_process_documentation_word", &[("pages", &pages)])))
-        })
-    } else if ext == "pdf" {
+    if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc") {
+        return desktop_export_model(engine, ext, None, None, "default");
+    }
+    if ext == "pdf" {
         engine.export_pdf(2.0).map(|p| {
             let what = i18n::trf("app.page_s_as_vector_pages", &[("pages", &p.pages.to_string()), ("vector_pages", &p.vector_pages.to_string()), ("join", &(if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) }).to_string())]);
             (p.bytes, what)
@@ -12978,6 +12999,8 @@ struct LayoutCraftApp {
     bpmn_props: bpmn_props_ui::BpmnPropsWindow,
     /// The Process > Performers window (docs/84-bpmn-performers.md).
     bpmn_performers: bpmn_performers_ui::BpmnPerformersWindow,
+    /// The model documentation wizard (pages, order, title, style; docs/86-bpmn-model-docs.md).
+    model_docs: model_docs_ui::ModelDocsWindow,
     page_setup_size: (f64, f64),
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
@@ -13303,6 +13326,7 @@ impl LayoutCraftApp {
             bpmn_docs: bpmn_docs_ui::BpmnDocsWindow::default(),
             bpmn_props: bpmn_props_ui::BpmnPropsWindow::default(),
             bpmn_performers: bpmn_performers_ui::BpmnPerformersWindow::default(),
+            model_docs: model_docs_ui::ModelDocsWindow::default(),
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             page_setup_jump: Default::default(),
@@ -13454,6 +13478,7 @@ impl LayoutCraftApp {
         if !self.export_open {
             return;
         }
+        self.model_docs.ensure(&self.engine);
         const FORMATS: [(&str, &str, &str); 23] = [("export.format_dxf", "dxf", "DXF files"), ("export.format_svg", "svg", "SVG files"), ("export.format_html", "html", "HTML files"), ("export.format_excalidraw", "excalidraw", "Excalidraw files"), ("export.format_drawio", "drawio", "draw.io files"), ("export.format_pdf", "pdf", "PDF files"), ("export.format_png", "png", "PNG files"), ("export.format_share", "html", "HTML files"), ("export.format_bpmn", "bpmn", "BPMN files"), ("export.format_pptx", "pptx", "PPTX files"), ("export.format_mmd", "mmd", "Mermaid files"), ("export.format_dot", "dot", "DOT files"), ("export.format_graphml", "graphml", "GraphML files"), ("export.format_html_doc", "html-doc", "HTML files"), ("export.format_csv_doc", "csv-doc", "CSV files"), ("export.format_xlsx_doc", "xlsx-doc", "Excel workbooks"), ("export.format_docx_doc", "docx-doc", "Word documents"), ("export.format_html_model_doc", "html-model-doc", "HTML files"), ("export.format_csv_model_doc", "csv-model-doc", "CSV files"), ("export.format_xlsx_model_doc", "xlsx-model-doc", "Excel workbooks"), ("export.format_docx_model_doc", "docx-model-doc", "Word documents"), ("export.format_mmd_seq", "mmd-seq", "Mermaid files"), ("export.format_mmd_class", "mmd-class", "Mermaid files")];
         let (mut go, mut cancel) = (false, false);
         ui.heading(i18n::tr("export.title"));
@@ -13462,6 +13487,21 @@ impl LayoutCraftApp {
             ui.set_max_width(760.0);
             for (i, (text, _, _)) in FORMATS.iter().enumerate() {
                 ui.radio_value(&mut self.export_format, i, i18n::tr(text));
+            }
+            if FORMATS[self.export_format].1.ends_with("-model-doc") {
+                ui.separator();
+                if ui.button(i18n::tr("modeldocs.options")).clicked() {
+                    self.model_docs.open = true;
+                }
+                let pages = if self.model_docs.loaded {
+                    self.model_docs.order.iter().map(|page| (page + 1).to_string()).collect::<Vec<_>>().join(", ")
+                } else {
+                    String::new()
+                };
+                let default_title = i18n::tr("modeldocs.default_title");
+                let title = self.model_docs.title_option().unwrap_or(&default_title).to_string();
+                let style = self.model_docs.style_text();
+                ui.label(i18n::trf("modeldocs.current", &[("pages", &pages), ("title", &title), ("style", &style)]));
             }
             if FORMATS[self.export_format].1 == "png" {
                 ui.horizontal(|ui| {
@@ -13498,7 +13538,14 @@ impl LayoutCraftApp {
             let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
             let png_scale = (self.export_png_dpi / 96.0).clamp(0.5, 6.25);
             let marks = (self.export_marks && matches!(ext, "svg" | "png") && !self.print_marks.is_empty()).then(|| self.dated_marks());
-            let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent, marks.as_ref());
+            let made: Result<(Vec<u8>, String), String> = if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc") {
+                let title = self.model_docs.title_option().map(str::to_string);
+                let pages = self.model_docs.pages();
+                let template = self.model_docs.template_name().to_string();
+                desktop_export_model(&mut self.engine, ext, title.as_deref(), pages.as_deref(), &template)
+            } else {
+                desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent, marks.as_ref())
+            };
             let save_ext = match ext {
                 "html-doc" | "html-model-doc" => "html",
                 "csv-doc" | "csv-model-doc" => "csv",
@@ -21532,6 +21579,9 @@ impl eframe::App for LayoutCraftApp {
         if self.file_page_open() {
             let chosen = self.file_page(ui);
             self.run_action(&ctx, None, chosen);
+            if self.model_docs.open {
+                model_docs_ui::show(&ctx, &mut self.model_docs, &self.engine);
+            }
             self.file_page_command = false;
             return;
         }
@@ -23985,6 +24035,9 @@ impl eframe::App for LayoutCraftApp {
             if outcome.changed {
                 self.status = i18n::tr("bpmnperformers.saved");
             }
+        }
+        if self.model_docs.open {
+            model_docs_ui::show(&ctx, &mut self.model_docs, &self.engine);
         }
         if self.page_setup_open {
             let mut open = true;

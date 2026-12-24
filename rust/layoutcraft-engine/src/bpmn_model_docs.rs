@@ -6,6 +6,9 @@
 use crate::bpmn::{column_letters, csv_field, escape_html, xml_text, zip_parts, BpmnDocumentation, GLOSSARY};
 use crate::Engine;
 
+/// The built-in styles of the model-wide documentation: the default look and a classic serif look.
+pub const MODEL_DOC_STYLES: [&str; 2] = ["default", "classic"];
+
 /// The model-wide process documentation of the selected pages, in their order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BpmnModelDocumentation {
@@ -125,13 +128,16 @@ fn model_xlsx(pages: &[ModelPage], attrs: &[crate::bpmn_docs::AttributeDef], any
     table_xlsx(&table, &widths)
 }
 
-fn model_html(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::AttributeDef], any_performers: bool) -> String {
+fn model_html(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::AttributeDef], any_performers: bool, template: &str) -> String {
     const CSS: &str = "body{font-family:system-ui,sans-serif;line-height:1.45;max-width:78rem;margin:0 auto;padding:1rem 1.25rem;color:#111;background:#fff}h1,h2,h3{line-height:1.2}h2{border-bottom:1px solid #ccc;padding-bottom:.25rem}nav.process-list ul{padding-left:1.25rem}.process-list a{color:#0b57a4;text-decoration:none}.process-list a:hover{text-decoration:underline}.toolbar{position:sticky;top:0;background:#fff;border-bottom:1px solid #ccc;padding:.6rem 0;display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;z-index:2}.toolbar input{min-width:16rem;padding:.35rem .5rem;font:inherit}table{border-collapse:collapse;width:100%;margin:.5rem 0 1.5rem}th,td{border:1px solid #bbb;padding:.35rem .5rem;text-align:left;vertical-align:top}th{background:#f2f2f2;position:sticky;top:3.1rem}tr:target{background:#fff6c9;outline:2px solid #f0b400}.diagram{overflow:auto;border:1px solid #bbb;padding:.5rem;background:#fff}.note{color:#444}.anchor{color:inherit;text-decoration:none}.anchor:hover{text-decoration:underline}section.page{margin-top:2rem}.page-link{font-size:.85em;color:#666;margin-left:.35rem}dl dt{font-weight:600;margin-top:.5rem}@media print{body{max-width:none;margin:0;padding:0}.toolbar{display:none}th{position:static}.diagram{overflow:visible;border:0;padding:0;break-inside:avoid}.diagram svg{max-width:100%;height:auto}tr{break-inside:avoid}thead{display:table-header-group}section.page{break-before:page}a{color:inherit;text-decoration:none}}";
     let mut html = String::new();
     html.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>");
     html.push_str(&escape_html(title));
     html.push_str(" - process documentation</title>\n<style>");
     html.push_str(CSS);
+    if template == "classic" {
+        html.push_str("body{font-family:Georgia,'Times New Roman',serif;line-height:1.55;color:#17212b;background:#fbfaf7}h1,h2,h3{color:#12355b}h2{border-bottom:2px solid #12355b}.process-list a{color:#12355b}th{background:#e8eef5}tr:target{background:#fff3c4;outline-color:#12355b}");
+    }
     html.push_str("</style>\n</head>\n<body>\n<header>\n<h1>");
     html.push_str(&escape_html(title));
     html.push_str("</h1>\n<p class=\"note\">Model-wide process documentation made by LayoutCraft from the drawing, based on BPMN 2.0. It describes the diagrams; it is not an executable process and not a conformance claim.</p>\n</header>\n");
@@ -230,7 +236,7 @@ fn png_side(png: &[u8], at: usize) -> Result<u32, String> {
     png.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).ok_or_else(|| "the page picture has no size".to_string())
 }
 
-fn model_docx(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::AttributeDef], pictures: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String> {
+fn model_docx(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::AttributeDef], pictures: &[Option<Vec<u8>>], template: &str) -> Result<Vec<u8>, String> {
     let run = |text: &str, bold: bool| {
         let body = xml_text(text).split('\n').map(|line| format!("<w:t xml:space=\"preserve\">{}</w:t>", escape_html(line))).collect::<Vec<_>>().join("<w:br/>");
         format!("<w:r>{}{body}</w:r>", if bold { "<w:rPr><w:b/></w:rPr>" } else { "" })
@@ -307,7 +313,14 @@ fn model_docx(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::Attri
     const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
     const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    let style = |id: &str, name: &str, size: u32| format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"{size}\"/></w:rPr></w:style>");
+    let classic = template == "classic";
+    let style = |id: &str, name: &str, size: u32| {
+        if classic {
+            format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Georgia\" w:hAnsi=\"Georgia\"/><w:b/><w:color w:val=\"12355B\"/><w:sz w:val=\"{}\"/></w:rPr></w:style>", size + 2)
+        } else {
+            format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"{size}\"/></w:rPr></w:style>")
+        }
+    };
     let mut media: Vec<(String, Vec<u8>)> = Vec::new();
     let mut rels = format!("<Relationship Id=\"rId1\" Type=\"{RELS}/styles\" Target=\"styles.xml\"/>");
     for (index, picture) in pictures.iter().enumerate() {
@@ -392,11 +405,21 @@ impl Engine {
     /// BPMN shapes is left out; if no selected page has a BPMN process the call is refused. `title` defaults to the drawing's name.
     /// Changes nothing.
     pub fn bpmn_model_documentation(&self, pages: Option<&[usize]>, title: Option<&str>) -> Result<BpmnModelDocumentation, String> {
+        self.bpmn_model_documentation_with_style(pages, title, "default")
+    }
+
+    /// The model-wide documentation in one of the built-in styles (`default` or `classic`; see `MODEL_DOC_STYLES`). The style
+    /// changes the HTML CSS and the Word heading style; the content and selection rules are the same as `bpmn_model_documentation`.
+    pub fn bpmn_model_documentation_with_style(&self, pages: Option<&[usize]>, title: Option<&str>, template: &str) -> Result<BpmnModelDocumentation, String> {
+        let template = template.trim();
+        if !MODEL_DOC_STYLES.contains(&template) {
+            return Err(format!("unknown documentation style \"{template}\" (use default or classic)"));
+        }
         let (default_title, pages) = self.model_pages(pages)?;
         let title = title.map(str::trim).filter(|title| !title.is_empty()).map(str::to_string).unwrap_or(default_title);
         let attrs = pages.iter().find(|page| !page.docs.attributes.is_empty()).map(|page| page.docs.attributes.clone()).unwrap_or_default();
         let any_performers = pages.iter().any(|page| page.docs.rows.iter().any(|row| !row.performers.is_empty()));
-        let html = model_html(&title, &pages, &attrs, any_performers);
+        let html = model_html(&title, &pages, &attrs, any_performers, template);
         let csv = model_csv(&pages, &attrs, any_performers);
         let xlsx = model_xlsx(&pages, &attrs, any_performers)?;
         Ok(BpmnModelDocumentation { title, pages: pages.iter().map(|page| page.name.clone()).collect(), html, csv, xlsx })
@@ -405,6 +428,15 @@ impl Engine {
     /// The model-wide process documentation as a Word document (`.docx`): one section per selected page (processes, diagram as a
     /// picture, elements table, notes) and one glossary at the end. A page without BPMN shapes is left out. Changes nothing.
     pub fn bpmn_model_documentation_docx(&self, pages: Option<&[usize]>, title: Option<&str>) -> Result<Vec<u8>, String> {
+        self.bpmn_model_documentation_docx_with_style(pages, title, "default")
+    }
+
+    /// The model-wide Word document in one of the built-in styles (`default` or `classic`; see `MODEL_DOC_STYLES`).
+    pub fn bpmn_model_documentation_docx_with_style(&self, pages: Option<&[usize]>, title: Option<&str>, template: &str) -> Result<Vec<u8>, String> {
+        let template = template.trim();
+        if !MODEL_DOC_STYLES.contains(&template) {
+            return Err(format!("unknown documentation style \"{template}\" (use default or classic)"));
+        }
         let (default_title, pages) = self.model_pages(pages)?;
         let title = title.map(str::trim).filter(|title| !title.is_empty()).map(str::to_string).unwrap_or(default_title);
         let attrs = pages.iter().find(|page| !page.docs.attributes.is_empty()).map(|page| page.docs.attributes.clone()).unwrap_or_default();
@@ -413,7 +445,7 @@ impl Engine {
             let png = self.png_with_options(page.page, 2.0, false).ok_or_else(|| format!("page {} has no picture", page.page + 1))??;
             pictures.push(Some(png));
         }
-        model_docx(&title, &pages, &attrs, &pictures)
+        model_docx(&title, &pages, &attrs, &pictures, template)
     }
 }
 

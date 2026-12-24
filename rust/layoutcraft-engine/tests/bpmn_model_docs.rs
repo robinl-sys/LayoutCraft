@@ -108,6 +108,13 @@ fn model_wide_html_csv_and_xlsx_cover_selected_pages_in_order_with_search_and_de
     assert_eq!(only_ship.pages, ["Ship page"]);
     assert!(!only_ship.html.contains("Check &lt;the order&gt;"));
 
+    // built-in styles: the classic style changes the CSS look but keeps the content and selection rules
+    let classic = engine.bpmn_model_documentation_with_style(Some(&[0]), Some("Classic"), "classic").unwrap();
+    assert!(classic.html.contains("font-family:Georgia") && classic.html.contains("Order page") && classic.html.contains("id=\"doc-search\""));
+    assert!(!doc.html.contains("font-family:Georgia"));
+    assert!(engine.bpmn_model_documentation_with_style(None, None, "neon").unwrap_err().contains("unknown documentation style"));
+    assert!(engine.bpmn_model_documentation_docx_with_style(None, None, "neon").is_err());
+
     // CSV: a Page column first, both pages' rows in the chosen order
     assert!(doc.csv.starts_with("Page,Name,Type,Pool / lane,Documentation,Performers,Cost centre\r\n"), "{}", doc.csv.lines().next().unwrap());
     let order_row = doc.csv.lines().find(|line| line.starts_with("Order page,Check order,")).expect("the order task row");
@@ -140,6 +147,12 @@ fn model_wide_word_document_has_one_section_and_picture_per_selected_page() {
     assert!(document.contains("rId3"), "the second page picture has its own relationship");
     let rels = unzip_text(&bytes, "word/_rels/document.xml.rels");
     assert!(rels.contains("media/diagram1.png") && rels.contains("media/diagram2.png"));
+    let classic = engine.bpmn_model_documentation_docx_with_style(Some(&[0]), Some("Classic"), "classic").unwrap();
+    let classic_document = unzip_text(&classic, "word/document.xml");
+    let classic_styles = unzip_text(&classic, "word/styles.xml");
+    assert!(classic_document.contains("Classic") && classic_styles.contains("Georgia") && classic_styles.contains("12355B"));
+    let default_styles = unzip_text(&engine.bpmn_model_documentation_docx(Some(&[0]), None).unwrap(), "word/styles.xml");
+    assert!(!default_styles.contains("Georgia"));
     let only_order = engine.bpmn_model_documentation_docx(Some(&[0]), None).unwrap();
     let only_document = unzip_text(&only_order, "word/document.xml");
     assert!(only_document.contains("Order page") && !only_document.contains("Ship page"));

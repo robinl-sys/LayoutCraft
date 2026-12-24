@@ -527,7 +527,7 @@ impl Server {
                     craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
                     return Ok(format!("wrote {shown} ({} bytes): one slide per page, each a picture of the page, not editable shapes", bytes.len()));
                 }
-                let model_args = || -> Result<(Option<Vec<usize>>, Option<String>), String> {
+                let model_args = || -> Result<(Option<Vec<usize>>, Option<String>, String), String> {
                     let pages = match a.get("pages") {
                         None | Some(Value::Null) => None,
                         Some(Value::Array(list)) => Some(
@@ -542,7 +542,12 @@ impl Server {
                         Some(Value::String(text)) => Some(text.clone()),
                         Some(_) => return Err("title must be text".into()),
                     };
-                    Ok((pages, title))
+                    let style = match a.get("style") {
+                        None | Some(Value::Null) => "default".to_string(),
+                        Some(Value::String(text)) => text.clone(),
+                        Some(_) => return Err("style must be text (default or classic)".into()),
+                    };
+                    Ok((pages, title, style))
                 };
                 if format == "bpmn-xlsx" || format == "bpmn-docx" {
                     let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("an xlsx or docx export needs a path")?;
@@ -555,13 +560,13 @@ impl Server {
                     return Ok(format!("wrote {shown} ({} bytes): {}", bytes.len(), if format == "bpmn-docx" { "the process documentation as a Word document" } else { "the elements table as an Excel workbook" }));
                 }
                 if format == "bpmn-model-xlsx" || format == "bpmn-model-docx" {
-                    let (pages, title) = model_args()?;
+                    let (pages, title, style) = model_args()?;
                     let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("a model-wide xlsx or docx export needs a path")?;
                     let full = self.inside(Some(&json!(shown)))?;
                     let bytes = if format == "bpmn-model-docx" {
-                        self.engine.bpmn_model_documentation_docx(pages.as_deref(), title.as_deref())?
+                        self.engine.bpmn_model_documentation_docx_with_style(pages.as_deref(), title.as_deref(), &style)?
                     } else {
-                        self.engine.bpmn_model_documentation(pages.as_deref(), title.as_deref())?.xlsx
+                        self.engine.bpmn_model_documentation_with_style(pages.as_deref(), title.as_deref(), &style)?.xlsx
                     };
                     if let Some(dir) = full.parent() {
                         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -583,12 +588,12 @@ impl Server {
                     "bpmn-doc" => self.engine.bpmn_documentation(p)?.html,
                     "bpmn-csv" => self.engine.bpmn_documentation(p)?.csv,
                     "bpmn-model-doc" => {
-                        let (pages, title) = model_args()?;
-                        self.engine.bpmn_model_documentation(pages.as_deref(), title.as_deref())?.html
+                        let (pages, title, style) = model_args()?;
+                        self.engine.bpmn_model_documentation_with_style(pages.as_deref(), title.as_deref(), &style)?.html
                     }
                     "bpmn-model-csv" => {
-                        let (pages, title) = model_args()?;
-                        self.engine.bpmn_model_documentation(pages.as_deref(), title.as_deref())?.csv
+                        let (pages, title, style) = model_args()?;
+                        self.engine.bpmn_model_documentation_with_style(pages.as_deref(), title.as_deref(), &style)?.csv
                     }
                     _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, mermaid-sequence, mermaid-classes, dot, graphml, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx, bpmn-model-doc, bpmn-model-csv, bpmn-model-xlsx, bpmn-model-docx or share".into()),
                 };
@@ -2453,6 +2458,12 @@ mod tests {
         assert!(!err && std::fs::read(dir.join("out/model.xlsx")).unwrap().starts_with(b"PK"), "{out}");
         let (err, out) = call(&mut s, "export", json!({"format":"bpmn-model-docx","path":"out/model.docx","title":"Model"}));
         assert!(!err && std::fs::read(dir.join("out/model.docx")).unwrap().starts_with(b"PK"), "{out}");
+        let (err, styled) = call(&mut s, "export", json!({"format":"bpmn-model-doc","style":"classic"}));
+        assert!(!err && styled.contains("font-family:Georgia") && styled.contains("id=\"doc-search\""), "{styled:.400}");
+        let (err, out) = call(&mut s, "export", json!({"format":"bpmn-model-docx","path":"out/classic.docx","style":"classic"}));
+        assert!(!err, "{out}");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","style":"neon"})).0, "an unknown style is refused");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","style":5})).0, "style must be text");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-docx"})).0, "a model-wide Word document needs a path");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","pages":[0,0]})).0, "a page selected twice is refused");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","pages":[9]})).0, "a page that does not exist is refused");

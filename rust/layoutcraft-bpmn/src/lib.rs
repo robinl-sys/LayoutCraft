@@ -12,6 +12,7 @@ pub mod notation;
 mod read;
 mod write;
 pub mod xml;
+pub mod xpdl;
 
 pub use read::{read, read_str};
 pub use write::write;

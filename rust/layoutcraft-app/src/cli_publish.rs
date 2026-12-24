@@ -17,7 +17,7 @@ pub(crate) const USAGE: &str = "Publish model-wide BPMN documentation for one or
 
 Usage: layoutcraft-app --publish-doc <file>... --out <folder> [--format html|pdf|docx|csv|xlsx] [--style default|classic | --style-file <json>] [--title <text>]
 
-Inputs are .bpmn, .bpm (read-only), .vsdx or .layoutcraft.json files. Each is published to
+Inputs are .bpmn, .bpm (read-only), .xpdl (read-only) or .vsdx or .layoutcraft.json files. Each is published to
 <folder>/<name>.<ext> with all pages and all elements in the chosen format (default html),
 built-in style (default default) or user style JSON file (--style-file, see docs/86) and
 optional title (default the drawing's name). Give --style or --style-file, not both.
@@ -165,8 +165,11 @@ fn publish_one(input: &Path, request: &PublishRequest, custom_style: Option<&Bpm
                 let mut load = |location: &str| std::fs::read(folder.join(location)).map_err(|error| error.to_string());
                 engine.import_bpmn_linked(&bytes, &stem, &mut load)?;
             }
+            Some("xpdl") => {
+                engine.import_xpdl(&bytes, &stem)?;
+            }
             Some("vsdx") => engine.open(bytes)?,
-            _ => return Err("give a .bpmn, .bpm, .vsdx or .layoutcraft.json file".to_string()),
+            _ => return Err("give a .bpmn, .bpm, .xpdl, .vsdx or .layoutcraft.json file".to_string()),
         }
     }
     let options = BpmnModelDocOptions { pages: None, title: request.title.clone(), style: request.style.clone(), custom_style: custom_style.cloned(), elements: Vec::new() };

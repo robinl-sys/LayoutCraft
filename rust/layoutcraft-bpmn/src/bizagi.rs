@@ -296,6 +296,179 @@ pub fn read_bpm_with_attributes(bytes: &[u8]) -> Result<(Definitions, Report, Ve
     Ok((defs, report, raw_attrs))
 }
 
+/// Whether `bytes` is a plain XPDL 2.2 file: not a ZIP and its XML root is `{http://www.wfmc.org/2009/XPDL2.2}Package`.
+pub(crate) fn looks_like_xpdl_plain(bytes: &[u8]) -> bool {
+    !looks_like_zip(bytes) && xml::parse(bytes).map(|(root, _)| root.name.is(XPDL, "Package")).unwrap_or(false)
+}
+
+/// Whether an extended attribute value looks like an absolute file path (Bizagi's `.xpdl` attachment form) and, if so, its file name.
+fn attachment_name(value: &str) -> Option<String> {
+    let text = value.trim();
+    if text.is_empty() || text.contains("://") {
+        return None;
+    }
+    let drive = text.len() >= 3 && text.as_bytes()[0].is_ascii_alphabetic() && text.as_bytes()[1] == b':' && matches!(text.as_bytes()[2], b'\\' | b'/');
+    if !drive && !text.contains("\\Files\\") && !text.contains("/Files/") {
+        return None;
+    }
+    Some(text.rsplit(|c| c == '\\' || c == '/').find(|part| !part.is_empty()).unwrap_or("attachment").to_string())
+}
+
+fn count_nonempty(root: &Element, local: &str) -> usize {
+    let mut total = 0usize;
+    for element in root.elements() {
+        if xpdl(element, local) && (element.elements().next().is_some() || !element.text().trim().is_empty()) {
+            total += 1;
+        }
+        total += count_nonempty(element, local);
+    }
+    total
+}
+
+/// Collects inline `ExtendedAttributes` on elements with an Id (packages, pools, lanes, processes, activities, transitions, data and
+/// artifacts). Attachment paths become their file name only and are reported; `RuntimeProperties` is skipped and counted.
+fn collect_inline_attributes(element: &Element, rows: &mut HashMap<String, Vec<(String, String)>>, notes: &mut Vec<String>, runtime: &mut usize) {
+    let mut own = Vec::new();
+    for container in element.elements().filter(|child| xpdl(child, "ExtendedAttributes")) {
+        for attribute in container.elements().filter(|child| xpdl(child, "ExtendedAttribute")) {
+            let name = attribute.attr("Name").unwrap_or("").trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let value = attribute.attr("Value").unwrap_or("");
+            if name.eq_ignore_ascii_case("RuntimeProperties") {
+                *runtime += 1;
+                continue;
+            }
+            if let Some(display) = attachment_name(value) {
+                own.push((name.clone(), display.clone()));
+                notes.push(format!("The attachment extended attribute \"{name}\" is recorded by its file name \"{display}\" only; its source path is not shown."));
+                continue;
+            }
+            let plain = plain_text_from_html(value).trim().to_string();
+            if !plain.is_empty() {
+                own.push((name, plain));
+            }
+        }
+    }
+    if let Some(id) = element.attr("Id").filter(|id| !id.trim().is_empty()) {
+        if !own.is_empty() {
+            rows.entry(id.to_string()).or_default().extend(own);
+        }
+    }
+    for child in element.elements() {
+        collect_inline_attributes(child, rows, notes, runtime);
+    }
+}
+
+/// Reads a plain XPDL 2.2 file (one XML `Package`, not a `.bpm` ZIP) into the BPMN model and its diagram interchange.
+///
+/// The root must be `{http://www.wfmc.org/2009/XPDL2.2}Package`; XPDL 1.x/2.0/2.1 namespaces, BPMN 2.0 files, ZIP archives and other
+/// XML are refused in words. The XPDL mapping is the one the `.bpm` reader uses; inline `ExtendedAttributes` become Shape Data,
+/// attachment paths are reduced to their file name, and XPDL-only workflow parts (performers, deadlines, simulation information,
+/// applications, type declarations, external packages) are reported as not imported. Read-only: nothing writes XPDL.
+pub(crate) fn read_xpdl_plain(bytes: &[u8]) -> Result<(Definitions, Report), Error> {
+    if looks_like_zip(bytes) {
+        return Err(Error::new("This is a Bizagi Process Modeler .bpm archive, not a plain XPDL file; open it as .bpm instead."));
+    }
+    let (root, _) = xml::parse(bytes)?;
+    if !root.name.is(XPDL, "Package") {
+        let found = match &root.name.ns {
+            Some(ns) => format!("{{{ns}}}{}", root.name.local),
+            None => root.name.local.clone(),
+        };
+        if root.name.local == "definitions" && root.name.ns.as_deref() == Some("http://www.omg.org/spec/BPMN/20100524/MODEL") {
+            return Err(Error::new("This is a BPMN 2.0 XML file, not an XPDL file; open it as .bpmn instead."));
+        }
+        if let Some(ns) = &root.name.ns {
+            if ns.to_ascii_lowercase().contains("xpdl") {
+                return Err(Error::new(format!("This file uses the XPDL namespace {ns}; only XPDL 2.2 ({XPDL}) is read.")));
+            }
+        }
+        return Err(Error::new(format!("This is not an XPDL 2.2 file: the root is {found}, not Package in {XPDL}.")));
+    }
+    let mut report = Report::default();
+    if let Some(version) = child(&root, "PackageHeader").and_then(|header| child(header, "XPDLVersion")).map(|element| element.text().trim().to_string()).filter(|version| !version.is_empty()) {
+        if version != "2.2" {
+            report.add(FindingKind::Note, "", format!("The PackageHeader says XPDLVersion \"{version}\"; the file uses the XPDL 2.2 namespace and is read as XPDL 2.2."));
+        }
+    }
+    let mut inline: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut attribute_notes = Vec::new();
+    let mut runtime = 0usize;
+    collect_inline_attributes(&root, &mut inline, &mut attribute_notes, &mut runtime);
+    for note in attribute_notes {
+        report.add(FindingKind::Note, "", note);
+    }
+    if runtime > 0 {
+        report.add(FindingKind::Note, "", format!("{runtime} RuntimeProperties extended attribute(s) are workflow-engine settings and are not imported."));
+    }
+    let unsupported = [
+        ("Performers", count_nonempty(&root, "Performers"), "performer assignment block(s)"),
+        ("Deadline", count_nonempty(&root, "Deadline"), "deadline(s)"),
+        ("SimulationInformation", count_nonempty(&root, "SimulationInformation"), "simulation information block(s)"),
+    ];
+    for (tag, count, what) in unsupported {
+        if count > 0 {
+            report.add(FindingKind::Note, "", format!("The file has {count} XPDL {what} ({tag}); they are not imported."));
+        }
+    }
+    for (tag, what) in [("Applications", "application definition(s)"), ("TypeDeclarations", "type declaration(s)"), ("ExternalPackages", "external package reference(s)")] {
+        let count = child(&root, tag).map(|container| container.elements().filter(|item| !xpdl(item, "ExtendedAttributes")).count()).unwrap_or(0);
+        if count > 0 {
+            report.add(FindingKind::Note, "", format!("The file has {count} XPDL {what} ({tag}); they are not imported."));
+        }
+    }
+    if let Some(participants) = child(&root, "Participants") {
+        let count = children(participants, "Participant").count();
+        if count > 0 {
+            report.add(FindingKind::Note, "", format!("The file has {count} XPDL participant definition(s); they are not imported."));
+        }
+    }
+    let package_name = root.attr("Name").filter(|name| !name.trim().is_empty()).map(str::to_string).unwrap_or_else(|| "XPDL".to_string());
+    let (roots, collaboration, diagram, doc, simple_roots) = {
+        let mut builder = Builder {
+            report: &mut report,
+            simple_roots: Vec::new(),
+            used_ids: HashSet::new(),
+            next_id: 0,
+            ext_values: inline,
+            input_owner: HashMap::new(),
+            output_owner: HashMap::new(),
+        };
+        let (roots, collaboration, diagram, doc) = builder.read_package(&root, &package_name)?;
+        (roots, collaboration, diagram, doc, std::mem::take(&mut builder.simple_roots))
+    };
+    let mut defs = Definitions {
+        id: root.attr("Id").map(|id| format!("Definitions_{id}")),
+        name: root.attr("Name").map(str::to_string),
+        target_namespace: "https://layoutcraft.invalid/bpmn/xpdl".into(),
+        exporter: Some("LayoutCraft".into()),
+        exporter_version: Some(env!("CARGO_PKG_VERSION").into()),
+        ..Definitions::default()
+    };
+    for simple in simple_roots {
+        let exists = defs.roots.iter().any(|item| match (item, &simple) {
+            (Root::Simple(k1, s1), Root::Simple(k2, s2)) => k1 == k2 && s1.id == s2.id,
+            _ => false,
+        });
+        if !exists {
+            defs.roots.push(simple);
+        }
+    }
+    for item in roots {
+        defs.roots.push(item);
+    }
+    if let Some(collab) = collaboration {
+        defs.roots.push(Root::Collaboration(collab));
+    }
+    defs.diagrams.push(diagram);
+    if let Some(text) = doc {
+        report.add(FindingKind::Note, "", format!("Documentation of {package_name}: {text}"));
+    }
+    Ok((defs, report))
+}
+
 fn zip_open<'a>(bytes: &'a [u8], what: &str) -> Result<zip::ZipArchive<Cursor<&'a [u8]>>, Error> {
     zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| Error::new(format!("{what} is not a readable ZIP archive: {error}")))
 }
@@ -577,7 +750,7 @@ impl<'r> Builder<'r> {
         let vendor = header.and_then(|h| child(h, "Vendor")).map(|e| e.text()).filter(|t| !t.trim().is_empty());
         if let Some(vendor) = &vendor {
             if !vendor.to_ascii_lowercase().contains("bizagi") {
-                self.note("", format!("The PackageHeader names the vendor \"{vendor}\", not Bizagi; the file is read by its structure."));
+                self.note("", format!("The PackageHeader names the vendor \"{vendor}\"; the file is read by its XPDL structure."));
             }
         }
         let mut package_common = Common::default();

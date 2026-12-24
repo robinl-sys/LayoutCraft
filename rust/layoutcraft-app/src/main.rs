@@ -9610,9 +9610,21 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn opening_a_plain_xpdl_file_draws_it_and_does_not_make_it_the_save_target() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/xpdl/minimal.xpdl");
+        driver.app.load(&ctx, &file);
+        assert!(driver.app.status.contains("XPDL"), "{}", driver.app.status);
+        assert!(driver.app.loaded_path.is_none(), "Ctrl+S must not write a drawing over the .xpdl file");
+        assert!(driver.app.engine.document().is_some_and(|d| d.pages[0].shapes.len() >= 5), "the process is drawn");
+        assert!(driver.app.engine.export_bpmn(0).is_ok(), "the drawing can be exported as .bpmn");
+    }
+
+    #[test]
     fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
         assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
-        for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.bpmn", "plan.bpm", "plan.dxf", "plan"] {
+        for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.bpmn", "plan.bpm", "plan.xpdl", "plan.dxf", "plan"] {
             assert!(!super::saves_in_place(std::path::Path::new(other)), "{other}");
         }
         let (mut driver, ids) = Driver::new();
@@ -11481,7 +11493,7 @@ mod file_dialog {
 
     fn run(save: bool, title: &str, default_name: Option<&str>) -> Option<PathBuf> {
         let filter: Vec<u16> =
-            format!("{} (*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml)\0*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml\0{} (*.*)\0*.*\0\0", crate::i18n::tr("filetype.drawings"), crate::i18n::tr("app.all_files"))
+            format!("{} (*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.xpdl;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml)\0*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.xpdl;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml\0{} (*.*)\0*.*\0\0", crate::i18n::tr("filetype.drawings"), crate::i18n::tr("app.all_files"))
                 .encode_utf16()
                 .collect();
         let title = wide(title);
@@ -11721,7 +11733,7 @@ mod file_dialog {
     use rfd::FileDialog;
     use std::path::PathBuf;
 
-    const DRAWINGS: &[&str] = &["vsdx", "vstx", "vsdm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx", "excalidraw", "drawio", "bpmn", "bpm", "dxf", "json"];
+    const DRAWINGS: &[&str] = &["vsdx", "vstx", "vsdm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx", "excalidraw", "drawio", "bpmn", "bpm", "xpdl", "dxf", "json"];
 
     pub fn open() -> Option<PathBuf> {
         if cfg!(test) {
@@ -14007,15 +14019,19 @@ impl LayoutCraftApp {
         let is_excalidraw = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("excalidraw"));
         let is_dxf = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dxf"));
         let is_bpmn = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("bpmn") || extension.eq_ignore_ascii_case("bpm"));
+        let is_xpdl = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("xpdl"));
         let is_mermaid = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mmd") || extension.eq_ignore_ascii_case("mermaid"));
         let is_dot = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dot") || extension.eq_ignore_ascii_case("gv"));
         let is_graphml = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("graphml"));
         let is_model = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
-        let is_scene = is_drawio || is_excalidraw || is_dxf || is_model || is_bpmn || is_mermaid || is_dot || is_graphml;
+        let is_scene = is_drawio || is_excalidraw || is_dxf || is_model || is_bpmn || is_xpdl || is_mermaid || is_dot || is_graphml;
         // what an import made or left out, for the status line
         let mut import_notice = None;
         let opened: Result<(), String> = if is_drawio {
             self.engine.import_drawio(&bytes).map(|summary| import_notice = summary.losses())
+        } else if is_xpdl {
+            let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "XPDL".to_string());
+            self.engine.import_xpdl(&bytes, &name).map(|made| import_notice = Some(i18n::trf("app.drew_shapes_and_connections_from_the", &[("shapes", &made.shapes.to_string()), ("connectors", &made.connectors.to_string()), ("join", &made.losses.join(" ").to_string())])))
         } else if is_bpmn {
             let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "BPMN".to_string());
             let made = if host::has_file_paths() {

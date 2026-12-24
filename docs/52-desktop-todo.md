@@ -186,6 +186,7 @@ Rows where all three hosts have the feature are left out.
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
 | BPMN performers and resources | `bpmn_performers_page`, definition/assignment methods | Process > Performers window (2026-12-24) | same app (not tried) | `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers` (2026-12-24) |
 | BPMN multi-page export and data/collaboration drawing | `export_bpmn` per-page source merge, data I/O drawing | per-page export keeps other pages' elements in the model (2026-12-24) | same app (not tried) | through `export_bpmn`/`check_bpmn` (2026-12-24) |
+| Plain XPDL 2.2 import (read-only) | `layoutcraft_bpmn::xpdl::read_xpdl`, `Engine::import_xpdl`, `import_bpmn` content detection | app open/drop `.xpdl` (2026-12-25) | same app (not tried by hand) | through `import_bpmn` `.xpdl` and `--publish-doc` `.xpdl` (2026-12-25) |
 | Model-wide BPMN documentation (six slices) | `bpmn_model_documentation`, `bpmn_model_documentation_docx`, `bpmn_model_documentation_pdf`, `*_with_style`, `*_with_options`, `bpmn_model_documentation_elements`, `bpmn_model_documentation_export`, `BpmnModelDocStyle::parse_json` | File > Export: model documentation HTML/Word/PDF and model elements CSV/Excel, `Pages and title...` wizard (title, built-in or loaded style file, ordered pages, per-page element checklist), and `--publish-doc` batch CLI (`--style-file`) (2026-12-24) | same app (not tried by hand; style file chooser not tried) | through `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx`, `bpmn-model-pdf` with `pages`, `title`, `style` (name or object), `styleFile`, `elements` (2026-12-24) |
 
 Two notes for the people who change the hosts:
@@ -652,6 +653,19 @@ counts raw kept element ids. See [85](85-bpmn-multipage.md) and the MIWG table i
 - **Not built:** a model-wide multi-diagram `.bpmn` export command; linked import files missing beside the file stay unread.
 - **Not tried by hand** (no release build opened); covered by engine tests `tests/bpmn_multipage.rs`, the strict MIWG test when
   `.cache/miwg-bpmn` exists, and existing BPMN/documentation/MCP/app suites.
+
+## Plain XPDL 2.2 import, read-only (docs/87, 2026-12-25)
+
+BP-62 slice: `layoutcraft-bpmn/src/xpdl.rs` reads plain `.xpdl` XPDL 2.2 `Package` files into the BPMN model with the shared XPDL
+mapping; `Engine::import_xpdl` and `Engine::import_bpmn` (content detection) draw them with the BPMN stencil. Inline extended
+attributes become Shape Data, attachment paths become file name only (never stored or shown), unsupported XPDL workflow parts are
+reported. App open/drop filters, MCP `import_bpmn` and `--publish-doc` accept `.xpdl`; the result exports as `.bpmn`.
+
+- **Built:** content-based reader and refusals (BPMN 2.0, `.bpm` ZIP, older XPDL namespaces, other XML, DTD/non-XML/truncated),
+  inline attributes, attachment privacy, unsupported-part notes, app/MCP/CLI entry points, self-authored public fixture.
+- **Not built:** `.xpdl` writer, XPDL 1.0/2.0/2.1, XPDL `Pages` multi-diagram mapping, XSD validation, workflow runtime semantics.
+- **Not tried by hand** (no release build opened, no file opened in Bizagi/Cameo); covered by `tests/xpdl.rs`, `tests/xpdl_import.rs`,
+  app/MCP/CLI tests and existing `.bpm` tests.
 
 ## Model-wide BPMN documentation (docs/86, 2026-12-24)
 

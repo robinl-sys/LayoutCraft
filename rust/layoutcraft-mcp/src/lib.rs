@@ -1202,12 +1202,17 @@ impl Server {
             }
             "import_bpmn" => {
                 let full = self.inside(a.get("path"))?;
-                if !full.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("bpmn") || x.eq_ignore_ascii_case("bpm")) {
-                    return Err("give a .bpmn or .bpm file".into());
+                let extension = full.extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase);
+                if !extension.as_deref().is_some_and(|x| x == "bpmn" || x == "bpm" || x == "xpdl") {
+                    return Err("give a .bpmn, .bpm or .xpdl file".into());
                 }
                 let bytes = std::fs::read(&full).map_err(|e| format!("could not read the file: {e}"))?;
-                let stem = full.file_stem().and_then(|x| x.to_str()).unwrap_or("BPMN");
+                let fallback = if extension.as_deref() == Some("xpdl") { "XPDL" } else { "BPMN" };
+                let stem = full.file_stem().and_then(|x| x.to_str()).unwrap_or(fallback);
                 let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or(stem);
+                if extension.as_deref() == Some("xpdl") {
+                    return Ok(pretty(&self.engine.import_xpdl(&bytes, name)?.to_json()));
+                }
                 // files the drawing imports are read beside or below it (the engine refuses any other location), so below the root too
                 let folder = full.parent().map(Path::to_path_buf).unwrap_or_default();
                 let mut load = |location: &str| std::fs::read(folder.join(location)).map_err(|e| e.to_string());
@@ -2476,6 +2481,27 @@ mod tests {
         assert!(!call(&mut s, "new_drawing", json!({})).0);
         let (err, text) = call(&mut s, "simulate_page", json!({}));
         assert!(err && text.contains("no BPMN process"), "a page without a BPMN process is explained: {text}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_plain_xpdl_file_is_imported_over_mcp_and_exported_as_bpmn() {
+        let dir = std::env::temp_dir().join(format!("lc-xpdlmcp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/public/xpdl/minimal.xpdl"), dir.join("in.xpdl")).unwrap();
+        let mut s = Server::new(dir.clone());
+        assert!(call(&mut s, "import_bpmn", json!({"path":"in.txt"})).0, "a plain text file is refused");
+        let (err, out) = call(&mut s, "import_bpmn", json!({"path":"in.xpdl"}));
+        assert!(!err, "{out}");
+        let imported: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(imported["pages"], 1);
+        assert!(imported["shapes"].as_u64().unwrap_or(0) >= 5 && imported["connectors"].as_u64() == Some(2), "{out}");
+        let losses = imported["losses"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
+        assert!(losses.contains("XPDL") && losses.contains("report.pdf") && !losses.contains("C:\\Models"), "{losses}");
+        let (err, saved) = call(&mut s, "export_bpmn", json!({"path":"out/model.bpmn"}));
+        assert!(!err, "{saved}");
+        let written = std::fs::read_to_string(dir.join("out/model.bpmn")).unwrap();
+        assert!(written.contains("<bpmn:definitions") && written.contains("Do the work"), "{}", &written[..written.len().min(400)]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

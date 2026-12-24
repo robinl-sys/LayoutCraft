@@ -155,3 +155,14 @@ sub-processes, data, conditions, custom extended attributes, plain descriptions 
 page becomes its own LayoutCraft page, and every skipped part or malformed reference is reported. The desktop app and MCP `import_bpmn` accept
 `.bpm`, and the resulting drawing exports as `.bpmn`. Details, mapping table and limits: [docs/74-bizagi-bpm.md](74-bizagi-bpm.md).
 
+## Plain XPDL 2.2 import, read-only (2026-12-25)
+
+`layoutcraft-bpmn/src/xpdl.rs` reads a plain `.xpdl` file (one XML `Package` in `http://www.wfmc.org/2009/XPDL2.2`) into the same BPMN
+model and diagram interchange, read-only: no `.xpdl` is ever written and no XPDL conformance is claimed. Detection is by the XML root and
+namespace; `Engine::import_xpdl` is the explicit call and `Engine::import_bpmn` routes XPDL content to it as well. It uses the same XPDL
+mapping as the `.bpm` reader (pools, lanes, tasks, events, gateways, sub-processes, data, conditions, graphics); inline
+`ExtendedAttributes` become Shape Data, attachment paths are reduced to their file name (the source path is never stored or shown), and
+XPDL-only workflow parts (performers, deadlines, simulation information, applications, type declarations, external packages,
+participants, `RuntimeProperties`) are reported as not imported. The app open filters, MCP `import_bpmn` and `--publish-doc` accept
+`.xpdl`. Details and limits: [docs/87-xpdl.md](87-xpdl.md).
+

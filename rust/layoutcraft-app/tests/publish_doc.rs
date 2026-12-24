@@ -98,6 +98,29 @@ fn publish_doc_uses_a_style_file_and_refuses_a_bad_one() {
 }
 
 #[test]
+fn publish_doc_publishes_a_plain_xpdl_input() {
+    let root = std::env::temp_dir().join(format!("lc-publish-doc-xpdl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("in")).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/xpdl/minimal.xpdl");
+    std::fs::copy(fixture, root.join("in/model.xpdl")).unwrap();
+    let out = root.join("out");
+    let result = Command::new(env!("CARGO_BIN_EXE_layoutcraft-app"))
+        .arg("--publish-doc")
+        .arg(root.join("in/model.xpdl"))
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&result.stderr));
+    let html = std::fs::read_to_string(out.join("model.html")).unwrap();
+    assert!(html.contains("Fixture Pool") && html.contains("Do the work") && html.contains("id=\"doc-search\""), "{html:.300}");
+    let log = std::fs::read_to_string(out.join("publish.log")).unwrap();
+    assert!(log.contains("Summary: 1 published, 0 failed") && log.contains("model.html"), "{log}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn publish_doc_reports_usage_errors_with_exit_code_two() {
     let missing_out = Command::new(env!("CARGO_BIN_EXE_layoutcraft-app")).args(["--publish-doc", "one.bpmn"]).output().unwrap();
     assert_eq!(missing_out.status.code(), Some(2));

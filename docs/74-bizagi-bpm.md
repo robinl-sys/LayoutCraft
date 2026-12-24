@@ -85,5 +85,7 @@ participants, so exporting one page does not import the other page's processes i
   attachment notes without paths, multi-page example, and content-based refusal.
 - `rust/layoutcraft-engine/tests/bizagi_import.rs`: draws every corpus `.bpm`, exports each page, and checks that all elements, data
   associations and their types survive; checks the external example's two pages and the public fixture.
+- Plain `.xpdl` files use the same XPDL mapping through a new front end: [docs/87-xpdl.md](87-xpdl.md) (`layoutcraft-bpmn/src/xpdl.rs`,
+  `layoutcraft-engine/tests/xpdl_import.rs`). The `.bpm` container reader here is unchanged.
 - `fixtures/public/bpm/minimal.bpm` is our own hand-written fixture (`README.md` there records provenance), used by public tests of the
   reader, engine, MCP and app.

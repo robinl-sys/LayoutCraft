@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://www.wfmc.org/2009/XPDL2.2" Id="11111111-1111-4111-8111-111111111111" Name="LayoutCraft minimal XPDL fixture">
+  <PackageHeader>
+    <XPDLVersion>2.2</XPDLVersion>
+    <Vendor>LayoutCraft fixture</Vendor>
+    <Description>LayoutCraft's own minimal plain XPDL 2.2 test file</Description>
+  </PackageHeader>
+  <ExternalPackages>
+    <ExternalPackage Id="Ext_1" Name="Other package" />
+  </ExternalPackages>
+  <TypeDeclarations>
+    <TypeDeclaration Id="Type_1" Name="Amount" />
+  </TypeDeclarations>
+  <Participants>
+    <Participant Id="Part_1" Name="Clerk" />
+  </Participants>
+  <Applications>
+    <Application Id="App_1" Name="Mailer" />
+  </Applications>
+  <Pools>
+    <Pool Id="Pool_Default" Name="Default" Process="Proc_Default" BoundaryVisible="false">
+      <Lanes />
+      <NodeGraphicsInfos><NodeGraphicsInfo Height="0" Width="0"><Coordinates XCoordinate="10" YCoordinate="10" /></NodeGraphicsInfo></NodeGraphicsInfos>
+    </Pool>
+    <Pool Id="Pool_Main" Name="Fixture Pool" Process="Proc_Main" BoundaryVisible="true">
+      <Lanes>
+        <Lane Id="Lane_Main" Name="Lane A">
+          <NodeGraphicsInfos><NodeGraphicsInfo Height="300" Width="500" BorderColor="-16777216" FillColor="-1"><Coordinates XCoordinate="20" YCoordinate="20" /></NodeGraphicsInfo></NodeGraphicsInfos>
+        </Lane>
+      </Lanes>
+      <NodeGraphicsInfos><NodeGraphicsInfo Height="300" Width="500" BorderColor="-16777216" FillColor="-1"><Coordinates XCoordinate="20" YCoordinate="20" /></NodeGraphicsInfo></NodeGraphicsInfos>
+    </Pool>
+  </Pools>
+  <WorkflowProcesses>
+    <WorkflowProcess Id="Proc_Default" Name="Default" />
+    <WorkflowProcess Id="Proc_Main" Name="Fixture Pool">
+      <ProcessHeader><Description>&lt;p&gt;Minimal plain XPDL process&lt;/p&gt;</Description></ProcessHeader>
+      <Activities>
+        <Activity Id="Act_Start" Name="">
+          <Description />
+          <Event><StartEvent Trigger="None" /></Event>
+          <NodeGraphicsInfos><NodeGraphicsInfo Height="30" Width="30"><Coordinates XCoordinate="70" YCoordinate="60" /></NodeGraphicsInfo></NodeGraphicsInfos>
+        </Activity>
+        <Activity Id="Act_Work" Name="Do the work">
+          <Description>&lt;p&gt;Fixture &amp;uuml; task in plain XPDL&lt;/p&gt;</Description>
+          <Implementation><Task><TaskUser /></Task></Implementation>
+          <Performers><Performer><ParticipantRef>Part_1</ParticipantRef></Performer></Performers>
+          <Deadline><DeadlineDuration>PT2H</DeadlineDuration></Deadline>
+          <SimulationInformation><Cost>10</Cost></SimulationInformation>
+          <ExtendedAttributes>
+            <ExtendedAttribute Name="Owner" Value="&lt;p&gt;Team &amp;amp; Co&lt;/p&gt;" />
+            <ExtendedAttribute Name="Anhang" Value="C:\Models\Files\Act_Work\report.pdf" />
+          </ExtendedAttributes>
+          <NodeGraphicsInfos><NodeGraphicsInfo Height="60" Width="90"><Coordinates XCoordinate="150" YCoordinate="45" /></NodeGraphicsInfo></NodeGraphicsInfos>
+        </Activity>
+        <Activity Id="Act_End" Name="Done">
+          <Description />
+          <Event><EndEvent Result="None" /></Event>
+          <NodeGraphicsInfos><NodeGraphicsInfo Height="30" Width="30"><Coordinates XCoordinate="290" YCoordinate="60" /></NodeGraphicsInfo></NodeGraphicsInfos>
+        </Activity>
+      </Activities>
+      <Transitions>
+        <Transition Id="Flow_1" From="Act_Start" To="Act_Work">
+          <Condition />
+          <ConnectorGraphicsInfos><ConnectorGraphicsInfo><Coordinates XCoordinate="100" YCoordinate="75" /><Coordinates XCoordinate="150" YCoordinate="75" /></ConnectorGraphicsInfo></ConnectorGraphicsInfos>
+        </Transition>
+        <Transition Id="Flow_2" From="Act_Work" To="Act_End">
+          <Condition Type="CONDITION"><Expression>x &gt; 0</Expression></Condition>
+          <ConnectorGraphicsInfos><ConnectorGraphicsInfo><Coordinates XCoordinate="240" YCoordinate="75" /><Coordinates XCoordinate="290" YCoordinate="75" /></ConnectorGraphicsInfo></ConnectorGraphicsInfos>
+        </Transition>
+      </Transitions>
+      <ExtendedAttributes>
+        <ExtendedAttribute Name="RuntimeProperties" Value="{}" />
+      </ExtendedAttributes>
+    </WorkflowProcess>
+  </WorkflowProcesses>
+  <MessageFlows />
+</Package>

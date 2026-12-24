@@ -67,7 +67,7 @@ estimates. What is still missing is listed under [known gaps](docs/07-known-gaps
   files, and from My Shapes — the wider your stencil library, the more of it you can use.
 - **Work beyond Visio:** open and save draw.io and Excalidraw files (draw.io labels, containers and annotation stencils come in as
   themselves), and bring SVG in as a picture or as editable shapes.
-- **BPMN and Bizagi:** open and export `.bpmn` process diagrams, open Bizagi `.bpm` files read-only, check process diagrams
+- **BPMN and Bizagi:** open and export `.bpmn` process diagrams, open Bizagi `.bpm` and plain XPDL 2.2 `.xpdl` files read-only, check process diagrams
   for common mistakes with Process > Check Process, and run a Level 1 validation or Level 2 time analysis of a BPMN process with
   Process > Simulate (results are estimates, not a guarantee; [docs/79](docs/79-simulation.md)).
 - **Check your work:** find loose connectors and overlapping shapes, compare two files, list the data on your shapes.
@@ -119,13 +119,13 @@ The downloads are not code-signed yet, so your system will warn you:
 | Stencils: `.vssx`, and older `.vss` / `.vsx` (converted) | In the Shapes pane | `.vssx` |
 | draw.io (`.drawio`), Excalidraw (`.excalidraw`) | Yes | Yes |
 | SVG (`.svg`) | As a picture or as editable shapes | Yes |
-| BPMN 2.0 process diagrams (`.bpmn`, `.bpm`) | Yes (`.bpm` read-only) | `.bpmn` |
+| BPMN 2.0 process diagrams (`.bpmn`, `.bpm`, `.xpdl`) | Yes (`.bpm` and `.xpdl` read-only) | `.bpmn` |
 | Mermaid (`.mmd`, `.mermaid`), Graphviz DOT (`.dot`, `.gv`) and GraphML (`.graphml`) | Yes (as a new drawing) | |
 | PDF, DXF, web page (`.html`), presentation (`.pptx`, one slide per page, pictures) | | Yes |
 
 Converting an older file leaves some things behind, and the app tells you what to check. Visio 4 and earlier files cannot be
 opened; Visio 5 files are read with limits (for example no formulas or shape data). [Details](docs/47-legacy-formats.md). BPMN support is in progress: not every element of a file is drawn or written back,
-and `.bpm` files are read-only. [Details](docs/72-bpmn.md).
+and `.bpm` files are read-only; plain XPDL 2.2 `.xpdl` files are imported read-only ([docs/87](docs/87-xpdl.md)). [Details](docs/72-bpmn.md).
 
 ## Frequently asked questions
 

@@ -955,6 +955,13 @@ fn layers(count: usize, edges: &[(usize, usize)]) -> Vec<usize> {
     layer
 }
 
+fn read_xpdl_import(bytes: &[u8]) -> Result<(Definitions, Report, crate::bpmn_docs::BpmnMeta, HashMap<String, Vec<(String, String)>>, Vec<String>), String> {
+    let (mut defs, report) = layoutcraft_bpmn::xpdl::read_xpdl(bytes).map_err(|error| error.to_string())?;
+    let mut notes = Vec::new();
+    let imported = crate::bpmn_docs_engine::extract_from_defs(&mut defs, &mut notes);
+    Ok((defs, report, imported.meta, imported.rows, notes))
+}
+
 impl Engine {
     /// Draw the BPMN 2.0 file `bytes` as a NEW drawing (a page called `name`) and say what was repaired, not understood or not drawn.
     /// A Bizagi `.bpm` file is recognised by its content (a ZIP with ModelInfo.xml and a `.diag` archive) and read with the read-only
@@ -981,6 +988,8 @@ impl Engine {
             let mut notes = Vec::new();
             let meta = crate::bpmn_docs_engine::meta_from_bpm(&defs, raw, &mut notes);
             (defs, report, meta, HashMap::new(), notes)
+        } else if layoutcraft_bpmn::xpdl::looks_like_xpdl(bytes) {
+            read_xpdl_import(bytes)?
         } else {
             let (mut defs, report) = layoutcraft_bpmn::read(bytes).map_err(|e| e.to_string())?;
             let mut notes = Vec::new();
@@ -991,6 +1000,29 @@ impl Engine {
             Some(load) => layoutcraft_bpmn::imports::resolve(&mut defs, load),
             None => defs.imports.iter().map(|import| format!("The imported file \"{}\" was not read.", import.location)).collect(),
         };
+        self.import_parsed_bpmn(defs, report, docs_meta, extra_rows, docs_notes, name, template_page, import_notes)
+    }
+
+    /// Draw a plain XPDL 2.2 file as a NEW drawing (a page called `name`) with the BPMN stencil and report what was repaired, not
+    /// understood or not imported. Read-only: the model is read in memory and can be saved in LayoutCraft's own formats or as `.bpmn`;
+    /// nothing writes XPDL. Files that are not XPDL 2.2 (BPMN 2.0 XML, a `.bpm` ZIP, older XPDL namespaces, other XML) are refused.
+    pub fn import_xpdl(&mut self, bytes: &[u8], name: &str) -> Result<BpmnImport, String> {
+        let (defs, report, docs_meta, extra_rows, docs_notes) = read_xpdl_import(bytes)?;
+        let import_notes = defs.imports.iter().map(|import| format!("The imported file \"{}\" was not read.", import.location)).collect();
+        self.import_parsed_bpmn(defs, report, docs_meta, extra_rows, docs_notes, name, None, import_notes)
+    }
+
+    fn import_parsed_bpmn(
+        &mut self,
+        mut defs: Definitions,
+        report: Report,
+        docs_meta: crate::bpmn_docs::BpmnMeta,
+        extra_rows: HashMap<String, Vec<(String, String)>>,
+        mut docs_notes: Vec<String>,
+        name: &str,
+        template_page: Option<(f64, f64)>,
+        mut import_notes: Vec<String>,
+    ) -> Result<BpmnImport, String> {
         let mut index = Index::default();
         let mut process_of: HashMap<&str, &str> = HashMap::new();
         for process in defs.processes() {

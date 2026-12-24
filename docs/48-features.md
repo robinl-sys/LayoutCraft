@@ -401,6 +401,24 @@ simulation defaults.
 - **Limits:** per-page export does not reflect edits on other pages of an opened file; linked import files must be beside the opened
   file; remaining partial loss notes stay; nothing was compared with Bizagi Modeler or Visio; see [85](85-bpmn-multipage.md).
 
+## Plain XPDL 2.2 import, read-only (docs/87, BP-62 slice)
+
+2026-12-25. Reading a plain `.xpdl` file into the BPMN model and drawing it with the BPMN stencil; no writer and no conformance claim.
+
+- **Reader:** `layoutcraft_bpmn::xpdl::read_xpdl` (`rust/layoutcraft-bpmn/src/xpdl.rs`, shared mapping in `bizagi.rs`) accepts a single
+  XML `Package` in `http://www.wfmc.org/2009/XPDL2.2`; XPDL 1.0/2.0/2.1 namespaces, BPMN 2.0 XML, `.bpm` ZIPs and other XML are
+  refused in words. `Engine::import_xpdl` is the explicit call and `Engine::import_bpmn` routes XPDL content by root/namespace.
+- **Mapping:** pools, lanes, tasks/events/gateways/sub-processes/data/conditions/graphics use the `.bpm` XPDL mapping; inline
+  `ExtendedAttributes` become Shape Data (HTML decoded to plain text); attachment paths are reduced to their file name and reported,
+  the source path is never stored or shown; `RuntimeProperties`, `Performers`, `Deadline`, `SimulationInformation`, `Applications`,
+  `TypeDeclarations`, `ExternalPackages` and `Participants` are reported as not imported.
+- **Hosts:** app open/drop filters include `.xpdl` and open it read-only (Ctrl+S does not overwrite it); MCP `import_bpmn` accepts
+  `.xpdl`; `--publish-doc` accepts `.xpdl`. The imported drawing exports as `.bpmn` and works in documentation exports.
+- **Tests:** `layoutcraft-bpmn/tests/xpdl.rs`, `layoutcraft-engine/tests/xpdl_import.rs`, app frame test, MCP test and CLI publish test;
+  fixture `fixtures/public/xpdl/minimal.xpdl` is self-authored.
+- **Limits:** read-only (no `.xpdl` writer), XPDL 2.2 only, one diagram per file (`Pages` not mapped), no workflow runtime semantics,
+  no XSD validation, not tried in Bizagi/Cameo or by hand; see [87](87-xpdl.md).
+
 ## Model-wide BPMN documentation (docs/86, BP-60/BP-80 six slices)
 
 2026-12-24. Publishing selected pages of a drawing as one document, built from the per-page documentation builders.
@@ -428,7 +446,7 @@ simulation defaults.
   `bpmn_model_documentation_elements(page)` lists the choices. The wizard has an `Elements (chosen of total)` checklist per page
   (All elements, No elements, Hide elements) and the Export pane notes when elements are left out.
 - **Batch CLI publisher (fifth slice, 2026-12-24):** `layoutcraft-app --publish-doc <file>... --out <folder> [--format
-  html|pdf|docx|csv|xlsx] [--style default|classic] [--title <text>]` publishes `.bpmn`, `.bpm`, `.vsdx` and `.layoutcraft.json` inputs
+  html|pdf|docx|csv|xlsx] [--style default|classic | --style-file <json>] [--title <text>]` publishes `.bpmn`, `.bpm`, `.xpdl` (read-only), `.vsdx` and `.layoutcraft.json` inputs
   without a window: each to `<folder>/<name>.<ext>`, all pages and elements, with `<folder>/publish.log` (OK/ERROR per file and a
   summary), continue-on-error, exit codes 0/1/2. `BpmnModelDocFormat` and `Engine::bpmn_model_documentation_export` are the engine
   surface and the app Export path uses the same method.

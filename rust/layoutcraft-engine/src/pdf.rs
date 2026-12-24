@@ -90,7 +90,7 @@ pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts
         /// (object number, whether it is an embedded font written with the others at the end)
         font_nos: Vec<(usize, bool)>,
         pattern_nos: Vec<usize>,
-        image: usize,
+        image_nos: Vec<usize>,
     }
     let mut embedded_objs: Vec<EmbeddedNumbers> = Vec::new();
     let mut numbered: Vec<Numbered> = Vec::new();
@@ -119,7 +119,8 @@ pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts
                     }
                 }
                 let pattern_nos = v.patterns.iter().map(|_| { next += 1; next - 1 }).collect();
-                Numbered { page, content, font_nos, pattern_nos, image: 0 }
+                let image_nos = v.images.iter().map(|_| { next += 1; next - 1 }).collect();
+                Numbered { page, content, font_nos, pattern_nos, image_nos }
             }
             PdfPageOut::Raster { marks, .. } | PdfPageOut::Jpeg { marks, .. } => {
                 let image = next;
@@ -129,7 +130,7 @@ pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts
                     font_nos.push((next, false));
                     next += 1;
                 }
-                Numbered { page, content, font_nos, pattern_nos: vec![], image }
+                Numbered { page, content, font_nos, pattern_nos: vec![], image_nos: vec![image] }
             }
         });
     }
@@ -150,13 +151,16 @@ pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts
                 let fonts: Vec<String> = v.fonts.iter().zip(&n.font_nos).map(|((_, res), (no, _))| format!("/{res} {no} 0 R")).collect();
                 let gs: Vec<String> = v.gstates.iter().map(|(_, name, dict)| format!("/{name} {dict}")).collect();
                 let pats: Vec<String> = v.patterns.iter().zip(&n.pattern_nos).map(|((name, _), no)| format!("/{name} {no} 0 R")).collect();
+                let images: Vec<String> = v.images.iter().zip(&n.image_nos).map(|((name, _), no)| format!("/{name} {no} 0 R")).collect();
                 begin(&mut out, &mut offsets, n.page);
                 out.extend_from_slice(
                     format!(
-                        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Resources << /ProcSet [/PDF /Text] {}{}{}>> /Contents {} 0 R >>\nendobj\n",
+                        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Resources << /ProcSet [/PDF /Text{}] {}{}{}{}>> /Contents {} 0 R >>\nendobj\n",
+                        if images.is_empty() { "" } else { " /ImageC" },
                         if fonts.is_empty() { String::new() } else { format!("/Font << {} >> ", fonts.join(" ")) },
                         if gs.is_empty() { String::new() } else { format!("/ExtGState << {} >> ", gs.join(" ")) },
                         if pats.is_empty() { String::new() } else { format!("/Pattern << {} >> ", pats.join(" ")) },
+                        if images.is_empty() { String::new() } else { format!("/XObject << {} >> ", images.join(" ")) },
                         n.content
                     )
                     .as_bytes(),
@@ -176,16 +180,30 @@ pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts
                     begin(&mut out, &mut offsets, *no);
                     out.extend_from_slice(format!("{dict}\nendobj\n").as_bytes());
                 }
+                for ((_, image), no) in v.images.iter().zip(&n.image_nos) {
+                    begin(&mut out, &mut offsets, *no);
+                    out.extend_from_slice(
+                        format!(
+                            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n",
+                            image.pixel_width,
+                            image.pixel_height,
+                            image.rgb_flate.len()
+                        )
+                        .as_bytes(),
+                    );
+                    out.extend_from_slice(&image.rgb_flate);
+                    out.extend_from_slice(b"\nendstream\nendobj\n");
+                }
             }
             PdfPageOut::Raster { pixel_width, pixel_height, rgb_flate: data, width_pt, height_pt, marks }
             | PdfPageOut::Jpeg { pixel_width, pixel_height, jpeg: data, width_pt, height_pt, marks } => {
                 let filter = if matches!(p, PdfPageOut::Jpeg { .. }) { "DCTDecode" } else { "FlateDecode" };
                 let (w, h) = (num(*width_pt), num(*height_pt));
                 let resources = if marks.is_empty() {
-                    format!("/XObject << /Im0 {} 0 R >> /ProcSet [/PDF /ImageC]", n.image)
+                    format!("/XObject << /Im0 {} 0 R >> /ProcSet [/PDF /ImageC]", n.image_nos.first().copied().unwrap_or(0))
                 } else {
                     let font = n.font_nos.first().map_or(0, |(no, _)| *no);
-                    format!("/XObject << /Im0 {} 0 R >> /ProcSet [/PDF /ImageC /Text] /Font << /{MARK_FONT} {font} 0 R >>", n.image)
+                    format!("/XObject << /Im0 {} 0 R >> /ProcSet [/PDF /ImageC /Text] /Font << /{MARK_FONT} {font} 0 R >>", n.image_nos.first().copied().unwrap_or(0))
                 };
                 begin(&mut out, &mut offsets, n.page);
                 out.extend_from_slice(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Resources << {resources} >> /Contents {} 0 R >>\nendobj\n", n.content).as_bytes());
@@ -196,7 +214,7 @@ pub fn build_pdf_with(pages: &[PdfPageOut], title: &str, fonts: Option<&PdfFonts
                     begin(&mut out, &mut offsets, *no);
                     out.extend_from_slice(format!("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n").as_bytes());
                 }
-                begin(&mut out, &mut offsets, n.image);
+                begin(&mut out, &mut offsets, n.image_nos.first().copied().unwrap_or(0));
                 out.extend_from_slice(format!("<< /Type /XObject /Subtype /Image /Width {pixel_width} /Height {pixel_height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /{filter} /Length {} >>\nstream\n", data.len()).as_bytes());
                 out.extend_from_slice(data);
                 out.extend_from_slice(b"\nendstream\nendobj\n");
@@ -437,7 +455,7 @@ mod tests {
     use super::*;
 
     fn page() -> PdfPage {
-        PdfPage { content: "q\nQ\n".into(), fonts: vec![("Helvetica".into(), "F1".into())], gstates: vec![("0.5/1".into(), "GS1".into(), "<< /Type /ExtGState /ca 0.5 /CA 1 >>".into())], patterns: vec![], embedded: vec![], width_pt: 144.0, height_pt: 72.0 }
+        PdfPage { content: "q\nQ\n".into(), fonts: vec![("Helvetica".into(), "F1".into())], gstates: vec![("0.5/1".into(), "GS1".into(), "<< /Type /ExtGState /ca 0.5 /CA 1 >>".into())], patterns: vec![], images: vec![], embedded: vec![], width_pt: 144.0, height_pt: 72.0 }
     }
 
     #[test]
@@ -458,6 +476,26 @@ mod tests {
             assert!(pdf[off..].starts_with(&format!("{} 0 obj", 1 + table.lines().skip(3).position(|l| l == line).unwrap()).into_bytes()), "{line}");
         }
         assert!(text.ends_with("%%EOF\n"));
+    }
+
+    #[test]
+    fn a_vector_page_can_carry_an_embedded_image() {
+        let mut page = page();
+        page.content.push_str("q 10 0 0 5 0 0 cm /Im0 Do Q\n");
+        page.images.push(("Im0".into(), crate::svgpdf::PdfImage { pixel_width: 1, pixel_height: 1, rgb_flate: vec![1, 2, 3] }));
+        let pdf = build_pdf(&[PdfPageOut::Vector(page)], "Img").unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/ProcSet [/PDF /Text /ImageC]") && text.contains("/XObject << /Im0 7 0 R >>"), "{text:.500}");
+        assert!(text.contains("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length 3 >>\nstream\n\u{1}\u{2}\u{3}\nendstream"), "image object written");
+        assert!(text.contains("%%EOF"), "file complete");
+        let latin: String = pdf.iter().map(|b| *b as char).collect();
+        let start: usize = latin.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
+        assert!(pdf[start..].starts_with(b"xref\n0 8\n"), "page, content, font and image objects are in the table");
+        let table = String::from_utf8_lossy(&pdf[start..]).to_string();
+        for (index, line) in table.lines().skip(3).take(7).enumerate() {
+            let offset: usize = line[..10].parse().unwrap();
+            assert!(pdf[offset..].starts_with(&format!("{} 0 obj", 1 + index).into_bytes()), "{line}");
+        }
     }
 
     #[test]

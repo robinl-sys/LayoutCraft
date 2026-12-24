@@ -8075,6 +8075,12 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(html.contains("<h1>Orders Classic</h1>") && html.contains("font-family:Georgia") && html.contains("id=\"page-1\"") && html.contains("id=\"doc-search\""), "{what}: {html:.300}");
         let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "docx-model-doc", Some("Orders Classic"), Some(&[0]), "classic").expect("styled model Word document");
         assert!(bytes.starts_with(b"PK"), "{what}");
+        assert!(!driver.texts("Model documentation (PDF: cover, one section and diagram per page)").is_empty(), "the Export pane lists model-wide PDF");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pdf-model-doc", false, 2.0, false, None).expect("model PDF document");
+        assert!(bytes.starts_with(b"%PDF-1.4") && String::from_utf8_lossy(&bytes).contains("(Processes) Tj"), "{what}");
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "pdf-model-doc", Some("Orders Classic"), Some(&[0]), "classic").expect("styled model PDF document");
+        let pdf = String::from_utf8_lossy(&bytes).to_string();
+        assert!(bytes.starts_with(b"%PDF-1.4") && pdf.contains("(Orders Classic) Tj") && pdf.contains("/BaseFont /Times-Roman"), "{what}: {pdf:.300}");
         let why = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", None, None, "neon").expect_err("an unknown style is refused");
         assert!(why.contains("unknown documentation style"), "{why}");
         // Opening the wizard shows its title, style and page controls and changes nothing in the drawing.
@@ -12433,12 +12439,16 @@ fn desktop_export_model(engine: &mut Engine, ext: &str, title: Option<&str>, pag
             let count = doc.pages.len().to_string();
             engine.bpmn_model_documentation_docx_with_style(pages, title, template).map(|bytes| (bytes, i18n::trf("app.the_model_as_bpmn_process_documentation_word", &[("pages", &count)])))
         }),
+        "pdf-model-doc" => engine.bpmn_model_documentation_with_style(pages, title, template).and_then(|doc| {
+            let count = doc.pages.len().to_string();
+            engine.bpmn_model_documentation_pdf_with_style(pages, title, template).map(|bytes| (bytes, i18n::trf("app.the_model_as_bpmn_process_documentation_pdf", &[("pages", &count)])))
+        }),
         _ => Err("not a model-wide documentation format".to_string()),
     }
 }
 
 fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool, png_scale: f64, png_transparent: bool, marks: Option<&layoutcraft_engine::pdf::PageMarks>) -> Result<(Vec<u8>, String), String> {
-    if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc") {
+    if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc" | "pdf-model-doc") {
         return desktop_export_model(engine, ext, None, None, "default");
     }
     if ext == "pdf" {
@@ -13479,7 +13489,7 @@ impl LayoutCraftApp {
             return;
         }
         self.model_docs.ensure(&self.engine);
-        const FORMATS: [(&str, &str, &str); 23] = [("export.format_dxf", "dxf", "DXF files"), ("export.format_svg", "svg", "SVG files"), ("export.format_html", "html", "HTML files"), ("export.format_excalidraw", "excalidraw", "Excalidraw files"), ("export.format_drawio", "drawio", "draw.io files"), ("export.format_pdf", "pdf", "PDF files"), ("export.format_png", "png", "PNG files"), ("export.format_share", "html", "HTML files"), ("export.format_bpmn", "bpmn", "BPMN files"), ("export.format_pptx", "pptx", "PPTX files"), ("export.format_mmd", "mmd", "Mermaid files"), ("export.format_dot", "dot", "DOT files"), ("export.format_graphml", "graphml", "GraphML files"), ("export.format_html_doc", "html-doc", "HTML files"), ("export.format_csv_doc", "csv-doc", "CSV files"), ("export.format_xlsx_doc", "xlsx-doc", "Excel workbooks"), ("export.format_docx_doc", "docx-doc", "Word documents"), ("export.format_html_model_doc", "html-model-doc", "HTML files"), ("export.format_csv_model_doc", "csv-model-doc", "CSV files"), ("export.format_xlsx_model_doc", "xlsx-model-doc", "Excel workbooks"), ("export.format_docx_model_doc", "docx-model-doc", "Word documents"), ("export.format_mmd_seq", "mmd-seq", "Mermaid files"), ("export.format_mmd_class", "mmd-class", "Mermaid files")];
+        const FORMATS: [(&str, &str, &str); 24] = [("export.format_dxf", "dxf", "DXF files"), ("export.format_svg", "svg", "SVG files"), ("export.format_html", "html", "HTML files"), ("export.format_excalidraw", "excalidraw", "Excalidraw files"), ("export.format_drawio", "drawio", "draw.io files"), ("export.format_pdf", "pdf", "PDF files"), ("export.format_png", "png", "PNG files"), ("export.format_share", "html", "HTML files"), ("export.format_bpmn", "bpmn", "BPMN files"), ("export.format_pptx", "pptx", "PPTX files"), ("export.format_mmd", "mmd", "Mermaid files"), ("export.format_dot", "dot", "DOT files"), ("export.format_graphml", "graphml", "GraphML files"), ("export.format_html_doc", "html-doc", "HTML files"), ("export.format_csv_doc", "csv-doc", "CSV files"), ("export.format_xlsx_doc", "xlsx-doc", "Excel workbooks"), ("export.format_docx_doc", "docx-doc", "Word documents"), ("export.format_html_model_doc", "html-model-doc", "HTML files"), ("export.format_csv_model_doc", "csv-model-doc", "CSV files"), ("export.format_xlsx_model_doc", "xlsx-model-doc", "Excel workbooks"), ("export.format_docx_model_doc", "docx-model-doc", "Word documents"), ("export.format_pdf_model_doc", "pdf-model-doc", "PDF files"), ("export.format_mmd_seq", "mmd-seq", "Mermaid files"), ("export.format_mmd_class", "mmd-class", "Mermaid files")];
         let (mut go, mut cancel) = (false, false);
         ui.heading(i18n::tr("export.title"));
         ui.label(i18n::tr("export.current_as"));
@@ -13538,7 +13548,7 @@ impl LayoutCraftApp {
             let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
             let png_scale = (self.export_png_dpi / 96.0).clamp(0.5, 6.25);
             let marks = (self.export_marks && matches!(ext, "svg" | "png") && !self.print_marks.is_empty()).then(|| self.dated_marks());
-            let made: Result<(Vec<u8>, String), String> = if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc") {
+            let made: Result<(Vec<u8>, String), String> = if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc" | "pdf-model-doc") {
                 let title = self.model_docs.title_option().map(str::to_string);
                 let pages = self.model_docs.pages();
                 let template = self.model_docs.template_name().to_string();
@@ -13551,6 +13561,7 @@ impl LayoutCraftApp {
                 "csv-doc" | "csv-model-doc" => "csv",
                 "xlsx-doc" | "xlsx-model-doc" => "xlsx",
                 "docx-doc" | "docx-model-doc" => "docx",
+                "pdf-model-doc" => "pdf",
                 "mmd-seq" | "mmd-class" => "mmd",
                 other => other,
             };

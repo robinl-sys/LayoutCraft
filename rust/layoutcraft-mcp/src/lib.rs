@@ -559,20 +559,20 @@ impl Server {
                     craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
                     return Ok(format!("wrote {shown} ({} bytes): {}", bytes.len(), if format == "bpmn-docx" { "the process documentation as a Word document" } else { "the elements table as an Excel workbook" }));
                 }
-                if format == "bpmn-model-xlsx" || format == "bpmn-model-docx" {
+                if format == "bpmn-model-xlsx" || format == "bpmn-model-docx" || format == "bpmn-model-pdf" {
                     let (pages, title, style) = model_args()?;
-                    let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("a model-wide xlsx or docx export needs a path")?;
+                    let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("a model-wide xlsx, docx or pdf export needs a path")?;
                     let full = self.inside(Some(&json!(shown)))?;
-                    let bytes = if format == "bpmn-model-docx" {
-                        self.engine.bpmn_model_documentation_docx_with_style(pages.as_deref(), title.as_deref(), &style)?
-                    } else {
-                        self.engine.bpmn_model_documentation_with_style(pages.as_deref(), title.as_deref(), &style)?.xlsx
+                    let (bytes, what) = match format {
+                        "bpmn-model-docx" => (self.engine.bpmn_model_documentation_docx_with_style(pages.as_deref(), title.as_deref(), &style)?, "the model-wide process documentation as a Word document"),
+                        "bpmn-model-pdf" => (self.engine.bpmn_model_documentation_pdf_with_style(pages.as_deref(), title.as_deref(), &style)?, "the model-wide process documentation as a PDF"),
+                        _ => (self.engine.bpmn_model_documentation_with_style(pages.as_deref(), title.as_deref(), &style)?.xlsx, "the model-wide elements table as an Excel workbook"),
                     };
                     if let Some(dir) = full.parent() {
                         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                     }
                     craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
-                    return Ok(format!("wrote {shown} ({} bytes): {}", bytes.len(), if format == "bpmn-model-docx" { "the model-wide process documentation as a Word document" } else { "the model-wide elements table as an Excel workbook" }));
+                    return Ok(format!("wrote {shown} ({} bytes): {what}", bytes.len()));
                 }
                 let text = match format {
                     "svg" => self.engine.svg_described(p, false).ok_or("no document")??,
@@ -595,7 +595,7 @@ impl Server {
                         let (pages, title, style) = model_args()?;
                         self.engine.bpmn_model_documentation_with_style(pages.as_deref(), title.as_deref(), &style)?.csv
                     }
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, mermaid-sequence, mermaid-classes, dot, graphml, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx, bpmn-model-doc, bpmn-model-csv, bpmn-model-xlsx, bpmn-model-docx or share".into()),
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, mermaid-sequence, mermaid-classes, dot, graphml, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx, bpmn-model-doc, bpmn-model-csv, bpmn-model-xlsx, bpmn-model-docx, bpmn-model-pdf or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -2462,6 +2462,11 @@ mod tests {
         assert!(!err && styled.contains("font-family:Georgia") && styled.contains("id=\"doc-search\""), "{styled:.400}");
         let (err, out) = call(&mut s, "export", json!({"format":"bpmn-model-docx","path":"out/classic.docx","style":"classic"}));
         assert!(!err, "{out}");
+        let (err, out) = call(&mut s, "export", json!({"format":"bpmn-model-pdf","path":"out/model.pdf","title":"Model PDF","style":"classic"}));
+        assert!(!err, "{out}");
+        let pdf = std::fs::read(dir.join("out/model.pdf")).unwrap();
+        assert!(pdf.starts_with(b"%PDF-1.4") && String::from_utf8_lossy(&pdf).contains("(Model PDF) Tj"), "{out}");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-pdf"})).0, "a model-wide PDF needs a path");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","style":"neon"})).0, "an unknown style is refused");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","style":5})).0, "style must be text");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-docx"})).0, "a model-wide Word document needs a path");

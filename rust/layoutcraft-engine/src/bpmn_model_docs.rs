@@ -447,6 +447,31 @@ impl Engine {
         }
         model_docx(&title, &pages, &attrs, &pictures, template)
     }
+
+    /// The model-wide process documentation as one PDF: a cover page (title, note, process list), then one section per selected
+    /// page (processes, a 2x picture of the page diagram, the elements table with a repeated header and notes), then the glossary;
+    /// page numbers are in the footer. `pages` selects and orders pages, `title` sets the document title. Changes nothing.
+    pub fn bpmn_model_documentation_pdf(&self, pages: Option<&[usize]>, title: Option<&str>) -> Result<Vec<u8>, String> {
+        self.bpmn_model_documentation_pdf_with_style(pages, title, "default")
+    }
+
+    /// The model-wide PDF in one of the built-in styles (`default` or `classic`; see `MODEL_DOC_STYLES`). `classic` uses Times text,
+    /// deep-blue headings, warm paper and tinted table headers; the content and selection rules are the same.
+    pub fn bpmn_model_documentation_pdf_with_style(&self, pages: Option<&[usize]>, title: Option<&str>, template: &str) -> Result<Vec<u8>, String> {
+        let template = template.trim();
+        if !MODEL_DOC_STYLES.contains(&template) {
+            return Err(format!("unknown documentation style \"{template}\" (use default or classic)"));
+        }
+        let (default_title, pages) = self.model_pages(pages)?;
+        let title = title.map(str::trim).filter(|title| !title.is_empty()).map(str::to_string).unwrap_or(default_title);
+        let attrs = pages.iter().find(|page| !page.docs.attributes.is_empty()).map(|page| page.docs.attributes.clone()).unwrap_or_default();
+        let any_performers = pages.iter().any(|page| page.docs.rows.iter().any(|row| !row.performers.is_empty()));
+        let input: Vec<crate::bpmn_model_pdf::ModelPdfPage<'_>> = pages
+            .iter()
+            .map(|page| crate::bpmn_model_pdf::ModelPdfPage { page: page.page, name: &page.name, docs: &page.docs })
+            .collect();
+        crate::bpmn_model_pdf::model_pdf(self, &title, &input, &attrs, any_performers, template)
+    }
 }
 
 #[cfg(test)]

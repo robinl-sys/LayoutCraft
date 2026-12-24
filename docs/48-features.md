@@ -401,7 +401,7 @@ simulation defaults.
 - **Limits:** per-page export does not reflect edits on other pages of an opened file; linked import files must be beside the opened
   file; remaining partial loss notes stay; nothing was compared with Bizagi Modeler or Visio; see [85](85-bpmn-multipage.md).
 
-## Model-wide BPMN documentation (docs/86, BP-60/BP-80 first and second slices)
+## Model-wide BPMN documentation (docs/86, BP-60/BP-80 three slices)
 
 2026-12-24. Publishing selected pages of a drawing as one document, built from the per-page documentation builders.
 
@@ -416,9 +416,15 @@ simulation defaults.
   in HTML and Georgia/deep-blue heading styles in Word, with the same content. File > Export offers a `Pages and title...` wizard
   (title, style, ordered page list with Move up/Move down/Remove, All pages, Other pages Add, Done) and a summary line; the choices
   reach `desktop_export_model` and change nothing in the drawing.
-- **App and MCP:** File > Export offers Model documentation (HTML/Word) and Model elements (CSV/Excel); without the wizard the app
-  exports all pages in order. MCP `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx` and `bpmn-model-docx`
-  accept optional `pages`, `title` and `style` (xlsx/docx need a path). Tool count stays 134.
-- **Limits:** no user-editable templates/styles, separate model-wide PDF writer (HTML has print CSS), per-page element selection or
-  batch/CLI publisher yet; search is a plain substring filter over rendered text; Word files were not opened in Word and the HTML
-  and wizard were not checked by eye; see [86](86-bpmn-model-docs.md).
+- **PDF (third slice, 2026-12-24):** `bpmn_model_documentation_pdf` and `bpmn_model_documentation_pdf_with_style` write one PDF
+  with a cover (title, note, process list), a section per selected page starting on a new page (processes, embedded 2x diagram
+  picture, elements table with wrapping and repeated header across pages, notes), a glossary and footer page numbers; `default`
+  uses Helvetica, `classic` Times text, deep-blue headings and warm paper. Vector text pages can carry embedded Flate RGB images
+  (`svgpdf::PdfImage`, `pdf.rs`).
+- **App and MCP:** File > Export offers Model documentation (HTML/Word/PDF) and Model elements (CSV/Excel); without the wizard the
+  app exports all pages in order. MCP `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx`
+  and `bpmn-model-pdf` accept optional `pages`, `title` and `style` (xlsx/docx/pdf need a path). Tool count stays 134.
+- **Limits:** no user-editable templates/styles, per-page element selection or batch/CLI publisher yet; search is a plain substring
+  filter over rendered text; the PDF has no bookmarks, links or tagged structure and standard fonts only (characters outside
+  Windows-1252 print as `?`); Word files were not opened in Word, the PDF was not opened in a viewer, and the HTML and wizard were
+  not checked by eye; see [86](86-bpmn-model-docs.md).

@@ -159,6 +159,72 @@ fn model_wide_word_document_has_one_section_and_picture_per_selected_page() {
 }
 
 #[test]
+fn model_wide_pdf_has_cover_sections_images_tables_glossary_and_styles() {
+    let engine = model_engine();
+    let bytes = engine.bpmn_model_documentation_pdf(Some(&[1, 0]), Some("Model & Report")).unwrap();
+    assert!(bytes.starts_with(b"%PDF-1.4"), "a PDF file");
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    assert!(text.contains("/Title (Model & Report)") && text.contains("(Model & Report) Tj"), "title in info and on the cover");
+    assert!(text.contains("(Processes) Tj") && text.contains("(Glossary) Tj") && text.contains("(Diagram) Tj") && text.contains("(Elements) Tj"));
+    let ship = text.find("(Ship page) Tj").expect("the ship section heading");
+    let order = text.find("(Order page) Tj").expect("the order section heading");
+    assert!(ship < order, "the selected page order is kept in the PDF");
+    assert!(text.contains("(Performers) Tj") && text.contains("(Cost centre) Tj"), "table headers include performers and attributes");
+    assert!(text.contains("Buyer \\(Role\\)") && text.contains("Ship the packed goods.") && text.contains("Ships goods."), "rows carry performers, documentation and processes");
+    assert!(text.contains("/Subtype /Image") && text.contains("/Filter /FlateDecode"), "each diagram is an embedded Flate picture");
+    assert!(text.contains("/BaseFont /Helvetica") && !text.contains("/BaseFont /Times-Roman"), "the default style uses Helvetica only");
+    let count_start = text.find("/Count ").expect("pages count") + "/Count ".len();
+    let count: usize = text[count_start..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap();
+    assert!(count >= 4, "cover, two page sections and the glossary take several pages: {count}");
+    assert!(text.contains(&format!("(Page 1 of {count}) Tj")) && text.contains(&format!("(Page {count} of {count}) Tj")), "page numbers in the footer");
+    assert!(engine.bpmn_model_documentation_pdf(Some(&[]), None).is_err());
+    assert!(engine.bpmn_model_documentation_pdf(Some(&[9]), None).is_err());
+
+    let classic = engine.bpmn_model_documentation_pdf_with_style(Some(&[0]), Some("Classic"), "classic").unwrap();
+    let classic_text = String::from_utf8_lossy(&classic).to_string();
+    assert!(classic_text.contains("(Classic) Tj") && classic_text.contains("(Order page) Tj") && !classic_text.contains("(Ship page) Tj"));
+    assert!(classic_text.contains("/BaseFont /Times-Roman") && classic_text.contains("/BaseFont /Times-Bold"), "classic uses the Times fonts");
+    assert!(classic_text.contains("0.071 0.208 0.357 rg"), "classic headings are deep blue");
+    assert!(!classic_text.contains("Ship the packed goods."), "only the selected page is in the PDF");
+    assert!(engine.bpmn_model_documentation_pdf_with_style(None, None, "neon").unwrap_err().contains("unknown documentation style"));
+}
+
+#[test]
+fn model_wide_pdf_paginates_a_long_elements_table_and_repeats_its_header() {
+    let mut xml = String::from(r#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="DefsMany" targetNamespace="https://layoutcraft.invalid/tests/many">
+  <bpmn:process id="Process_Many" name="Many tasks">"#);
+    for i in 1..=30 {
+        xml.push_str(&format!("<bpmn:task id=\"Task_{i}\" name=\"Task {i}\"/>"));
+    }
+    for i in 1..30 {
+        xml.push_str(&format!("<bpmn:sequenceFlow id=\"F_{i}\" sourceRef=\"Task_{i}\" targetRef=\"Task_{}\"/>", i + 1));
+    }
+    xml.push_str("</bpmn:process><bpmndi:BPMNDiagram id=\"DMany\" name=\"Many page\"><bpmndi:BPMNPlane id=\"PlaneMany\" bpmnElement=\"Process_Many\">");
+    for i in 1..=30 {
+        let x = ((i - 1) % 5) * 120 + 20;
+        let y = ((i - 1) / 5) * 100 + 20;
+        xml.push_str(&format!("<bpmndi:BPMNShape id=\"Sh_Task_{i}\" bpmnElement=\"Task_{i}\"><dc:Bounds x=\"{x}\" y=\"{y}\" width=\"100\" height=\"80\"/></bpmndi:BPMNShape>"));
+    }
+    for i in 1..30 {
+        let (x1, y1) = (((i - 1) % 5) * 120 + 120, ((i - 1) / 5) * 100 + 60);
+        let (x2, y2) = ((i % 5) * 120 + 20, (i / 5) * 100 + 60);
+        xml.push_str(&format!("<bpmndi:BPMNEdge id=\"Ed_F_{i}\" bpmnElement=\"F_{i}\"><di:waypoint x=\"{x1}\" y=\"{y1}\"/><di:waypoint x=\"{x2}\" y=\"{y2}\"/></bpmndi:BPMNEdge>"));
+    }
+    xml.push_str("</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>");
+    let mut engine = Engine::new();
+    engine.import_bpmn(xml.as_bytes(), "Many").unwrap();
+    let bytes = engine.bpmn_model_documentation_pdf(None, Some("Many pages")).unwrap();
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    let count_start = text.find("/Count ").unwrap() + "/Count ".len();
+    let count: usize = text[count_start..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap();
+    assert!(count >= 5, "the long table takes more than one page: {count}");
+    assert!(text.matches("(Name) Tj").count() >= 2, "the table header is repeated on the continuation page");
+    assert!(text.contains("(Task 1) Tj") && text.contains("(Task 30) Tj"), "the first and last rows are present");
+    assert!(text.contains(&format!("(Page {count} of {count}) Tj")), "footer page numbering reaches the last page");
+}
+
+#[test]
 fn model_wide_documentation_refuses_bad_selections_and_a_drawing_without_a_bpmn_page() {
     let engine = model_engine();
     assert!(engine.bpmn_model_documentation(Some(&[]), None).is_err());

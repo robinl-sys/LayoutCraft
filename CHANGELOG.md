@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Model-wide BPMN documentation PDF: one PDF with a cover, a section and embedded diagram picture per selected page, its elements table with repeated headers across pages, a glossary and page numbers, in the default or classic look; File > Export adds `Model documentation (PDF...)` and MCP `export` adds `bpmn-model-pdf`.
 - Model-wide BPMN documentation wizard and built-in classic style: File > Export's `Pages and title...` window chooses the title, `default` or `classic` look and page order for the model-wide HTML/Word/CSV/Excel exports; MCP `export` accepts optional `style`.
 - Model-wide BPMN documentation (first slice): File > Export offers model documentation HTML (process list, search, element anchors and deep links), Word with a section and diagram per page, and model elements CSV/Excel with a Page column; MCP `export` adds `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx` and `bpmn-model-docx` with optional page selection/order and title.
 - BPMN multi-page export and data/collaboration drawing: exporting one page of a multi-page file keeps the other pages' elements in the written model; hidden-element notes follow the diagram's process; process/activity data inputs/outputs and event data associations are drawn and kept; raw kept ids no longer look dangling to the reference check.

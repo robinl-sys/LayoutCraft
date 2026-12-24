@@ -30,6 +30,7 @@ pub mod bpmn;
 pub mod bpmn_docs;
 pub mod bpmn_model_docs;
 pub mod bpmn_performers;
+mod bpmn_model_pdf;
 mod bpmn_performers_engine;
 mod bpmn_docs_engine;
 mod bpmn_props_engine;

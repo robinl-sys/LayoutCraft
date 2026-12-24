@@ -33,7 +33,7 @@ Iteration log:
 - 2026-12-24, iteration 2: **BP-77** built on branch `bpmn/properties-transforms` (PR #361, stacked on #360), see [82](82-bpmn-properties.md); next: **BP-78**.
 - 2026-12-24, iteration 3: **BP-78** built on branch `bpmn/connections` (PR #362, stacked on #361), see [83](83-bpmn-connections.md); next: **BP-79**.
 - 2026-12-24, iteration 4: **BP-79** built on branch `bpmn/performers` (PR #363, stacked on #362), see [84](84-bpmn-performers.md); next: **BP-82**.
-- 2026-12-24, iteration 5: **BP-82** built on branch `bpmn/multipage` (PR to open), see [85](85-bpmn-multipage.md); next: **BP-60/BP-80**.
+- 2026-12-24, iteration 5: **BP-82** built on branch `bpmn/multipage` (PR #364, stacked on #363), see [85](85-bpmn-multipage.md); next: **BP-60/BP-80**.
 
 Next loopable items, in a suggested order (each gets its own branch/PR and a loop note entry when built):
 

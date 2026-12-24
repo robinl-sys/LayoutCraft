@@ -1,9 +1,9 @@
 # 86. Model-wide BPMN documentation
 
-Status: three slices built 2026-12-24 in the BPMN implementation loop (BP-60/BP-80): the first slice covers the model-wide formats,
+Status: four slices built 2026-12-24 in the BPMN implementation loop (BP-60/BP-80): the first slice covers the model-wide formats,
 selection and order; the second slice adds the built-in classic style and the app page/title/style wizard; the third slice adds the
-model-wide PDF writer. Scope, formats, selection, styles, PDF layout, tests and remaining work of the model-wide documentation
-exports. Built from the per-page documentation builders (`bpmn_documentation`, docs/80 and docs/84); no new renderer and no copied
+model-wide PDF writer; the fourth slice adds per-page element selection. Scope, formats, selection, styles, PDF layout, tests and
+remaining work of the model-wide documentation exports. Built from the per-page documentation builders (`bpmn_documentation`, docs/80 and docs/84); no new renderer and no copied
 template, style or wording.
 
 ## What is built
@@ -25,6 +25,15 @@ template, style or wording.
 - **Selection and order:** `pages: [1, 0]` selects and orders the pages; `None` means every page in drawing order. A page without BPMN
   shapes is left out; selecting a page twice, an unknown page, no page, or a drawing with no BPMN page is refused with a plain
   sentence. `title` sets the document title (default: the drawing's name or "Process documentation").
+- **Per-page element selection (fourth slice):** `BpmnModelDocOptions` carries `pages`, `title`, `style` and `elements`:
+  `(page, ids)` pairs restricting that page's elements table to the listed BPMN element ids (flow nodes and sequence flows).
+  `Engine::bpmn_model_documentation_with_options`, `bpmn_model_documentation_docx_with_options` and
+  `bpmn_model_documentation_pdf_with_options` apply the filter to HTML, CSV, XLSX, Word and PDF; the existing methods keep their
+  signatures and delegate with `default` style, all pages and every element. A page not listed in `elements` includes every element;
+  an empty id list includes none (the page keeps its processes and diagram and says no rows are included). Rows keep the table's
+  natural document order, not the order of the id list. `Engine::bpmn_model_documentation_elements(page)` lists the selectable
+  elements (`id`, `name`, `kind`) for the UI. Unknown, blank or duplicate ids, a duplicate filter page, a filter page that is not
+  among the selected pages, and a missing page are refused with plain sentences.
 - **One PDF document for the drawing (third slice):** `Engine::bpmn_model_documentation_pdf` writes one PDF with an A4 cover page
   (title, intro note, process list with page names), then one section per selected page starting on a new page: its processes, a
   "Diagram" heading and an embedded 2x Flate-compressed RGB picture of the page, the elements table (repeating its header when a table
@@ -37,20 +46,24 @@ template, style or wording.
   `Engine::bpmn_model_documentation_pdf_with_style` (the no-style methods use `default`). `classic` appends CSS overrides to the HTML (serif body text, deep-blue headings and rules, warmer paper, tinted table
   headers) and gives the Word Title/Heading 1/Heading 2 styles a Georgia typeface, deep-blue colour and slightly larger sizes; the
   content, selection rules and table columns are the same. An unknown or empty style is refused with a plain sentence.
-- **App wizard (second slice):** File > Export shows a `Pages and title...` button and a summary line for the five model-wide formats
-  and opens the model documentation window (`rust/layoutcraft-app/src/model_docs_ui.rs`): title text field, style choice (`Default`
-  or `Classic (serif)`), the ordered list of pages to publish with Move up, Move down and Remove, an All pages button, the list of
-  other pages with Add, and Done. The wizard only holds choices and changes nothing in the drawing; the Export button passes the
-  chosen title, page order and style to the engine. If the drawing's pages change, the wizard keeps reordered and removed pages and
-  adds only pages past the old end.
+- **App wizard (second and fourth slices):** File > Export shows a `Pages and title...` button and a summary line for the five
+  model-wide formats and opens the model documentation window (`rust/layoutcraft-app/src/model_docs_ui.rs`): title text field,
+  style choice (`Default` or `Classic (serif)`), the ordered list of pages to publish with Move up, Move down and Remove, an
+  `Elements (chosen of total)` button per page, an All pages button, the list of other pages with Add, and Done. The Elements button
+  expands a checklist of the page's flow nodes and sequence flows (name, type and id) with All elements, No elements and Hide
+  elements; an unchecked element is left out of the elements tables of every format, while processes and the diagram stay. If any
+  published page leaves elements out, the Export pane adds a note under the summary line. The wizard only holds choices and changes
+  nothing in the drawing; the Export button passes the title, page order, style and element selections to the engine. Element
+  choices reload when the drawing revision or page list changes, keeping unchecked ids that still exist and checking new elements
+  and pages. If the drawing's pages change, the wizard keeps reordered and removed pages and adds only pages past the old end.
 - **App and MCP:**
   - File > Export offers `Model documentation (HTML...)`, `Model elements (CSV...)`, `Model elements (Excel...)`,
     `Model documentation (Word...)` and `Model documentation (PDF...)`; without opening the wizard the app exports all pages in drawing
     order, with the default style.
   - MCP `export` gains formats `bpmn-model-doc` (interactive HTML), `bpmn-model-csv` (CSV), `bpmn-model-xlsx` and
-    `bpmn-model-docx` (both need a path), plus `bpmn-model-pdf` (needs a path), with optional `pages`, `title` and `style` (`default`
-    or `classic`, default `default`); with `path` the text is written below the root, without it it is returned. The tool count stays
-    134 (no new tool name).
+    `bpmn-model-docx` (both need a path), plus `bpmn-model-pdf` (needs a path), with optional `pages`, `title`, `style` (`default`
+    or `classic`, default `default`) and `elements` (a list of `{page, ids}` objects, at most one per page); with `path` the text is
+    written below the root, without it it is returned. The tool count stays 134 (no new tool name).
 
 ## Tests
 
@@ -58,21 +71,26 @@ template, style or wording.
   search box and filter script, element anchors and deep links, safe rich documentation, performers and attribute columns, CSV and
   XLSX Page column and rows, Word sections/pictures in the chosen order, the classic style in HTML and Word (Georgia and `12355B`),
   default Word without Georgia, unknown-style refusals, PDF cover/sections/images/tables/glossary/page numbers/style fonts, a
-  long table that paginates with a repeated header, and refusals for bad selections (empty selection, duplicate/unknown page, and a
-  drawing without a BPMN page).
+  long table that paginates with a repeated header, per-page element selection across HTML, CSV, XLSX, Word and PDF (including an
+  empty selection), element choice listing, and refusals for bad selections (empty selection, duplicate/unknown page, bad element
+  ids or pages, and a drawing without a BPMN page).
 - `cargo test -p layoutcraft-engine --offline --lib pdf::tests`: an embedded image on a vector PDF page writes its XObject, resources
   and xref offsets; the existing vector and picture page tests still pass.
 - `cargo test -p layoutcraft-mcp --offline`: the formats through `export`, return text and path writing, `style: "classic"` in
   HTML, Word and PDF, unknown/non-text style refusals, other refusals and the root check.
 - `cargo test -p layoutcraft-app --offline`: the Export pane lists the model-wide formats (including PDF), the desktop export writes
-  them, the wizard choices (custom title, selected page order, classic style) reach `desktop_export_model`, an unknown style is
-  refused, the wizard window is drawn on the Export page, and its unit tests cover loading, removed pages and template fallback.
+  them, the wizard choices (custom title, selected page order, classic style and an element filter) reach `desktop_export_model`,
+  an unknown style is refused, the wizard window is drawn on the Export page, and its unit tests cover loading, removed pages,
+  template fallback and unchecked elements in the export options.
 
 ## Limits / what remains of BP-60/BP-80
 
-- **Not built yet:** user-editable templates/styles beyond the built-in `default` and `classic`; per-page element selection;
-  Wiki/SharePoint/cloud publishing; and a separate batch/command-line publisher (the app and MCP are the entry points; MCP has no
-  folder/site writer because the HTML is one self-contained file).
+- **Not built yet:** user-editable templates/styles beyond the built-in `default` and `classic`; Wiki/SharePoint/cloud publishing;
+  and a separate batch/command-line publisher (the app and MCP are the entry points; MCP has no folder/site writer because the HTML
+  is one self-contained file).
+- Element selection filters the elements tables only; the diagram picture, the process list and the page notes stay complete, and
+  rows keep their table order rather than the id list's order. The element checklist is per selected page; a page's unchecked ids
+  are kept while the drawing's revision and page list stay the same.
 - The classic Word style changes only the Title/Heading 1/Heading 2 paragraph styles, not body or table runs; the classic HTML style
   is CSS overrides on top of the default stylesheet, not a separate template system. The PDF is a plain document with no bookmarks,
   internal links, search or tagged structure; its text uses the standard PDF fonts (WinAnsi) and its diagram pictures are 2x RGB
@@ -87,10 +105,12 @@ template, style or wording.
 
 ## Engine and app surface
 
-- `rust/layoutcraft-engine/src/bpmn_model_docs.rs`: `BpmnModelDocumentation`, `MODEL_DOC_STYLES`,
-  `Engine::bpmn_model_documentation`, `Engine::bpmn_model_documentation_with_style`,
-  `Engine::bpmn_model_documentation_docx`, `Engine::bpmn_model_documentation_docx_with_style`,
-  `Engine::bpmn_model_documentation_pdf`, `Engine::bpmn_model_documentation_pdf_with_style`; HTML/CSS/JS is our own, safe text
+- `rust/layoutcraft-engine/src/bpmn_model_docs.rs`: `BpmnModelDocumentation`, `BpmnModelDocOptions`, `BpmnModelDocElement`,
+  `MODEL_DOC_STYLES`, `Engine::bpmn_model_documentation`, `Engine::bpmn_model_documentation_with_style`,
+  `Engine::bpmn_model_documentation_with_options`, `Engine::bpmn_model_documentation_docx`,
+  `Engine::bpmn_model_documentation_docx_with_style`, `Engine::bpmn_model_documentation_docx_with_options`,
+  `Engine::bpmn_model_documentation_pdf`, `Engine::bpmn_model_documentation_pdf_with_style`,
+  `Engine::bpmn_model_documentation_pdf_with_options`, `Engine::bpmn_model_documentation_elements`; HTML/CSS/JS is our own, safe text
   through `escape_html` / the documentation subset.
 - `rust/layoutcraft-engine/src/bpmn_model_pdf.rs`: the PDF layout (cover, per-page sections, diagram pictures, table wrapping and
   pagination, glossary, footer); `rust/layoutcraft-engine/src/svgpdf.rs` (`PdfImage`, `text_codes_lossy`) and `pdf.rs` (vector pages
@@ -101,4 +121,4 @@ template, style or wording.
   `xlsx-model-doc`, `docx-model-doc`, `pdf-model-doc`), `desktop_export_model`, and the page/title/style wizard; locale keys
   `export.format_*_model_doc`, `app.the_model_*` and `modeldocs.*` in English, German and Spanish.
 - `rust/layoutcraft-mcp/src/lib.rs` and `tests/oracle/tools-list.json`: `export` formats (`bpmn-model-pdf` included), `pages`,
-  `title` and `style` arguments, description.
+  `title`, `style` and `elements` arguments, description.

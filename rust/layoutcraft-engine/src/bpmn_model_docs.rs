@@ -3,11 +3,47 @@
 //! section per page; and one CSV/XLSX elements table with a Page column. Built from the per-page builders (`bpmn_documentation`), so
 //! it says what each page says and nothing invented. Changes nothing.
 
+use std::collections::HashSet;
+
 use crate::bpmn::{column_letters, csv_field, escape_html, xml_text, zip_parts, BpmnDocumentation, GLOSSARY};
 use crate::Engine;
 
 /// The built-in styles of the model-wide documentation: the default look and a classic serif look.
 pub const MODEL_DOC_STYLES: [&str; 2] = ["default", "classic"];
+
+/// The choices for one model-wide documentation export: the pages and their order, the title, the style and per-page element
+/// selection. The default means every page in drawing order, the drawing's name, the `default` style and every element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BpmnModelDocOptions {
+    /// Page indexes to include, in publication order; `None` means every page in drawing order.
+    pub pages: Option<Vec<usize>>,
+    /// The document title; `None` or blank means the drawing's name or "Process documentation".
+    pub title: Option<String>,
+    /// One of `MODEL_DOC_STYLES`; blank is refused.
+    pub style: String,
+    /// `(page, element ids)` pairs restricting that page's elements table to the listed BPMN element ids (flow nodes and sequence
+    /// flows). A page not listed includes every element; an empty id list includes none. Ids must be on the page and are listed
+    /// once; pages must be among the selected pages.
+    pub elements: Vec<(usize, Vec<String>)>,
+}
+
+impl Default for BpmnModelDocOptions {
+    fn default() -> Self {
+        BpmnModelDocOptions { pages: None, title: None, style: "default".to_string(), elements: Vec::new() }
+    }
+}
+
+/// One flow node or sequence flow of a page that the model-wide elements table can include.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BpmnModelDocElement {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+fn model_doc_options(pages: Option<&[usize]>, title: Option<&str>, template: &str) -> BpmnModelDocOptions {
+    BpmnModelDocOptions { pages: pages.map(|list| list.to_vec()), title: title.map(str::to_string), style: template.to_string(), elements: Vec::new() }
+}
 
 /// The model-wide process documentation of the selected pages, in their order.
 #[derive(Debug, Clone, PartialEq)]
@@ -212,7 +248,7 @@ fn model_html(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::Attri
             html.push_str("</tr>\n");
         }
         if page.docs.rows.is_empty() {
-            html.push_str(&format!("<tr><td colspan=\"{}\">No flow nodes or sequence flows are shown on this page.</td></tr>\n", 4 + usize::from(any_performers) + attrs.len()));
+            html.push_str(&format!("<tr><td colspan=\"{}\">No flow nodes or sequence flows are included for this page.</td></tr>\n", 4 + usize::from(any_performers) + attrs.len()));
         }
         html.push_str("</tbody>\n</table>\n");
         if !page.docs.notes.is_empty() {
@@ -367,8 +403,33 @@ impl Engine {
         Ok(list)
     }
 
-    fn model_pages(&self, pages: Option<&[usize]>) -> Result<(String, Vec<ModelPage>), String> {
+    fn model_pages(&self, pages: Option<&[usize]>, element_filter: &[(usize, Vec<String>)]) -> Result<(String, Vec<ModelPage>), String> {
         let selected = self.model_doc_page_list(pages)?;
+        let count = self.page_count().ok_or("no document")?;
+        if !element_filter.is_empty() {
+            let selected_set: HashSet<usize> = selected.iter().copied().collect();
+            let mut seen_pages = HashSet::new();
+            for (page, ids) in element_filter {
+                if *page >= count {
+                    return Err(format!("page {page} does not exist"));
+                }
+                if !selected_set.contains(page) {
+                    return Err(format!("page {} is not one of the selected pages", page + 1));
+                }
+                if !seen_pages.insert(*page) {
+                    return Err(format!("page {} is selected for element filtering more than once", page + 1));
+                }
+                let mut seen_ids = HashSet::new();
+                for id in ids {
+                    if id.trim().is_empty() {
+                        return Err(format!("an element id for page {} is empty", page + 1));
+                    }
+                    if !seen_ids.insert(id.as_str()) {
+                        return Err(format!("element \"{id}\" is selected more than once on page {}", page + 1));
+                    }
+                }
+            }
+        }
         let default_title = self.document().and_then(|document| document.name.clone()).filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "Process documentation".to_string());
         let title = default_title;
         let mut out = Vec::new();
@@ -394,10 +455,52 @@ impl Engine {
                 .unwrap_or_default();
             out.push(ModelPage { page, name: docs.title.clone(), docs, svg, processes_html });
         }
+        for (page, ids) in element_filter {
+            let Some(model_page) = out.iter_mut().find(|item| item.page == *page) else {
+                if !ids.is_empty() {
+                    return Err(format!("page {} has no BPMN elements to select from", page + 1));
+                }
+                continue;
+            };
+            let available: HashSet<&str> = model_page.docs.rows.iter().map(|row| row.id.as_str()).collect();
+            for id in ids {
+                if !available.contains(id.as_str()) {
+                    return Err(format!("element \"{id}\" is not on page {}", page + 1));
+                }
+            }
+            let keep: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            model_page.docs.rows.retain(|row| keep.contains(row.id.as_str()));
+        }
         if out.is_empty() {
             return Err("none of the selected pages has a BPMN process to document.".to_string());
         }
         Ok((title, out))
+    }
+
+    fn model_documentation_inputs(&self, options: &BpmnModelDocOptions) -> Result<(String, Vec<ModelPage>, Vec<crate::bpmn_docs::AttributeDef>, bool), String> {
+        let template = options.style.trim();
+        if !MODEL_DOC_STYLES.contains(&template) {
+            return Err(format!("unknown documentation style \"{template}\" (use default or classic)"));
+        }
+        let (default_title, pages) = self.model_pages(options.pages.as_deref(), &options.elements)?;
+        let title = options.title.as_deref().map(str::trim).filter(|title| !title.is_empty()).map(str::to_string).unwrap_or(default_title);
+        let attrs = pages.iter().find(|page| !page.docs.attributes.is_empty()).map(|page| page.docs.attributes.clone()).unwrap_or_default();
+        let any_performers = pages.iter().any(|page| page.docs.rows.iter().any(|row| !row.performers.is_empty()));
+        Ok((title, pages, attrs, any_performers))
+    }
+
+    /// The flow nodes and sequence flows of `page` whose ids the model-wide documentation element selection accepts, in table
+    /// order; empty for a page without BPMN shapes. Changes nothing.
+    pub fn bpmn_model_documentation_elements(&self, page: usize) -> Result<Vec<BpmnModelDocElement>, String> {
+        let count = self.page_count().ok_or("no document")?;
+        if page >= count {
+            return Err(format!("page {page} does not exist"));
+        }
+        match self.bpmn_documentation(page) {
+            Ok(docs) => Ok(docs.rows.iter().map(|row| BpmnModelDocElement { id: row.id.clone(), name: row.name.clone(), kind: row.kind.clone() }).collect()),
+            Err(error) if error == "The page has no shapes of the BPMN stencil to write." => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Model-wide BPMN documentation of the selected pages (default: every page, in order): one interactive HTML document with a
@@ -405,20 +508,21 @@ impl Engine {
     /// BPMN shapes is left out; if no selected page has a BPMN process the call is refused. `title` defaults to the drawing's name.
     /// Changes nothing.
     pub fn bpmn_model_documentation(&self, pages: Option<&[usize]>, title: Option<&str>) -> Result<BpmnModelDocumentation, String> {
-        self.bpmn_model_documentation_with_style(pages, title, "default")
+        self.bpmn_model_documentation_with_options(&model_doc_options(pages, title, "default"))
     }
 
     /// The model-wide documentation in one of the built-in styles (`default` or `classic`; see `MODEL_DOC_STYLES`). The style
     /// changes the HTML CSS and the Word heading style; the content and selection rules are the same as `bpmn_model_documentation`.
     pub fn bpmn_model_documentation_with_style(&self, pages: Option<&[usize]>, title: Option<&str>, template: &str) -> Result<BpmnModelDocumentation, String> {
-        let template = template.trim();
-        if !MODEL_DOC_STYLES.contains(&template) {
-            return Err(format!("unknown documentation style \"{template}\" (use default or classic)"));
-        }
-        let (default_title, pages) = self.model_pages(pages)?;
-        let title = title.map(str::trim).filter(|title| !title.is_empty()).map(str::to_string).unwrap_or(default_title);
-        let attrs = pages.iter().find(|page| !page.docs.attributes.is_empty()).map(|page| page.docs.attributes.clone()).unwrap_or_default();
-        let any_performers = pages.iter().any(|page| page.docs.rows.iter().any(|row| !row.performers.is_empty()));
+        self.bpmn_model_documentation_with_options(&model_doc_options(pages, title, template))
+    }
+
+    /// The model-wide documentation with full options: pages and order, title, built-in style and per-page element selection.
+    /// Pages left out of `elements` include every element; an empty id list includes none; unknown or duplicate ids and pages not
+    /// in the selected pages are refused. Changes nothing.
+    pub fn bpmn_model_documentation_with_options(&self, options: &BpmnModelDocOptions) -> Result<BpmnModelDocumentation, String> {
+        let (title, pages, attrs, any_performers) = self.model_documentation_inputs(options)?;
+        let template = options.style.trim();
         let html = model_html(&title, &pages, &attrs, any_performers, template);
         let csv = model_csv(&pages, &attrs, any_performers);
         let xlsx = model_xlsx(&pages, &attrs, any_performers)?;
@@ -428,18 +532,18 @@ impl Engine {
     /// The model-wide process documentation as a Word document (`.docx`): one section per selected page (processes, diagram as a
     /// picture, elements table, notes) and one glossary at the end. A page without BPMN shapes is left out. Changes nothing.
     pub fn bpmn_model_documentation_docx(&self, pages: Option<&[usize]>, title: Option<&str>) -> Result<Vec<u8>, String> {
-        self.bpmn_model_documentation_docx_with_style(pages, title, "default")
+        self.bpmn_model_documentation_docx_with_options(&model_doc_options(pages, title, "default"))
     }
 
     /// The model-wide Word document in one of the built-in styles (`default` or `classic`; see `MODEL_DOC_STYLES`).
     pub fn bpmn_model_documentation_docx_with_style(&self, pages: Option<&[usize]>, title: Option<&str>, template: &str) -> Result<Vec<u8>, String> {
-        let template = template.trim();
-        if !MODEL_DOC_STYLES.contains(&template) {
-            return Err(format!("unknown documentation style \"{template}\" (use default or classic)"));
-        }
-        let (default_title, pages) = self.model_pages(pages)?;
-        let title = title.map(str::trim).filter(|title| !title.is_empty()).map(str::to_string).unwrap_or(default_title);
-        let attrs = pages.iter().find(|page| !page.docs.attributes.is_empty()).map(|page| page.docs.attributes.clone()).unwrap_or_default();
+        self.bpmn_model_documentation_docx_with_options(&model_doc_options(pages, title, template))
+    }
+
+    /// The model-wide Word document with full options (pages and order, title, built-in style and per-page element selection).
+    pub fn bpmn_model_documentation_docx_with_options(&self, options: &BpmnModelDocOptions) -> Result<Vec<u8>, String> {
+        let (title, pages, attrs, _any_performers) = self.model_documentation_inputs(options)?;
+        let template = options.style.trim();
         let mut pictures = Vec::new();
         for page in &pages {
             let png = self.png_with_options(page.page, 2.0, false).ok_or_else(|| format!("page {} has no picture", page.page + 1))??;
@@ -452,20 +556,19 @@ impl Engine {
     /// page (processes, a 2x picture of the page diagram, the elements table with a repeated header and notes), then the glossary;
     /// page numbers are in the footer. `pages` selects and orders pages, `title` sets the document title. Changes nothing.
     pub fn bpmn_model_documentation_pdf(&self, pages: Option<&[usize]>, title: Option<&str>) -> Result<Vec<u8>, String> {
-        self.bpmn_model_documentation_pdf_with_style(pages, title, "default")
+        self.bpmn_model_documentation_pdf_with_options(&model_doc_options(pages, title, "default"))
     }
 
     /// The model-wide PDF in one of the built-in styles (`default` or `classic`; see `MODEL_DOC_STYLES`). `classic` uses Times text,
     /// deep-blue headings, warm paper and tinted table headers; the content and selection rules are the same.
     pub fn bpmn_model_documentation_pdf_with_style(&self, pages: Option<&[usize]>, title: Option<&str>, template: &str) -> Result<Vec<u8>, String> {
-        let template = template.trim();
-        if !MODEL_DOC_STYLES.contains(&template) {
-            return Err(format!("unknown documentation style \"{template}\" (use default or classic)"));
-        }
-        let (default_title, pages) = self.model_pages(pages)?;
-        let title = title.map(str::trim).filter(|title| !title.is_empty()).map(str::to_string).unwrap_or(default_title);
-        let attrs = pages.iter().find(|page| !page.docs.attributes.is_empty()).map(|page| page.docs.attributes.clone()).unwrap_or_default();
-        let any_performers = pages.iter().any(|page| page.docs.rows.iter().any(|row| !row.performers.is_empty()));
+        self.bpmn_model_documentation_pdf_with_options(&model_doc_options(pages, title, template))
+    }
+
+    /// The model-wide PDF document with full options (pages and order, title, built-in style and per-page element selection).
+    pub fn bpmn_model_documentation_pdf_with_options(&self, options: &BpmnModelDocOptions) -> Result<Vec<u8>, String> {
+        let (title, pages, attrs, any_performers) = self.model_documentation_inputs(options)?;
+        let template = options.style.trim();
         let input: Vec<crate::bpmn_model_pdf::ModelPdfPage<'_>> = pages
             .iter()
             .map(|page| crate::bpmn_model_pdf::ModelPdfPage { page: page.page, name: &page.name, docs: &page.docs })

@@ -8070,18 +8070,30 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "docx-model-doc", false, 2.0, false, None).expect("model Word document");
         assert!(bytes.starts_with(b"PK"), "{what}");
         // The wizard's choices reach the export path: selected pages in the chosen order, title and built-in style.
-        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", Some("Orders Classic"), Some(&[0]), "classic").expect("styled model documentation");
+        let model_options = |title: Option<&str>, pages: Option<&[usize]>, style: &str| layoutcraft_engine::bpmn_model_docs::BpmnModelDocOptions {
+            title: title.map(str::to_string),
+            pages: pages.map(|list| list.to_vec()),
+            style: style.to_string(),
+            ..Default::default()
+        };
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", &model_options(Some("Orders Classic"), Some(&[0]), "classic")).expect("styled model documentation");
         let html = String::from_utf8(bytes).unwrap();
         assert!(html.contains("<h1>Orders Classic</h1>") && html.contains("font-family:Georgia") && html.contains("id=\"page-1\"") && html.contains("id=\"doc-search\""), "{what}: {html:.300}");
-        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "docx-model-doc", Some("Orders Classic"), Some(&[0]), "classic").expect("styled model Word document");
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "docx-model-doc", &model_options(Some("Orders Classic"), Some(&[0]), "classic")).expect("styled model Word document");
         assert!(bytes.starts_with(b"PK"), "{what}");
         assert!(!driver.texts("Model documentation (PDF: cover, one section and diagram per page)").is_empty(), "the Export pane lists model-wide PDF");
         let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pdf-model-doc", false, 2.0, false, None).expect("model PDF document");
         assert!(bytes.starts_with(b"%PDF-1.4") && String::from_utf8_lossy(&bytes).contains("(Processes) Tj"), "{what}");
-        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "pdf-model-doc", Some("Orders Classic"), Some(&[0]), "classic").expect("styled model PDF document");
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "pdf-model-doc", &model_options(Some("Orders Classic"), Some(&[0]), "classic")).expect("styled model PDF document");
         let pdf = String::from_utf8_lossy(&bytes).to_string();
         assert!(bytes.starts_with(b"%PDF-1.4") && pdf.contains("(Orders Classic) Tj") && pdf.contains("/BaseFont /Times-Roman"), "{what}: {pdf:.300}");
-        let why = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", None, None, "neon").expect_err("an unknown style is refused");
+        // An element filter reaches the export path: no selected element means a header-only CSV.
+        let mut filtered = model_options(None, Some(&[0]), "default");
+        filtered.elements = vec![(0, Vec::new())];
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "csv-model-doc", &filtered).expect("filtered model elements");
+        let csv = String::from_utf8(bytes).unwrap();
+        assert_eq!(csv.lines().count(), 1, "{what}: {csv}");
+        let why = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", &model_options(None, None, "neon")).expect_err("an unknown style is refused");
         assert!(why.contains("unknown documentation style"), "{why}");
         // Opening the wizard shows its title, style and page controls and changes nothing in the drawing.
         driver.app.model_docs.title = "Orders Classic".to_string();
@@ -12421,27 +12433,27 @@ fn open_diagram_text(kind: &str, text: &str, name: &str) -> Result<(Engine, Stri
     Ok((engine, notice))
 }
 
-fn desktop_export_model(engine: &mut Engine, ext: &str, title: Option<&str>, pages: Option<&[usize]>, template: &str) -> Result<(Vec<u8>, String), String> {
+fn desktop_export_model(engine: &mut Engine, ext: &str, options: &layoutcraft_engine::bpmn_model_docs::BpmnModelDocOptions) -> Result<(Vec<u8>, String), String> {
     match ext {
-        "html-model-doc" => engine.bpmn_model_documentation_with_style(pages, title, template).map(|doc| {
+        "html-model-doc" => engine.bpmn_model_documentation_with_options(options).map(|doc| {
             let count = doc.pages.len().to_string();
             (doc.html.into_bytes(), i18n::trf("app.the_model_as_bpmn_process_documentation", &[("pages", &count)]))
         }),
-        "csv-model-doc" => engine.bpmn_model_documentation_with_style(pages, title, template).map(|doc| {
+        "csv-model-doc" => engine.bpmn_model_documentation_with_options(options).map(|doc| {
             let count = doc.pages.len().to_string();
             (doc.csv.into_bytes(), i18n::trf("app.the_model_s_bpmn_elements_as_csv", &[("pages", &count)]))
         }),
-        "xlsx-model-doc" => engine.bpmn_model_documentation_with_style(pages, title, template).map(|doc| {
+        "xlsx-model-doc" => engine.bpmn_model_documentation_with_options(options).map(|doc| {
             let count = doc.pages.len().to_string();
             (doc.xlsx, i18n::trf("app.the_model_s_bpmn_elements_as_xlsx", &[("pages", &count)]))
         }),
-        "docx-model-doc" => engine.bpmn_model_documentation_with_style(pages, title, template).and_then(|doc| {
+        "docx-model-doc" => engine.bpmn_model_documentation_with_options(options).and_then(|doc| {
             let count = doc.pages.len().to_string();
-            engine.bpmn_model_documentation_docx_with_style(pages, title, template).map(|bytes| (bytes, i18n::trf("app.the_model_as_bpmn_process_documentation_word", &[("pages", &count)])))
+            engine.bpmn_model_documentation_docx_with_options(options).map(|bytes| (bytes, i18n::trf("app.the_model_as_bpmn_process_documentation_word", &[("pages", &count)])))
         }),
-        "pdf-model-doc" => engine.bpmn_model_documentation_with_style(pages, title, template).and_then(|doc| {
+        "pdf-model-doc" => engine.bpmn_model_documentation_with_options(options).and_then(|doc| {
             let count = doc.pages.len().to_string();
-            engine.bpmn_model_documentation_pdf_with_style(pages, title, template).map(|bytes| (bytes, i18n::trf("app.the_model_as_bpmn_process_documentation_pdf", &[("pages", &count)])))
+            engine.bpmn_model_documentation_pdf_with_options(options).map(|bytes| (bytes, i18n::trf("app.the_model_as_bpmn_process_documentation_pdf", &[("pages", &count)])))
         }),
         _ => Err("not a model-wide documentation format".to_string()),
     }
@@ -12449,7 +12461,7 @@ fn desktop_export_model(engine: &mut Engine, ext: &str, title: Option<&str>, pag
 
 fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool, png_scale: f64, png_transparent: bool, marks: Option<&layoutcraft_engine::pdf::PageMarks>) -> Result<(Vec<u8>, String), String> {
     if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc" | "pdf-model-doc") {
-        return desktop_export_model(engine, ext, None, None, "default");
+        return desktop_export_model(engine, ext, &layoutcraft_engine::bpmn_model_docs::BpmnModelDocOptions::default());
     }
     if ext == "pdf" {
         engine.export_pdf(2.0).map(|p| {
@@ -13512,6 +13524,9 @@ impl LayoutCraftApp {
                 let title = self.model_docs.title_option().unwrap_or(&default_title).to_string();
                 let style = self.model_docs.style_text();
                 ui.label(i18n::trf("modeldocs.current", &[("pages", &pages), ("title", &title), ("style", &style)]));
+                if self.model_docs.filters_elements() {
+                    ui.label(i18n::tr("modeldocs.filtered"));
+                }
             }
             if FORMATS[self.export_format].1 == "png" {
                 ui.horizontal(|ui| {
@@ -13549,10 +13564,8 @@ impl LayoutCraftApp {
             let png_scale = (self.export_png_dpi / 96.0).clamp(0.5, 6.25);
             let marks = (self.export_marks && matches!(ext, "svg" | "png") && !self.print_marks.is_empty()).then(|| self.dated_marks());
             let made: Result<(Vec<u8>, String), String> = if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc" | "pdf-model-doc") {
-                let title = self.model_docs.title_option().map(str::to_string);
-                let pages = self.model_docs.pages();
-                let template = self.model_docs.template_name().to_string();
-                desktop_export_model(&mut self.engine, ext, title.as_deref(), pages.as_deref(), &template)
+                let options = self.model_docs.options();
+                desktop_export_model(&mut self.engine, ext, &options)
             } else {
                 desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent, marks.as_ref())
             };

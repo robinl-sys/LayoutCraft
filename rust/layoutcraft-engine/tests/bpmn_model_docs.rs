@@ -3,6 +3,7 @@
 use std::io::Read;
 
 use layoutcraft_engine::bpmn_docs::AttributeDef;
+use layoutcraft_engine::bpmn_model_docs::BpmnModelDocOptions;
 use layoutcraft_engine::Engine;
 use serde_json::json;
 
@@ -225,6 +226,64 @@ fn model_wide_pdf_paginates_a_long_elements_table_and_repeats_its_header() {
 }
 
 #[test]
+fn model_wide_documentation_selects_elements_per_page_across_html_word_pdf_and_tables() {
+    let engine = model_engine();
+    let choices = engine.bpmn_model_documentation_elements(0).unwrap();
+    assert!(choices.iter().any(|element| element.id == "Task_Check" && element.name == "Check order" && element.kind == "User task"), "{choices:?}");
+    assert!(choices.iter().any(|element| element.id == "Start_Order" && element.kind == "Start event"));
+    let ship_choices = engine.bpmn_model_documentation_elements(1).unwrap();
+    assert!(ship_choices.iter().any(|element| element.id == "Task_Ship" && element.name == "Ship goods" && element.kind == "Service task"));
+    assert!(engine.bpmn_model_documentation_elements(9).unwrap_err().contains("does not exist"));
+
+    let options = BpmnModelDocOptions {
+        pages: Some(vec![1, 0]),
+        title: Some("Pick".to_string()),
+        style: "default".to_string(),
+        elements: vec![(0, vec!["Task_Check".to_string()]), (1, vec!["Task_Ship".to_string(), "F_Ship_1".to_string()])],
+    };
+    let doc = engine.bpmn_model_documentation_with_options(&options).unwrap();
+    assert_eq!(doc.title, "Pick");
+    assert_eq!(doc.pages, ["Ship page", "Order page"]);
+    assert!(doc.html.contains("id=\"page-1-el-Task_Ship-") && doc.html.contains("id=\"page-2-el-Task_Check-"), "the selected rows have anchors in the chosen page order");
+    assert!(doc.html.contains("el-F_Ship_1-"), "a selected sequence flow keeps its row");
+    assert!(!doc.html.contains("el-Start_Order-") && !doc.html.contains("el-End_Order-") && !doc.html.contains("el-Start_Ship-") && !doc.html.contains("el-End_Ship-"), "unselected elements are left out of the HTML table");
+    let lines: Vec<&str> = doc.csv.lines().collect();
+    assert_eq!(lines.len(), 4, "a header and the three selected rows: {lines:?}");
+    assert!(lines[1].starts_with("Ship page,Ship goods,") || lines[2].starts_with("Ship page,Ship goods,"), "{lines:?}");
+    assert!(doc.csv.contains("Order page,Check order,") && doc.csv.contains("Ship page,,Sequence flow,"), "{}", doc.csv);
+    assert!(!doc.csv.contains("Order page,Start,") && !doc.csv.contains("Ship page,End,"), "unselected rows are not in CSV");
+    let sheet = unzip_text(&doc.xlsx, "xl/worksheets/sheet1.xml");
+    assert!(sheet.contains(">Check order</t>") && sheet.contains(">Ship goods</t>") && !sheet.contains(">Start event</t>") && !sheet.contains(">End event</t>"), "the workbook keeps only selected rows");
+
+    let docx = engine.bpmn_model_documentation_docx_with_options(&options).unwrap();
+    let document = unzip_text(&docx, "word/document.xml");
+    assert!(document.contains("Check order") && document.contains("Ship goods") && !document.contains(">Start event<") && !document.contains(">End event<"), "the Word document keeps only selected rows");
+
+    let mut classic_options = options.clone();
+    classic_options.style = "classic".to_string();
+    let pdf = engine.bpmn_model_documentation_pdf_with_options(&classic_options).unwrap();
+    let pdf_text = String::from_utf8_lossy(&pdf).to_string();
+    assert!(pdf_text.contains("Check order") && pdf_text.contains("Ship goods") && !pdf_text.contains("Start event") && !pdf_text.contains("End event"), "the PDF keeps only selected rows");
+    assert!(pdf_text.contains("/BaseFont /Times-Roman"), "the style still reaches the PDF");
+
+    // An explicit empty selection keeps the page and diagram but has no element rows in any format.
+    let none = BpmnModelDocOptions { pages: Some(vec![0]), elements: vec![(0, Vec::new())], ..BpmnModelDocOptions::default() };
+    let empty_doc = engine.bpmn_model_documentation_with_options(&none).unwrap();
+    assert!(empty_doc.html.contains("No flow nodes or sequence flows are included for this page."));
+    assert_eq!(empty_doc.csv.lines().count(), 1, "CSV has only the header");
+    let empty_docx = engine.bpmn_model_documentation_docx_with_options(&none).unwrap();
+    let empty_document = unzip_text(&empty_docx, "word/document.xml");
+    assert!(!empty_document.contains("Check order"), "no element row is in the Word document");
+    let empty_pdf = engine.bpmn_model_documentation_pdf_with_options(&none).unwrap();
+    assert!(String::from_utf8_lossy(&empty_pdf).contains("No flow nodes or sequence flows are included for this page."), "the PDF says no rows are included");
+
+    // The default options equal the existing all-pages, all-elements behavior.
+    let default_doc = engine.bpmn_model_documentation_with_options(&BpmnModelDocOptions::default()).unwrap();
+    assert_eq!(default_doc.pages, ["Order page", "Ship page"]);
+    assert!(default_doc.html.contains("el-Start_Order-") && default_doc.html.contains("el-Task_Ship-"));
+}
+
+#[test]
 fn model_wide_documentation_refuses_bad_selections_and_a_drawing_without_a_bpmn_page() {
     let engine = model_engine();
     assert!(engine.bpmn_model_documentation(Some(&[]), None).is_err());
@@ -233,4 +292,20 @@ fn model_wide_documentation_refuses_bad_selections_and_a_drawing_without_a_bpmn_
     let mut blank = Engine::new();
     blank.new_blank(11.0, 8.5, false, "Blank").unwrap();
     assert!(blank.bpmn_model_documentation(None, None).unwrap_err().contains("BPMN process"));
+    assert!(blank.bpmn_model_documentation_elements(0).unwrap().is_empty(), "a page without BPMN shapes has no element choices");
+
+    // element selection refusals: unknown, duplicate, empty id, unselected page, missing page, duplicate page entry
+    let select = |pages: Option<Vec<usize>>, elements: Vec<(usize, Vec<String>)>| BpmnModelDocOptions { pages, elements, ..BpmnModelDocOptions::default() };
+    let ids = |list: &[&str]| list.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    let error = |options: BpmnModelDocOptions| engine.bpmn_model_documentation_with_options(&options).unwrap_err();
+    assert!(error(select(Some(vec![0]), vec![(0, ids(&["No_Such"]))])).contains("is not on page"), "an unknown element id is refused");
+    assert!(error(select(Some(vec![0]), vec![(0, ids(&["Task_Check", "Task_Check"]))])).contains("more than once"), "a duplicate element id is refused");
+    assert!(error(select(Some(vec![0]), vec![(0, ids(&[" "]))])).contains("empty"), "a blank element id is refused");
+    assert!(error(select(Some(vec![0]), vec![(1, ids(&["Task_Ship"]))])).contains("not one of the selected pages"), "a filter for an unselected page is refused");
+    assert!(error(select(Some(vec![0]), vec![(9, ids(&["Task_Check"]))])).contains("does not exist"), "a filter for a missing page is refused");
+    assert!(error(select(Some(vec![0]), vec![(0, ids(&["Task_Check"])), (0, ids(&["Start_Order"]))])).contains("more than once"), "a duplicate filter page is refused");
+    assert!(select(Some(vec![0]), vec![(0, ids(&["Task_Check"]))]).style == "default", "options can be built by hand");
+    assert!(engine.bpmn_model_documentation_with_options(&select(Some(vec![0]), vec![(0, ids(&["Task_Check"]))])).is_ok());
+    assert!(engine.bpmn_model_documentation_docx_with_options(&select(Some(vec![0]), vec![(0, ids(&["Task_Check"]))])).is_ok());
+    assert!(engine.bpmn_model_documentation_pdf_with_options(&select(Some(vec![0]), vec![(0, ids(&["Task_Check"]))])).is_ok());
 }

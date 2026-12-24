@@ -2,6 +2,7 @@
 //! it is edited here, together with the tool it describes, and served as is. The retired Node server (last in commit c9aa852) had the same list.
 use std::path::{Component, Path, PathBuf};
 
+use layoutcraft_engine::bpmn_model_docs::BpmnModelDocOptions;
 use layoutcraft_engine::simulation::{SimulationLevel, SimulationOptions};
 use layoutcraft_engine::{ConnectorRouteStyle, EndTarget, Engine};
 use serde_json::{json, Value};
@@ -527,7 +528,7 @@ impl Server {
                     craft_atomic::atomic_write(&full, &bytes).map_err(|e| e.to_string())?;
                     return Ok(format!("wrote {shown} ({} bytes): one slide per page, each a picture of the page, not editable shapes", bytes.len()));
                 }
-                let model_args = || -> Result<(Option<Vec<usize>>, Option<String>, String), String> {
+                let model_args = || -> Result<BpmnModelDocOptions, String> {
                     let pages = match a.get("pages") {
                         None | Some(Value::Null) => None,
                         Some(Value::Array(list)) => Some(
@@ -547,7 +548,28 @@ impl Server {
                         Some(Value::String(text)) => text.clone(),
                         Some(_) => return Err("style must be text (default or classic)".into()),
                     };
-                    Ok((pages, title, style))
+                    let elements = match a.get("elements") {
+                        None | Some(Value::Null) => Vec::new(),
+                        Some(Value::Array(list)) => {
+                            let mut entries = Vec::new();
+                            for item in list {
+                                let object = item.as_object().ok_or("elements must be a list of {page, ids} objects")?;
+                                if object.keys().any(|key| key != "page" && key != "ids") {
+                                    return Err("elements items accept only page and ids".into());
+                                }
+                                let page = object.get("page").and_then(Value::as_u64).map(|page| page as usize).ok_or("each elements item needs a whole-number page index")?;
+                                let ids = object.get("ids").and_then(Value::as_array).ok_or("each elements item needs an ids list of BPMN element ids")?;
+                                let ids = ids
+                                    .iter()
+                                    .map(|id| id.as_str().map(str::to_string).ok_or_else(|| "elements ids must be text".to_string()))
+                                    .collect::<Result<Vec<_>, _>>()?;
+                                entries.push((page, ids));
+                            }
+                            entries
+                        }
+                        Some(_) => return Err("elements must be a list of {page, ids} objects".into()),
+                    };
+                    Ok(BpmnModelDocOptions { pages, title, style, elements })
                 };
                 if format == "bpmn-xlsx" || format == "bpmn-docx" {
                     let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("an xlsx or docx export needs a path")?;
@@ -560,13 +582,13 @@ impl Server {
                     return Ok(format!("wrote {shown} ({} bytes): {}", bytes.len(), if format == "bpmn-docx" { "the process documentation as a Word document" } else { "the elements table as an Excel workbook" }));
                 }
                 if format == "bpmn-model-xlsx" || format == "bpmn-model-docx" || format == "bpmn-model-pdf" {
-                    let (pages, title, style) = model_args()?;
+                    let options = model_args()?;
                     let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("a model-wide xlsx, docx or pdf export needs a path")?;
                     let full = self.inside(Some(&json!(shown)))?;
                     let (bytes, what) = match format {
-                        "bpmn-model-docx" => (self.engine.bpmn_model_documentation_docx_with_style(pages.as_deref(), title.as_deref(), &style)?, "the model-wide process documentation as a Word document"),
-                        "bpmn-model-pdf" => (self.engine.bpmn_model_documentation_pdf_with_style(pages.as_deref(), title.as_deref(), &style)?, "the model-wide process documentation as a PDF"),
-                        _ => (self.engine.bpmn_model_documentation_with_style(pages.as_deref(), title.as_deref(), &style)?.xlsx, "the model-wide elements table as an Excel workbook"),
+                        "bpmn-model-docx" => (self.engine.bpmn_model_documentation_docx_with_options(&options)?, "the model-wide process documentation as a Word document"),
+                        "bpmn-model-pdf" => (self.engine.bpmn_model_documentation_pdf_with_options(&options)?, "the model-wide process documentation as a PDF"),
+                        _ => (self.engine.bpmn_model_documentation_with_options(&options)?.xlsx, "the model-wide elements table as an Excel workbook"),
                     };
                     if let Some(dir) = full.parent() {
                         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -588,12 +610,12 @@ impl Server {
                     "bpmn-doc" => self.engine.bpmn_documentation(p)?.html,
                     "bpmn-csv" => self.engine.bpmn_documentation(p)?.csv,
                     "bpmn-model-doc" => {
-                        let (pages, title, style) = model_args()?;
-                        self.engine.bpmn_model_documentation_with_style(pages.as_deref(), title.as_deref(), &style)?.html
+                        let options = model_args()?;
+                        self.engine.bpmn_model_documentation_with_options(&options)?.html
                     }
                     "bpmn-model-csv" => {
-                        let (pages, title, style) = model_args()?;
-                        self.engine.bpmn_model_documentation_with_style(pages.as_deref(), title.as_deref(), &style)?.csv
+                        let options = model_args()?;
+                        self.engine.bpmn_model_documentation_with_options(&options)?.csv
                     }
                     _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, mermaid-sequence, mermaid-classes, dot, graphml, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx, bpmn-model-doc, bpmn-model-csv, bpmn-model-xlsx, bpmn-model-docx, bpmn-model-pdf or share".into()),
                 };
@@ -2453,6 +2475,15 @@ mod tests {
         let (err, csv) = call(&mut s, "export", json!({"format":"bpmn-model-csv"}));
         assert!(!err && csv.starts_with("Page,Name,Type,Pool / lane,Documentation\r\n"), "{csv}");
         assert!(csv.contains("Check order,User task,"), "{csv}");
+        let (err, picked) = call(&mut s, "export", json!({"format":"bpmn-model-csv","pages":[0],"elements":[{"page":0,"ids":["Task_Check"]}]}));
+        assert!(!err && picked.lines().count() == 2 && picked.contains("Check order,User task,") && !picked.contains("Place order,"), "{picked}");
+        let (err, picked_html) = call(&mut s, "export", json!({"format":"bpmn-model-doc","elements":[{"page":0,"ids":["Task_Check"]}]}));
+        assert!(!err && picked_html.contains("Task_Check") && !picked_html.contains("Place order"), "{picked_html:.500}");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","elements":[{"page":0,"ids":["No_Such"]}]})).0, "an unknown element id is refused");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","elements":[{"page":0,"ids":[5]}]})).0, "element ids must be text");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","elements":[{"page":0}]})).0, "an elements item needs ids");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","elements":[{"page":0,"ids":["Task_Check"],"x":1}]})).0, "unknown keys in an elements item are refused");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","elements":"all"})).0, "elements must be a list");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-xlsx"})).0, "a model-wide workbook needs a path");
         let (err, out) = call(&mut s, "export", json!({"format":"bpmn-model-xlsx","path":"out/model.xlsx"}));
         assert!(!err && std::fs::read(dir.join("out/model.xlsx")).unwrap().starts_with(b"PK"), "{out}");

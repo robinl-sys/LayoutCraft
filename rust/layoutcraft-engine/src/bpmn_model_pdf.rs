@@ -428,7 +428,7 @@ impl<'a> Writer<'a> {
             let base = self.theme.italic_name();
             let font = self.theme.italic_res();
             let color = self.theme.muted;
-            self.paragraphs("No flow nodes or sequence flows are shown on this page.", base, font, 9.5, 12.5, color, MARGIN_X, CONTENT_W, 4.0);
+            self.paragraphs("No flow nodes or sequence flows are included for this page.", base, font, 9.5, 12.5, color, MARGIN_X, CONTENT_W, 4.0);
             return;
         }
         let widths = Self::table_columns(headers);

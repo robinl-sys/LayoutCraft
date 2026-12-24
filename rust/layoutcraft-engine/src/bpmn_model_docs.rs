@@ -41,6 +41,57 @@ pub struct BpmnModelDocElement {
     pub kind: String,
 }
 
+/// One of the five model-wide documentation formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BpmnModelDocFormat {
+    Html,
+    Csv,
+    Xlsx,
+    Docx,
+    Pdf,
+}
+
+impl BpmnModelDocFormat {
+    /// Reads a format name from a command line or JSON: `html`, `csv`, `xlsx`, `docx` or `pdf` (any case).
+    pub fn parse(text: &str) -> Result<BpmnModelDocFormat, String> {
+        let cleaned = text.trim();
+        match cleaned.to_ascii_lowercase().as_str() {
+            "html" => Ok(BpmnModelDocFormat::Html),
+            "csv" => Ok(BpmnModelDocFormat::Csv),
+            "xlsx" => Ok(BpmnModelDocFormat::Xlsx),
+            "docx" => Ok(BpmnModelDocFormat::Docx),
+            "pdf" => Ok(BpmnModelDocFormat::Pdf),
+            _ => Err(format!("unknown documentation format \"{cleaned}\" (use html, csv, xlsx, docx or pdf)")),
+        }
+    }
+
+    /// The lower-case format name used on the command line, in JSON and as the output file extension.
+    pub fn name(self) -> &'static str {
+        match self {
+            BpmnModelDocFormat::Html => "html",
+            BpmnModelDocFormat::Csv => "csv",
+            BpmnModelDocFormat::Xlsx => "xlsx",
+            BpmnModelDocFormat::Docx => "docx",
+            BpmnModelDocFormat::Pdf => "pdf",
+        }
+    }
+
+    /// The file extension of the exported document.
+    pub fn extension(self) -> &'static str {
+        self.name()
+    }
+}
+
+/// One model-wide documentation export in a chosen format.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BpmnModelDocExport {
+    pub bytes: Vec<u8>,
+    /// How many pages with BPMN content the document includes.
+    pub pages: usize,
+    /// The file extension: `html`, `csv`, `xlsx`, `docx` or `pdf`.
+    pub extension: &'static str,
+}
+
 fn model_doc_options(pages: Option<&[usize]>, title: Option<&str>, template: &str) -> BpmnModelDocOptions {
     BpmnModelDocOptions { pages: pages.map(|list| list.to_vec()), title: title.map(str::to_string), style: template.to_string(), elements: Vec::new() }
 }
@@ -574,6 +625,36 @@ impl Engine {
             .map(|page| crate::bpmn_model_pdf::ModelPdfPage { page: page.page, name: &page.name, docs: &page.docs })
             .collect();
         crate::bpmn_model_pdf::model_pdf(self, &title, &input, &attrs, any_performers, template)
+    }
+
+    /// Model-wide documentation in one of the five formats with the given options: the same bytes, included page count and file
+    /// extension a host writes. Changes nothing.
+    pub fn bpmn_model_documentation_export(&self, format: BpmnModelDocFormat, options: &BpmnModelDocOptions) -> Result<BpmnModelDocExport, String> {
+        let extension = format.extension();
+        match format {
+            BpmnModelDocFormat::Html => {
+                let doc = self.bpmn_model_documentation_with_options(options)?;
+                Ok(BpmnModelDocExport { bytes: doc.html.into_bytes(), pages: doc.pages.len(), extension })
+            }
+            BpmnModelDocFormat::Csv => {
+                let doc = self.bpmn_model_documentation_with_options(options)?;
+                Ok(BpmnModelDocExport { bytes: doc.csv.into_bytes(), pages: doc.pages.len(), extension })
+            }
+            BpmnModelDocFormat::Xlsx => {
+                let doc = self.bpmn_model_documentation_with_options(options)?;
+                Ok(BpmnModelDocExport { bytes: doc.xlsx, pages: doc.pages.len(), extension })
+            }
+            BpmnModelDocFormat::Docx => {
+                let doc = self.bpmn_model_documentation_with_options(options)?;
+                let bytes = self.bpmn_model_documentation_docx_with_options(options)?;
+                Ok(BpmnModelDocExport { bytes, pages: doc.pages.len(), extension })
+            }
+            BpmnModelDocFormat::Pdf => {
+                let doc = self.bpmn_model_documentation_with_options(options)?;
+                let bytes = self.bpmn_model_documentation_pdf_with_options(options)?;
+                Ok(BpmnModelDocExport { bytes, pages: doc.pages.len(), extension })
+            }
+        }
     }
 }
 

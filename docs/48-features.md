@@ -401,7 +401,7 @@ simulation defaults.
 - **Limits:** per-page export does not reflect edits on other pages of an opened file; linked import files must be beside the opened
   file; remaining partial loss notes stay; nothing was compared with Bizagi Modeler or Visio; see [85](85-bpmn-multipage.md).
 
-## Model-wide BPMN documentation (docs/86, BP-60/BP-80 four slices)
+## Model-wide BPMN documentation (docs/86, BP-60/BP-80 five slices)
 
 2026-12-24. Publishing selected pages of a drawing as one document, built from the per-page documentation builders.
 
@@ -427,11 +427,17 @@ simulation defaults.
   every element, an empty list includes none, unknown/duplicate ids and invalid pages are refused, and
   `bpmn_model_documentation_elements(page)` lists the choices. The wizard has an `Elements (chosen of total)` checklist per page
   (All elements, No elements, Hide elements) and the Export pane notes when elements are left out.
+- **Batch CLI publisher (fifth slice, 2026-12-24):** `layoutcraft-app --publish-doc <file>... --out <folder> [--format
+  html|pdf|docx|csv|xlsx] [--style default|classic] [--title <text>]` publishes `.bpmn`, `.bpm`, `.vsdx` and `.layoutcraft.json` inputs
+  without a window: each to `<folder>/<name>.<ext>`, all pages and elements, with `<folder>/publish.log` (OK/ERROR per file and a
+  summary), continue-on-error, exit codes 0/1/2. `BpmnModelDocFormat` and `Engine::bpmn_model_documentation_export` are the engine
+  surface and the app Export path uses the same method.
 - **App and MCP:** File > Export offers Model documentation (HTML/Word/PDF) and Model elements (CSV/Excel); without the wizard the
   app exports all pages in order. MCP `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx`
   and `bpmn-model-pdf` accept optional `pages`, `title`, `style` and `elements` (`{page, ids}` list; xlsx/docx/pdf need a path). Tool
   count stays 134.
-- **Limits:** no user-editable templates/styles or batch/CLI publisher yet; element selection filters tables only (not the diagram or
-  process list) and keeps table order; search is a plain substring filter over rendered text; the PDF has no bookmarks, links or
-  tagged structure and standard fonts only (characters outside Windows-1252 print as `?`); Word files were not opened in Word, the
-  PDF was not opened in a viewer, and the HTML and wizard were not checked by eye; see [86](86-bpmn-model-docs.md).
+- **Limits:** no user-editable templates/styles yet; element selection filters tables only (not the diagram or process list) and
+  keeps table order; the batch CLI has no saved preferences, per-file options or web site tree; search is a plain substring filter
+  over rendered text; the PDF has no bookmarks, links or tagged structure and standard fonts only (characters outside Windows-1252
+  print as `?`); Word files were not opened in Word, the PDF was not opened in a viewer, and the HTML and wizard were not checked by
+  eye; see [86](86-bpmn-model-docs.md).

@@ -3,7 +3,7 @@
 use std::io::Read;
 
 use layoutcraft_engine::bpmn_docs::AttributeDef;
-use layoutcraft_engine::bpmn_model_docs::BpmnModelDocOptions;
+use layoutcraft_engine::bpmn_model_docs::{BpmnModelDocFormat, BpmnModelDocOptions};
 use layoutcraft_engine::Engine;
 use serde_json::json;
 
@@ -281,6 +281,25 @@ fn model_wide_documentation_selects_elements_per_page_across_html_word_pdf_and_t
     let default_doc = engine.bpmn_model_documentation_with_options(&BpmnModelDocOptions::default()).unwrap();
     assert_eq!(default_doc.pages, ["Order page", "Ship page"]);
     assert!(default_doc.html.contains("el-Start_Order-") && default_doc.html.contains("el-Task_Ship-"));
+
+    // The format enum gives the bytes, page count and extension for every model-wide format.
+    assert_eq!(BpmnModelDocFormat::parse(" HTML ").unwrap(), BpmnModelDocFormat::Html);
+    assert_eq!(BpmnModelDocFormat::parse("pdf").unwrap().extension(), "pdf");
+    assert!(BpmnModelDocFormat::parse("doc").unwrap_err().contains("unknown documentation format"));
+    let picked = BpmnModelDocOptions { pages: Some(vec![0]), elements: vec![(0, vec!["Task_Check".to_string()])], ..BpmnModelDocOptions::default() };
+    for format in [BpmnModelDocFormat::Html, BpmnModelDocFormat::Csv, BpmnModelDocFormat::Xlsx, BpmnModelDocFormat::Docx, BpmnModelDocFormat::Pdf] {
+        let made = engine.bpmn_model_documentation_export(format, &picked).unwrap();
+        assert_eq!(made.pages, 1, "{format:?}");
+        assert_eq!(made.extension, format.name());
+        assert!(!made.bytes.is_empty(), "{format:?}");
+        let bytes = &made.bytes;
+        match format {
+            BpmnModelDocFormat::Html => assert!(String::from_utf8_lossy(bytes).contains("id=\"page-1-el-Task_Check-")),
+            BpmnModelDocFormat::Csv => assert_eq!(String::from_utf8_lossy(bytes).lines().count(), 2, "header and selected row"),
+            BpmnModelDocFormat::Xlsx | BpmnModelDocFormat::Docx => assert!(bytes.starts_with(b"PK"), "{format:?}"),
+            BpmnModelDocFormat::Pdf => assert!(bytes.starts_with(b"%PDF-1.4"), "pdf"),
+        }
+    }
 }
 
 #[test]

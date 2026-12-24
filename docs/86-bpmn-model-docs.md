@@ -1,9 +1,9 @@
 # 86. Model-wide BPMN documentation
 
-Status: four slices built 2026-12-24 in the BPMN implementation loop (BP-60/BP-80): the first slice covers the model-wide formats,
+Status: five slices built 2026-12-24 in the BPMN implementation loop (BP-60/BP-80): the first slice covers the model-wide formats,
 selection and order; the second slice adds the built-in classic style and the app page/title/style wizard; the third slice adds the
-model-wide PDF writer; the fourth slice adds per-page element selection. Scope, formats, selection, styles, PDF layout, tests and
-remaining work of the model-wide documentation exports. Built from the per-page documentation builders (`bpmn_documentation`, docs/80 and docs/84); no new renderer and no copied
+model-wide PDF writer; the fourth slice adds per-page element selection; the fifth slice adds the command-line batch publisher.
+Scope, formats, selection, styles, PDF layout, CLI, tests and remaining work of the model-wide documentation exports. Built from the per-page documentation builders (`bpmn_documentation`, docs/80 and docs/84); no new renderer and no copied
 template, style or wording.
 
 ## What is built
@@ -56,6 +56,16 @@ template, style or wording.
   nothing in the drawing; the Export button passes the title, page order, style and element selections to the engine. Element
   choices reload when the drawing revision or page list changes, keeping unchecked ids that still exist and checking new elements
   and pages. If the drawing's pages change, the wizard keeps reordered and removed pages and adds only pages past the old end.
+- **Command-line batch publisher (fifth slice):** `layoutcraft-app --publish-doc <file>... --out <folder> [--format html|pdf|docx|csv|xlsx]
+  [--style default|classic] [--title <text>]` publishes every input without opening a window. Inputs may be `.bpmn`, `.bpm` (read
+  only), `.vsdx` or `.layoutcraft.json`; each is published with all pages and all elements to `<folder>/<name>.<ext>` (the output
+  folder is created when missing), and `<folder>/publish.log` gets a tab-separated `OK` or `ERROR` line per input plus a `Summary: N
+  published, M failed` line. One failing file (unreadable, bad extension, malformed model or export refusal) does not stop the others;
+  two inputs that would write the same output file in one run fail the second. Exit codes: 0 all published, 1 one or more files
+  failed, 2 usage or output folder error. `--format` accepts lower or upper case; `--out=...` and `--title=...` forms are accepted
+  too. The engine surface is `BpmnModelDocFormat` (parse, name, extension) and
+  `Engine::bpmn_model_documentation_export(format, options)` returning bytes, included page count and extension; the app's
+  `desktop_export_model` calls the same method.
 - **App and MCP:**
   - File > Export offers `Model documentation (HTML...)`, `Model elements (CSV...)`, `Model elements (Excel...)`,
     `Model documentation (Word...)` and `Model documentation (PDF...)`; without opening the wizard the app exports all pages in drawing
@@ -81,13 +91,16 @@ template, style or wording.
 - `cargo test -p layoutcraft-app --offline`: the Export pane lists the model-wide formats (including PDF), the desktop export writes
   them, the wizard choices (custom title, selected page order, classic style and an element filter) reach `desktop_export_model`,
   an unknown style is refused, the wizard window is drawn on the Export page, and its unit tests cover loading, removed pages,
-  template fallback and unchecked elements in the export options.
+  template fallback and unchecked elements in the export options. The CLI unit tests cover argument parsing and output stems; the
+  `publish_doc` integration test runs the app binary with good, broken and PDF inputs and checks outputs, `publish.log`, exit codes
+  and usage errors.
 
 ## Limits / what remains of BP-60/BP-80
 
-- **Not built yet:** user-editable templates/styles beyond the built-in `default` and `classic`; Wiki/SharePoint/cloud publishing;
-  and a separate batch/command-line publisher (the app and MCP are the entry points; MCP has no folder/site writer because the HTML
-  is one self-contained file).
+- **Not built yet:** user-editable templates/styles beyond the built-in `default` and `classic`; Wiki/SharePoint/cloud publishing
+  (out of scope unless the maintainer asks). The batch publisher writes one file per input into the output folder, not a web site
+  folder tree; it always publishes all pages and all elements with one style and optional title for the whole run, has no saved
+  preferences and overwrites `publish.log` each run (no timestamps).
 - Element selection filters the elements tables only; the diagram picture, the process list and the page notes stay complete, and
   rows keep their table order rather than the id list's order. The element checklist is per selected page; a page's unchecked ids
   are kept while the drawing's revision and page list stay the same.
@@ -106,19 +119,21 @@ template, style or wording.
 ## Engine and app surface
 
 - `rust/layoutcraft-engine/src/bpmn_model_docs.rs`: `BpmnModelDocumentation`, `BpmnModelDocOptions`, `BpmnModelDocElement`,
-  `MODEL_DOC_STYLES`, `Engine::bpmn_model_documentation`, `Engine::bpmn_model_documentation_with_style`,
+  `BpmnModelDocFormat`, `BpmnModelDocExport`, `MODEL_DOC_STYLES`, `Engine::bpmn_model_documentation`,
+  `Engine::bpmn_model_documentation_with_style`,
   `Engine::bpmn_model_documentation_with_options`, `Engine::bpmn_model_documentation_docx`,
   `Engine::bpmn_model_documentation_docx_with_style`, `Engine::bpmn_model_documentation_docx_with_options`,
   `Engine::bpmn_model_documentation_pdf`, `Engine::bpmn_model_documentation_pdf_with_style`,
-  `Engine::bpmn_model_documentation_pdf_with_options`, `Engine::bpmn_model_documentation_elements`; HTML/CSS/JS is our own, safe text
-  through `escape_html` / the documentation subset.
+  `Engine::bpmn_model_documentation_pdf_with_options`, `Engine::bpmn_model_documentation_elements`,
+  `Engine::bpmn_model_documentation_export`; HTML/CSS/JS is our own, safe text through `escape_html` / the documentation subset.
 - `rust/layoutcraft-engine/src/bpmn_model_pdf.rs`: the PDF layout (cover, per-page sections, diagram pictures, table wrapping and
   pagination, glossary, footer); `rust/layoutcraft-engine/src/svgpdf.rs` (`PdfImage`, `text_codes_lossy`) and `pdf.rs` (vector pages
   can carry embedded Flate RGB images) support it.
 - `rust/layoutcraft-engine/src/bpmn.rs`: `ElementRow` carries the element id for the anchors; documentation internals opened to the
   model module (`pub(crate)`).
-- `rust/layoutcraft-app/src/main.rs` and `model_docs_ui.rs`: five Export pane entries (`html-model-doc`, `csv-model-doc`,
-  `xlsx-model-doc`, `docx-model-doc`, `pdf-model-doc`), `desktop_export_model`, and the page/title/style wizard; locale keys
-  `export.format_*_model_doc`, `app.the_model_*` and `modeldocs.*` in English, German and Spanish.
+- `rust/layoutcraft-app/src/main.rs`, `model_docs_ui.rs` and `cli_publish.rs`: five Export pane entries (`html-model-doc`,
+  `csv-model-doc`, `xlsx-model-doc`, `docx-model-doc`, `pdf-model-doc`), `desktop_export_model`, the page/title/style/element wizard,
+  and the `--publish-doc` batch mode; locale keys `export.format_*_model_doc`, `app.the_model_*` and `modeldocs.*` in English,
+  German and Spanish; `tests/publish_doc.rs` drives the batch mode through the app binary.
 - `rust/layoutcraft-mcp/src/lib.rs` and `tests/oracle/tools-list.json`: `export` formats (`bpmn-model-pdf` included), `pages`,
   `title`, `style` and `elements` arguments, description.

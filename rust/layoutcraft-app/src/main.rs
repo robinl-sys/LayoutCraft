@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
+use layoutcraft_engine::bpmn_model_docs::{BpmnModelDocFormat, BpmnModelDocOptions};
 use layoutcraft_engine::Engine;
 use layoutcraft_model::{DataRow, Document, Shape};
 use layoutcraft_render::{first_font_name, font_substitution, installed_font_families, render_region_rgba, render_rgba, scene_font_substitutions, scene_from_document_with_media, FontSubstitution, Scene, SceneItem, SceneShape};
@@ -22,6 +23,8 @@ mod versions;
 mod connectors;
 mod connpoints;
 mod enginetext;
+#[cfg(not(target_arch = "wasm32"))]
+mod cli_publish;
 mod filepage;
 mod filewatch;
 mod i18n;
@@ -11347,8 +11350,12 @@ fn preferred_backends(windows: bool, chosen_by_user: bool) -> Option<eframe::egu
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
-    // `--mcp [--root <folder>]`: the MCP server on stdin and stdout, no window (the same server as `layoutcraft-mcp`, docs/32-mcp.md)
+    // `--publish-doc <file>... --out <folder>`: batch documentation publish without a window (docs/86-bpmn-model-docs.md)
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().skip(1).any(|arg| arg == cli_publish::PUBLISH_DOC_FLAG) {
+        std::process::exit(cli_publish::run_from_args(&args));
+    }
+    // `--mcp [--root <folder>]`: the MCP server on stdin and stdout, no window (the same server as `layoutcraft-mcp`, docs/32-mcp.md)
     if args.iter().skip(1).any(|arg| arg == "--mcp") {
         layoutcraft_mcp::serve_stdio(layoutcraft_mcp::root_from_args(&args));
         return Ok(());
@@ -12433,35 +12440,23 @@ fn open_diagram_text(kind: &str, text: &str, name: &str) -> Result<(Engine, Stri
     Ok((engine, notice))
 }
 
-fn desktop_export_model(engine: &mut Engine, ext: &str, options: &layoutcraft_engine::bpmn_model_docs::BpmnModelDocOptions) -> Result<(Vec<u8>, String), String> {
-    match ext {
-        "html-model-doc" => engine.bpmn_model_documentation_with_options(options).map(|doc| {
-            let count = doc.pages.len().to_string();
-            (doc.html.into_bytes(), i18n::trf("app.the_model_as_bpmn_process_documentation", &[("pages", &count)]))
-        }),
-        "csv-model-doc" => engine.bpmn_model_documentation_with_options(options).map(|doc| {
-            let count = doc.pages.len().to_string();
-            (doc.csv.into_bytes(), i18n::trf("app.the_model_s_bpmn_elements_as_csv", &[("pages", &count)]))
-        }),
-        "xlsx-model-doc" => engine.bpmn_model_documentation_with_options(options).map(|doc| {
-            let count = doc.pages.len().to_string();
-            (doc.xlsx, i18n::trf("app.the_model_s_bpmn_elements_as_xlsx", &[("pages", &count)]))
-        }),
-        "docx-model-doc" => engine.bpmn_model_documentation_with_options(options).and_then(|doc| {
-            let count = doc.pages.len().to_string();
-            engine.bpmn_model_documentation_docx_with_options(options).map(|bytes| (bytes, i18n::trf("app.the_model_as_bpmn_process_documentation_word", &[("pages", &count)])))
-        }),
-        "pdf-model-doc" => engine.bpmn_model_documentation_with_options(options).and_then(|doc| {
-            let count = doc.pages.len().to_string();
-            engine.bpmn_model_documentation_pdf_with_options(options).map(|bytes| (bytes, i18n::trf("app.the_model_as_bpmn_process_documentation_pdf", &[("pages", &count)])))
-        }),
-        _ => Err("not a model-wide documentation format".to_string()),
-    }
+fn desktop_export_model(engine: &mut Engine, ext: &str, options: &BpmnModelDocOptions) -> Result<(Vec<u8>, String), String> {
+    let (format, message) = match ext {
+        "html-model-doc" => (BpmnModelDocFormat::Html, "app.the_model_as_bpmn_process_documentation"),
+        "csv-model-doc" => (BpmnModelDocFormat::Csv, "app.the_model_s_bpmn_elements_as_csv"),
+        "xlsx-model-doc" => (BpmnModelDocFormat::Xlsx, "app.the_model_s_bpmn_elements_as_xlsx"),
+        "docx-model-doc" => (BpmnModelDocFormat::Docx, "app.the_model_as_bpmn_process_documentation_word"),
+        "pdf-model-doc" => (BpmnModelDocFormat::Pdf, "app.the_model_as_bpmn_process_documentation_pdf"),
+        _ => return Err("not a model-wide documentation format".to_string()),
+    };
+    let made = engine.bpmn_model_documentation_export(format, options)?;
+    let count = made.pages.to_string();
+    Ok((made.bytes, i18n::trf(message, &[("pages", &count)])))
 }
 
 fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool, png_scale: f64, png_transparent: bool, marks: Option<&layoutcraft_engine::pdf::PageMarks>) -> Result<(Vec<u8>, String), String> {
     if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc" | "pdf-model-doc") {
-        return desktop_export_model(engine, ext, &layoutcraft_engine::bpmn_model_docs::BpmnModelDocOptions::default());
+        return desktop_export_model(engine, ext, &BpmnModelDocOptions::default());
     }
     if ext == "pdf" {
         engine.export_pdf(2.0).map(|p| {

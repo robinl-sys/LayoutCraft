@@ -198,6 +198,7 @@ Model documentation, Model elements (File page Export pane, 2026-12-24): ordinar
 Model documentation pages and style, Pages and title..., Classic (serif) (Export pane wizard, 2026-12-24): ordinary descriptive words for choosing pages, title and style of the model-wide documentation; no register or common-use search was run, so they are kept by the reading check only.
 Model documentation (PDF) (Export pane, 2026-12-24): ordinary descriptive words for the model-wide PDF export; no register or common-use search was run, so it is kept by the reading check only.
 Elements (chosen of total), Elements on page, All elements, No elements, Hide elements (Export pane wizard, 2026-12-24): ordinary descriptive words for choosing per-page elements of the model-wide documentation; no register or common-use search was run, so they are kept by the reading check only.
+--publish-doc, publish.log (command line, 2026-12-24): ordinary descriptive words for batch documentation publishing; no register or common-use search was run, so they are kept by the reading check only.
 BPMN Properties (Process tab command, id `bpmnProps`, and window title): ordinary descriptive words for the selected BPMN element's properties
 and transforms; no register or common-use search was run (added 2026-12-24), so it is kept by the reading check only.
 Performers (Process tab command, id `bpmnPerformers`, and window title "BPMN Performers"): ordinary descriptive words for the BPMN performer and resource definitions and assignments; no register or common-use search was run (added 2026-12-24), so they are kept by the reading check only.
@@ -235,6 +236,7 @@ and "unclear" rows.
 | Model documentation pages and style, Pages and title..., Classic (serif) (Export pane wizard, 2026-12-24) | same | keep (ordinary words; register searches not run) |
 | Model documentation (PDF) (Export pane, 2026-12-24) | same | keep (ordinary words; register searches not run) |
 | Elements (chosen of total), Elements on page, All elements, No elements, Hide elements (Export pane wizard, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| --publish-doc, publish.log (command line, 2026-12-24) | same | keep (ordinary words; register searches not run) |
 | Not in UI yet: Quick Shapes, Dynamic Grid, Data Graphics, SmartShapes, Key Tips, Tell me, Mini toolbar, Snap & Glue, Re-Layout Page, Auto Align & Space | Frequent Shapes, Live Alignment Guides, Data Visuals, (none), Key hints, Command Search, Floating Toolbar, Snap and Attach, Rearrange Page, Tidy Alignment and Spacing | do not use the Microsoft name |
 
 ## 5. Searches not run

@@ -10,9 +10,8 @@ as not tried rather than implied.
 
 ## Product
 
-- **Review:** accept part of a batch of edits, and a review that outlives a restart.
-- **Diagrams in the app:** tables that can be created and edited on the page, and callouts and lists on the ribbon as well as the
-  shape menu.
+- **Review:** accept part of a batch of edits.
+- **Diagrams in the app:** tables that can be created and edited on the page.
 - **Printing:** header and footer marks in Print Preview and on pages exported as pictures, multi-page tiling onto several
   sheets, and paper size or orientation choice where the printer allows.
 - **Data:** a refresh that remembers which values came from a table, and data graphics authored as our own native object after

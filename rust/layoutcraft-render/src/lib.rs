@@ -17,7 +17,7 @@ mod fonts;
 
 pub use fonts::{first_font_name, font_substitution, scene_font_substitutions, installed_font_families, FontSubstitution};
 pub use hit::shape_paints_at;
-pub use png::{render_png, render_png_with, render_region_png, render_region_rgba, render_rgb, render_rgba, render_rgba_with, usvg_resolvers};
+pub use png::{render_png, render_png_overlaid, render_png_with, render_region_png, render_region_rgba, render_rgb, render_rgba, render_rgba_with, usvg_resolvers};
 pub use scene::{
     scene_from_document, scene_from_document_with_media, scene_from_document_with_options, shape_painted_bounds, SceneOptions, Point, Scene, SceneConnector, SceneImage,
     SceneHop, SceneItem, SceneParagraph, ScenePart, SceneRun, SceneShape, SceneText,

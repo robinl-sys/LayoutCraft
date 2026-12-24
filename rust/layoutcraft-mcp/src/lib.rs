@@ -175,7 +175,7 @@ impl Server {
     }
 
     /// Text of a table given as `csv` text or as a `path` below the root. An Excel workbook path (`.xlsx`, `.xlsm`, `.xltx`,
-    /// `.xltm`, `.xlsb`) becomes its first visible worksheet, or the worksheet named by `sheet`, as CSV text for the table import
+    /// `.xltm`, `.xlsb`, `.ods`) becomes its first visible worksheet, or the worksheet named by `sheet`, as CSV text for the table import
     /// and link data (engine `table_text_from_workbook`).
     fn table_text(&self, a: &Value) -> Result<String, String> {
         let sheet = a
@@ -188,7 +188,7 @@ impl Server {
         match (a.get("csv").and_then(Value::as_str), a.get("path")) {
             (Some(text), None) => {
                 if sheet.is_some() {
-                    return Err("sheet is only for an Excel workbook path (.xlsx, .xlsm, .xlsb)".into());
+                    return Err("sheet is only for an Excel workbook path (.xlsx, .xlsm, .xlsb, .ods)".into());
                 }
                 Ok(text.to_string())
             }
@@ -196,10 +196,10 @@ impl Server {
                 let full = self.inside(Some(path))?;
                 let bytes = std::fs::read(&full).map_err(|e| format!("could not read the table: {e}"))?;
                 let extension = full.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-                if ["xlsx", "xlsm", "xltx", "xltm", "xlsb"].contains(&extension.as_str()) {
+                if ["xlsx", "xlsm", "xltx", "xltm", "xlsb", "ods"].contains(&extension.as_str()) {
                     self.engine.table_text_from_workbook(&bytes, sheet)
                 } else if sheet.is_some() {
-                    Err("sheet is only for an Excel workbook path (.xlsx, .xlsm, .xlsb)".into())
+                    Err("sheet is only for an Excel workbook path (.xlsx, .xlsm, .xlsb, .ods)".into())
                 } else {
                     String::from_utf8(bytes).map_err(|_| "could not read the table: the file is not UTF-8 text (use an Excel workbook or a UTF-8 CSV file)".to_string())
                 }

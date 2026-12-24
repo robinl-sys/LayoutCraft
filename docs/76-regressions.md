@@ -44,7 +44,9 @@ Each entry has:
 - **Cause.** A loose-ended connector is stored as a straight line and turned at right angles only when the scene draws it. The app
   picked connectors, and drew their selection outline, from the stored route. It was believed that the two were the same line.
 - **Fix or current state.** The app takes the line from the scene (`drawn_connector_line`) for picking, the selection outline and
-  the new hover mark. The stored geometry is unchanged, so such a connector has no handles on its segments.
+  the new hover mark. Since later on 2026-12-24 the engine stores the right-angle route
+  itself (`loose_route` in `layoutcraft-vsdx`), so the two agree for connectors written now; files saved earlier keep the
+  straight geometry, which the app still handles through the drawn line.
 - **Check that would catch it.** `a_connector_with_a_loose_end_is_marked_and_picked_along_the_line_it_is_drawn_as` in
   `layoutcraft-app`.
 - **Cross-repository sync points.** None.

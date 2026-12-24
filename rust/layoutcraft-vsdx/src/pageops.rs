@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 
 use crate::writer::{attr, escape_attr, set_attr, write_package_edit};
+
+const APP: &str = "docProps/app.xml";
 use crate::{Error, Package, Result};
 
 const PAGES: &str = "visio/pages/pages.xml";
@@ -176,6 +178,75 @@ fn add_override(content_types: &mut String, part: &str) -> Result<()> {
     content_types.insert_str(at, &format!("<Override PartName='/{part}' ContentType='{PAGE_CONTENT_TYPE}'/>"));
     Ok(())
 }
+/// `write_package_edit` for an edit of the page list: the page titles in `docProps/app.xml` follow it.
+fn write_pages(package: &Package, extras: BTreeMap<String, Vec<u8>>, removed: &[String]) -> Result<Vec<u8>> {
+    let bytes = write_package_edit(package, extras, removed)?;
+    let (Ok(app), Ok(before)) = (package.text(APP), Pages::load(package)) else { return Ok(bytes) };
+    let written = Package::from_reader(std::io::Cursor::new(bytes.clone()))?;
+    let after = Pages::load(&written)?;
+    let names = |pages: &Pages, all: bool| pages.list.iter().filter(|page| all || !page.background).map(|page| page.name.clone()).collect::<Vec<_>>();
+    // the list in the file holds every page or only the foreground pages: whichever it matches now is what it gets
+    let updated = [true, false].into_iter().find_map(|all| retitled(app, &names(&before, all), &names(&after, all)));
+    match updated {
+        Some(app) => write_package_edit(&written, BTreeMap::from([(APP.to_string(), app.into_bytes())]), &[]),
+        None => Ok(bytes),
+    }
+}
+
+/// The text of each `<tag>` element inside `xml`, with the span of each element.
+fn elements<'a>(xml: &'a str, tag: &str) -> Vec<(std::ops::Range<usize>, &'a str)> {
+    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(start) = xml[from..].find(&open).map(|at| from + at) {
+        let Some(end) = xml[start..].find(&close).map(|at| start + at) else { break };
+        from = end + close.len();
+        found.push((start..from, &xml[start + open.len()..end]));
+    }
+    found
+}
+
+fn plain(text: &str) -> String {
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+/// `app.xml` with the titles of the section that lists `old` (in any order) replaced by `new`; `None` when nothing changes or
+/// no section lists exactly those pages. The sections are named by `HeadingPairs` (a heading and a count each, the heading in
+/// the language of the program that wrote it), their titles follow each other in `TitlesOfParts`.
+fn retitled(app: &str, old: &[String], new: &[String]) -> Option<String> {
+    if old == new {
+        return None;
+    }
+    let part = |name: &str| Some(app.find(&format!("<{name}>"))?..app.find(&format!("</{name}>"))?);
+    let (heads, titles) = (part("HeadingPairs")?, part("TitlesOfParts")?);
+    let counts = elements(&app[heads.clone()], "vt:i4");
+    let entries = elements(&app[titles.clone()], "vt:lpstr");
+    let mut sorted_old = old.to_vec();
+    sorted_old.sort();
+    let mut first = 0_usize;
+    for (span, count) in counts {
+        let count: usize = count.trim().parse().ok()?;
+        let section = entries.get(first..first.checked_add(count)?)?;
+        first += count;
+        let mut listed: Vec<String> = section.iter().map(|(_, text)| plain(text)).collect();
+        listed.sort();
+        if count == 0 || listed != sorted_old {
+            continue;
+        }
+        let replaced: String = new.iter().map(|name| format!("<vt:lpstr>{}</vt:lpstr>", escape_attr(name))).collect();
+        let mut out = app.to_string();
+        // back to front, so that the earlier positions stay true
+        out.replace_range(titles.start + section.first()?.0.start..titles.start + section.last()?.0.end, &replaced);
+        let total = entries.len() - count + new.len();
+        let vector = titles.start + out[titles.start..].find("size=")? + "size=".len() + 1;
+        let digits = out[vector..].find(|c: char| !c.is_ascii_digit())?;
+        out.replace_range(vector..vector + digits, &total.to_string());
+        out.replace_range(heads.start + span.start..heads.start + span.end, &format!("<vt:i4>{}</vt:i4>", new.len()));
+        return Some(out);
+    }
+    None
+}
+
 
 /// Add an empty page after page `after` with the page sheet (size, scale, units) of that page. `name` None:
 /// "Page-N" for the first free N. Returns the new package bytes and the new page's index.
@@ -228,7 +299,7 @@ pub fn add_page(package: &Package, after: usize, name: Option<&str>) -> Result<(
     extras.insert(PAGES_RELS.to_string(), rels.into_bytes());
     extras.insert(part, EMPTY_PAGE.as_bytes().to_vec());
     extras.insert(CONTENT_TYPES.to_string(), content_types.into_bytes());
-    Ok((write_package_edit(package, extras, &[])?, after + 1))
+    Ok((write_pages(package, extras, &[])?, after + 1))
 }
 
 /// Remove page `index` with its part, its relationships and its content type. The last page cannot go.
@@ -274,7 +345,7 @@ pub fn delete_page(package: &Package, index: usize) -> Result<Vec<u8>> {
         }
     }
     let removed = vec![part.clone(), rels_part_of(&part)];
-    write_package_edit(package, extras, &removed)
+    write_pages(package, extras, &removed)
 }
 
 /// The value of attribute `name` in the first element of `text` that has it (for `Page=` in windows.xml).
@@ -310,7 +381,7 @@ pub fn rename_page(package: &Package, index: usize, name: &str) -> Result<Vec<u8
     xml.replace_range(page.start..open_end, &open);
     let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     extras.insert(PAGES.to_string(), xml.into_bytes());
-    write_package_edit(package, extras, &[])
+    write_pages(package, extras, &[])
 }
 
 /// Move page `from` so that it ends up at position `to` (0-based, in the order after the move).
@@ -318,7 +389,7 @@ pub fn move_page(package: &Package, from: usize, to: usize) -> Result<Vec<u8>> {
     let pages = Pages::load(package)?;
     let (from, to) = (pages.slot(from)?, pages.slot(to)?);
     if from == to {
-        return write_package_edit(package, BTreeMap::new(), &[]);
+        return write_pages(package, BTreeMap::new(), &[]);
     }
     let mut elements: Vec<String> = pages.list.iter().map(|p| pages.xml[p.start..p.end].to_string()).collect();
     let moved = elements.remove(from);
@@ -334,7 +405,7 @@ pub fn move_page(package: &Package, from: usize, to: usize) -> Result<Vec<u8>> {
     xml.push_str(&pages.xml[cursor..]);
     let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     extras.insert(PAGES.to_string(), xml.into_bytes());
-    write_package_edit(package, extras, &[])
+    write_pages(package, extras, &[])
 }
 
 /// Copy page `index` (its shapes, relationships and page sheet) to a new page right after it, called
@@ -377,7 +448,7 @@ pub fn duplicate_page(package: &Package, index: usize) -> Result<(Vec<u8>, usize
         extras.insert(rels_part_of(&new_part), package.entry(&rels_part).unwrap_or(&[]).to_vec());
     }
     let _ = escape_attr;
-    Ok((write_package_edit(package, extras, &[])?, index + 1))
+    Ok((write_pages(package, extras, &[])?, index + 1))
 }
 
 /// Smallest and largest page side the shell offers (inches), as for a new drawing.
@@ -423,7 +494,7 @@ pub fn set_page_size(package: &Package, index: usize, width: f64, height: f64) -
     xml.replace_range(page.start..page.end, &entry);
     let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     extras.insert(PAGES.to_string(), xml.into_bytes());
-    write_package_edit(package, extras, &[])
+    write_pages(package, extras, &[])
 }
 
 /// Set the line jump cells of page `index` (`LineJumpCode`, `LineJumpStyle`, `LineJumpFactorX`, `LineJumpFactorY` of its page sheet): the
@@ -464,7 +535,7 @@ pub fn set_line_jump(package: &Package, index: usize, jump: &layoutcraft_model::
     xml.replace_range(page.start..page.end, &entry);
     let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     extras.insert(PAGES.to_string(), xml.into_bytes());
-    write_package_edit(package, extras, &[])
+    write_pages(package, extras, &[])
 }
 
 /// The `<Section N='Layer'>` of page `index`'s page sheet as a byte range inside the whole `pages.xml` text (created, empty, at
@@ -525,7 +596,7 @@ pub fn add_layer(package: &Package, index: usize, name: &str) -> Result<(Vec<u8>
     xml.insert_str(end - "</Section>".len(), &row);
     let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     extras.insert(PAGES.to_string(), xml.into_bytes());
-    Ok((write_package_edit(package, extras, &[])?, ix))
+    Ok((write_pages(package, extras, &[])?, ix))
 }
 
 /// The switches of a layer that the model does not carry: whether new shapes go onto it, and whether shapes on it are
@@ -606,7 +677,7 @@ pub fn set_layer(package: &Package, index: usize, layer: u32, name: Option<&str>
     xml.replace_range(rs..re, &row);
     let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     extras.insert(PAGES.to_string(), xml.into_bytes());
-    write_package_edit(package, extras, &[])
+    write_pages(package, extras, &[])
 }
 
 /// Set the colour of layer `layer` of page `index`: `#rrggbb` (written like Visio writes an RGB layer colour) or `none` (255, no
@@ -627,7 +698,7 @@ pub fn set_layer_color(package: &Package, index: usize, layer: u32, color: &str)
     xml.replace_range(rs..re, &row);
     let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     extras.insert(PAGES.to_string(), xml.into_bytes());
-    write_package_edit(package, extras, &[])
+    write_pages(package, extras, &[])
 }
 
 /// Set the value of cell `name` of a layer row (the cell is added when the row has none).
@@ -699,7 +770,7 @@ pub fn delete_layer(package: &Package, index: usize, layer: u32) -> Result<Vec<u
     let mut extras: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     extras.insert(PAGES.to_string(), xml.into_bytes());
     extras.insert(part, out.into_bytes());
-    write_package_edit(package, extras, &[])
+    write_pages(package, extras, &[])
 }
 
 // ---- page and document sheets (read only) ------------------------------------------------------------------------------
@@ -793,7 +864,7 @@ fn edit_pages_xml(package: &Package, xml: String, extra: Option<(String, Vec<u8>
     if let Some((part, bytes)) = extra {
         extras.insert(part, bytes);
     }
-    write_package_edit(package, extras, &[])
+    write_pages(package, extras, &[])
 }
 
 /// Show background page `background` (its ID; `None` = no background) beneath shown page `index`.
@@ -1308,7 +1379,7 @@ pub fn apply_theme_page(package: &Package, name: &str, page: Option<usize>) -> R
             }
         }
     }
-    write_package_edit(package, extras, &removed)
+    write_pages(package, extras, &removed)
 }
 
 /// Choose variant `variant` (0 to 3) of the theme the drawing has (Design > Variants). Measured with probe-variants.ps1 (round 12): Visio keeps the variant in the two page sheet

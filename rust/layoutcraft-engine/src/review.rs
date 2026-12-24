@@ -53,6 +53,25 @@ impl Engine {
         Ok(())
     }
 
+    /// The Before drawing of the review going on, for a host that keeps it over a restart.
+    pub fn review_before_bytes(&self) -> Option<&[u8]> {
+        self.review.as_ref().map(|state| state.before.as_slice())
+    }
+
+    /// Take up a review again with the Before drawing `before`, kept from an earlier session: keeping or rejecting then covers
+    /// every difference between it and the drawing as it is now.
+    pub fn review_resume(&mut self, before: Vec<u8>) -> Result<(), String> {
+        if self.review.is_some() {
+            return Err("a review is already going on: keep or reject its changes first".to_string());
+        }
+        if self.document.is_none() {
+            return Err("no document".to_string());
+        }
+        Engine::default().open(before.clone()).map_err(|e| format!("could not read the Before drawing: {e}"))?;
+        self.review = Some(ReviewState { before, depth: self.undo_depth() });
+        Ok(())
+    }
+
     /// The review, or an error that also ends it when the edits since it began were undone away.
     fn review_state(&mut self) -> Result<ReviewState, String> {
         let state = self.review.clone().ok_or("no review is going on: start one first")?;

@@ -110,7 +110,8 @@ commands exist; a new button changes those lists, so say so in the pull request.
 - Shape effects are one preset each, without settings.
 - Container style: one plain look.
 - The text window shows bold, italic, underline, strike-through and a character's own colour (a colour under 3:1 against the
-  field is left out) since 2026-12-22, carried along while typing; size and font are still seen on the canvas only.
+  field is left out) since 2026-12-22, carried along while typing; a different size is shown
+  too (75 to 175 % of the field's text) since 2026-12-24; the font is still seen on the canvas only.
 
 ## Open decisions for the maintainer
 
@@ -132,7 +133,7 @@ lists above when it is picked.
   (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`, first visible or named worksheet; `layoutcraft-engine/src/workbook.rs`)
   are read for both the table import and the link; since 2026-12-21 the shape records the values the table wrote (`User.LCDataLink`)
   so linking again refreshes an older table value and keeps a value typed by hand (unless overwrite). There is no live source and no
-  separate refresh command beyond running the link again. Old `.xls` and `.ods` workbooks are not read yet.
+  separate refresh command beyond running the link again. `.ods` is read since 2026-12-24 (`layoutcraft-engine/src/ods.rs`; not tried with a file from another program); old `.xls` is not read yet.
 - Layout: connector route-style choice (P2): straight/right-angle built 2026-12-21 (session default); curved waits on a measured
   router under "Waiting on a decision" above. Automatic layout (layers along
   connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); since 2026-12-21
@@ -287,8 +288,13 @@ Tests: `layoutcraft-engine/tests/page_moves.rs` (move, copy, connector carried, 
   optional `keep` array; the Review window ticks each difference and has Keep selected differences. Tests: engine review tests `a_partial_keep_applies_only_the_chosen_differences_and_undo_brings_the_batch_back`,
   `a_partial_keep_of_an_added_connector_copies_its_glue_and_all_or_none_match_accept_and_reject`,
   `a_partial_keep_refuses_bad_positions_and_page_changes_leaving_the_review_going`; MCP `review_accept_with_keep_keeps_only_the_chosen_differences`; app `the_review_window_keeps_only_the_ticked_differences`.
-- **Not built:** marks for removed shapes on the canvas, a review that survives closing the app, and a review that starts by itself
+- **Not built:** marks for removed shapes on the canvas and a review that starts by itself
   when an assistant connects (the person starts it, or the assistant calls `review_begin`).
+
+**A review survives closing the app (2026-12-24, desktop).** When a review begins on a saved `.vsdx` drawing (or the drawing is
+saved as one while it runs) the Before drawing is kept in `reviews/` of the settings folder (`layoutcraft-app/src/reviewstore.rs`)
+and taken up again when that path is opened; keeping or rejecting deletes it. A drawing that was never saved, a review an
+assistant started over MCP and the browser build keep nothing. The copy is a full copy of the drawing as it was.
 
 ## A file changed on disk (todo T3-12 step 5)
 

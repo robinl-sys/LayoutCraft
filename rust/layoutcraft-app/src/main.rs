@@ -34,6 +34,7 @@ mod help;
 mod masteredit;
 mod mcpinfo;
 mod myshapes;
+mod reviewstore;
 mod print;
 mod quick_shapes;
 mod options;
@@ -7728,6 +7729,38 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(marked(&driver), "the line under the pointer is marked");
     }
 
+    #[test]
+    fn a_review_left_open_is_there_when_the_drawing_is_opened_again() {
+        let folder = std::env::temp_dir().join(format!("layoutcraft-review-{}", std::process::id()));
+        let drawing = folder.join("plan.vsdx");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut maker = layoutcraft_engine::Engine::new();
+        maker.new_blank(8.0, 6.0, false, "Plan").unwrap();
+        std::fs::write(&drawing, maker.export().unwrap()).unwrap();
+        let start = || {
+            let (mut driver, _) = Driver::new();
+            driver.app.review_dir = Some(folder.join("reviews"));
+            let ctx = driver.ctx.clone();
+            driver.app.dirty = false;
+            driver.app.load_bytes(&ctx, &drawing, std::fs::read(&drawing).unwrap());
+            driver
+        };
+        let mut first = start();
+        assert!(!first.app.engine.review_active());
+        let ctx = first.ctx.clone();
+        first.app.run_action(&ctx, None, Some(crate::Action::ReviewChanges));
+        first.app.engine.draw(0, 0, 1.0, 1.0, 2.0, 2.0).unwrap();
+        first.app.save();
+        drop(first);
+        let mut again = start();
+        assert!(again.app.engine.review_active(), "{}", again.app.status);
+        assert_eq!(again.app.engine.review_changes().unwrap().added, 1);
+        again.app.engine.review_accept().unwrap();
+        again.app.forget_kept_review();
+        assert!(!start().app.engine.review_active(), "a finished review is not kept");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     /// A drawing the browser read while the open one has unsaved changes waits for the discard question.
     #[test]
     fn a_chosen_file_over_unsaved_changes_asks_before_it_replaces_the_drawing() {
@@ -7959,8 +7992,8 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.texts("Resolution").is_empty() && !driver.texts("Transparent background (no paper colour)").is_empty(), "PNG shows its resolution and transparent background choices");
         let png = driver.app.engine.png(0, 2.0).unwrap().unwrap();
         assert!(png.starts_with(b"\x89PNG"), "the engine makes a PNG");
-        let clear = crate::desktop_export(&mut driver.app.engine, 0, "png", false, 96.0 / 96.0, true).expect("a transparent PNG").0;
-        let opaque = crate::desktop_export(&mut driver.app.engine, 0, "png", false, 96.0 / 96.0, false).expect("an opaque PNG").0;
+        let clear = crate::desktop_export(&mut driver.app.engine, 0, "png", false, 96.0 / 96.0, true, None).expect("a transparent PNG").0;
+        let opaque = crate::desktop_export(&mut driver.app.engine, 0, "png", false, 96.0 / 96.0, false, None).expect("an opaque PNG").0;
         assert!(clear.starts_with(b"\x89PNG") && opaque.starts_with(b"\x89PNG") && clear != opaque, "transparent and opaque pictures differ");
     }
 
@@ -7973,10 +8006,10 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(!driver.texts("Graphviz DOT (the current page: plain boxes, ellipses and diamonds as nodes, glued connectors as edges)").is_empty(), "the Export pane lists DOT");
         assert!(!driver.texts("GraphML (the current page: nodes with label and shape, glued connectors as edges)").is_empty(), "the Export pane lists GraphML");
-        let (dot, what) = crate::desktop_export(&mut driver.app.engine, 0, "dot", false, 2.0, false).expect("dot export");
+        let (dot, what) = crate::desktop_export(&mut driver.app.engine, 0, "dot", false, 2.0, false, None).expect("dot export");
         let dot = String::from_utf8(dot).unwrap();
         assert!(dot.starts_with("digraph G {") && dot.contains("label="), "{what}: {dot}");
-        let (graphml, what) = crate::desktop_export(&mut driver.app.engine, 0, "graphml", false, 2.0, false).expect("graphml export");
+        let (graphml, what) = crate::desktop_export(&mut driver.app.engine, 0, "graphml", false, 2.0, false, None).expect("graphml export");
         let graphml = String::from_utf8(graphml).unwrap();
         assert!(graphml.contains("<graphml") && graphml.contains("<node "), "{what}: {graphml}");
     }
@@ -7991,19 +8024,19 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.app.run_action(&ctx, None, Some(crate::Action::Export));
         driver.frames(3);
         assert!(!driver.texts("Process documentation (HTML: processes and pools, the diagram, an element table with lanes and documentation, notes and a glossary of the current page)").is_empty(), "the Export pane lists BPMN process documentation");
-        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "html-doc", false, 2.0, false).expect("process documentation export");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "html-doc", false, 2.0, false, None).expect("process documentation export");
         let html = String::from_utf8(bytes).unwrap();
         assert!(html.starts_with("<!doctype html>") && html.contains("<svg") && html.contains("Pack goods") && html.contains("Glossary"), "{what}: {html:.200}");
-        let (bytes, csv_what) = crate::desktop_export(&mut driver.app.engine, 0, "csv-doc", false, 2.0, false).expect("process elements export");
+        let (bytes, csv_what) = crate::desktop_export(&mut driver.app.engine, 0, "csv-doc", false, 2.0, false, None).expect("process elements export");
         let csv = String::from_utf8(bytes).unwrap();
         assert!(csv.starts_with("Name,Type,Pool / lane,Documentation\r\n") && csv.contains("Pack goods,"), "{csv_what}: {csv}");
-        let (bytes, xlsx_what) = crate::desktop_export(&mut driver.app.engine, 0, "xlsx-doc", false, 2.0, false).expect("process elements workbook");
+        let (bytes, xlsx_what) = crate::desktop_export(&mut driver.app.engine, 0, "xlsx-doc", false, 2.0, false, None).expect("process elements workbook");
         assert!(bytes.starts_with(b"PK"), "{xlsx_what}");
-        let (bytes, docx_what) = crate::desktop_export(&mut driver.app.engine, 0, "docx-doc", false, 2.0, false).expect("process Word document");
+        let (bytes, docx_what) = crate::desktop_export(&mut driver.app.engine, 0, "docx-doc", false, 2.0, false, None).expect("process Word document");
         assert!(bytes.starts_with(b"PK"), "{docx_what}");
-        let why = crate::desktop_export(&mut driver.app.engine, 0, "mmd-seq", false, 2.0, false).expect_err("a BPMN page has no lifelines");
+        let why = crate::desktop_export(&mut driver.app.engine, 0, "mmd-seq", false, 2.0, false, None).expect_err("a BPMN page has no lifelines");
         assert!(why.contains("no lifelines"), "{why}");
-        let why = crate::desktop_export(&mut driver.app.engine, 0, "mmd-class", false, 2.0, false).expect_err("a BPMN page has no classes");
+        let why = crate::desktop_export(&mut driver.app.engine, 0, "mmd-class", false, 2.0, false, None).expect_err("a BPMN page has no classes");
         assert!(why.contains("no classes"), "{why}");
         assert!(what.contains("process documentation"), "the status line says what was made: {what}");
     }
@@ -8017,7 +8050,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(driver.app.file_page_open() && driver.app.export_open);
         assert!(!driver.texts("Presentation (.pptx: every page as a slide picture, not editable shapes)").is_empty(), "the Export pane lists the presentation");
-        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pptx", false, 2.0, false).expect("the page exports as a presentation");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pptx", false, 2.0, false, None).expect("the page exports as a presentation");
         assert!(bytes.starts_with(b"PK"), "the export path writes a presentation package, not the fallback SVG");
         assert!(what.contains("slide(s)"), "the status line says what was made: {what}");
     }
@@ -8029,7 +8062,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let id = driver.app.engine.draw(0, 0, 9.1, 0.12, 10.85, 0.85).unwrap();
         driver.app.engine.edit(0, 8, &format!("{id}\nEdge text"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let export = |driver: &mut Driver| {
-            let (bytes, _) = crate::desktop_export(&mut driver.app.engine, 0, "svg", false, 2.0, false).expect("the page exports as SVG");
+            let (bytes, _) = crate::desktop_export(&mut driver.app.engine, 0, "svg", false, 2.0, false, None).expect("the page exports as SVG");
             String::from_utf8(bytes).unwrap()
         };
         let text_at = |svg: &str, span: &str| -> (String, String) {
@@ -8063,7 +8096,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(driver.app.file_page_open() && driver.app.export_open);
         assert!(!driver.texts("Mermaid flowchart (the current page: boxes, ellipses and diamonds as nodes, glued connectors as links)").is_empty(), "the Export pane lists Mermaid");
-        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "mmd", false, 2.0, false).expect("the page exports as Mermaid text");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "mmd", false, 2.0, false, None).expect("the page exports as Mermaid text");
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.starts_with("flowchart "), "the export path writes Mermaid flowchart text: {text}");
         assert!(text.contains("label"), "the shape text is in it");
@@ -11108,7 +11141,7 @@ mod file_dialog {
         if cfg!(test) {
             return None;
         }
-        run_ext(false, &crate::i18n::tr("filetype.open_a_table_file"), None, &crate::i18n::tr("filetype.csv_text_and_excel_workbook_files"), "csv;*.tsv;*.txt;*.xlsx;*.xlsm;*.xltx;*.xltm;*.xlsb")
+        run_ext(false, &crate::i18n::tr("filetype.open_a_table_file"), None, &crate::i18n::tr("filetype.csv_text_and_excel_workbook_files"), "csv;*.tsv;*.txt;*.xlsx;*.xlsm;*.xltx;*.xltm;*.xlsb;*.ods")
     }
 
     pub fn open() -> Option<PathBuf> {
@@ -11206,7 +11239,7 @@ mod file_dialog {
         if cfg!(test) {
             return None;
         }
-        FileDialog::new().set_title(&crate::i18n::tr("filetype.open_a_table_file")).add_filter(&crate::i18n::tr("filetype.csv_text_and_excel_workbook_files"), &["csv", "tsv", "txt", "xlsx", "xlsm", "xltx", "xltm", "xlsb"]).pick_file()
+        FileDialog::new().set_title(&crate::i18n::tr("filetype.open_a_table_file")).add_filter(&crate::i18n::tr("filetype.csv_text_and_excel_workbook_files"), &["csv", "tsv", "txt", "xlsx", "xlsm", "xltx", "xltm", "xlsb", "ods"]).pick_file()
     }
     pub fn save_ext(default_name: &str, label: &str, ext: &str) -> Option<PathBuf> {
         FileDialog::new().set_title(&crate::i18n::tr("filetype.export_as")).set_file_name(default_name).add_filter(label, &[ext]).save_file()
@@ -11530,7 +11563,7 @@ struct LinkWindow {
 }
 
 /// Text of a table file for the table windows: a CSV, TSV or TXT file as UTF-8 text, or the first worksheet of an Excel workbook
-/// (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`) as CSV text from the engine (`Engine::table_text_from_workbook`).
+/// (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`, `.ods`) as CSV text from the engine (`Engine::table_text_from_workbook`).
 fn table_file_text(engine: &Engine, path: &str) -> Result<String, String> {
     let path = path.trim();
     let bytes = std::fs::read(path).map_err(|error| i18n::trf("app.could_not_read_the_file", &[("error", &error.to_string())]))?;
@@ -11540,7 +11573,7 @@ fn table_file_text(engine: &Engine, path: &str) -> Result<String, String> {
 /// The text of the table file named `path` that holds `bytes`: a workbook's first sheet, or else UTF-8 text.
 fn table_bytes_text(engine: &Engine, path: &str, bytes: Vec<u8>) -> Result<String, String> {
     let extension = Path::new(path).extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-    if ["xlsx", "xlsm", "xltx", "xltm", "xlsb"].contains(&extension.as_str()) {
+    if ["xlsx", "xlsm", "xltx", "xltm", "xlsb", "ods"].contains(&extension.as_str()) {
         engine.table_text_from_workbook(&bytes, None)
     } else {
         String::from_utf8(bytes).map_err(|_| i18n::tr("app.the_file_is_not_utf_8"))
@@ -11873,7 +11906,7 @@ fn open_diagram_text(kind: &str, text: &str, name: &str) -> Result<(Engine, Stri
     Ok((engine, notice))
 }
 
-fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool, png_scale: f64, png_transparent: bool) -> Result<(Vec<u8>, String), String> {
+fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool, png_scale: f64, png_transparent: bool, marks: Option<&layoutcraft_engine::pdf::PageMarks>) -> Result<(Vec<u8>, String), String> {
     if ext == "pdf" {
         engine.export_pdf(2.0).map(|p| {
             let what = i18n::trf("app.page_s_as_vector_pages", &[("pages", &p.pages.to_string()), ("vector_pages", &p.vector_pages.to_string()), ("join", &(if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) }).to_string())]);
@@ -11938,7 +11971,7 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
             (made.csv.into_bytes(), i18n::trf("app.the_page_s_bpmn_elements_as", &[("notes", &notes.to_string())]))
         })
     } else if ext == "png" {
-        match engine.png_with_options(page, png_scale, png_transparent) {
+        match marks.map_or_else(|| engine.png_with_options(page, png_scale, png_transparent), |marks| engine.png_marked(page, png_scale, png_transparent, marks)) {
             Some(Ok(bytes)) => {
                 let dpi = (png_scale * 96.0).round() as u32;
                 let background = if png_transparent { i18n::tr("export.transparent_note") } else { String::new() };
@@ -11954,7 +11987,7 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
     } else if ext == "dxf" {
         engine.export_dxf(page).map(|d| (d.dxf.clone().into_bytes(), i18n::trf("app.polylines_circles_texts", &[("polylines", &d.polylines.to_string()), ("circles", &d.circles.to_string()), ("texts", &d.texts.to_string())])))
     } else {
-        match engine.svg_described(page, true) {
+        match marks.map_or_else(|| engine.svg_described(page, true), |marks| engine.svg_marked(page, marks)) {
             Some(Ok(text)) => Ok((text.into_bytes(), i18n::tr("app.the_page"))),
             Some(Err(error)) => Err(error),
             None => Err(i18n::tr("app.no_document")),
@@ -12400,6 +12433,10 @@ struct LayoutCraftApp {
     /// PNG export of the Export pane: resolution in dots per inch (96 = screen size) and whether the paper is left out.
     export_png_dpi: f64,
     export_png_transparent: bool,
+    /// Draw the header and footer of Print on an exported SVG or PNG picture.
+    export_marks: bool,
+    /// Where the Before drawing of an open review is kept over a restart; `None` keeps nothing.
+    review_dir: Option<PathBuf>,
     borders_open: bool,
     border_style: usize,
     border_title: String,
@@ -12719,6 +12756,8 @@ impl LayoutCraftApp {
             export_format: 0,
             export_png_dpi: 192.0,
             export_png_transparent: false,
+            export_marks: false,
+            review_dir: if cfg!(test) { None } else { settings::file("reviews") },
             borders_open: false,
             border_style: 0,
             border_title: String::new(),
@@ -12904,6 +12943,9 @@ impl LayoutCraftApp {
                 });
                 ui.checkbox(&mut self.export_png_transparent, i18n::tr("export.transparent"));
             }
+            if matches!(FORMATS[self.export_format].1, "svg" | "png") && !self.print_marks.is_empty() {
+                ui.checkbox(&mut self.export_marks, i18n::tr("export.header_and_footer"));
+            }
             ui.horizontal(|ui| {
                 if ui.button(i18n::tr("export.go")).clicked() {
                     go = true;
@@ -12927,7 +12969,8 @@ impl LayoutCraftApp {
             let page = self.page_index;
             let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
             let png_scale = (self.export_png_dpi / 96.0).clamp(0.5, 6.25);
-            let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent);
+            let marks = (self.export_marks && matches!(ext, "svg" | "png") && !self.print_marks.is_empty()).then(|| self.dated_marks());
+            let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent, marks.as_ref());
             let save_ext = match ext {
                 "html-doc" => "html",
                 "csv-doc" => "csv",
@@ -13426,6 +13469,36 @@ impl LayoutCraftApp {
         } else {
             i18n::trf("app.pages_of_file", &[("path", &path.display().to_string()), ("pages", &pages.to_string())])
         };
+        self.resume_kept_review();
+    }
+
+    /// Keep the Before drawing of an open review, so that the review is there when the drawing is opened again.
+    fn keep_review(&mut self) {
+        let (Some(root), Some(path), Some(before)) = (&self.review_dir, &self.loaded_path, self.engine.review_before_bytes()) else { return };
+        if saves_in_place(path) {
+            if let Err(error) = reviewstore::keep(root, path, before) {
+                self.status = i18n::trf("app.the_review_will_not_be_kept", &[("error", &error.to_string())]);
+            }
+        }
+    }
+
+    fn forget_kept_review(&mut self) {
+        if let (Some(root), Some(path)) = (&self.review_dir, &self.loaded_path) {
+            reviewstore::forget(root, path);
+        }
+    }
+
+    /// Take up the review kept for the drawing just opened.
+    fn resume_kept_review(&mut self) {
+        let (Some(root), Some(path)) = (&self.review_dir, &self.loaded_path) else { return };
+        if !saves_in_place(path) || self.engine.review_active() {
+            return;
+        }
+        if let Some(before) = reviewstore::kept(root, path) {
+            if self.engine.review_resume(before).is_ok() {
+                self.status = format!("{} {}", self.status, i18n::tr("app.the_review_is_still_open"));
+            }
+        }
     }
 
     /// A new empty drawing (one page, 11 x 8.5 in), as the web's New.
@@ -16202,6 +16275,7 @@ impl LayoutCraftApp {
                 self.baseline = self.engine.document.clone();
                 self.dirty = false;
                 self.status = i18n::trf("app.saved", &[("path", &path.display().to_string())]);
+                self.keep_review();
             }
             Err(error) => {
                 self.status = i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
@@ -22804,6 +22878,11 @@ impl eframe::App for LayoutCraftApp {
                             if look.bold {
                                 format.font_id.family = fonts::bold_family();
                             }
+                            if let Some(percent) = look.size {
+                                let ratio = f32::from(percent) / 100.0;
+                                format.font_id.size *= ratio;
+                                format.line_height = Some(line_height * ratio.max(1.0));
+                            }
                             format.italics = look.italic;
                             if look.underline {
                                 format.underline = egui::Stroke::new(1.0, format.color);
@@ -24000,6 +24079,7 @@ impl eframe::App for LayoutCraftApp {
             if let Some(chosen) = keep_some {
                 match self.engine.review_accept_partial(&chosen) {
                     Ok(_) => {
+                        self.forget_kept_review();
                         self.review_open = false;
                         self.review_pictures = None;
                         self.review_marks.clear();
@@ -24011,6 +24091,7 @@ impl eframe::App for LayoutCraftApp {
                 }
             } else if keep {
                 let result = self.engine.review_accept().map(|_| ());
+                self.forget_kept_review();
                 self.review_open = false;
                 self.review_pictures = None;
                 self.review_marks.clear();
@@ -24019,6 +24100,7 @@ impl eframe::App for LayoutCraftApp {
                 self.finish_edit(&ctx, result, &i18n::tr("edit.changes_kept"), selected);
             } else if reject {
                 let result = self.engine.review_reject().map(|_| ());
+                self.forget_kept_review();
                 self.review_open = false;
                 self.review_pictures = None;
                 self.review_marks.clear();
@@ -24026,6 +24108,7 @@ impl eframe::App for LayoutCraftApp {
                 self.review_error.clear();
                 self.finish_edit(&ctx, result, &i18n::tr("edit.changes_rejected"), None);
             } else if changes.is_err() {
+                self.forget_kept_review();
                 self.review_open = false;
                 self.review_pictures = None;
                 self.review_marks.clear();
@@ -24639,6 +24722,7 @@ impl LayoutCraftApp {
                                 self.review_keep.clear();
                                 self.review_error.clear();
                                 self.status = i18n::tr("app.review_started_the_drawing_as_it");
+                                self.keep_review();
                             }
                             Err(error) => self.status = i18n::trf("app.could_not_start_a_review", &[("error", &error.to_string())]),
                         }

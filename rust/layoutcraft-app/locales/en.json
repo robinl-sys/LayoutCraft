@@ -190,7 +190,7 @@
   "version.open": "Open {text}",
   "version.compare": "Compare version {number} with the drawing ({text})",
   "table.title": "Diagram from a table",
-  "table.intro": "Paste CSV text, or load a CSV, TSV or TXT file or an Excel workbook (.xlsx, .xlsm, .xlsb: first worksheet). One box per row; a parent column joins each row to its parent (several parents separated by ; or |). Extra columns become Shape Data; a parent that is not a row can name a shape already on the page. Up to 200 rows.",
+  "table.intro": "Paste CSV text, or load a CSV, TSV or TXT file or an Excel workbook (.xlsx, .xlsm, .xlsb, .ods: first worksheet). One box per row; a parent column joins each row to its parent (several parents separated by ; or |). Extra columns become Shape Data; a parent that is not a row can name a shape already on the page. Up to 200 rows.",
   "table.file": "File",
   "table.file_hint": "Path of a .csv, .txt or .xlsx file",
   "table.load": "Load",
@@ -238,7 +238,7 @@
   "report.save": "Save CSV…",
   "report.more": "... {count} more rows in the CSV",
   "link.title": "Link data to shapes",
-  "link.intro": "Paste CSV text, or load a CSV, TSV or TXT file or an Excel workbook (.xlsx, .xlsm, .xlsb: first worksheet). The first row names the columns. A shape whose text (or Shape Data field) is the key gets the other columns as Shape Data. A value the table wrote before is refreshed; a value changed by hand is kept, unless you overwrite.",
+  "link.intro": "Paste CSV text, or load a CSV, TSV or TXT file or an Excel workbook (.xlsx, .xlsm, .xlsb, .ods: first worksheet). The first row names the columns. A shape whose text (or Shape Data field) is the key gets the other columns as Shape Data. A value the table wrote before is refreshed; a value changed by hand is kept, unless you overwrite.",
   "link.file": "File",
   "link.file_hint": "Path of a .csv, .txt or .xlsx file",
   "link.load": "Load",
@@ -1402,7 +1402,7 @@
   "app.layoutcraft_could_not_start": "LayoutCraft could not start: {error}",
   "app.all_files": "All files (*.*)",
   "app.could_not_read_the_file": "Could not read the file: {error}",
-  "app.the_file_is_not_utf_8": "The file is not UTF-8 text. Use a comma, tab or semicolon separated text file, or an Excel workbook (.xlsx, .xlsm, .xlsb).",
+  "app.the_file_is_not_utf_8": "The file is not UTF-8 text. Use a comma, tab or semicolon separated text file, or an Excel workbook (.xlsx, .xlsm, .xlsb, .ods).",
   "app.none": "None",
   "app.drew_nodes_and_connections_from_the": "Drew {nodes} nodes and {connectors} connections from the {kind} file",
   "app.page_s_as_vector_pages": "{pages} page(s), {vector_pages} as vector pages{join}",
@@ -2238,5 +2238,10 @@
   "bpmnshape.Send task, compensation": "Send task, compensation",
   "bpmnshape.Service task, compensation": "Service task, compensation",
   "bpmnshape.Task, compensation": "Task, compensation",
-  "bpmnshape.User task, compensation": "User task, compensation"
+  "bpmnshape.User task, compensation": "User task, compensation",
+  "export.header_and_footer": "Header and footer (as set in Print)",
+  "connpoints.no_size": "This shape has no size to put a connection point on.",
+  "shortcuts.needs_ctrl_or_alt": "A shortcut needs Ctrl or Alt (a plain key or Shift+key types text).",
+  "app.the_review_is_still_open": "The review you started earlier is still open.",
+  "app.the_review_will_not_be_kept": "The review will not be there after a restart: {error}"
 }

@@ -1,4 +1,4 @@
-//! Excel workbooks (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`) for the table import and link data: the first visible worksheet (or one
+//! Excel workbooks (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`; OpenDocument `.ods` is read by `ods.rs`) for the table import and link data: the first visible worksheet (or one
 //! called by name) is turned into CSV text, so the column choices, preview, warnings and one undo step of `table_import` work the same.
 //! The workbook part is read by `craft-xlsx` (vendored from craft-libs), bounded by its package, XML and record limits.
 use craft_xlsx::{Limits, Package, SheetKind, Value, Visibility};
@@ -19,6 +19,9 @@ impl Engine {
 /// are skipped; a cell keeps its column place. Refused when the sheet is not a worksheet, has no such name, or has more than 200 rows
 /// of data or 64 columns.
 pub fn workbook_csv(bytes: &[u8], sheet: Option<&str>) -> Result<String, String> {
+    if crate::ods::is_ods(bytes) {
+        return Ok(csv(&crate::ods::rows(bytes, sheet)?));
+    }
     let mut package = Package::open(bytes, &Limits::default()).map_err(|error| format!("Could not read the workbook: {error}"))?;
     let workbook = package.workbook().map_err(|error| format!("Could not read the workbook: {error}"))?;
     let wanted = sheet.map(str::trim).filter(|name| !name.is_empty());
@@ -78,8 +81,12 @@ pub fn workbook_csv(bytes: &[u8], sheet: Option<&str>) -> Result<String, String>
     if too_many_rows {
         return Err(format!("the worksheet has more than {MAX_ROWS} rows of data; the most is {MAX_ROWS}"));
     }
+    Ok(csv(&rows))
+}
+
+fn csv(rows: &[Vec<String>]) -> String {
     let mut out = String::new();
-    for row in &rows {
+    for row in rows {
         for (column, field) in row.iter().enumerate() {
             if column > 0 {
                 out.push(',');
@@ -99,7 +106,7 @@ pub fn workbook_csv(bytes: &[u8], sheet: Option<&str>) -> Result<String, String>
         }
         out.push('\n');
     }
-    Ok(out)
+    out
 }
 
 /// What a cell shows for the diagram: text as it is, a number as a plain number (`2`, `2.5`), TRUE/FALSE, an error as its text, blank

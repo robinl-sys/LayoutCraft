@@ -241,7 +241,7 @@ impl ShortcutMap {
 /// A key captured for a shortcut: needs Ctrl or Alt (a plain key or Shift-only types text), then checked against the list.
 pub fn captured_binding(modifiers: egui::Modifiers, key: egui::Key) -> Result<Binding, String> {
     if !modifiers.ctrl && !modifiers.alt {
-        return Err("A shortcut needs Ctrl or Alt (a plain key or Shift+key types text).".to_string());
+        return Err(crate::i18n::tr("shortcuts.needs_ctrl_or_alt"));
     }
     Ok(Binding { ctrl: modifiers.ctrl, shift: modifiers.shift, alt: modifiers.alt, key })
 }

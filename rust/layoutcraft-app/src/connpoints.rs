@@ -59,7 +59,7 @@ impl LayoutCraftApp {
         let fraction = match self.box_fraction(&id, at) {
             Ok(fraction) => fraction,
             Err(why) => {
-                self.status = why.to_string();
+                self.status = why;
                 return;
             }
         };
@@ -69,9 +69,9 @@ impl LayoutCraftApp {
 
     /// The scene point `at` as fractions of the own box of shape `id` (from its lower left corner, before it is turned or
     /// flipped; the engine's `shape_fraction`), kept inside the box; or why the tool cannot place a point on that shape.
-    fn box_fraction(&self, id: &str, at: egui::Pos2) -> Result<(f64, f64), &'static str> {
+    fn box_fraction(&self, id: &str, at: egui::Pos2) -> Result<(f64, f64), String> {
         let (x, y) = (f64::from(at.x) / self.ppi(), self.page_height_in - f64::from(at.y) / self.ppi());
-        let (across, up) = self.engine.shape_fraction(self.page_index, id, x, y).map_err(|_| "This shape has no size to put a connection point on.")?;
+        let (across, up) = self.engine.shape_fraction(self.page_index, id, x, y).map_err(|_| crate::i18n::tr("connpoints.no_size"))?;
         Ok((across.clamp(0.0, 1.0), up.clamp(0.0, 1.0)))
     }
 

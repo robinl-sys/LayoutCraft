@@ -262,7 +262,7 @@ pub(crate) mod spooler {
     /// how many pages went to which printer.
     pub(crate) fn print(engine: &Engine, printer: Option<&str>, copies: u32, title: &str, marks: &PageMarks) -> Result<String, String> {
         let name = printer.map(str::to_string).or_else(default_printer).ok_or_else(|| crate::i18n::tr("print.there_is_no_printer_to_print"))?;
-        let count = engine.page_count().ok_or("no drawing is open")?;
+        let count = engine.page_count().ok_or_else(|| crate::i18n::tr("app.no_document"))?;
         let copies = copies.clamp(1, 99);
         let driver = wide("WINSPOOL");
         let device = wide(&name);
@@ -426,6 +426,15 @@ pub(crate) fn open_in_viewer(pdf: &[u8]) -> Result<PathBuf, String> {
 #[cfg(not(windows))]
 fn job_title(app: &super::LayoutCraftApp) -> String {
     app.loaded_path.as_ref().and_then(|path| path.file_name()).map_or_else(|| "drawing".to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+impl super::LayoutCraftApp {
+    /// The header and footer of Print with today's date for `{date}`.
+    pub(super) fn dated_marks(&self) -> layoutcraft_engine::pdf::PageMarks {
+        let mut marks = self.print_marks.clone();
+        marks.date = today();
+        marks
+    }
 }
 
 /// Today's date as YYYY-MM-DD (UTC), for the `{date}` of a header or footer.

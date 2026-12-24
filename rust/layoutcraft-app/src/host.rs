@@ -62,7 +62,7 @@ impl Pick {
             Pick::Stencil => ".vssx,.vss,.vsx",
             Pick::Model => ".json",
             Pick::Picture => ".png,.jpg,.jpeg,.gif,.bmp,.svg",
-            Pick::Table | Pick::LinkTable => ".csv,.tsv,.txt,.xlsx,.xlsm,.xltx,.xltm,.xlsb",
+            Pick::Table | Pick::LinkTable => ".csv,.tsv,.txt,.xlsx,.xlsm,.xltx,.xltm,.xlsb,.ods",
             Pick::Check | Pick::Repair => ".vsdx,.vstx,.vsdm,.vstm,.vssx",
             Pick::Compare => ".vsdx,.vstx,.vsdm,.vstm,.vsd,.vdx",
             Pick::NewTab => Pick::Drawing.accept(),

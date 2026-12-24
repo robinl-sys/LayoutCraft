@@ -11108,7 +11108,7 @@ mod file_dialog {
         if cfg!(test) {
             return None;
         }
-        run_ext(false, &crate::i18n::tr("filetype.open_a_table_file"), None, &crate::i18n::tr("filetype.csv_text_and_excel_workbook_files"), "csv;*.tsv;*.txt;*.xlsx;*.xlsm;*.xltx;*.xltm;*.xlsb")
+        run_ext(false, &crate::i18n::tr("filetype.open_a_table_file"), None, &crate::i18n::tr("filetype.csv_text_and_excel_workbook_files"), "csv;*.tsv;*.txt;*.xlsx;*.xlsm;*.xltx;*.xltm;*.xlsb;*.ods")
     }
 
     pub fn open() -> Option<PathBuf> {
@@ -11206,7 +11206,7 @@ mod file_dialog {
         if cfg!(test) {
             return None;
         }
-        FileDialog::new().set_title(&crate::i18n::tr("filetype.open_a_table_file")).add_filter(&crate::i18n::tr("filetype.csv_text_and_excel_workbook_files"), &["csv", "tsv", "txt", "xlsx", "xlsm", "xltx", "xltm", "xlsb"]).pick_file()
+        FileDialog::new().set_title(&crate::i18n::tr("filetype.open_a_table_file")).add_filter(&crate::i18n::tr("filetype.csv_text_and_excel_workbook_files"), &["csv", "tsv", "txt", "xlsx", "xlsm", "xltx", "xltm", "xlsb", "ods"]).pick_file()
     }
     pub fn save_ext(default_name: &str, label: &str, ext: &str) -> Option<PathBuf> {
         FileDialog::new().set_title(&crate::i18n::tr("filetype.export_as")).set_file_name(default_name).add_filter(label, &[ext]).save_file()
@@ -11530,7 +11530,7 @@ struct LinkWindow {
 }
 
 /// Text of a table file for the table windows: a CSV, TSV or TXT file as UTF-8 text, or the first worksheet of an Excel workbook
-/// (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`) as CSV text from the engine (`Engine::table_text_from_workbook`).
+/// (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`, `.ods`) as CSV text from the engine (`Engine::table_text_from_workbook`).
 fn table_file_text(engine: &Engine, path: &str) -> Result<String, String> {
     let path = path.trim();
     let bytes = std::fs::read(path).map_err(|error| i18n::trf("app.could_not_read_the_file", &[("error", &error.to_string())]))?;
@@ -11540,7 +11540,7 @@ fn table_file_text(engine: &Engine, path: &str) -> Result<String, String> {
 /// The text of the table file named `path` that holds `bytes`: a workbook's first sheet, or else UTF-8 text.
 fn table_bytes_text(engine: &Engine, path: &str, bytes: Vec<u8>) -> Result<String, String> {
     let extension = Path::new(path).extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-    if ["xlsx", "xlsm", "xltx", "xltm", "xlsb"].contains(&extension.as_str()) {
+    if ["xlsx", "xlsm", "xltx", "xltm", "xlsb", "ods"].contains(&extension.as_str()) {
         engine.table_text_from_workbook(&bytes, None)
     } else {
         String::from_utf8(bytes).map_err(|_| i18n::tr("app.the_file_is_not_utf_8"))

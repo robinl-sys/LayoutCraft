@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Table import and Link data to shapes read OpenDocument spreadsheets (`.ods`) too, in the app and over MCP.
 - A saved drawing's list of page titles (`docProps/app.xml`) follows added, renamed, moved and deleted pages.
 - A connector with a loose end is saved with the right-angle line you see, leaves its shape outwards, can have its segments dragged, and gets line jumps where it crosses another.
 - The connector under the pointer is marked with a wide soft line and a pointing hand, so you can see what a click selects.

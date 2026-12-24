@@ -132,7 +132,7 @@ lists above when it is picked.
   (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`, first visible or named worksheet; `layoutcraft-engine/src/workbook.rs`)
   are read for both the table import and the link; since 2026-12-21 the shape records the values the table wrote (`User.LCDataLink`)
   so linking again refreshes an older table value and keeps a value typed by hand (unless overwrite). There is no live source and no
-  separate refresh command beyond running the link again. Old `.xls` and `.ods` workbooks are not read yet.
+  separate refresh command beyond running the link again. `.ods` is read since 2026-12-24 (`layoutcraft-engine/src/ods.rs`; not tried with a file from another program); old `.xls` is not read yet.
 - Layout: connector route-style choice (P2): straight/right-angle built 2026-12-21 (session default); curved waits on a measured
   router under "Waiting on a decision" above. Automatic layout (layers along
   connectors, direction, spacing presets, one undo) is built in the engine, desktop and MCP (2026-12-17); since 2026-12-21

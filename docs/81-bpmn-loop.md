@@ -24,7 +24,7 @@ loop iteration: **BP-77** (dedicated BPMN element properties, reference and reus
 default/conditional flow markers), see [82](82-bpmn-properties.md).
 
 Iteration log:
-- 2026-12-24, iteration 2: **BP-77** built on branch `bpmn/properties-transforms` (PR to open), see [82](82-bpmn-properties.md); next: **BP-78**.
+- 2026-12-24, iteration 2: **BP-77** built on branch `bpmn/properties-transforms` (PR #361, stacked on #360), see [82](82-bpmn-properties.md); next: **BP-78**.
 
 Next loopable items, in a suggested order (each gets its own branch/PR and a loop note entry when built):
 

@@ -401,7 +401,7 @@ simulation defaults.
 - **Limits:** per-page export does not reflect edits on other pages of an opened file; linked import files must be beside the opened
   file; remaining partial loss notes stay; nothing was compared with Bizagi Modeler or Visio; see [85](85-bpmn-multipage.md).
 
-## Model-wide BPMN documentation (docs/86, BP-60/BP-80 five slices)
+## Model-wide BPMN documentation (docs/86, BP-60/BP-80 six slices)
 
 2026-12-24. Publishing selected pages of a drawing as one document, built from the per-page documentation builders.
 
@@ -432,12 +432,17 @@ simulation defaults.
   without a window: each to `<folder>/<name>.<ext>`, all pages and elements, with `<folder>/publish.log` (OK/ERROR per file and a
   summary), continue-on-error, exit codes 0/1/2. `BpmnModelDocFormat` and `Engine::bpmn_model_documentation_export` are the engine
   surface and the app Export path uses the same method.
+- **User style files (sixth slice, 2026-12-24):** `BpmnModelDocStyle::parse_json` reads a JSON style file (name, basedOn
+  `default`/`classic`, `serif`, and colours `paper`, `body`, `heading`, `muted`, `rule`, `grid`, `headFill` in `#rrggbb`), carried in
+  `BpmnModelDocOptions.custom_style` and applied to HTML CSS, Word heading styles and the PDF theme; bad fields/types/colours are
+  refused. The wizard has `Load style file...` and `Use a built-in style`; MCP `style` accepts an object or `styleFile`; CLI
+  `--publish-doc` accepts `--style-file`.
 - **App and MCP:** File > Export offers Model documentation (HTML/Word/PDF) and Model elements (CSV/Excel); without the wizard the
   app exports all pages in order. MCP `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx`
-  and `bpmn-model-pdf` accept optional `pages`, `title`, `style` and `elements` (`{page, ids}` list; xlsx/docx/pdf need a path). Tool
-  count stays 134.
-- **Limits:** no user-editable templates/styles yet; element selection filters tables only (not the diagram or process list) and
-  keeps table order; the batch CLI has no saved preferences, per-file options or web site tree; search is a plain substring filter
-  over rendered text; the PDF has no bookmarks, links or tagged structure and standard fonts only (characters outside Windows-1252
-  print as `?`); Word files were not opened in Word, the PDF was not opened in a viewer, and the HTML and wizard were not checked by
-  eye; see [86](86-bpmn-model-docs.md).
+  and `bpmn-model-pdf` accept optional `pages`, `title`, `style` (name or object), `styleFile` and `elements` (`{page, ids}` list;
+  xlsx/docx/pdf need a path). Tool count stays 134.
+- **Limits:** no Word `.dot`/`.docx` template files, logos or watermarks yet (style files are our own JSON palette/serif choice); element
+  selection filters tables only (not the diagram or process list) and keeps table order; the batch CLI has no saved preferences,
+  per-file options or web site tree; search is a plain substring filter over rendered text; the PDF has no bookmarks, links or tagged
+  structure and standard fonts only (characters outside Windows-1252 print as `?`); Word files were not opened in Word, the PDF was
+  not opened in a viewer, and the HTML and wizard were not checked by eye; see [86](86-bpmn-model-docs.md).

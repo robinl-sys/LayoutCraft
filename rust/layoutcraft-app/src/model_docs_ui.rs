@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use eframe::egui;
-use layoutcraft_engine::bpmn_model_docs::{BpmnModelDocElement, BpmnModelDocOptions};
+use layoutcraft_engine::bpmn_model_docs::{BpmnModelDocElement, BpmnModelDocOptions, BpmnModelDocStyle};
 use layoutcraft_engine::Engine;
 
 use crate::i18n;
@@ -19,8 +19,12 @@ pub(crate) struct ModelDocsWindow {
     revision: Option<String>,
     names: Vec<String>,
     pub title: String,
-    /// `default` or `classic`.
+    /// `default`, `classic` or `custom` (a loaded style).
     pub template: String,
+    /// The loaded user style; used when `template` is `custom`.
+    custom_style: Option<BpmnModelDocStyle>,
+    /// Why the last style file could not be read.
+    style_message: String,
     /// The selected page indexes, in publication order.
     pub order: Vec<usize>,
     /// Per page, the flow nodes and sequence flows the elements table can include.
@@ -98,13 +102,45 @@ impl ModelDocsWindow {
     pub(crate) fn template_name(&self) -> &str {
         if self.template == "classic" {
             "classic"
+        } else if self.template == "custom" && self.custom_style.is_some() {
+            "custom"
         } else {
             "default"
         }
     }
 
     pub(crate) fn style_text(&self) -> String {
-        self.style_label(self.template_name())
+        if self.template_name() == "custom" {
+            self.custom_style.as_ref().map_or_else(|| "Custom".to_string(), |style| style.name.clone())
+        } else {
+            self.style_label(self.template_name())
+        }
+    }
+
+    /// Reads a user style from JSON (see `BpmnModelDocStyle::parse_json`) and selects it; a bad file leaves the current style and
+    /// puts a message in the wizard.
+    pub(crate) fn load_style_text(&mut self, text: &str) -> Result<(), String> {
+        match BpmnModelDocStyle::parse_json(text) {
+            Ok(style) => {
+                self.custom_style = Some(style);
+                self.template = "custom".to_string();
+                self.style_message.clear();
+                Ok(())
+            }
+            Err(error) => {
+                self.style_message = i18n::trf("modeldocs.style_load_failed", &[("error", &error)]);
+                Err(error)
+            }
+        }
+    }
+
+    /// Drops the loaded user style and returns to the default built-in look.
+    pub(crate) fn clear_custom_style(&mut self) {
+        self.custom_style = None;
+        if self.template == "custom" {
+            self.template = "default".to_string();
+        }
+        self.style_message.clear();
     }
 
     fn style_label(&self, template: &str) -> String {
@@ -162,10 +198,12 @@ impl ModelDocsWindow {
 
     /// All choices in the form the engine takes.
     pub(crate) fn options(&self) -> BpmnModelDocOptions {
+        let custom = self.template_name() == "custom";
         BpmnModelDocOptions {
             pages: self.pages(),
             title: self.title_option().map(str::to_string),
-            style: self.template_name().to_string(),
+            style: if custom { "default".to_string() } else { self.template_name().to_string() },
+            custom_style: if custom { self.custom_style.clone() } else { None },
             elements: self.element_selection(),
         }
     }
@@ -184,12 +222,17 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut ModelDocsWindow, engine: &E
     let mut remove: Option<usize> = None;
     let mut add: Option<usize> = None;
     let mut reset = false;
+    let mut load_style = false;
+    let mut clear_custom_style = false;
     let names = window.names.clone();
     let order = window.order.clone();
     let choices = window.choices.clone();
     let mut excluded = window.excluded.clone();
     let mut expanded = window.expanded;
-    let style_labels = [("default", window.style_label("default")), ("classic", window.style_label("classic"))];
+    let mut style_labels: Vec<(String, String)> = vec![("default".to_string(), window.style_label("default")), ("classic".to_string(), window.style_label("classic"))];
+    if let Some(custom) = &window.custom_style {
+        style_labels.push(("custom".to_string(), custom.name.clone()));
+    }
     egui::Window::new(i18n::tr("modeldocs.title")).open(&mut open).collapsible(false).default_width(620.0).default_height(520.0).show(ctx, |ui| {
         ui.label(i18n::tr("modeldocs.intro"));
         egui::Grid::new("modeldocs-form").num_columns(2).show(ui, |ui| {
@@ -197,14 +240,25 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut ModelDocsWindow, engine: &E
             ui.add(egui::TextEdit::singleline(&mut window.title).desired_width(340.0));
             ui.end_row();
             ui.label(i18n::tr("modeldocs.style"));
-            let current = style_labels.iter().find(|(value, _)| *value == window.template_name()).map(|(_, label)| label.clone()).unwrap_or_else(|| window.style_label("default"));
+            let current = style_labels.iter().find(|(value, _)| value == window.template_name()).map(|(_, label)| label.clone()).unwrap_or_else(|| window.style_label("default"));
             egui::ComboBox::from_id_salt("modeldocs-style").selected_text(current).show_ui(ui, |ui| {
                 for (value, label) in &style_labels {
-                    ui.selectable_value(&mut window.template, value.to_string(), label);
+                    ui.selectable_value(&mut window.template, value.clone(), label);
                 }
             });
             ui.end_row();
         });
+        ui.horizontal(|ui| {
+            if ui.button(i18n::tr("modeldocs.style_load")).clicked() {
+                load_style = true;
+            }
+            if window.custom_style.is_some() && ui.button(i18n::tr("modeldocs.style_remove")).clicked() {
+                clear_custom_style = true;
+            }
+        });
+        if !window.style_message.is_empty() {
+            ui.label(&window.style_message);
+        }
         ui.separator();
         egui::ScrollArea::vertical().max_height(330.0).auto_shrink([false, false]).show(ui, |ui| {
             ui.label(egui::RichText::new(i18n::tr("modeldocs.pages")).strong());
@@ -300,6 +354,19 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut ModelDocsWindow, engine: &E
     window.open = open && !close;
     window.expanded = expanded;
     window.excluded = excluded;
+    if clear_custom_style {
+        window.clear_custom_style();
+    }
+    if load_style {
+        if let Some(path) = crate::file_dialog::open_style() {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    let _ = window.load_style_text(&text);
+                }
+                Err(error) => window.style_message = i18n::trf("modeldocs.style_load_failed", &[("error", &error.to_string())]),
+            }
+        }
+    }
     if reset {
         window.reset();
     }
@@ -382,5 +449,30 @@ mod tests {
         }
         assert!(window.options().elements.is_empty());
         assert!(!window.filters_elements());
+    }
+
+    #[test]
+    fn a_loaded_user_style_reaches_the_options_until_a_built_in_is_chosen() {
+        let mut window = ModelDocsWindow::default();
+        window.load_style_text(r##"{"name":"Brand","basedOn":"classic","serif":false,"heading":"#0B57A4"}"##).unwrap();
+        assert_eq!(window.template_name(), "custom");
+        assert_eq!(window.style_text(), "Brand");
+        let options = window.options();
+        assert_eq!(options.style, "default");
+        assert_eq!(options.custom_style.as_ref().map(|style| style.name.as_str()), Some("Brand"));
+        assert_eq!(options.custom_style.as_ref().map(|style| style.heading.as_str()), Some("#0b57a4"));
+        // A bad style file keeps the loaded style and shows the reason.
+        assert!(window.load_style_text(r#"{"heading":"red"}"#).is_err());
+        assert_eq!(window.style_text(), "Brand");
+        assert!(window.style_message.contains("heading"), "{}", window.style_message);
+        // Choosing a built-in style stops sending the custom style.
+        window.template = "classic".to_string();
+        assert_eq!(window.template_name(), "classic");
+        assert!(window.options().custom_style.is_none());
+        window.template = "custom".to_string();
+        window.clear_custom_style();
+        assert!(window.custom_style.is_none());
+        assert_eq!(window.template_name(), "default");
+        assert!(window.style_message.is_empty());
     }
 }

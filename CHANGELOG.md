@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- User documentation styles: load a JSON style file (name, base default or classic, serif choice and colours paper, body, heading, muted, rule, grid, headFill) in File > Export's `Pages and title...` wizard, by MCP `style` object or `styleFile`, or by `--publish-doc --style-file`; HTML, Word and PDF follow the custom look.
 - Batch BPMN documentation publisher: `layoutcraft-app --publish-doc <file>... --out <folder>` publishes `.bpmn`, `.bpm`, `.vsdx` and `.layoutcraft.json` files without a window as HTML, PDF, Word, CSV or Excel (default style or classic, optional title), writes `<folder>/publish.log`, continues past a failing file and exits 0/1/2.
 - Model-wide BPMN documentation element selection: choose per page which flow nodes and sequence flows appear in the elements tables of the HTML, Word, PDF, CSV and Excel exports (File > Export wizard's `Elements` checklist; MCP `export` `elements` argument); processes and the diagram stay complete.
 - Model-wide BPMN documentation PDF: one PDF with a cover, a section and embedded diagram picture per selected page, its elements table with repeated headers across pages, a glossary and page numbers, in the default or classic look; File > Export adds `Model documentation (PDF...)` and MCP `export` adds `bpmn-model-pdf`.

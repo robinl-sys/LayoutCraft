@@ -186,7 +186,7 @@ Rows where all three hosts have the feature are left out.
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
 | BPMN performers and resources | `bpmn_performers_page`, definition/assignment methods | Process > Performers window (2026-12-24) | same app (not tried) | `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers` (2026-12-24) |
 | BPMN multi-page export and data/collaboration drawing | `export_bpmn` per-page source merge, data I/O drawing | per-page export keeps other pages' elements in the model (2026-12-24) | same app (not tried) | through `export_bpmn`/`check_bpmn` (2026-12-24) |
-| Model-wide BPMN documentation (five slices) | `bpmn_model_documentation`, `bpmn_model_documentation_docx`, `bpmn_model_documentation_pdf`, `*_with_style`, `*_with_options`, `bpmn_model_documentation_elements`, `bpmn_model_documentation_export` | File > Export: model documentation HTML/Word/PDF and model elements CSV/Excel, `Pages and title...` wizard (title, `default`/`classic` style, ordered pages, per-page element checklist), and `--publish-doc` batch CLI (2026-12-24) | same app (not tried by hand) | through `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx`, `bpmn-model-pdf` with `pages`, `title`, `style`, `elements` (2026-12-24) |
+| Model-wide BPMN documentation (six slices) | `bpmn_model_documentation`, `bpmn_model_documentation_docx`, `bpmn_model_documentation_pdf`, `*_with_style`, `*_with_options`, `bpmn_model_documentation_elements`, `bpmn_model_documentation_export`, `BpmnModelDocStyle::parse_json` | File > Export: model documentation HTML/Word/PDF and model elements CSV/Excel, `Pages and title...` wizard (title, built-in or loaded style file, ordered pages, per-page element checklist), and `--publish-doc` batch CLI (`--style-file`) (2026-12-24) | same app (not tried by hand; style file chooser not tried) | through `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx`, `bpmn-model-pdf` with `pages`, `title`, `style` (name or object), `styleFile`, `elements` (2026-12-24) |
 
 Two notes for the people who change the hosts:
 
@@ -655,13 +655,14 @@ counts raw kept element ids. See [85](85-bpmn-multipage.md) and the MIWG table i
 
 ## Model-wide BPMN documentation (docs/86, 2026-12-24)
 
-First to fifth slices of BP-60/BP-80: File > Export offers Model documentation (HTML: process list, search, element anchors, deep
+First to sixth slices of BP-60/BP-80: File > Export offers Model documentation (HTML: process list, search, element anchors, deep
 links), Word (a section and picture per page) and PDF (cover, per-page sections, diagram pictures, elements table, glossary and
 page numbers), and Model elements CSV/Excel with a Page column; a `Pages and title...` wizard chooses title, `default`/`classic`
 style, page order and per-page elements; `layoutcraft-app --publish-doc <file>... --out <folder>` publishes batch documents on the
 command line. Engine calls in `layoutcraft-engine/src/bpmn_model_docs.rs` and `bpmn_model_pdf.rs` (including `*_with_style`,
-`*_with_options`, `bpmn_model_documentation_elements` and `bpmn_model_documentation_export`); MCP `export` gains `bpmn-model-doc`,
-`bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx` and `bpmn-model-pdf` with optional `pages`, `title`, `style` and `elements`.
+`*_with_options`, `bpmn_model_documentation_elements`, `bpmn_model_documentation_export` and `BpmnModelDocStyle`); MCP `export`
+gains `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx` and `bpmn-model-pdf` with optional `pages`, `title`,
+`style` (built-in name or style object), `styleFile` and `elements`.
 
 - **Built:** interactive single-file HTML with process list, search, element anchors/deep links, print CSS and the classic CSS
   overrides; Word document with one section, picture and table per selected page and classic heading styles; PDF with cover,
@@ -670,8 +671,11 @@ command line. Engine calls in `layoutcraft-engine/src/bpmn_model_docs.rs` and `b
   engine/MCP; refusals for bad selections/styles/element ids and drawings without a BPMN page; app wizard keeping choices out of the
   drawing with per-page element checklists; `--publish-doc` batch CLI (`.bpmn`, `.bpm`, `.vsdx`, `.layoutcraft.json`, five formats,
   `publish.log`, continue on error, exit codes 0/1/2).
-- **Not built:** user-editable templates/styles; element selection filters tables only, not the diagram or process list; the batch
-  CLI has no saved preferences, per-file options or web site tree; PDF has no bookmarks, links or tagged structure and only standard
-  fonts (text outside WinAnsi prints `?`).
+- **Built (sixth slice):** user style JSON files (`BpmnModelDocStyle`, `custom_style`) through the wizard `Load style file...` /
+  `Use a built-in style`, MCP `style` object / `styleFile` and CLI `--publish-doc --style-file`; HTML CSS, Word heading styles and
+  PDF theme follow the custom palette and serif choice; bad files show the reason.
+- **Not built:** Word `.dot`/`.docx` template files, logos or watermarks; element selection filters tables only, not the diagram or
+  process list; the batch CLI has no saved preferences, per-file options or web site tree; PDF has no bookmarks, links or tagged
+  structure and only standard fonts (text outside WinAnsi prints `?`).
 - **Not tried by hand** (no release build opened, wizard and HTML not checked by eye, PDF not opened in a viewer, Word not opened);
   covered by engine test `tests/bpmn_model_docs.rs`, PDF unit tests, MCP and app tests.

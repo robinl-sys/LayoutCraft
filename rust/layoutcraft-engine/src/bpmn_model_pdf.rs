@@ -7,6 +7,7 @@ use std::io::Write;
 
 use crate::bpmn::{BpmnDocumentation, GLOSSARY};
 use crate::bpmn_docs::AttributeDef;
+use crate::bpmn_model_docs::ModelDocStyleChoice;
 use crate::pdf::{build_pdf, PdfPageOut};
 use crate::svgpdf::{text_codes_lossy, text_width, PdfImage, PdfPage};
 use crate::Engine;
@@ -59,21 +60,15 @@ struct Theme {
     head_fill: Rgb,
 }
 
+fn rgb_text(text: &str) -> Rgb {
+    let hex = u32::from_str_radix(text.trim().trim_start_matches('#'), 16).unwrap_or(0);
+    rgb(hex)
+}
+
 impl Theme {
-    fn new(template: &str) -> Theme {
-        if template == "classic" {
-            Theme {
-                serif: true,
-                paper: rgb(0xfbfaf7),
-                body: rgb(0x17212b),
-                heading: rgb(0x12355b),
-                muted: rgb(0x4a5560),
-                rule: rgb(0x12355b),
-                grid: rgb(0x9aa9b8),
-                head_fill: rgb(0xe8eef5),
-            }
-        } else {
-            Theme {
+    fn new(look: &ModelDocStyleChoice<'_>) -> Theme {
+        match look {
+            ModelDocStyleChoice::Default => Theme {
                 serif: false,
                 paper: rgb(0xffffff),
                 body: rgb(0x111111),
@@ -82,7 +77,27 @@ impl Theme {
                 rule: rgb(0xcccccc),
                 grid: rgb(0xbbbbbb),
                 head_fill: rgb(0xf2f2f2),
-            }
+            },
+            ModelDocStyleChoice::Classic => Theme {
+                serif: true,
+                paper: rgb(0xfbfaf7),
+                body: rgb(0x17212b),
+                heading: rgb(0x12355b),
+                muted: rgb(0x4a5560),
+                rule: rgb(0x12355b),
+                grid: rgb(0x9aa9b8),
+                head_fill: rgb(0xe8eef5),
+            },
+            ModelDocStyleChoice::Custom(style) => Theme {
+                serif: style.serif,
+                paper: rgb_text(&style.paper),
+                body: rgb_text(&style.body),
+                heading: rgb_text(&style.heading),
+                muted: rgb_text(&style.muted),
+                rule: rgb_text(&style.rule),
+                grid: rgb_text(&style.grid),
+                head_fill: rgb_text(&style.head_fill),
+            },
         }
     }
 
@@ -531,8 +546,8 @@ fn table_headers(attrs: &[AttributeDef], any_performers: bool) -> Vec<String> {
     headers
 }
 
-pub(crate) fn model_pdf(engine: &Engine, title: &str, pages: &[ModelPdfPage<'_>], attrs: &[AttributeDef], any_performers: bool, template: &str) -> Result<Vec<u8>, String> {
-    let theme = Theme::new(template);
+pub(crate) fn model_pdf(engine: &Engine, title: &str, pages: &[ModelPdfPage<'_>], attrs: &[AttributeDef], any_performers: bool, look: &ModelDocStyleChoice<'_>) -> Result<Vec<u8>, String> {
+    let theme = Theme::new(look);
     let mut writer = Writer::new(engine, theme);
     writer.heading(title, 1);
     writer.intro("Model-wide process documentation made by LayoutCraft from the drawing, based on BPMN 2.0. It describes the diagrams; it is not an executable process and not a conformance claim.");

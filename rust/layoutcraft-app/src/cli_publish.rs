@@ -8,20 +8,21 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use layoutcraft_engine::bpmn_model_docs::{BpmnModelDocFormat, BpmnModelDocOptions, MODEL_DOC_STYLES};
+use layoutcraft_engine::bpmn_model_docs::{BpmnModelDocFormat, BpmnModelDocOptions, BpmnModelDocStyle, MODEL_DOC_STYLES};
 use layoutcraft_engine::Engine;
 
 pub(crate) const PUBLISH_DOC_FLAG: &str = "--publish-doc";
 
 pub(crate) const USAGE: &str = "Publish model-wide BPMN documentation for one or more files without a window.
 
-Usage: layoutcraft-app --publish-doc <file>... --out <folder> [--format html|pdf|docx|csv|xlsx] [--style default|classic] [--title <text>]
+Usage: layoutcraft-app --publish-doc <file>... --out <folder> [--format html|pdf|docx|csv|xlsx] [--style default|classic | --style-file <json>] [--title <text>]
 
 Inputs are .bpmn, .bpm (read-only), .vsdx or .layoutcraft.json files. Each is published to
 <folder>/<name>.<ext> with all pages and all elements in the chosen format (default html),
-style (default default) and optional title (default the drawing's name). <folder>/publish.log
-records every file and the summary; one failing file does not stop the others.
-Exit codes: 0 all published, 1 one or more files failed, 2 usage or output folder error.
+built-in style (default default) or user style JSON file (--style-file, see docs/86) and
+optional title (default the drawing's name). Give --style or --style-file, not both.
+<folder>/publish.log records every file and the summary; one failing file does not stop the
+others. Exit codes: 0 all published, 1 one or more files failed, 2 usage or output folder error.
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +31,7 @@ pub(crate) struct PublishRequest {
     pub out: PathBuf,
     pub format: BpmnModelDocFormat,
     pub style: String,
+    pub style_file: Option<PathBuf>,
     pub title: Option<String>,
 }
 
@@ -59,6 +61,8 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Parsed, String> {
     let mut out: Option<PathBuf> = None;
     let mut format_name = "html".to_string();
     let mut style = "default".to_string();
+    let mut style_given = false;
+    let mut style_file: Option<PathBuf> = None;
     let mut title: Option<String> = None;
     let mut index = 1usize;
     while index < args.len() {
@@ -84,7 +88,17 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Parsed, String> {
                 out = Some(PathBuf::from(value));
             }
             "--format" => format_name = option_value(args, &mut index, inline, "--format")?,
-            "--style" => style = option_value(args, &mut index, inline, "--style")?,
+            "--style" => {
+                style = option_value(args, &mut index, inline, "--style")?;
+                style_given = true;
+            }
+            "--style-file" => {
+                let value = option_value(args, &mut index, inline, "--style-file")?;
+                if value.trim().is_empty() {
+                    return Err("--style-file needs a file path".to_string());
+                }
+                style_file = Some(PathBuf::from(value));
+            }
             "--title" => title = Some(option_value(args, &mut index, inline, "--title")?),
             _ if flag.starts_with("--") => return Err(format!("unknown option \"{arg}\"")),
             _ => {
@@ -106,12 +120,15 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Parsed, String> {
         return Err("--out <folder> is required".to_string());
     };
     let format = BpmnModelDocFormat::parse(&format_name)?;
+    if style_given && style_file.is_some() {
+        return Err("give --style or --style-file, not both".to_string());
+    }
     let style = style.trim().to_string();
-    if !MODEL_DOC_STYLES.contains(&style.as_str()) {
+    if style_file.is_none() && !MODEL_DOC_STYLES.contains(&style.as_str()) {
         return Err(format!("unknown documentation style \"{style}\" (use default or classic)"));
     }
     let title = title.map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
-    Ok(Parsed::Run(PublishRequest { inputs, out, format, style, title }))
+    Ok(Parsed::Run(PublishRequest { inputs, out, format, style, style_file, title }))
 }
 
 fn stem_of(input: &Path) -> String {
@@ -130,7 +147,7 @@ fn stem_of(input: &Path) -> String {
     }
 }
 
-fn publish_one(input: &Path, request: &PublishRequest, outputs: &mut HashSet<PathBuf>) -> Result<(PathBuf, usize), String> {
+fn publish_one(input: &Path, request: &PublishRequest, custom_style: Option<&BpmnModelDocStyle>, outputs: &mut HashSet<PathBuf>) -> Result<(PathBuf, usize), String> {
     let metadata = std::fs::metadata(input).map_err(|error| format!("could not read the file: {error}"))?;
     if !metadata.is_file() {
         return Err("not a file".to_string());
@@ -152,7 +169,7 @@ fn publish_one(input: &Path, request: &PublishRequest, outputs: &mut HashSet<Pat
             _ => return Err("give a .bpmn, .bpm, .vsdx or .layoutcraft.json file".to_string()),
         }
     }
-    let options = BpmnModelDocOptions { pages: None, title: request.title.clone(), style: request.style.clone(), elements: Vec::new() };
+    let options = BpmnModelDocOptions { pages: None, title: request.title.clone(), style: request.style.clone(), custom_style: custom_style.cloned(), elements: Vec::new() };
     let made = engine.bpmn_model_documentation_export(request.format, &options)?;
     let output = request.out.join(format!("{stem}.{}", made.extension));
     if !outputs.insert(output.clone()) {
@@ -164,12 +181,19 @@ fn publish_one(input: &Path, request: &PublishRequest, outputs: &mut HashSet<Pat
 
 /// Publishes every input, writes `<out>/publish.log` and returns the counts. A missing output folder is created.
 pub(crate) fn run(request: &PublishRequest) -> Result<PublishSummary, String> {
+    let custom_style = match &request.style_file {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|error| format!("could not read the style file {}: {error}", path.display()))?;
+            Some(BpmnModelDocStyle::parse_json(&text)?)
+        }
+        None => None,
+    };
     std::fs::create_dir_all(&request.out).map_err(|error| format!("could not create the output folder {}: {error}", request.out.display()))?;
     let mut log = String::new();
     let (mut published, mut failed) = (0usize, 0usize);
     let mut outputs: HashSet<PathBuf> = HashSet::new();
     for input in &request.inputs {
-        match publish_one(input, request, &mut outputs) {
+        match publish_one(input, request, custom_style.as_ref(), &mut outputs) {
             Ok((output, pages)) => {
                 published += 1;
                 log.push_str(&format!("OK\t{}\t->\t{}\t{} page(s)\t{}\n", input.display(), output.display(), pages, request.format.name()));
@@ -237,7 +261,11 @@ mod tests {
         let Parsed::Run(request) = defaults else { panic!("expected a run") };
         assert_eq!(request.format, BpmnModelDocFormat::Html);
         assert_eq!(request.style, "default");
+        assert!(request.style_file.is_none());
         assert!(request.title.is_none());
+        let with_file = parse_args(&args(&["--publish-doc", "one.bpmn", "--out", "docs", "--style-file", "brand.json"])).unwrap();
+        let Parsed::Run(request) = with_file else { panic!("expected a run") };
+        assert_eq!(request.style_file, Some(PathBuf::from("brand.json")));
         assert!(matches!(parse_args(&args(&["--publish-doc", "--help"])).unwrap(), Parsed::Help));
     }
 
@@ -249,6 +277,9 @@ mod tests {
         assert!(parse_args(&args(&["--publish-doc", "one.bpmn", "--out", "docs", "--format", "doc"])).unwrap_err().contains("unknown documentation format"));
         assert!(parse_args(&args(&["--publish-doc", "one.bpmn", "--out", "docs", "--style", "neon"])).unwrap_err().contains("unknown documentation style"));
         assert!(parse_args(&args(&["--publish-doc", "one.bpmn", "--out", "docs", "--wat"])).unwrap_err().contains("unknown option"));
+        assert!(parse_args(&args(&["--publish-doc", "one.bpmn", "--out", "docs", "--style", "classic", "--style-file", "brand.json"])).unwrap_err().contains("not both"));
+        assert!(parse_args(&args(&["--publish-doc", "one.bpmn", "--out", "docs", "--style-file"])).unwrap_err().contains("needs a value"));
+        assert!(parse_args(&args(&["--publish-doc", "one.bpmn", "--out", "docs", "--style-file", " "])).unwrap_err().contains("file path"));
         assert!(parse_args(&args(&["one.bpmn", "--out", "docs"])).unwrap_err().contains("--publish-doc"));
     }
 

@@ -61,6 +61,43 @@ fn publish_doc_writes_the_chosen_format_and_exits_zero_when_all_succeed() {
 }
 
 #[test]
+fn publish_doc_uses_a_style_file_and_refuses_a_bad_one() {
+    let root = std::env::temp_dir().join(format!("lc-publish-doc-style-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("in")).unwrap();
+    std::fs::copy(fixtures().join("order-process.bpmn"), root.join("in/orders.bpmn")).unwrap();
+    let style = root.join("brand.json");
+    std::fs::write(&style, r##"{"name":"Brand","basedOn":"classic","serif":false,"heading":"#0B57A4","paper":"#FFFDF7"}"##).unwrap();
+    let out = root.join("out");
+    let result = Command::new(env!("CARGO_BIN_EXE_layoutcraft-app"))
+        .arg("--publish-doc")
+        .arg(root.join("in/orders.bpmn"))
+        .arg("--out")
+        .arg(&out)
+        .arg("--style-file")
+        .arg(&style)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&result.stderr));
+    let html = std::fs::read_to_string(out.join("orders.html")).unwrap();
+    assert!(html.contains("color:#0b57a4") && html.contains("background:#fffdf7") && html.contains("font-family:system-ui,sans-serif") && !html.contains("font-family:Georgia"), "{html:.300}");
+    let bad = root.join("bad-style.json");
+    std::fs::write(&bad, r##"{"heading":"red"}"##).unwrap();
+    let refused = Command::new(env!("CARGO_BIN_EXE_layoutcraft-app"))
+        .arg("--publish-doc")
+        .arg(root.join("in/orders.bpmn"))
+        .arg("--out")
+        .arg(root.join("out-bad"))
+        .arg("--style-file")
+        .arg(&bad)
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(2), "a bad style file is a usage error");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("heading"), "{}", String::from_utf8_lossy(&refused.stderr));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn publish_doc_reports_usage_errors_with_exit_code_two() {
     let missing_out = Command::new(env!("CARGO_BIN_EXE_layoutcraft-app")).args(["--publish-doc", "one.bpmn"]).output().unwrap();
     assert_eq!(missing_out.status.code(), Some(2));

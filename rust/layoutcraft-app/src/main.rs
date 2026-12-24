@@ -8096,6 +8096,11 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "csv-model-doc", &filtered).expect("filtered model elements");
         let csv = String::from_utf8(bytes).unwrap();
         assert_eq!(csv.lines().count(), 1, "{what}: {csv}");
+        let mut branded = model_options(Some("Branded"), Some(&[0]), "default");
+        branded.custom_style = Some(layoutcraft_engine::bpmn_model_docs::BpmnModelDocStyle::parse_json(r##"{"name":"Brand","heading":"#0B57A4","serif":false}"##).unwrap());
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", &branded).expect("custom style model documentation");
+        let html = String::from_utf8(bytes).unwrap();
+        assert!(html.contains("color:#0b57a4") && html.contains("font-family:system-ui,sans-serif") && !html.contains("font-family:Georgia"), "{what}: {html:.300}");
         let why = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", &model_options(None, None, "neon")).expect_err("an unknown style is refused");
         assert!(why.contains("unknown documentation style"), "{why}");
         // Opening the wizard shows its title, style and page controls and changes nothing in the drawing.
@@ -8105,6 +8110,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         driver.frames(3);
         assert!(!driver.texts("Model documentation pages and style").is_empty(), "the wizard window is shown");
         assert!(!driver.texts("Classic (serif)").is_empty(), "the wizard offers the classic style");
+        assert!(!driver.texts("Load style file...").is_empty(), "the wizard can load a user style file");
     }
 
     /// The Export window offers a presentation (.pptx), and the desktop export path writes a presentation package, not the SVG fallback.
@@ -11678,6 +11684,13 @@ mod file_dialog {
         }
         run_ext(false, &crate::i18n::tr("filetype.open_attributes"), None, &crate::i18n::tr("filetype.attributes_xml"), "xml")
     }
+
+    pub fn open_style() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        run_ext(false, &crate::i18n::tr("filetype.open_doc_style"), None, &crate::i18n::tr("filetype.doc_style_json"), "json")
+    }
 }
 
 /// In the browser there are no dialogs. A save answers with the suggested name, and the write that follows (`host::write_file`) becomes a
@@ -11699,6 +11712,7 @@ mod file_dialog {
     pub fn open_csv() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.choosing_a_table_file")); None }
     pub fn save_attributes(default_name: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
     pub fn open_attributes() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.opening_an_attributes_file")); None }
+    pub fn open_style() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.choosing_a_doc_style_file_here")); None }
 }
 
 #[cfg(not(any(windows, target_arch = "wasm32")))]
@@ -11783,6 +11797,12 @@ mod file_dialog {
             return None;
         }
         FileDialog::new().set_title(&crate::i18n::tr("filetype.open_attributes")).add_filter(&crate::i18n::tr("filetype.attributes_xml"), &["xml"]).pick_file()
+    }
+    pub fn open_style() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        FileDialog::new().set_title(&crate::i18n::tr("filetype.open_doc_style")).add_filter(&crate::i18n::tr("filetype.doc_style_json"), &["json"]).pick_file()
     }
 }
 

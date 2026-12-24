@@ -11,6 +11,172 @@ use crate::Engine;
 /// The built-in styles of the model-wide documentation: the default look and a classic serif look.
 pub const MODEL_DOC_STYLES: [&str; 2] = ["default", "classic"];
 
+/// A user-editable documentation style: a name, a serif or sans-serif text family and a palette of `#rrggbb` colours. Built from
+/// the built-in `default` or `classic` style, it changes the HTML CSS, the Word heading styles and the PDF fonts and colours while the
+/// content, selection rules and layout stay the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BpmnModelDocStyle {
+    pub name: String,
+    pub serif: bool,
+    pub paper: String,
+    pub body: String,
+    pub heading: String,
+    pub muted: String,
+    pub rule: String,
+    pub grid: String,
+    pub head_fill: String,
+}
+
+impl Default for BpmnModelDocStyle {
+    fn default() -> Self {
+        BpmnModelDocStyle::default_style()
+    }
+}
+
+fn valid_hex_color(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+impl BpmnModelDocStyle {
+    /// The built-in default look: sans-serif text, black headings and light grey rules and table headers.
+    pub fn default_style() -> BpmnModelDocStyle {
+        BpmnModelDocStyle {
+            name: "Default".to_string(),
+            serif: false,
+            paper: "#ffffff".to_string(),
+            body: "#111111".to_string(),
+            heading: "#111111".to_string(),
+            muted: "#444444".to_string(),
+            rule: "#cccccc".to_string(),
+            grid: "#bbbbbb".to_string(),
+            head_fill: "#f2f2f2".to_string(),
+        }
+    }
+
+    /// The built-in classic look: serif text, deep-blue headings and rules, warm paper and tinted table headers.
+    pub fn classic_style() -> BpmnModelDocStyle {
+        BpmnModelDocStyle {
+            name: "Classic".to_string(),
+            serif: true,
+            paper: "#fbfaf7".to_string(),
+            body: "#17212b".to_string(),
+            heading: "#12355b".to_string(),
+            muted: "#4a5560".to_string(),
+            rule: "#12355b".to_string(),
+            grid: "#9aa9b8".to_string(),
+            head_fill: "#e8eef5".to_string(),
+        }
+    }
+
+    /// Checks the name and every colour; a style constructed by hand is checked the same way as one read from JSON.
+    pub fn validate(&self) -> Result<(), String> {
+        let name = self.name.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err("the style name must be 1 to 80 characters".to_string());
+        }
+        for (field, value) in [
+            ("paper", &self.paper),
+            ("body", &self.body),
+            ("heading", &self.heading),
+            ("muted", &self.muted),
+            ("rule", &self.rule),
+            ("grid", &self.grid),
+            ("headFill", &self.head_fill),
+        ] {
+            if !valid_hex_color(value) {
+                return Err(format!("{field} must be a colour in #rrggbb form, not \"{value}\""));
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads a style file: a JSON object with optional `name` (1 to 80 characters), `basedOn` (`default` or `classic`), `serif`
+    /// (true or false) and colours `paper`, `body`, `heading`, `muted`, `rule`, `grid` and `headFill` in `#rrggbb` form. Missing
+    /// fields come from the base style; unknown fields, wrong types and bad colours are refused with a plain sentence.
+    pub fn parse_json(text: &str) -> Result<BpmnModelDocStyle, String> {
+        const FIELDS: [&str; 10] = ["name", "basedOn", "serif", "paper", "body", "heading", "muted", "rule", "grid", "headFill"];
+        let value: serde_json::Value = serde_json::from_str(text).map_err(|error| format!("the style file is not valid JSON: {error}"))?;
+        let object = value.as_object().ok_or("a style file must be a JSON object")?;
+        for key in object.keys() {
+            if !FIELDS.contains(&key.as_str()) {
+                return Err(format!("unknown style field \"{key}\" (use name, basedOn, serif, paper, body, heading, muted, rule, grid or headFill)"));
+            }
+        }
+        let mut style = match object.get("basedOn") {
+            None | Some(serde_json::Value::Null) => BpmnModelDocStyle::default_style(),
+            Some(serde_json::Value::String(base)) => match base.trim().to_ascii_lowercase().as_str() {
+                "default" => BpmnModelDocStyle::default_style(),
+                "classic" => BpmnModelDocStyle::classic_style(),
+                other => return Err(format!("unknown basedOn style \"{other}\" (use default or classic)")),
+            },
+            Some(_) => return Err("basedOn must be text (default or classic)".to_string()),
+        };
+        style.name = "Custom".to_string();
+        if let Some(value) = object.get("name") {
+            let name = value.as_str().ok_or("name must be text")?.trim();
+            if name.is_empty() || name.chars().count() > 80 {
+                return Err("the style name must be 1 to 80 characters".to_string());
+            }
+            style.name = name.to_string();
+        }
+        if let Some(value) = object.get("serif") {
+            style.serif = value.as_bool().ok_or("serif must be true or false")?;
+        }
+        let color = |key: &str| -> Result<Option<String>, String> {
+            match object.get(key) {
+                None => Ok(None),
+                Some(serde_json::Value::String(text)) if valid_hex_color(text) => Ok(Some(text.to_ascii_lowercase())),
+                Some(_) => Err(format!("{key} must be a colour in #rrggbb form")),
+            }
+        };
+        if let Some(value) = color("paper")? {
+            style.paper = value;
+        }
+        if let Some(value) = color("body")? {
+            style.body = value;
+        }
+        if let Some(value) = color("heading")? {
+            style.heading = value;
+        }
+        if let Some(value) = color("muted")? {
+            style.muted = value;
+        }
+        if let Some(value) = color("rule")? {
+            style.rule = value;
+        }
+        if let Some(value) = color("grid")? {
+            style.grid = value;
+        }
+        if let Some(value) = color("headFill")? {
+            style.head_fill = value;
+        }
+        style.validate()?;
+        Ok(style)
+    }
+}
+
+/// The resolved style of one export: a built-in look or a validated user style.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ModelDocStyleChoice<'a> {
+    Default,
+    Classic,
+    Custom(&'a BpmnModelDocStyle),
+}
+
+fn model_doc_style(options: &BpmnModelDocOptions) -> Result<ModelDocStyleChoice<'_>, String> {
+    if let Some(custom) = options.custom_style.as_ref() {
+        custom.validate()?;
+        return Ok(ModelDocStyleChoice::Custom(custom));
+    }
+    let template = options.style.trim();
+    match template {
+        "default" => Ok(ModelDocStyleChoice::Default),
+        "classic" => Ok(ModelDocStyleChoice::Classic),
+        _ => Err(format!("unknown documentation style \"{template}\" (use default or classic)")),
+    }
+}
+
 /// The choices for one model-wide documentation export: the pages and their order, the title, the style and per-page element
 /// selection. The default means every page in drawing order, the drawing's name, the `default` style and every element.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,8 +185,10 @@ pub struct BpmnModelDocOptions {
     pub pages: Option<Vec<usize>>,
     /// The document title; `None` or blank means the drawing's name or "Process documentation".
     pub title: Option<String>,
-    /// One of `MODEL_DOC_STYLES`; blank is refused.
+    /// One of `MODEL_DOC_STYLES`; blank is refused. Ignored when `custom_style` is set.
     pub style: String,
+    /// A user style (see `BpmnModelDocStyle::parse_json`) that overrides `style`; `None` uses the built-in style.
+    pub custom_style: Option<BpmnModelDocStyle>,
     /// `(page, element ids)` pairs restricting that page's elements table to the listed BPMN element ids (flow nodes and sequence
     /// flows). A page not listed includes every element; an empty id list includes none. Ids must be on the page and are listed
     /// once; pages must be among the selected pages.
@@ -29,7 +197,7 @@ pub struct BpmnModelDocOptions {
 
 impl Default for BpmnModelDocOptions {
     fn default() -> Self {
-        BpmnModelDocOptions { pages: None, title: None, style: "default".to_string(), elements: Vec::new() }
+        BpmnModelDocOptions { pages: None, title: None, style: "default".to_string(), custom_style: None, elements: Vec::new() }
     }
 }
 
@@ -93,7 +261,7 @@ pub struct BpmnModelDocExport {
 }
 
 fn model_doc_options(pages: Option<&[usize]>, title: Option<&str>, template: &str) -> BpmnModelDocOptions {
-    BpmnModelDocOptions { pages: pages.map(|list| list.to_vec()), title: title.map(str::to_string), style: template.to_string(), elements: Vec::new() }
+    BpmnModelDocOptions { pages: pages.map(|list| list.to_vec()), title: title.map(str::to_string), style: template.to_string(), custom_style: None, elements: Vec::new() }
 }
 
 /// The model-wide process documentation of the selected pages, in their order.
@@ -215,15 +383,25 @@ fn model_xlsx(pages: &[ModelPage], attrs: &[crate::bpmn_docs::AttributeDef], any
     table_xlsx(&table, &widths)
 }
 
-fn model_html(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::AttributeDef], any_performers: bool, template: &str) -> String {
+fn custom_html_css(style: &BpmnModelDocStyle) -> String {
+    let family = if style.serif { "Georgia,'Times New Roman',serif" } else { "system-ui,sans-serif" };
+    format!(
+        "body{{font-family:{family};line-height:1.5;color:{};background:{}}}h1,h2,h3{{color:{}}}h2{{border-bottom:2px solid {}}}.process-list a{{color:{}}}th{{background:{}}}th,td{{border-color:{}}}.diagram{{border-color:{}}}tr:target{{background:{};outline-color:{}}}",
+        style.body, style.paper, style.heading, style.heading, style.heading, style.head_fill, style.grid, style.grid, style.head_fill, style.heading
+    )
+}
+
+fn model_html(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::AttributeDef], any_performers: bool, look: &ModelDocStyleChoice<'_>) -> String {
     const CSS: &str = "body{font-family:system-ui,sans-serif;line-height:1.45;max-width:78rem;margin:0 auto;padding:1rem 1.25rem;color:#111;background:#fff}h1,h2,h3{line-height:1.2}h2{border-bottom:1px solid #ccc;padding-bottom:.25rem}nav.process-list ul{padding-left:1.25rem}.process-list a{color:#0b57a4;text-decoration:none}.process-list a:hover{text-decoration:underline}.toolbar{position:sticky;top:0;background:#fff;border-bottom:1px solid #ccc;padding:.6rem 0;display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;z-index:2}.toolbar input{min-width:16rem;padding:.35rem .5rem;font:inherit}table{border-collapse:collapse;width:100%;margin:.5rem 0 1.5rem}th,td{border:1px solid #bbb;padding:.35rem .5rem;text-align:left;vertical-align:top}th{background:#f2f2f2;position:sticky;top:3.1rem}tr:target{background:#fff6c9;outline:2px solid #f0b400}.diagram{overflow:auto;border:1px solid #bbb;padding:.5rem;background:#fff}.note{color:#444}.anchor{color:inherit;text-decoration:none}.anchor:hover{text-decoration:underline}section.page{margin-top:2rem}.page-link{font-size:.85em;color:#666;margin-left:.35rem}dl dt{font-weight:600;margin-top:.5rem}@media print{body{max-width:none;margin:0;padding:0}.toolbar{display:none}th{position:static}.diagram{overflow:visible;border:0;padding:0;break-inside:avoid}.diagram svg{max-width:100%;height:auto}tr{break-inside:avoid}thead{display:table-header-group}section.page{break-before:page}a{color:inherit;text-decoration:none}}";
     let mut html = String::new();
     html.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>");
     html.push_str(&escape_html(title));
     html.push_str(" - process documentation</title>\n<style>");
     html.push_str(CSS);
-    if template == "classic" {
-        html.push_str("body{font-family:Georgia,'Times New Roman',serif;line-height:1.55;color:#17212b;background:#fbfaf7}h1,h2,h3{color:#12355b}h2{border-bottom:2px solid #12355b}.process-list a{color:#12355b}th{background:#e8eef5}tr:target{background:#fff3c4;outline-color:#12355b}");
+    match look {
+        ModelDocStyleChoice::Default => {}
+        ModelDocStyleChoice::Classic => html.push_str("body{font-family:Georgia,'Times New Roman',serif;line-height:1.55;color:#17212b;background:#fbfaf7}h1,h2,h3{color:#12355b}h2{border-bottom:2px solid #12355b}.process-list a{color:#12355b}th{background:#e8eef5}tr:target{background:#fff3c4;outline-color:#12355b}"),
+        ModelDocStyleChoice::Custom(style) => html.push_str(&custom_html_css(style)),
     }
     html.push_str("</style>\n</head>\n<body>\n<header>\n<h1>");
     html.push_str(&escape_html(title));
@@ -323,7 +501,7 @@ fn png_side(png: &[u8], at: usize) -> Result<u32, String> {
     png.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).ok_or_else(|| "the page picture has no size".to_string())
 }
 
-fn model_docx(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::AttributeDef], pictures: &[Option<Vec<u8>>], template: &str) -> Result<Vec<u8>, String> {
+fn model_docx(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::AttributeDef], pictures: &[Option<Vec<u8>>], look: &ModelDocStyleChoice<'_>) -> Result<Vec<u8>, String> {
     let run = |text: &str, bold: bool| {
         let body = xml_text(text).split('\n').map(|line| format!("<w:t xml:space=\"preserve\">{}</w:t>", escape_html(line))).collect::<Vec<_>>().join("<w:br/>");
         format!("<w:r>{}{body}</w:r>", if bold { "<w:rPr><w:b/></w:rPr>" } else { "" })
@@ -400,13 +578,19 @@ fn model_docx(title: &str, pages: &[ModelPage], attrs: &[crate::bpmn_docs::Attri
     const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
     const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    let classic = template == "classic";
     let style = |id: &str, name: &str, size: u32| {
-        if classic {
-            format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Georgia\" w:hAnsi=\"Georgia\"/><w:b/><w:color w:val=\"12355B\"/><w:sz w:val=\"{}\"/></w:rPr></w:style>", size + 2)
-        } else {
-            format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"{size}\"/></w:rPr></w:style>")
-        }
+        let (serif, color, size) = match look {
+            ModelDocStyleChoice::Default => (false, None, size),
+            ModelDocStyleChoice::Classic => (true, Some("12355B".to_string()), size + 2),
+            ModelDocStyleChoice::Custom(style) => (
+                style.serif,
+                Some(style.heading.trim_start_matches('#').to_ascii_uppercase()),
+                if style.serif { size + 2 } else { size },
+            ),
+        };
+        let fonts = if serif { "<w:rFonts w:ascii=\"Georgia\" w:hAnsi=\"Georgia\"/>" } else { "" };
+        let color = color.map(|color| format!("<w:color w:val=\"{color}\"/>")).unwrap_or_default();
+        format!("<w:style w:type=\"paragraph\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr><w:rPr>{fonts}<w:b/>{color}<w:sz w:val=\"{size}\"/></w:rPr></w:style>")
     };
     let mut media: Vec<(String, Vec<u8>)> = Vec::new();
     let mut rels = format!("<Relationship Id=\"rId1\" Type=\"{RELS}/styles\" Target=\"styles.xml\"/>");
@@ -528,16 +712,13 @@ impl Engine {
         Ok((title, out))
     }
 
-    fn model_documentation_inputs(&self, options: &BpmnModelDocOptions) -> Result<(String, Vec<ModelPage>, Vec<crate::bpmn_docs::AttributeDef>, bool), String> {
-        let template = options.style.trim();
-        if !MODEL_DOC_STYLES.contains(&template) {
-            return Err(format!("unknown documentation style \"{template}\" (use default or classic)"));
-        }
+    fn model_documentation_inputs<'a>(&self, options: &'a BpmnModelDocOptions) -> Result<(ModelDocStyleChoice<'a>, String, Vec<ModelPage>, Vec<crate::bpmn_docs::AttributeDef>, bool), String> {
+        let look = model_doc_style(options)?;
         let (default_title, pages) = self.model_pages(options.pages.as_deref(), &options.elements)?;
         let title = options.title.as_deref().map(str::trim).filter(|title| !title.is_empty()).map(str::to_string).unwrap_or(default_title);
         let attrs = pages.iter().find(|page| !page.docs.attributes.is_empty()).map(|page| page.docs.attributes.clone()).unwrap_or_default();
         let any_performers = pages.iter().any(|page| page.docs.rows.iter().any(|row| !row.performers.is_empty()));
-        Ok((title, pages, attrs, any_performers))
+        Ok((look, title, pages, attrs, any_performers))
     }
 
     /// The flow nodes and sequence flows of `page` whose ids the model-wide documentation element selection accepts, in table
@@ -572,9 +753,8 @@ impl Engine {
     /// Pages left out of `elements` include every element; an empty id list includes none; unknown or duplicate ids and pages not
     /// in the selected pages are refused. Changes nothing.
     pub fn bpmn_model_documentation_with_options(&self, options: &BpmnModelDocOptions) -> Result<BpmnModelDocumentation, String> {
-        let (title, pages, attrs, any_performers) = self.model_documentation_inputs(options)?;
-        let template = options.style.trim();
-        let html = model_html(&title, &pages, &attrs, any_performers, template);
+        let (look, title, pages, attrs, any_performers) = self.model_documentation_inputs(options)?;
+        let html = model_html(&title, &pages, &attrs, any_performers, &look);
         let csv = model_csv(&pages, &attrs, any_performers);
         let xlsx = model_xlsx(&pages, &attrs, any_performers)?;
         Ok(BpmnModelDocumentation { title, pages: pages.iter().map(|page| page.name.clone()).collect(), html, csv, xlsx })
@@ -593,14 +773,13 @@ impl Engine {
 
     /// The model-wide Word document with full options (pages and order, title, built-in style and per-page element selection).
     pub fn bpmn_model_documentation_docx_with_options(&self, options: &BpmnModelDocOptions) -> Result<Vec<u8>, String> {
-        let (title, pages, attrs, _any_performers) = self.model_documentation_inputs(options)?;
-        let template = options.style.trim();
+        let (look, title, pages, attrs, _any_performers) = self.model_documentation_inputs(options)?;
         let mut pictures = Vec::new();
         for page in &pages {
             let png = self.png_with_options(page.page, 2.0, false).ok_or_else(|| format!("page {} has no picture", page.page + 1))??;
             pictures.push(Some(png));
         }
-        model_docx(&title, &pages, &attrs, &pictures, template)
+        model_docx(&title, &pages, &attrs, &pictures, &look)
     }
 
     /// The model-wide process documentation as one PDF: a cover page (title, note, process list), then one section per selected
@@ -618,13 +797,12 @@ impl Engine {
 
     /// The model-wide PDF document with full options (pages and order, title, built-in style and per-page element selection).
     pub fn bpmn_model_documentation_pdf_with_options(&self, options: &BpmnModelDocOptions) -> Result<Vec<u8>, String> {
-        let (title, pages, attrs, any_performers) = self.model_documentation_inputs(options)?;
-        let template = options.style.trim();
+        let (look, title, pages, attrs, any_performers) = self.model_documentation_inputs(options)?;
         let input: Vec<crate::bpmn_model_pdf::ModelPdfPage<'_>> = pages
             .iter()
             .map(|page| crate::bpmn_model_pdf::ModelPdfPage { page: page.page, name: &page.name, docs: &page.docs })
             .collect();
-        crate::bpmn_model_pdf::model_pdf(self, &title, &input, &attrs, any_performers, template)
+        crate::bpmn_model_pdf::model_pdf(self, &title, &input, &attrs, any_performers, &look)
     }
 
     /// Model-wide documentation in one of the five formats with the given options: the same bytes, included page count and file

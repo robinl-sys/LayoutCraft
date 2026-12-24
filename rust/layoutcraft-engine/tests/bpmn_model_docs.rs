@@ -3,7 +3,7 @@
 use std::io::Read;
 
 use layoutcraft_engine::bpmn_docs::AttributeDef;
-use layoutcraft_engine::bpmn_model_docs::{BpmnModelDocFormat, BpmnModelDocOptions};
+use layoutcraft_engine::bpmn_model_docs::{BpmnModelDocFormat, BpmnModelDocOptions, BpmnModelDocStyle};
 use layoutcraft_engine::Engine;
 use serde_json::json;
 
@@ -239,6 +239,7 @@ fn model_wide_documentation_selects_elements_per_page_across_html_word_pdf_and_t
         pages: Some(vec![1, 0]),
         title: Some("Pick".to_string()),
         style: "default".to_string(),
+        custom_style: None,
         elements: vec![(0, vec!["Task_Check".to_string()]), (1, vec!["Task_Ship".to_string(), "F_Ship_1".to_string()])],
     };
     let doc = engine.bpmn_model_documentation_with_options(&options).unwrap();
@@ -300,6 +301,62 @@ fn model_wide_documentation_selects_elements_per_page_across_html_word_pdf_and_t
             BpmnModelDocFormat::Pdf => assert!(bytes.starts_with(b"%PDF-1.4"), "pdf"),
         }
     }
+}
+
+#[test]
+fn user_style_json_changes_the_html_word_and_pdf_look() {
+    let engine = model_engine();
+    let style = BpmnModelDocStyle::parse_json(
+        r##"{"name":"Brand","basedOn":"classic","serif":false,"heading":"#0B57A4","paper":"#FFFDF7","headFill":"#EEF4FF","grid":"#88AACC","body":"#222222","muted":"#555555","rule":"#0B57A4"}"##,
+    )
+    .unwrap();
+    assert_eq!(style.name, "Brand");
+    assert!(!style.serif);
+    assert_eq!(style.heading, "#0b57a4");
+    assert_eq!(style.paper, "#fffdf7");
+    let base = BpmnModelDocStyle::parse_json("{}").unwrap();
+    assert_eq!(base.name, "Custom");
+    assert_eq!(base, BpmnModelDocStyle { name: "Custom".to_string(), ..BpmnModelDocStyle::default_style() });
+    let classic = BpmnModelDocStyle::parse_json(r#"{"basedOn":"classic"}"#).unwrap();
+    assert!(classic.serif && classic.heading == "#12355b" && classic.name == "Custom");
+    assert!(BpmnModelDocStyle::parse_json("[]").unwrap_err().contains("JSON object"));
+    assert!(BpmnModelDocStyle::parse_json(r#"{"unknown":1}"#).unwrap_err().contains("unknown style field"));
+    assert!(BpmnModelDocStyle::parse_json(r#"{"basedOn":"neon"}"#).unwrap_err().contains("basedOn"));
+    assert!(BpmnModelDocStyle::parse_json(r#"{"serif":"yes"}"#).unwrap_err().contains("serif"));
+    assert!(BpmnModelDocStyle::parse_json(r#"{"heading":"red"}"#).unwrap_err().contains("colour"));
+    assert!(BpmnModelDocStyle::parse_json(r##"{"paper":"#12345"}"##).unwrap_err().contains("colour"));
+    assert!(BpmnModelDocStyle::parse_json(r#"{"name":"   "}"#).unwrap_err().contains("name"));
+    let mut bad = BpmnModelDocStyle::default_style();
+    bad.paper = "blue".to_string();
+    assert!(bad.validate().unwrap_err().contains("paper"));
+
+    // The custom style overrides the built-in style name and reaches HTML, Word and PDF.
+    let options = BpmnModelDocOptions { pages: Some(vec![0]), custom_style: Some(style.clone()), style: "ignored".to_string(), ..BpmnModelDocOptions::default() };
+    let doc = engine.bpmn_model_documentation_with_options(&options).unwrap();
+    assert!(doc.html.contains("color:#222222") && doc.html.contains("background:#fffdf7") && doc.html.contains("h1,h2,h3{color:#0b57a4}"), "the custom CSS is in the HTML");
+    assert!(doc.html.contains("font-family:system-ui,sans-serif") && !doc.html.contains("font-family:Georgia"), "sans-serif custom style");
+    let docx = engine.bpmn_model_documentation_docx_with_options(&options).unwrap();
+    let styles = unzip_text(&docx, "word/styles.xml");
+    assert!(styles.contains("0B57A4") && !styles.contains("Georgia") && !styles.contains("12355B"), "{styles}");
+    let pdf = engine.bpmn_model_documentation_pdf_with_options(&options).unwrap();
+    let pdf_text = String::from_utf8_lossy(&pdf).to_string();
+    assert!(pdf_text.contains("0.043 0.341 0.643 rg") && !pdf_text.contains("/BaseFont /Times-Roman"), "the custom PDF uses sans-serif Helvetica and the heading colour");
+
+    let mut serif = style.clone();
+    serif.serif = true;
+    serif.heading = "#123456".to_string();
+    let serif_options = BpmnModelDocOptions { pages: Some(vec![0]), custom_style: Some(serif), ..BpmnModelDocOptions::default() };
+    let serif_docx = engine.bpmn_model_documentation_docx_with_options(&serif_options).unwrap();
+    let serif_styles = unzip_text(&serif_docx, "word/styles.xml");
+    assert!(serif_styles.contains("Georgia") && serif_styles.contains("123456"), "{serif_styles}");
+    let serif_pdf = engine.bpmn_model_documentation_pdf_with_options(&serif_options).unwrap();
+    let serif_text = String::from_utf8_lossy(&serif_pdf).to_string();
+    assert!(serif_text.contains("/BaseFont /Times-Roman") && serif_text.contains("0.071 0.204 0.337 rg"), "the custom serif PDF uses Times and the heading colour");
+
+    let mut broken = style.clone();
+    broken.grid = "blue".to_string();
+    let broken_options = BpmnModelDocOptions { pages: Some(vec![0]), custom_style: Some(broken), ..BpmnModelDocOptions::default() };
+    assert!(engine.bpmn_model_documentation_with_options(&broken_options).unwrap_err().contains("grid"), "a hand-built style is validated on use");
 }
 
 #[test]

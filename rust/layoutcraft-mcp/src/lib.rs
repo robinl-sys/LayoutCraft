@@ -2,7 +2,7 @@
 //! it is edited here, together with the tool it describes, and served as is. The retired Node server (last in commit c9aa852) had the same list.
 use std::path::{Component, Path, PathBuf};
 
-use layoutcraft_engine::bpmn_model_docs::BpmnModelDocOptions;
+use layoutcraft_engine::bpmn_model_docs::{BpmnModelDocOptions, BpmnModelDocStyle};
 use layoutcraft_engine::simulation::{SimulationLevel, SimulationOptions};
 use layoutcraft_engine::{ConnectorRouteStyle, EndTarget, Engine};
 use serde_json::{json, Value};
@@ -543,11 +543,29 @@ impl Server {
                         Some(Value::String(text)) => Some(text.clone()),
                         Some(_) => return Err("title must be text".into()),
                     };
-                    let style = match a.get("style") {
-                        None | Some(Value::Null) => "default".to_string(),
-                        Some(Value::String(text)) => text.clone(),
-                        Some(_) => return Err("style must be text (default or classic)".into()),
-                    };
+                    let style_value = a.get("style");
+                    let style_file = a.get("styleFile");
+                    if style_value.is_some_and(|value| !value.is_null()) && style_file.is_some_and(|value| !value.is_null()) {
+                        return Err("give either style or styleFile, not both".into());
+                    }
+                    let mut style = "default".to_string();
+                    let mut custom_style: Option<BpmnModelDocStyle> = None;
+                    if style_file.is_some_and(|value| !value.is_null()) {
+                        let shown = style_file.and_then(Value::as_str).map(str::trim).filter(|path| !path.is_empty()).ok_or("styleFile must be a file path below the root")?;
+                        let full = self.inside(Some(&json!(shown)))?;
+                        let text = std::fs::read_to_string(&full).map_err(|error| format!("could not read the style file {shown}: {error}"))?;
+                        custom_style = Some(BpmnModelDocStyle::parse_json(&text)?);
+                    } else {
+                        match style_value {
+                            None | Some(Value::Null) => {}
+                            Some(Value::String(text)) => style = text.clone(),
+                            Some(Value::Object(_)) => {
+                                let text = serde_json::to_string(style_value.unwrap_or(&Value::Null)).map_err(|error| error.to_string())?;
+                                custom_style = Some(BpmnModelDocStyle::parse_json(&text)?);
+                            }
+                            Some(_) => return Err("style must be default, classic, a style object or styleFile".into()),
+                        }
+                    }
                     let elements = match a.get("elements") {
                         None | Some(Value::Null) => Vec::new(),
                         Some(Value::Array(list)) => {
@@ -569,7 +587,7 @@ impl Server {
                         }
                         Some(_) => return Err("elements must be a list of {page, ids} objects".into()),
                     };
-                    Ok(BpmnModelDocOptions { pages, title, style, elements })
+                    Ok(BpmnModelDocOptions { pages, title, style, custom_style, elements })
                 };
                 if format == "bpmn-xlsx" || format == "bpmn-docx" {
                     let shown = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("an xlsx or docx export needs a path")?;
@@ -2466,6 +2484,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lc-bpmnmodeldocs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/public/bpmn/order-process.bpmn"), dir.join("in.bpmn")).unwrap();
+        std::fs::write(dir.join("brand-style.json"), r##"{"name":"Brand","basedOn":"classic","serif":false,"heading":"#0B57A4","paper":"#FFFDF7"}"##).unwrap();
         let mut s = Server::new(dir.clone());
         assert!(!call(&mut s, "import_bpmn", json!({"path":"in.bpmn"})).0);
         let (err, html) = call(&mut s, "export", json!({"format":"bpmn-model-doc","title":"Orders & Stock","pages":[0]}));
@@ -2499,7 +2518,16 @@ mod tests {
         assert!(pdf.starts_with(b"%PDF-1.4") && String::from_utf8_lossy(&pdf).contains("(Model PDF) Tj"), "{out}");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-pdf"})).0, "a model-wide PDF needs a path");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","style":"neon"})).0, "an unknown style is refused");
-        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","style":5})).0, "style must be text");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","style":5})).0, "style must be text or an object");
+        let (err, custom) = call(&mut s, "export", json!({"format":"bpmn-model-doc","style":{"name":"Brand","serif":false,"heading":"#0B57A4","paper":"#FFFDF7"}}));
+        assert!(!err && custom.contains("color:#0b57a4") && custom.contains("background:#fffdf7") && custom.contains("font-family:system-ui,sans-serif"), "{custom:.500}");
+        let (err, custom_file) = call(&mut s, "export", json!({"format":"bpmn-model-doc","styleFile":"brand-style.json"}));
+        assert!(!err && custom_file.contains("color:#0b57a4") && custom_file.contains("background:#fffdf7"), "{custom_file:.500}");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","style":{"heading":"red"}})).0, "a bad style colour is refused");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","style":{"wat":1}})).0, "an unknown style field is refused");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","styleFile":"../brand-style.json"})).0, "a style file outside the root is refused");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","styleFile":"missing-style.json"})).0, "a missing style file is refused");
+        assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","style":"classic","styleFile":"brand-style.json"})).0, "style and styleFile together are refused");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-docx"})).0, "a model-wide Word document needs a path");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","pages":[0,0]})).0, "a page selected twice is refused");
         assert!(call(&mut s, "export", json!({"format":"bpmn-model-doc","pages":[9]})).0, "a page that does not exist is refused");

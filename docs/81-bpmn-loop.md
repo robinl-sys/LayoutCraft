@@ -30,7 +30,7 @@ process and activity assignments, documentation columns, `.bpmn` resource roles 
 Iteration log:
 - 2026-12-24, iteration 2: **BP-77** built on branch `bpmn/properties-transforms` (PR #361, stacked on #360), see [82](82-bpmn-properties.md); next: **BP-78**.
 - 2026-12-24, iteration 3: **BP-78** built on branch `bpmn/connections` (PR #362, stacked on #361), see [83](83-bpmn-connections.md); next: **BP-79**.
-- 2026-12-24, iteration 4: **BP-79** built on branch `bpmn/performers` (PR to open), see [84](84-bpmn-performers.md); next: **BP-82**.
+- 2026-12-24, iteration 4: **BP-79** built on branch `bpmn/performers` (PR #363, stacked on #362), see [84](84-bpmn-performers.md); next: **BP-82**.
 
 Next loopable items, in a suggested order (each gets its own branch/PR and a loop note entry when built):
 

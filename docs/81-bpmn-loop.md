@@ -55,7 +55,7 @@ Iteration log:
 - 2026-12-24, iteration 9: **BP-60/BP-80 (fourth slice, element selection)** built on branch `bpmn/model-docs-elements` (PR #368, stacked on #367), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user templates, batch publisher)**.
 - 2026-12-24, iteration 10: **BP-60/BP-80 (fifth slice, batch CLI publisher)** built on branch `bpmn/model-docs-batch` (PR #369, stacked on #368), see [86](86-bpmn-model-docs.md); next: **BP-60/BP-80 remaining slice (user-editable templates/styles)**.
 - 2026-12-24, iteration 11: **BP-60/BP-80 (sixth slice, user style files)** built on branch `bpmn/model-docs-styles` (PR #370, stacked on #369), see [86](86-bpmn-model-docs.md); next: **BP-61/BP-62/BP-63 XPDL open/export slice (BP-81 is a product decision; BP-83 not loopable)**.
-- 2026-12-25, iteration 12: **BP-62 (XPDL 2.2 read-only import)** built on branch `bpmn/xpdl-import` (PR to open, stacked on #370), see [87](87-xpdl.md); next: **Visio BPMN-stencil mapping needs a measurement and fixtures; XPDL writing, `.bpm` writing and Word-style doc templates stay product decisions (BP-81 product decision; BP-83 not loopable)**.
+- 2026-12-25, iteration 12: **BP-62 (XPDL 2.2 read-only import)** built on branch `bpmn/xpdl-import` (PR #371, stacked on #370), see [87](87-xpdl.md); next: **Visio BPMN-stencil mapping needs a measurement and fixtures; XPDL writing, `.bpm` writing and Word-style doc templates stay product decisions (BP-81 product decision; BP-83 not loopable)**.
 
 Next loopable items, in a suggested order (each gets its own branch/PR and a loop note entry when built):
 

@@ -1,5 +1,5 @@
 //! How the characters of a shape's text look, for the Edit text window: bold, italic, underline, strike-through and a colour of
-//! their own, taken from the drawn text and carried along while the text is typed over. Size and font are not shown.
+//! their own and relative size, taken from the drawn text and carried along while the text is typed over. The font is not shown.
 use eframe::egui::Color32;
 use layoutcraft_render::SceneText;
 
@@ -11,6 +11,16 @@ pub(crate) struct Look {
     pub strike: bool,
     /// Set only when the characters have a colour other than the text's own.
     pub colour: Option<Color32>,
+    /// The size as a percentage of the text's own, within what the field can show; `None` for the text's own size.
+    pub size: Option<u16>,
+}
+
+/// The smallest and largest a character is shown in the field, in percent of the field's text size.
+const SIZE_RANGE: (f64, f64) = (75.0, 175.0);
+
+fn relative_size(own: Option<f64>, base: f64) -> Option<u16> {
+    let percent = (own? / base * 100.0).clamp(SIZE_RANGE.0, SIZE_RANGE.1).round() as u16;
+    (base > 0.0 && percent != 100).then_some(percent)
 }
 
 /// The drawn text of a block (paragraphs joined by line breaks) and the look of each of its characters.
@@ -29,6 +39,7 @@ pub(crate) fn of_block(block: &SceneText) -> (String, Vec<Look>) {
                 underline: run.underline.unwrap_or(block.underline),
                 strike: run.strike.unwrap_or(false),
                 colour: run.color.as_deref().filter(|colour| !colour.eq_ignore_ascii_case(&block.color)).and_then(|colour| Color32::from_hex(colour).ok()),
+                size: relative_size(run.font_size, block.font_size),
             };
             text.push_str(&run.text);
             looks.extend(run.text.chars().map(|_| look));
@@ -69,6 +80,14 @@ pub(crate) fn carried(before: &str, looks: &[Look], now: &str) -> Vec<Look> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_size_is_relative_to_the_text_and_kept_readable() {
+        assert_eq!(relative_size(Some(16.0), 16.0), None);
+        assert_eq!(relative_size(None, 16.0), None);
+        assert_eq!(relative_size(Some(20.0), 16.0), Some(125));
+        assert_eq!((relative_size(Some(96.0), 16.0), relative_size(Some(2.0), 16.0)), (Some(175), Some(75)));
+    }
 
     #[test]
     fn typing_keeps_the_look_of_what_stays_and_continues_the_one_before() {

@@ -22811,6 +22811,11 @@ impl eframe::App for LayoutCraftApp {
                             if look.bold {
                                 format.font_id.family = fonts::bold_family();
                             }
+                            if let Some(percent) = look.size {
+                                let ratio = f32::from(percent) / 100.0;
+                                format.font_id.size *= ratio;
+                                format.line_height = Some(line_height * ratio.max(1.0));
+                            }
                             format.italics = look.italic;
                             if look.underline {
                                 format.underline = egui::Stroke::new(1.0, format.color);

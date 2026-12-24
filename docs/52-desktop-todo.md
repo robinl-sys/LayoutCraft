@@ -110,7 +110,8 @@ commands exist; a new button changes those lists, so say so in the pull request.
 - Shape effects are one preset each, without settings.
 - Container style: one plain look.
 - The text window shows bold, italic, underline, strike-through and a character's own colour (a colour under 3:1 against the
-  field is left out) since 2026-12-22, carried along while typing; size and font are still seen on the canvas only.
+  field is left out) since 2026-12-22, carried along while typing; a different size is shown
+  too (75 to 175 % of the field's text) since 2026-12-24; the font is still seen on the canvas only.
 
 ## Open decisions for the maintainer
 

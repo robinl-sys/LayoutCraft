@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Edit text shows characters that are larger or smaller than the rest at a matching size (the font itself is still seen on the page only).
 - Export to SVG or PNG can draw the header and footer set in Print (a checkbox in the Export pane, off by default).
 - Table import and Link data to shapes read OpenDocument spreadsheets (`.ods`) too, in the app and over MCP.
 - A saved drawing's list of page titles (`docProps/app.xml`) follows added, renamed, moved and deleted pages.

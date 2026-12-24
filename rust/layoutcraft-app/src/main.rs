@@ -6076,6 +6076,48 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(driver.app.comment_author_edit.is_none());
     }
 
+    /// The Comments pane wraps its action buttons and fields, so it can be dragged narrower without snapping back to
+    /// the width of the longest row. Regression for the report "This popout snaps back when I want to make it narrower".
+    #[test]
+    fn comments_pane_wraps_its_controls_and_can_be_narrowed_without_snapping_back() {
+        let (mut driver, _) = Driver::new();
+        driver.app.comments_open = true;
+        driver.app.comment_text = "Check this wrapping".to_string();
+        driver.app.comment_author = "Grace Hopper".to_string();
+        driver.frames(4);
+        let add = *driver.texts("Add comment").first().expect("the Add comment button");
+        driver.click(add.center(), Modifiers::NONE);
+        driver.frames(4);
+        let title_before = *driver.texts("Comments").first().expect("the Comments heading");
+        assert!(title_before.left() > driver.width - 420.0, "the pane starts docked at the right: {title_before:?}");
+        let labels = ["Reply", "Edit comment", "Delete comment", "Resolve thread", "Edit author"];
+        let rows = |driver: &Driver| -> Vec<f32> {
+            let mut ys: Vec<f32> = labels.iter().map(|label| driver.texts(label).first().unwrap_or_else(|| panic!("no {label:?} button")).center().y).collect();
+            ys.sort_by(f32::total_cmp);
+            ys
+        };
+        let distinct = |ys: &[f32]| -> usize { ys.iter().map(|y| y.round() as i32).collect::<std::collections::BTreeSet<_>>().len() };
+        let default_rows = distinct(&rows(&driver));
+        assert!((1..=3).contains(&default_rows), "the five action buttons start in a few rows at the default width: {default_rows}");
+
+        // Drag the pane's left edge to make it 200 px wide (1400 - 200 = 1200 on the screen).
+        let handle = pos2(title_before.left() - 8.0, title_before.center().y + 120.0);
+        driver.drag(handle, pos2(driver.width - 200.0, handle.y));
+        driver.frames(6);
+        let title = *driver.texts("Comments").first().expect("the Comments heading");
+        assert!(title.left() > driver.width - 230.0, "the pane stayed narrow instead of snapping back: heading at {:?}", title.left());
+        let wrapped = rows(&driver);
+        assert!(distinct(&wrapped) > default_rows, "the action buttons take more rows once the pane is narrower ({default_rows} before): {wrapped:?}");
+        for label in labels {
+            let rect = *driver.texts(label).first().unwrap_or_else(|| panic!("no {label:?} button"));
+            assert!(rect.left() >= title.left() - 12.0 && rect.right() <= driver.width + 1.0, "{label:?} stays inside the narrow pane: {rect:?}");
+        }
+        // Several more frames do not widen it again (no content-driven snap-back).
+        driver.frames(6);
+        let title = *driver.texts("Comments").first().expect("the Comments heading");
+        assert!(title.left() > driver.width - 230.0, "the pane stays narrow after more frames: {:?}", title.left());
+    }
+
     #[test]
     fn a_shape_can_be_named_in_the_inspector() {
         let (mut driver, ids) = Driver::new();
@@ -18530,6 +18572,7 @@ impl LayoutCraftApp {
             let (mut save_author, mut cancel_author) = (false, false);
             egui::Panel::right("comments")
                 .default_size(340.0)
+                .min_size(180.0)
                 .resizable(true)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -18553,14 +18596,14 @@ impl LayoutCraftApp {
                             let shape = comment["shape"].as_str().map_or(i18n::tr("comments.the_page"), |shape| i18n::trf("comments.shape", &[("id", shape)]));
                             let author = comment["author"].as_str().unwrap_or("");
                             let head = if *depth > 0 { i18n::trf("comments.head_reply", &[("author", author), ("date", comment["date"].as_str().unwrap_or(""))]) } else { i18n::trf("comments.head", &[("author", author), ("shape", &shape), ("page", &page), ("date", comment["date"].as_str().unwrap_or(""))]) };
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(head).small().weak());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(egui::Label::new(egui::RichText::new(head).small().weak()).wrap());
                                 if comment["resolved"] == true {
                                     ui.label(egui::RichText::new(i18n::tr("comments.resolved")).small().strong());
                                 }
                             });
                             ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if ui.small_button(i18n::tr("comments.reply")).on_hover_text(i18n::trf("comments.reply_hint", &[("author", author)])).clicked() {
                                     reply_to = Some(id_of(comment));
                                 }
@@ -18582,13 +18625,13 @@ impl LayoutCraftApp {
                             });
                             if let Some((cid, name, initials)) = self.comment_author_edit.as_mut() {
                                 if *cid == id_of(comment) {
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         let name_label = ui.label(i18n::tr("comments.author"));
-                                        ui.add(egui::TextEdit::singleline(name).desired_width(160.0)).labelled_by(name_label.id);
+                                        ui.add(egui::TextEdit::singleline(name).desired_width(120.0)).labelled_by(name_label.id);
                                         let initials_label = ui.label(i18n::tr("comments.initials"));
-                                        ui.add(egui::TextEdit::singleline(initials).desired_width(60.0)).labelled_by(initials_label.id);
+                                        ui.add(egui::TextEdit::singleline(initials).desired_width(50.0)).labelled_by(initials_label.id);
                                     });
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         save_author = ui.add_enabled(!name.trim().is_empty() && !initials.trim().is_empty(), egui::Button::new(i18n::tr("comments.save_author"))).clicked();
                                         if ui.button(i18n::tr("comments.cancel_author")).clicked() {
                                             cancel_author = true;
@@ -18599,8 +18642,9 @@ impl LayoutCraftApp {
                             if let Some((parent, text)) = self.comment_reply.as_mut() {
                                 if *parent == id_of(comment) {
                                     let label = ui.label(i18n::tr("comments.your_reply"));
-                                    ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(360.0)).labelled_by(label.id);
-                                    ui.horizontal(|ui| {
+                                    let width = ui.available_width().clamp(60.0, 360.0);
+                                    ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(width)).labelled_by(label.id);
+                                    ui.horizontal_wrapped(|ui| {
                                         send_reply = ui.add_enabled(!text.trim().is_empty(), egui::Button::new(i18n::tr("comments.send_reply"))).clicked();
                                         if ui.button(i18n::tr("comments.cancel_reply")).clicked() {
                                             cancel_reply = true;
@@ -18614,24 +18658,27 @@ impl LayoutCraftApp {
                 }
                 if let Some((_, changed)) = self.comment_edit.as_mut() {
                     let label = ui.label(i18n::tr("comments.change_label"));
-                    ui.add(egui::TextEdit::multiline(changed).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
-                    ui.horizontal(|ui| {
+                    let width = ui.available_width().clamp(60.0, 400.0);
+                    ui.add(egui::TextEdit::multiline(changed).desired_rows(3).desired_width(width)).labelled_by(label.id);
+                    ui.horizontal_wrapped(|ui| {
                         save = ui.add_enabled(!changed.trim().is_empty(), egui::Button::new(i18n::tr("comments.save"))).clicked();
                         cancel = ui.button(i18n::tr("comments.cancel")).clicked();
                     });
                 } else {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let name_label = ui.label(i18n::tr("comments.your_name"));
-                        let response = ui.add(egui::TextEdit::singleline(&mut self.comment_author).desired_width(180.0)).labelled_by(name_label.id);
+                        let width = ui.available_width().clamp(60.0, 180.0);
+                        let response = ui.add(egui::TextEdit::singleline(&mut self.comment_author).desired_width(width)).labelled_by(name_label.id);
                         if response.changed() {
                             author_name_changed = true;
                         }
                     });
-                    let label = ui.label(match &self.selected {
+                    let new_label = ui.add(egui::Label::new(match &self.selected {
                         Some(id) => i18n::trf("comments.new_on_shape", &[("id", id)]),
                         None => i18n::tr("comments.new_on_page"),
-                    });
-                    ui.add(egui::TextEdit::multiline(&mut self.comment_text).desired_rows(3).desired_width(400.0)).labelled_by(label.id);
+                    }).wrap());
+                    let width = ui.available_width().clamp(60.0, 400.0);
+                    ui.add(egui::TextEdit::multiline(&mut self.comment_text).desired_rows(3).desired_width(width)).labelled_by(new_label.id);
                     if ui.add_enabled(!self.comment_text.trim().is_empty() && !self.comment_author.trim().is_empty(), egui::Button::new(i18n::tr("comments.add"))).clicked() {
                         add = true;
                     }

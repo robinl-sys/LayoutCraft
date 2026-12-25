@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Visio BPMN-stencil mapping: opening a `.vsdx` drawn with the Visio BPMN stencil maps its shapes to LayoutCraft BPMN stencil masters and `BPMN_*` Shape Data rows (`Engine::map_visio_bpmn`, `map_visio_bpmn_all`), automatically in the app and MCP `open`; unknown or invalid combinations are left untouched and reported, and BPMN export now writes `isCollection="true"` for data object collections.
 - On-premise collaboration design note (`docs/90-on-prem-collaboration-design.md`): proposed shared folder bundle, per-page lock/lease and local profiles, sync/conflict phases and tests; design only, no collaboration feature yet.
 - XPDL 2.2 export: File > Export adds `XPDL 2.2` and MCP `export` adds format `xpdl`; one page is written as an XPDL 2.2 package (pools, lanes, processes, activities, events, gateways, sub-processes, transitions with conditions/defaults, message flows, data, artifacts, documentation, extended attributes, graphics) with notes for what the mapping cannot carry.
 - Comment categories: define, rename and delete categories for the drawing's comments, tag a comment with one category, and filter the Comments pane by category (threads with a matching comment stay whole); MCP `comment_categories` and `edit_comment` `category` (135 tools in all).

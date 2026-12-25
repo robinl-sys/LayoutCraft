@@ -203,6 +203,7 @@ Load style file..., Use a built-in style (Export pane wizard, 2026-12-24): ordin
 XPDL (file format, 2026-12-25): the Workflow Management Coalition format name; the app says "reads XPDL 2.2 files" and makes no conformance claim (docs/87).
 Filter by, Categories..., Comment categories, No category, New category, All categories, Add category, Rename, Delete (Comments pane, 2026-12-25): ordinary descriptive words for comment categories and filtering; no register or common-use search was run, so they are kept by the reading check only.
 XPDL 2.2 (Export pane, 2026-12-25): the Workflow Management Coalition format name; the app says "XPDL 2.2" and makes no conformance claim (docs/89).
+Visio BPMN-stencil mapping, "Mapped ... Visio BPMN shape(s) and ... connector(s) to the BPMN stencil", "left as they are" (status line, 2026-12-25): ordinary descriptive words; Visio stays only in factual compatibility text, and no vendor stencil is shipped (docs/91).
 BPMN Properties (Process tab command, id `bpmnProps`, and window title): ordinary descriptive words for the selected BPMN element's properties
 and transforms; no register or common-use search was run (added 2026-12-24), so it is kept by the reading check only.
 Performers (Process tab command, id `bpmnPerformers`, and window title "BPMN Performers"): ordinary descriptive words for the BPMN performer and resource definitions and assignments; no register or common-use search was run (added 2026-12-24), so they are kept by the reading check only.
@@ -245,6 +246,7 @@ and "unclear" rows.
 | XPDL (file format, 2026-12-25) | same | keep (format name; no conformance claim) |
 | Filter by, Categories..., Comment categories, No category, New category, All categories, Add category, Rename, Delete (Comments pane, 2026-12-25) | same | keep (ordinary words; register searches not run) |
 | XPDL 2.2 (Export pane, 2026-12-25) | same | keep (format name; no conformance claim) |
+| Visio BPMN-stencil mapping (status line, 2026-12-25) | same | keep (ordinary words; no register or common-use search run) |
 | Not in UI yet: Quick Shapes, Dynamic Grid, Data Graphics, SmartShapes, Key Tips, Tell me, Mini toolbar, Snap & Glue, Re-Layout Page, Auto Align & Space | Frequent Shapes, Live Alignment Guides, Data Visuals, (none), Key hints, Command Search, Floating Toolbar, Snap and Attach, Rearrange Page, Tidy Alignment and Spacing | do not use the Microsoft name |
 
 ## 5. Searches not run

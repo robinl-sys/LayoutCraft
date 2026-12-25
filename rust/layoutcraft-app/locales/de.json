@@ -1468,6 +1468,7 @@
   "app.drew_shapes_and_connections_from_the": "{shapes} Formen und {connectors} Verbindungen aus der BPMN-Datei gezeichnet. {join}",
   "app.this_is_not_an_excalidraw_file": "Dies ist keine Excalidraw-Datei (kein UTF-8-Text)",
   "app.this_is_not_a_file_it": "Dies ist keine {kind}-Datei (kein UTF-8-Text)",
+  "app.mapped_visio_bpmn_shapes": "{shapes} Visio-BPMN-Form(en) und {connectors} Verbinder auf die BPMN-Schablone abgebildet; {unmapped} unverändert gelassen",
   "app.imported_as_a_new_drawing_use_2": "{path} als neue Zeichnung importiert: {notice}. Mit „Speichern unter“ behalten Sie sie",
   "app.imported_as_a_new_drawing_use": "{path} als neue Zeichnung importiert; mit „Speichern unter“ behalten Sie sie",
   "app.could_not_create_a_drawing": "Die Zeichnung konnte nicht erstellt werden: {error}",

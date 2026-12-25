@@ -83,6 +83,7 @@ is intended to be read before changing the importer or writer.
 - [88 Comment categories](88-comment-categories.md) - user-defined comment categories, tagging, filtering in the Comments pane, and the MCP `comment_categories` tool (BP-83 slice)
 - [89 XPDL 2.2 export](89-xpdl-export.md) - writing one page as a plain XPDL 2.2 Package (pools, lanes, processes, activities, events, gateways, transitions, message flows, data, artifacts, graphics), what is noted as not carried, and limits (BP-62 writer slice)
 - [90 On-premise collaboration design](90-on-prem-collaboration-design.md) - design only for BP-83 remainder: shared bundle, per-page locks/leases, local profiles, sync/conflict plan, phases and tests to approve before code
+- [91 Visio BPMN-stencil mapping](91-visio-bpmn-mapping.md) - mapping measured Visio BPMN-stencil Shape Data to LayoutCraft BPMN masters and `BPMN_*` rows in one undo step, automatic on open in the app and MCP, unmapped/invalid reporting, limits (BP-61 slice)
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

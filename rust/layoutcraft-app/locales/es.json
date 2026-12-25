@@ -1468,6 +1468,7 @@
   "app.drew_shapes_and_connections_from_the": "Se dibujaron {shapes} formas y {connectors} conexiones desde el archivo BPMN. {join}",
   "app.this_is_not_an_excalidraw_file": "Esto no es un archivo de Excalidraw (no es texto UTF-8)",
   "app.this_is_not_a_file_it": "Esto no es un archivo {kind} (no es texto UTF-8)",
+  "app.mapped_visio_bpmn_shapes": "Se asignaron {shapes} forma(s) y {connectors} conector(es) BPMN de Visio a la galería BPMN; {unmapped} se dejaron como estaban",
   "app.imported_as_a_new_drawing_use_2": "Se importó {path} como dibujo nuevo: {notice}. Use Guardar como para conservarlo",
   "app.imported_as_a_new_drawing_use": "Se importó {path} como dibujo nuevo; use Guardar como para conservarlo",
   "app.could_not_create_a_drawing": "No se pudo crear un dibujo: {error}",

@@ -407,6 +407,26 @@ simulation defaults.
 `locks/<page>.json`, `history.jsonl`, optional conflict copies), local user profiles, engine lock/lease/sync pure logic, per-page single
 editor and three-way conflict resolution phases. Cloud stays out of scope; no `.bpmc` compatibility. See [90](90-on-prem-collaboration-design.md).
 
+## Visio BPMN-stencil mapping (docs/91, BP-61 slice)
+
+2026-12-25. Opening a `.vsdx` drawn with the Visio BPMN stencil recognises shapes from their Shape Data and replaces them with the
+LayoutCraft BPMN stencil masters.
+
+- **Engine:** `Engine::map_visio_bpmn(page)` and `Engine::map_visio_bpmn_all()` map Visio BPMN Shape Data (`BpmnElementType`,
+  `BpmnActivityType`, `BpmnTaskType`, `BpmnLoopType`, `BpmnSubProcessType`, event types/triggers, `BpmnArtifactType`,
+  `BpmnCollection`, connector/condition types, ids and documentation) to BPMN stencil masters and `BPMN_*` rows, preserving text,
+  geometry and glued connectors; one undo step per page or for the whole drawing. Unmeasured or invalid combinations are left as
+  they are and reported in `unmapped`; expanded sub-process group roots are mapped once and their decorative children dropped.
+- **Export:** the BPMN page export now writes `isCollection="true"` on a data object collection, so mapped collections round-trip.
+- **Hosts:** the desktop app maps automatically after opening or dropping a `.vsdx` and appends the mapped/unmapped counts to the
+  status line (en/de/es); MCP `open` does the same and appends the counts to its result; tool count stays 135.
+- **Tests:** `layoutcraft-engine/tests/visio_bpmn.rs` (self-authored Shape Data pages, invalid/unmeasured reporting, private-corpus
+  eight-page fixture behind `cfg(private_fixtures)`), app frame test, MCP test.
+- **Limits:** only the measured Visio BPMN-stencil data; gateways, pools, lanes and associations were not in the measured fixture
+  (row/master-name rules, reported when unrecognised); conditional flow condition text, `BpmnDirection`, `BpmnName`, `BpmnState`,
+  `BpmnText`, `BpmnCategoryRef` and `BpmnEventDetailType` are not carried; not tried in Visio or with Orbus/Trisotech stencils; see
+  [91](91-visio-bpmn-mapping.md).
+
 ## XPDL 2.2 export (docs/89, BP-62 writer slice)
 
 2026-12-25. Writing the shown page as a plain XPDL 2.2 `Package`, the reverse of the read-only import.

@@ -9673,6 +9673,30 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn opening_a_visio_bpmn_stencil_drawing_maps_it_to_the_bpmn_stencil() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let mut source = layoutcraft_engine::Engine::new();
+        source.new_blank(11.0, 8.5, false, "Visio BPMN").unwrap();
+        let task = source.draw(0, 1, 2.0, 2.0, 4.0, 3.0).unwrap();
+        let row = |name: &str, value: &str| serde_json::json!({"name": name, "label": name, "value": value, "type": 0}).to_string();
+        for (name, value) in [("BpmnElementType", "Sub-Process"), ("BpmnActivityType", "Task"), ("BpmnTaskType", "User")] {
+            source.edit(0, 17, &format!("{task}\n{}", row(name, value)), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        }
+        source.edit(0, 8, &format!("{task}\nCheck order"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let folder = std::env::temp_dir().join(format!("layoutcraft-visio-bpmn-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("visio.vsdx");
+        std::fs::write(&file, source.export().unwrap()).unwrap();
+        driver.app.load(&ctx, &file);
+        assert!(driver.app.status.contains("Mapped 1 Visio BPMN shape"), "{}", driver.app.status);
+        assert!(!driver.app.dirty, "mapping on open is part of what was opened");
+        let exported = driver.app.engine.export_bpmn(0).expect("the mapped page exports as BPMN");
+        assert!(exported.text.contains("userTask"), "{}", exported.text);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
         assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
         for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.bpmn", "plan.bpm", "plan.xpdl", "plan.dxf", "plan"] {
@@ -14095,6 +14119,8 @@ impl LayoutCraftApp {
         let is_scene = is_drawio || is_excalidraw || is_dxf || is_model || is_bpmn || is_xpdl || is_mermaid || is_dot || is_graphml;
         // what an import made or left out, for the status line
         let mut import_notice = None;
+        // what mapping a Visio BPMN-stencil drawing changed, for the status line
+        let mut visio_notice = None;
         let opened: Result<(), String> = if is_drawio {
             self.engine.import_drawio(&bytes).map(|summary| import_notice = summary.losses())
         } else if is_xpdl {
@@ -14126,7 +14152,16 @@ impl LayoutCraftApp {
         } else if is_model {
             self.engine.open_model_json(&bytes).map(|notice| import_notice = Some(notice))
         } else {
-            self.engine.open(bytes)
+            self.engine.open(bytes).map(|()| {
+                if let Ok(mapped) = self.engine.map_visio_bpmn_all() {
+                    let shapes = mapped["shapes"].as_u64().unwrap_or(0);
+                    let connectors = mapped["connectors"].as_u64().unwrap_or(0);
+                    let unmapped = mapped["unmapped"].as_array().map_or(0, Vec::len) as u64;
+                    if shapes + connectors + unmapped > 0 {
+                        visio_notice = Some(i18n::trf("app.mapped_visio_bpmn_shapes", &[("shapes", &shapes.to_string()), ("connectors", &connectors.to_string()), ("unmapped", &unmapped.to_string())]));
+                    }
+                }
+            })
         };
         if let Err(error) = opened {
             self.status = i18n::trf("app.could_not_open", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
@@ -14158,7 +14193,7 @@ impl LayoutCraftApp {
             .document
             .as_ref()
             .map_or(0, |document| document.pages.len());
-        self.status = if let Some(notice) = import_notice {
+        let mut status = if let Some(notice) = import_notice {
             i18n::trf("app.imported_as_a_new_drawing_use_2", &[("path", &path.display().to_string()), ("notice", &notice.to_string())])
         } else if is_scene {
             i18n::trf("app.imported_as_a_new_drawing_use", &[("path", &path.display().to_string())])
@@ -14167,6 +14202,11 @@ impl LayoutCraftApp {
         } else {
             i18n::trf("app.pages_of_file", &[("path", &path.display().to_string()), ("pages", &pages.to_string())])
         };
+        if let Some(notice) = visio_notice {
+            status.push(' ');
+            status.push_str(&notice);
+        }
+        self.status = status;
         self.resume_kept_review();
     }
 

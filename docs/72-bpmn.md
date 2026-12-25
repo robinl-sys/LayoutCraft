@@ -167,3 +167,13 @@ participants, `RuntimeProperties`) are reported as not imported. The app open fi
 `.xpdl`. Details and limits: [docs/87-xpdl.md](87-xpdl.md). Exporting a page as XPDL 2.2 is the writer slice:
 [docs/89-xpdl-export.md](89-xpdl-export.md).
 
+## Visio BPMN-stencil mapping (2026-12-25)
+
+Opening a `.vsdx` made with the Visio BPMN stencil maps its shapes to LayoutCraft BPMN stencil masters and `BPMN_*` Shape Data rows:
+`Engine::map_visio_bpmn(page)` and `Engine::map_visio_bpmn_all()` read the measured `BpmnElementType`, activity/task/loop/sub-process,
+event type/trigger, artifact/collection and connector/condition rows, replace each page root shape with the matching BPMN master
+(keeping text, geometry and glued connectors) in one undo step, and list unmeasured or invalid combinations in `unmapped` without
+touching them. Expanded sub-process group roots map once; their decorative children are dropped. The desktop app maps a `.vsdx`
+automatically when it opens and shows the counts in the status line; MCP `open` does the same. The BPMN export also writes
+`isCollection="true"` on a data object collection. Details, mapping table and limits: [docs/91-visio-bpmn-mapping.md](91-visio-bpmn-mapping.md).
+

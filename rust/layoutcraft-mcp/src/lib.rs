@@ -462,8 +462,19 @@ impl Server {
                     }
                     _ => {
                         self.engine.open(bytes)?;
+                        let mapped = self
+                            .engine
+                            .map_visio_bpmn_all()
+                            .ok()
+                            .and_then(|mapped| {
+                                let shapes = mapped["shapes"].as_u64().unwrap_or(0);
+                                let connectors = mapped["connectors"].as_u64().unwrap_or(0);
+                                let unmapped = mapped["unmapped"].as_array().map_or(0, Vec::len) as u64;
+                                (shapes + connectors + unmapped > 0).then(|| format!(". mapped {shapes} Visio BPMN shape(s) and {connectors} connector(s); {unmapped} left as they are"))
+                            })
+                            .unwrap_or_default();
                         let converted = self.engine.open_notice().map_or_else(String::new, |notice| format!(". {notice}"));
-                        Ok(format!("opened {shown}: {} page(s){converted}", self.engine.page_count().unwrap_or(0)))
+                        Ok(format!("opened {shown}: {} page(s){converted}{mapped}", self.engine.page_count().unwrap_or(0)))
                     }
                 }
             }
@@ -3137,6 +3148,30 @@ mod tests {
         let shapes: Value = serde_json::from_str(&call(&mut s, "list_shapes", json!({})).1).unwrap();
         assert_eq!(shapes.as_array().unwrap().len(), 1);
         assert!(call(&mut s, "open", json!({"path":"../plan.dxf"})).0, "outside the root");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A .vsdx below the root with Visio BPMN Shape Data is mapped to the BPMN stencil when opened, and says so.
+    #[test]
+    fn a_visio_bpmn_stencil_drawing_is_mapped_when_opened() {
+        let root = std::env::temp_dir().join(format!("lcmcp-visio-bpmn-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut source = Engine::new();
+        source.new_blank(11.0, 8.5, false, "Visio BPMN").unwrap();
+        let task = source.draw(0, 1, 2.0, 2.0, 4.0, 3.0).unwrap();
+        let row = |name: &str, value: &str| json!({"name": name, "label": name, "value": value, "type": 0}).to_string();
+        for (name, value) in [("BpmnElementType", "Sub-Process"), ("BpmnActivityType", "Task"), ("BpmnTaskType", "User")] {
+            source.edit(0, 17, &format!("{task}\n{}", row(name, value)), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        }
+        source.edit(0, 8, &format!("{task}\nCheck order"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        std::fs::write(root.join("visio.vsdx"), source.export().unwrap()).unwrap();
+        let mut s = Server::new(root.clone());
+        let (err, text) = call(&mut s, "open", json!({"path": "visio.vsdx"}));
+        assert!(!err && text.contains("mapped 1 Visio BPMN shape(s)"), "{text}");
+        let (err, exported) = call(&mut s, "export_bpmn", json!({"path": "out/visio.bpmn"}));
+        assert!(!err, "{exported}");
+        let xml = std::fs::read_to_string(root.join("out/visio.bpmn")).unwrap();
+        assert!(xml.contains("userTask"), "{xml}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

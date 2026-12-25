@@ -34,6 +34,7 @@ mod bpmn_model_pdf;
 mod bpmn_performers_engine;
 mod bpmn_docs_engine;
 mod bpmn_props_engine;
+mod bpmn_visio_engine;
 mod bpmn_connections_engine;
 pub mod simulation;
 pub mod mermaid;

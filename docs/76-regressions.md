@@ -59,3 +59,12 @@ Each entry has:
 - **Check that would catch it.** `task_subprocess_call_activity_and_loop_transforms_keep_data_and_are_one_undo_step` and the other tests in `layoutcraft-engine/tests/bpmn_properties.rs` check that the BPMN id, exported model element and outgoing flow stay after a transform; `layoutcraft-vsdx`'s replace tests cover plain shapes.
 - **Cross-repository sync points.** None.
 - **Links.** [82 BPMN properties](82-bpmn-properties.md).
+
+## 2026-12-25: a BPMN data object collection lost its isCollection flag on export
+
+- **Symptom.** A data object mapped from Visio BPMN `BpmnCollection=1` (or selected as a collection master) exported as `<bpmn:dataObject>` without `isCollection="true"`, so re-importing showed a plain data object.
+- **Cause.** The page model kept `Spec::Data { collection: true }`, and the import read `object.common.attr("isCollection")`, but the BPMN export built the `DataObject`/`DataObjectReference` pair with an empty `Common` and never wrote the attribute.
+- **Fix or current state.** `export_bpmn` sets `isCollection="true"` on the `dataObject` when the page spec is a collection; XPDL export uses the same model and keeps it.
+- **Check that would catch it.** `visio_bpmn_shape_data_is_mapped_to_bpmn_shapes_and_connectors_in_one_undo_step` in `layoutcraft-engine/tests/visio_bpmn.rs` maps a collection data object, exports and reads it back; `xpdl_export` covers the XPDL model.
+- **Cross-repository sync points.** None.
+- **Links.** [91 Visio BPMN-stencil mapping](91-visio-bpmn-mapping.md).

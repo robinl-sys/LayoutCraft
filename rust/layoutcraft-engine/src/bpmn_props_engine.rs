@@ -44,7 +44,7 @@ fn category_of_spec(spec: Spec) -> &'static str {
     }
 }
 
-fn type_name_of_spec(spec: Spec) -> String {
+pub(crate) fn type_name_of_spec(spec: Spec) -> String {
     match spec {
         Spec::Event { position, .. } => position.xml_name().to_string(),
         Spec::Gateway { kind, .. } => kind.xml_name().to_string(),
@@ -187,7 +187,7 @@ impl Engine {
     /// Write a BPMN Shape Data row. An empty value is written as an empty own row instead of removing the row: an imported
     /// drawing keeps what its file said for rows the page does not mention, so a cleared condition, default, timer, reference
     /// or call target has to say "empty" on the page to override the file.
-    fn bpmn_set_row(&mut self, page: usize, shape: &str, name: &str, value: Option<&str>) -> Result<bool, String> {
+    pub(crate) fn bpmn_set_row(&mut self, page: usize, shape: &str, name: &str, value: Option<&str>) -> Result<bool, String> {
         let desired = value.map(str::trim).unwrap_or("").to_string();
         let current = self.shape_data(page, shape).get(name).cloned();
         if current.as_deref() == Some(desired.as_str()) {
@@ -205,7 +205,7 @@ impl Engine {
         value.trim().parse::<f64>().ok().filter(|number| number.is_finite()).map(|number| number.round() as u32)
     }
 
-    fn bpmn_refresh_markers(&mut self, page: usize, connectors: &BTreeSet<String>) -> Result<bool, String> {
+    pub(crate) fn bpmn_refresh_markers(&mut self, page: usize, connectors: &BTreeSet<String>) -> Result<bool, String> {
         let mut changed = false;
         for visio in connectors {
             let rows = self.shape_data(page, visio);
@@ -226,7 +226,7 @@ impl Engine {
         Ok(changed)
     }
 
-    fn bpmn_master_for(&mut self, spec: Spec) -> Result<(i32, String), String> {
+    pub(crate) fn bpmn_master_for(&mut self, spec: Spec) -> Result<(i32, String), String> {
         let bundle: Value = serde_json::from_str(&self.stencil_bundled("BPMN")?).map_err(|e| e.to_string())?;
         let index = bundle["index"].as_u64().ok_or("no stencil index")? as i32;
         let name = notation::master_name(&spec);

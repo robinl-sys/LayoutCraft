@@ -2742,8 +2742,12 @@ impl Engine {
                 // data inputs/outputs of a process or activity are drawn from their ioSpecification and kept there as written;
                 // they are not flow elements of their own
                 Spec::Data { kind: DataKind::Input, .. } | Spec::Data { kind: DataKind::Output, .. } => continue,
-                Spec::Data { .. } => {
-                    let object = Simple { id: format!("DataObject_{}", drawn[k].id), name: (!drawn[k].name.is_empty()).then(|| drawn[k].name.clone()), common: Common::default() };
+                Spec::Data { collection, .. } => {
+                    let mut common = Common::default();
+                    if collection {
+                        common.set_attr("isCollection", "true");
+                    }
+                    let object = Simple { id: format!("DataObject_{}", drawn[k].id), name: (!drawn[k].name.is_empty()).then(|| drawn[k].name.clone()), common };
                     keyed.push((k, FlowItem::DataObject(object.clone())));
                     FlowItem::DataObjectReference(DataReference { id: drawn[k].id.clone(), name: object.name.clone(), target_ref: Some(object.id), common: Common::default() })
                 }

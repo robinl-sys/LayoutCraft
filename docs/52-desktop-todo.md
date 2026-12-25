@@ -190,6 +190,7 @@ Rows where all three hosts have the feature are left out.
 | Comment categories | `comment_categories_json`, `add/rename/delete_comment_category`, `set_comment_category`, `edit_comment_with_category` | Comments pane `Filter by`, `Categories...` editor and per-comment category (2026-12-25) | same app (not tried by hand) | `comment_categories`; `edit_comment` `category`; `list_comments` shows `category` (2026-12-25; 135 tools) |
 | XPDL 2.2 export | `layoutcraft_bpmn::xpdl::write_xpdl`, `Engine::export_xpdl`, `desktop_export` `xpdl` | File > Export lists `XPDL 2.2` (2026-12-25) | same app (not tried by hand) | `export` format `xpdl` (2026-12-25; 135 tools) |
 | Plain XPDL 2.2 import (read-only) | `layoutcraft_bpmn::xpdl::read_xpdl`, `Engine::import_xpdl`, `import_bpmn` content detection | app open/drop `.xpdl` (2026-12-25) | same app (not tried by hand) | through `import_bpmn` `.xpdl` and `--publish-doc` `.xpdl` (2026-12-25) |
+| Visio BPMN-stencil mapping | `map_visio_bpmn`, `map_visio_bpmn_all` | automatic after opening or dropping a `.vsdx`; status line shows mapped/unmapped counts (2026-12-25) | same app (not tried by hand) | automatic in `open`; tool count stays 135 (2026-12-25) |
 | Model-wide BPMN documentation (six slices) | `bpmn_model_documentation`, `bpmn_model_documentation_docx`, `bpmn_model_documentation_pdf`, `*_with_style`, `*_with_options`, `bpmn_model_documentation_elements`, `bpmn_model_documentation_export`, `BpmnModelDocStyle::parse_json` | File > Export: model documentation HTML/Word/PDF and model elements CSV/Excel, `Pages and title...` wizard (title, built-in or loaded style file, ordered pages, per-page element checklist), and `--publish-doc` batch CLI (`--style-file`) (2026-12-24) | same app (not tried by hand; style file chooser not tried) | through `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx`, `bpmn-model-pdf` with `pages`, `title`, `style` (name or object), `styleFile`, `elements` (2026-12-24) |
 
 Two notes for the people who change the hosts:
@@ -663,6 +664,23 @@ BP-83 design note: shared `.lccollab` bundle, per-page lock/lease files, local p
 resolution in phases, with engine pure-logic surface and planned tests. **No collaboration code is built yet**; approval of
 [90](90-on-prem-collaboration-design.md) is needed before profile/locks, publish/sync, conflict resolution or real-time comments are
 implemented.
+
+## Visio BPMN-stencil mapping (docs/91, 2026-12-25)
+
+BP-61 slice: `Engine::map_visio_bpmn(page)` and `map_visio_bpmn_all()` read measured Visio BPMN-stencil Shape Data and replace page
+root shapes with LayoutCraft BPMN stencil masters and `BPMN_*` rows in one undo step, keeping text, geometry and glued connectors;
+expanded sub-process group roots map once (decorative children dropped); unknown or invalid combinations stay untouched in
+`unmapped`. A `.vsdx` opened or dropped in the app maps automatically and appends the counts to the status line (en/de/es); MCP
+`open` does the same; tool count stays 135. BPMN export now writes `isCollection="true"` for data object collections.
+
+- **Built:** measured Shape Data mapping (task/activity/loop/sub-process, events/triggers, artifacts/collection, connectors/default
+  and conditional notes), one-undo-step mapping and rollback, unmapped reporting, group-root mapping, app/MCP auto-map, collection
+  flag export fix, self-authored public tests and private-corpus fixture test.
+- **Not built:** rows not in the measured fixture for gateways/pools/lanes/associations beyond row/master-name rules, conditional
+  flow condition text, `BpmnDirection`/`BpmnName`/`BpmnState`/`BpmnText`/`BpmnCategoryRef`/`BpmnEventDetailType`, connectors glued
+  to dropped group children, a manual "map page" command/dialog.
+- **Not tried by hand** (no release build opened, no Visio/Orbus/Trisotech check); covered by `tests/visio_bpmn.rs`, the app frame
+  test and the MCP test.
 
 ## XPDL 2.2 export (docs/89, 2026-12-25)
 

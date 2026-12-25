@@ -664,7 +664,7 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   for scenario CRUD, a scenario run envelope (Fast/Slow makespans 5/8, aggregate cost 15/18, seeds 5 and 6), base replications (seeds 3
   and 4) and refusals; MCP has 53 tests and 143 tools. The Process >
   Simulate, Process > Calendars and scenario/What-If frame tests cover Levels 3-4, the calendar editor and the comparison window; the full
-  app test suite passes (446 + 1 + 5) and the en/de/es locale key sets match (2626 keys each); there is no release build or manual click
+  app test suite passes (447 + 1 + 5) and the en/de/es locale key sets match (2626 keys each); there is no release build or manual click
   test yet.
 - Not run: the app was not looked at by hand (no release build was opened), and the Export CSV dialog was not clicked in a test (its CSV text
   is checked directly). Nothing was compared with Bizagi Modeler or any other simulator. The distribution tests are unit tests with fixed seeds;

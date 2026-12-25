@@ -555,7 +555,7 @@ Comparison window.
   locale keys (2626 each).
 - **Tests:** engine `scenarios_override_rows_duplicate_and_replications_aggregate` extended with Fast vs Slow comparison (8 changed cells),
   base vs Fast and unknown-left error; app frame test `process_simulate_scenarios_and_what_if_comparison_mark_changed_cells`; full app suite
-  446 + 1 + 5 passed; sim 89, MCP 53 unchanged; wasm check, provenance and notices pass.
+  447 + 1 + 5 passed; sim 89, MCP 53 unchanged; wasm check, provenance and notices pass.
 - **Limits:** compares two sides' key aggregate means only; scenario description/level/seed/replications are not edited in the window; no
   persisted window state; see [105](105-what-if-comparison-window.md).
 

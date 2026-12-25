@@ -51,7 +51,7 @@ product definition, not BPMN execution semantics or a conformance claim; results
   Fast/Slow, makespan cell 5/7 changed, finished tokens 1/1 unchanged, activity `work` service 5/7 changed, resource busy time 5/7
   changed, utilisation 100/100 unchanged and 8 changed cells in all; the base drawing (10 min) versus Fast gives makespan 10/5 changed and
   unchanged finished tokens; an unknown left scenario is an `Err` starting `The left scenario:`.
-- `cargo test -p layoutcraft-app`: the full suite passes **446 + 1 + 5** tests, including the new
+- `cargo test -p layoutcraft-app`: the full suite passes **447 + 1 + 5** tests, including the new
   `process_simulate_scenarios_and_what_if_comparison_mark_changed_cells`: loads the minimal fixture, sets trigger 1 and duration 10 min,
   opens Process > Simulate, names and creates scenario `Fast` (selected), adds override `t` / `SIM_Duration` = `5 min`, switches to
   2 Time and checks the 5-minute summary and CSV row `Page-1,Fast,time,...`; duplicates to `Fast copy`, changes its override to `8 min`,

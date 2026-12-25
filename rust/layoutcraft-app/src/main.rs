@@ -19597,7 +19597,7 @@ impl LayoutCraftApp {
                         });
                     });
                     ui.separator();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(i18n::tr("comments.filter_by"));
                         let current = self.comment_category_filter.clone().unwrap_or_else(|| i18n::tr("comments.all_categories"));
                         egui::ComboBox::from_id_salt("comments-filter").selected_text(current).show_ui(ui, |ui| {
@@ -19622,7 +19622,7 @@ impl LayoutCraftApp {
                                 ui.label(i18n::tr("comments.no_categories"));
                             }
                             for category in &categories {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(category);
                                     if ui.small_button(i18n::tr("comments.rename_category")).clicked() {
                                         category_edit_start = Some(category.clone());
@@ -19633,9 +19633,10 @@ impl LayoutCraftApp {
                                 });
                                 if let Some((old, draft)) = self.comment_category_rename.as_mut() {
                                     if old == category {
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             let label = ui.label(i18n::tr("comments.new_name"));
-                                            ui.add(egui::TextEdit::singleline(draft).desired_width(180.0)).labelled_by(label.id);
+                                            let width = ui.available_width().clamp(60.0, 180.0);
+                                            ui.add(egui::TextEdit::singleline(draft).desired_width(width)).labelled_by(label.id);
                                             if ui.add_enabled(!draft.trim().is_empty() && draft.trim() != category.as_str(), egui::Button::new(i18n::tr("comments.save_category"))).clicked() {
                                                 category_rename_action = Some((old.clone(), draft.trim().to_string()));
                                             }
@@ -19646,9 +19647,10 @@ impl LayoutCraftApp {
                                     }
                                 }
                             }
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 let label = ui.label(i18n::tr("comments.new_category"));
-                                ui.add(egui::TextEdit::singleline(&mut self.comment_new_category).desired_width(180.0)).labelled_by(label.id);
+                                let width = ui.available_width().clamp(60.0, 180.0);
+                                ui.add(egui::TextEdit::singleline(&mut self.comment_new_category).desired_width(width)).labelled_by(label.id);
                                 if ui.add_enabled(!self.comment_new_category.trim().is_empty(), egui::Button::new(i18n::tr("comments.add_category"))).clicked() {
                                     category_add = true;
                                 }

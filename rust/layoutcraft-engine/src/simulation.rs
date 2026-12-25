@@ -3,7 +3,7 @@
 //! The page is read as the BPMN model `export_bpmn` writes; the simulation parameters come from the `SIM_*` Shape Data rows of the drawn
 //! elements (shapes and connectors). Every finding names the shape or connector it is about, so a host can select it; a reading or
 //! simulation error leaves `results` empty and a note that is not an error never does. Nothing here changes the drawing.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use layoutcraft_bpmn::model::{FlowContent, FlowItem, MessageFlow, NodeKind as BpmnNodeKind, Process};
 use layoutcraft_sim::{CostSummary, Distribution, Error as SimError, Level1Options, Level2Options, Parameters, ResourceNeed};
@@ -15,7 +15,7 @@ pub use layoutcraft_sim::{
 
 use crate::Engine;
 
-const KNOWN_ROWS: [&str; 8] = [
+pub(crate) const KNOWN_ROWS: [&str; 8] = [
     "SIM_TriggerCount",
     "SIM_Probability",
     "SIM_Duration",
@@ -116,6 +116,269 @@ pub struct SimulationRun {
     pub results: Option<SimulationResults>,
     /// Errors (when `results` is None) and notes: what the export could not say, the parameters not used, things the simulation did in a plain way.
     pub issues: Vec<SimulationIssue>,
+}
+
+/// Aggregated time statistics of one activity across replications: each value is a per-run mean, aggregated over runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivityReplicationStats {
+    pub wait_mean: Option<Stats>,
+    pub service_mean: Option<Stats>,
+    pub throughput_mean: Option<Stats>,
+}
+
+/// Aggregated resource statistics across replications: each value is a per-run total or utilisation, aggregated over runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResourceReplicationStats {
+    pub available_time: Stats,
+    pub busy_time: Stats,
+    pub utilization: Stats,
+    pub total_cost: Stats,
+}
+
+/// Statistics of the key result cells across all replications of a run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimulationAggregate {
+    pub runs: u64,
+    pub finished_tokens: Stats,
+    pub unfinished_tokens: Stats,
+    /// Over replications that finished (had a makespan); count may be below `runs`.
+    pub makespan: Option<Stats>,
+    /// Per-run throughput mean, aggregated over replications that had a throughput time.
+    pub throughput_mean: Option<Stats>,
+    /// Per-run total waiting time (Levels 2 to 4); None at Validation.
+    pub total_wait: Option<Stats>,
+    /// Per-run total cost (Levels 3 and 4); None at Levels 1 and 2.
+    pub total_cost: Option<Stats>,
+    /// Activity id to aggregated wait/service/throughput mean over replications.
+    pub activities: BTreeMap<String, ActivityReplicationStats>,
+    /// Resource id to aggregated available/busy/utilisation/total cost over replications.
+    pub resources: BTreeMap<String, ResourceReplicationStats>,
+}
+
+/// A replicated run: the individual runs with seeds `seed, seed + 1, ...` and their aggregate when every run had results.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimulationReplications {
+    pub level: SimulationLevel,
+    /// Base seed of replication 0.
+    pub seed: u64,
+    pub replications: u64,
+    /// Scenario name when the run used a named scenario.
+    pub scenario: Option<String>,
+    pub runs: Vec<SimulationRun>,
+    /// None when a run was stopped by an error finding (results missing).
+    pub aggregate: Option<SimulationAggregate>,
+}
+
+impl SimulationReplications {
+    /// The first error finding of any replication, if one stopped a run.
+    pub fn error(&self) -> Option<&SimulationIssue> {
+        self.runs.iter().find_map(SimulationRun::error)
+    }
+
+    fn level_name(&self) -> &'static str {
+        level_name(self.level)
+    }
+
+    /// The replicated run as JSON: `{level, seed, scenario, replications, runs[], aggregate}`.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "level": self.level_name(),
+            "seed": self.seed,
+            "scenario": self.scenario,
+            "replications": self.replications,
+            "runs": self.runs.iter().map(SimulationRun::to_json).collect::<Vec<_>>(),
+            "aggregate": self.aggregate.as_ref().map(aggregate_json),
+        })
+    }
+}
+
+fn level_name(level: SimulationLevel) -> &'static str {
+    match level {
+        SimulationLevel::Validation => "validation",
+        SimulationLevel::Time => "time",
+        SimulationLevel::Resources => "resources",
+        SimulationLevel::Calendars => "calendars",
+    }
+}
+
+fn stats_from(values: &[f64]) -> Option<Stats> {
+    if values.is_empty() {
+        return None;
+    }
+    let count = values.len() as u64;
+    let mut min = values[0];
+    let mut max = values[0];
+    let mut sum = 0.0;
+    for &value in values {
+        min = min.min(value);
+        max = max.max(value);
+        sum += value;
+    }
+    let mean = sum / count as f64;
+    let variance = values.iter().map(|value| (value - mean) * (value - mean)).sum::<f64>() / count as f64;
+    Some(Stats { count, min, max, mean, std_dev: variance.max(0.0).sqrt(), sum })
+}
+
+fn aggregate_json(aggregate: &SimulationAggregate) -> Value {
+    let activities: serde_json::Map<String, Value> = aggregate
+        .activities
+        .iter()
+        .map(|(id, stats)| {
+            (
+                id.clone(),
+                json!({
+                    "waitMean": stats_json(stats.wait_mean.as_ref()),
+                    "serviceMean": stats_json(stats.service_mean.as_ref()),
+                    "throughputMean": stats_json(stats.throughput_mean.as_ref()),
+                }),
+            )
+        })
+        .collect();
+    let resources: serde_json::Map<String, Value> = aggregate
+        .resources
+        .iter()
+        .map(|(id, stats)| {
+            (
+                id.clone(),
+                json!({
+                    "availableTime": stats_json(Some(&stats.available_time)),
+                    "busyTime": stats_json(Some(&stats.busy_time)),
+                    "utilization": stats_json(Some(&stats.utilization)),
+                    "totalCost": stats_json(Some(&stats.total_cost)),
+                }),
+            )
+        })
+        .collect();
+    json!({
+        "runs": aggregate.runs,
+        "finishedTokens": stats_json(Some(&aggregate.finished_tokens)),
+        "unfinishedTokens": stats_json(Some(&aggregate.unfinished_tokens)),
+        "makespan": stats_json(aggregate.makespan.as_ref()),
+        "throughputMean": stats_json(aggregate.throughput_mean.as_ref()),
+        "totalWait": stats_json(aggregate.total_wait.as_ref()),
+        "totalCost": stats_json(aggregate.total_cost.as_ref()),
+        "activities": Value::Object(activities),
+        "resources": Value::Object(resources),
+    })
+}
+
+fn aggregate_replications(runs: &[SimulationRun]) -> Option<SimulationAggregate> {
+    if runs.is_empty() || runs.iter().any(|run| run.results.is_none()) {
+        return None;
+    }
+    let mut finished: Vec<f64> = Vec::new();
+    let mut unfinished: Vec<f64> = Vec::new();
+    let mut makespans: Vec<f64> = Vec::new();
+    let mut throughput_means: Vec<f64> = Vec::new();
+    let mut total_waits: Vec<f64> = Vec::new();
+    let mut wait_supported = true;
+    let mut total_costs: Vec<f64> = Vec::new();
+    let mut cost_supported = true;
+    let mut activity_values: BTreeMap<String, (Vec<f64>, Vec<f64>, Vec<f64>)> = BTreeMap::new();
+    let mut resource_values: BTreeMap<String, (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)> = BTreeMap::new();
+    for run in runs {
+        match run.results.as_ref()? {
+            SimulationResults::Validation(results) => {
+                finished.push(results.finished_tokens as f64);
+                unfinished.push(results.unfinished_tokens as f64);
+                wait_supported = false;
+                cost_supported = false;
+            }
+            SimulationResults::Time(results) => {
+                finished.push(results.finished_tokens as f64);
+                unfinished.push(results.unfinished_tokens as f64);
+                if let Some(makespan) = results.makespan {
+                    makespans.push(makespan);
+                }
+                if let Some(throughput) = &results.throughput {
+                    throughput_means.push(throughput.mean);
+                }
+                total_waits.push(results.total_wait);
+                cost_supported = false;
+                for activity in &results.activities {
+                    let entry = activity_values.entry(activity.id.clone()).or_default();
+                    if let Some(stats) = &activity.wait {
+                        entry.0.push(stats.mean);
+                    }
+                    if let Some(stats) = &activity.service {
+                        entry.1.push(stats.mean);
+                    }
+                    if let Some(stats) = &activity.throughput {
+                        entry.2.push(stats.mean);
+                    }
+                }
+            }
+            SimulationResults::Resources(results) | SimulationResults::Calendars(results) => {
+                finished.push(results.time.finished_tokens as f64);
+                unfinished.push(results.time.unfinished_tokens as f64);
+                if let Some(makespan) = results.time.makespan {
+                    makespans.push(makespan);
+                }
+                if let Some(throughput) = &results.time.throughput {
+                    throughput_means.push(throughput.mean);
+                }
+                total_waits.push(results.time.total_wait);
+                total_costs.push(results.costs.total_cost);
+                for activity in &results.time.activities {
+                    let entry = activity_values.entry(activity.id.clone()).or_default();
+                    if let Some(stats) = &activity.wait {
+                        entry.0.push(stats.mean);
+                    }
+                    if let Some(stats) = &activity.service {
+                        entry.1.push(stats.mean);
+                    }
+                    if let Some(stats) = &activity.throughput {
+                        entry.2.push(stats.mean);
+                    }
+                }
+                for resource in &results.resources {
+                    let entry = resource_values.entry(resource.id.clone()).or_default();
+                    entry.0.push(resource.available_time);
+                    entry.1.push(resource.busy_time);
+                    entry.2.push(resource.utilization);
+                    entry.3.push(resource.total_cost);
+                }
+            }
+        }
+    }
+    let activities: BTreeMap<String, ActivityReplicationStats> = activity_values
+        .into_iter()
+        .map(|(id, (wait, service, throughput))| {
+            (
+                id,
+                ActivityReplicationStats {
+                    wait_mean: stats_from(&wait),
+                    service_mean: stats_from(&service),
+                    throughput_mean: stats_from(&throughput),
+                },
+            )
+        })
+        .collect();
+    let resources: BTreeMap<String, ResourceReplicationStats> = resource_values
+        .into_iter()
+        .filter_map(|(id, (available, busy, utilization, total_cost))| {
+            Some((
+                id,
+                ResourceReplicationStats {
+                    available_time: stats_from(&available)?,
+                    busy_time: stats_from(&busy)?,
+                    utilization: stats_from(&utilization)?,
+                    total_cost: stats_from(&total_cost)?,
+                },
+            ))
+        })
+        .collect();
+    Some(SimulationAggregate {
+        runs: runs.len() as u64,
+        finished_tokens: stats_from(&finished)?,
+        unfinished_tokens: stats_from(&unfinished)?,
+        makespan: stats_from(&makespans),
+        throughput_mean: stats_from(&throughput_means),
+        total_wait: if wait_supported { stats_from(&total_waits) } else { None },
+        total_cost: if cost_supported { stats_from(&total_costs) } else { None },
+        activities,
+        resources,
+    })
 }
 
 impl SimulationIssue {
@@ -256,12 +519,7 @@ impl SimulationRun {
     }
 
     pub fn level_name(&self) -> &'static str {
-        match self.level {
-            SimulationLevel::Validation => "validation",
-            SimulationLevel::Time => "time",
-            SimulationLevel::Resources => "resources",
-            SimulationLevel::Calendars => "calendars",
-        }
+        level_name(self.level)
     }
 
     /// The run as JSON: `{level, seed, results (null when an error finding stopped it), issues}`. The MCP tool `simulate_page` returns this.
@@ -352,7 +610,80 @@ fn sim_error_parts(error: &SimError) -> (&'static str, String, String) {
     (rule, element.clone(), error.to_string())
 }
 
+fn scenario_level(text: &str) -> Option<SimulationLevel> {
+    match text {
+        "validation" => Some(SimulationLevel::Validation),
+        "time" => Some(SimulationLevel::Time),
+        "resources" => Some(SimulationLevel::Resources),
+        "calendars" => Some(SimulationLevel::Calendars),
+        _ => None,
+    }
+}
+
 impl Engine {
+    /// Simulate one named scenario once (`scenario` by id or name): its Shape Data overrides replace or add the page's rows, its level
+    /// and seed apply when set, and the drawing is not changed. Replications are not run here; see `simulate_scenario`.
+    pub fn simulate_page_scenario(&self, page: usize, scenario: &str, options: &SimulationOptions) -> Result<SimulationRun, String> {
+        let def = self.bpmn_scenario(scenario)?;
+        let mut effective = options.clone();
+        if let Some(level) = def.level.as_deref().and_then(scenario_level) {
+            effective.level = level;
+        }
+        if let Some(seed) = def.seed {
+            effective.seed = seed;
+        }
+        self.simulate_page_inner(page, &effective, Some(&def.overrides))
+    }
+
+    /// Simulate a named scenario with replications: effective replications are `replications` when given, else the scenario's count,
+    /// else 1; run `i` uses seed `base_seed + i` for `i = 0..count`. Returns the runs and their aggregate (None if any run had an error
+    /// finding). The drawing is not changed.
+    pub fn simulate_scenario(
+        &self,
+        page: usize,
+        scenario: &str,
+        options: &SimulationOptions,
+        replications: Option<u64>,
+    ) -> Result<SimulationReplications, String> {
+        let def = self.bpmn_scenario(scenario)?;
+        let mut effective = options.clone();
+        if let Some(level) = def.level.as_deref().and_then(scenario_level) {
+            effective.level = level;
+        }
+        if let Some(seed) = def.seed {
+            effective.seed = seed;
+        }
+        let count = replications.or(def.replications).unwrap_or(1);
+        if count == 0 || count > 10_000 {
+            return Err("replications must be a whole number from 1 to 10000".to_string());
+        }
+        let base_seed = effective.seed;
+        let mut runs = Vec::new();
+        for index in 0..count {
+            let mut opts = effective.clone();
+            opts.seed = base_seed.wrapping_add(index);
+            runs.push(self.simulate_page_inner(page, &opts, Some(&def.overrides))?);
+        }
+        let aggregate = aggregate_replications(&runs);
+        Ok(SimulationReplications { level: effective.level, seed: base_seed, replications: count, scenario: Some(def.name), runs, aggregate })
+    }
+
+    /// Simulate the page without a scenario for `replications` runs (`seed, seed + 1, ...`) and return the runs and their aggregate.
+    pub fn simulate_page_replications(&self, page: usize, options: &SimulationOptions, replications: u64) -> Result<SimulationReplications, String> {
+        if replications == 0 || replications > 10_000 {
+            return Err("replications must be a whole number from 1 to 10000".to_string());
+        }
+        let base_seed = options.seed;
+        let mut runs = Vec::new();
+        for index in 0..replications {
+            let mut opts = options.clone();
+            opts.seed = base_seed.wrapping_add(index);
+            runs.push(self.simulate_page_inner(page, &opts, None)?);
+        }
+        let aggregate = aggregate_replications(&runs);
+        Ok(SimulationReplications { level: options.level, seed: base_seed, replications, scenario: None, runs, aggregate })
+    }
+
     /// Simulate the BPMN processes drawn on `page` (docs/79-simulation.md): Level 1 process validation, Level 2 time analysis, Level 3
     /// resource analysis or Level 4 calendar analysis.
     ///
@@ -366,6 +697,15 @@ impl Engine {
     /// optional quantity written `Name x2`, `Name x 2` or `Name*2`. The drawing is not changed. A reading or simulation error is returned
     /// in `issues` with the shape or connector it is about and `results` is then None; only a missing document or page is an `Err`.
     pub fn simulate_page(&self, page: usize, options: &SimulationOptions) -> Result<SimulationRun, String> {
+        self.simulate_page_inner(page, options, None)
+    }
+
+    fn simulate_page_inner(
+        &self,
+        page: usize,
+        options: &SimulationOptions,
+        overrides: Option<&BTreeMap<String, BTreeMap<String, String>>>,
+    ) -> Result<SimulationRun, String> {
         let document = self.document().ok_or("no document")?;
         let page_data = document.pages.get(page).ok_or("no such page")?;
         let mut issues: Vec<SimulationIssue> = Vec::new();
@@ -506,7 +846,14 @@ impl Engine {
             let Some(shape_id) = shape_of(id) else {
                 continue;
             };
-            let rows = rows_of(&shape_id);
+            let mut rows = rows_of(&shape_id);
+            if let Some(overrides) = overrides {
+                if let Some(element_rows) = overrides.get(id) {
+                    for (name, value) in element_rows {
+                        rows.insert(name.clone(), value.clone());
+                    }
+                }
+            }
             let sim_resource_present = rows.get("SIM_Resource").is_some_and(|value| !value.trim().is_empty());
             for (name, value) in &rows {
                 if !name.starts_with("SIM_") {

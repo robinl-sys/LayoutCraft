@@ -1532,6 +1532,9 @@ pub struct BpmnMeta {
     /// Id of the default calendar for performers whose calendar setting is blank (Level 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_calendar: Option<String>,
+    /// Named simulation scenarios (what-if overrides, level, seed and replications), model-wide.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenarios: Vec<crate::bpmn_scenarios::ScenarioDef>,
 }
 
 fn meta_version() -> u32 {
@@ -1546,6 +1549,7 @@ impl BpmnMeta {
             && self.process_performers.is_empty()
             && self.calendars.is_empty()
             && self.default_calendar.is_none()
+            && self.scenarios.is_empty()
     }
 
     pub fn schema(&self) -> AttributeSchema {
@@ -1596,6 +1600,17 @@ impl BpmnMeta {
                 if !seen.insert(id.as_str()) {
                     return Err(format!("the performer \"{id}\" is assigned more than once to the process {process}"));
                 }
+            }
+        }
+        let mut scenario_ids = BTreeSet::new();
+        let mut scenario_names = BTreeSet::new();
+        for def in &self.scenarios {
+            def.validate()?;
+            if !scenario_ids.insert(def.id.clone()) {
+                return Err(format!("the scenario id \"{}\" is defined more than once", def.id));
+            }
+            if !scenario_names.insert(def.name.trim().to_ascii_lowercase()) {
+                return Err(format!("the scenario name \"{}\" is defined more than once", def.name.trim()));
             }
         }
         Ok(())

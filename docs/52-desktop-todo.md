@@ -180,7 +180,7 @@ Rows where all three hosts have the feature are left out.
 | Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
-| Process simulation (Levels 1, 2, four Level 3 resource slices and four Level 4 calendar slices; SIM-23/SIM-24 complete, SIM-30 complete, SIM-31 complete 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs, AND/OR quantities, std dev/total wait/bottlenecks/resource tabs, weekly/dated/named calendars, default fallback, holidays and Calendars window) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, 4 Calendars; Process > Calendars window (definitions, default, performer matrix); Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`; `define_bpmn_performer` resource settings; four calendar tools (tool count 139) |
+| Process simulation (Levels 1, 2, four Level 3 resource slices and four Level 4 calendar slices and SIM-40 first slice 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs, AND/OR quantities, std dev/total wait/bottlenecks/resource tabs, weekly/dated/named calendars, default fallback, holidays, Calendars window, named scenarios/overrides/replications via engine and MCP) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, 4 Calendars; Process > Calendars window (definitions, default, performer matrix); Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`; `define_bpmn_performer` resource settings; four calendar tools and four scenario tools (tool count 143) |
 | BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
@@ -197,7 +197,7 @@ Two notes for the people who change the hosts:
 
 - The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
   `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
-- The MCP server has 139 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
+- The MCP server has 143 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
   version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 
@@ -563,6 +563,19 @@ there (over white paper) into the window, without changing the selection; Esc pu
 
 Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).
 
+## Process simulation: named scenarios, overrides and replications (docs/104, SIM-40 first slice, 2026-12-25)
+
+SIM-40 first slice: model-wide named scenarios with Shape Data overrides, level/seed/replications, duplicate/delete, scenario and replicated
+runs with aggregate statistics; engine CRUD and four MCP tools (`get_bpmn_scenarios`, `define_bpmn_scenario`,
+`duplicate_bpmn_scenario`, `delete_bpmn_scenario`), tool count 143; `simulate_page` accepts `scenario`/`replications` and returns the
+replication envelope. No app source, window or locale change (scenario selector/comparison window next slice).
+
+- **Built:** `bpmn_scenarios` module and `BpmnMeta.scenarios` validation, engine override merge and replication aggregates, CRUD/duplicate/
+  delete engine methods, MCP handlers/oracle/count, engine simulation test 18, MCP 53 tests including scenario/replication test, docs 104.
+- **Not built:** app scenario selector/tabs and side-by-side what-if comparison window; author/version/unit/duration scenario properties;
+  BPSim scenario storage; what-if comparison UI; SIM-41/42/44.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
 ## Process simulation: calendar editor window (docs/103, SIM-31 fourth slice, 2026-12-25)
 
 SIM-31 fourth and final slice: Process > **Calendars** window (`bpmnCalendars`, `bpmn_calendars_ui`) with definitions list/form, default
@@ -586,7 +599,7 @@ count 139. No app source, window or locale change (the editor window was added i
 - **Built:** `bpmn_calendars` module and `BpmnMeta` fields/validation, Level 4 resolution in engine, CRUD engine methods (one undo step,
   rename updates old name references, delete clears default/references), MCP handlers and oracle list/count, engine simulation test 17,
   MCP suite 52 tests including `bpmn_calendars_work_over_mcp`, docs 102.
-- **Not built:** time zones/DST, recurrence end/count, partial holidays; what-if scenarios/replications, Excel export, BPSim, animation.
+- **Not built:** time zones/DST, recurrence end/count, partial holidays; scenarios/replications were added in [104](104-simulation-scenarios-replications.md); Excel export, BPSim, animation.
 - **Not tried by hand** (no release build opened, not compared with another simulator).
 
 ## Process simulation: calendar start date, recurrence and holidays (docs/101, SIM-31 second slice, 2026-12-25)

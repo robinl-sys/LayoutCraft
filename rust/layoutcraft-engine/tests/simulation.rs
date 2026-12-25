@@ -1,5 +1,5 @@
 //! Process simulation on a drawn page (docs/79-simulation.md): Shape Data rows in, results and findings out; no file on disk.
-use layoutcraft_engine::simulation::{SimulationOptions, SimulationResults};
+use layoutcraft_engine::simulation::{SimulationLevel, SimulationOptions, SimulationResults};
 use layoutcraft_engine::Engine;
 
 fn row(name: &str, value: &str) -> String {
@@ -876,4 +876,119 @@ fn named_calendars_and_the_default_calendar_resolve_for_level_4() {
     let Some(SimulationResults::Calendars(results)) = &run.results else { panic!("expected Level 4 results: {:?}", run.issues) };
     assert_eq!(results.time.makespan, Some(600.0));
     assert_eq!(results.resources[0].calendar, None);
+}
+
+#[test]
+fn scenarios_override_rows_duplicate_and_replications_aggregate() {
+    let mut engine = Engine::new();
+    let bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    engine.import_bpmn(bpmn, "Scenarios").expect("the BPMN should import");
+    engine
+        .define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role", "resourceCount": 1, "resourceFixedCost": 10, "resourceHourlyCost": 60}))
+        .expect("the performer should be defined");
+    let start = shape_by_bpmn_id(&engine, "start").visio_id.clone().expect("start id");
+    let work = shape_by_bpmn_id(&engine, "work").visio_id.clone().expect("work id");
+    set_row(&mut engine, &start, "SIM_TriggerCount", "1");
+    set_row(&mut engine, &work, "SIM_Duration", "10 min");
+    set_row(&mut engine, &work, "SIM_Resource", "Doctor");
+    let base = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    let Some(SimulationResults::Resources(base_results)) = &base.results else { panic!("expected Level 3 results") };
+    assert_eq!((base_results.time.makespan, base_results.costs.total_cost), (Some(10.0), 20.0));
+
+    let depth = engine.undo_depth();
+    let fast: serde_json::Value = serde_json::from_str(
+        &engine
+            .define_bpmn_scenario(&serde_json::json!({
+                "name": "Fast",
+                "description": "Shorter work",
+                "level": "resources",
+                "seed": 5,
+                "replications": 2,
+                "overrides": {"work": {"SIM_Duration": "5 min"}}
+            }))
+            .expect("the Fast scenario should save"),
+    )
+    .unwrap();
+    assert_eq!(fast["id"], "scn_1");
+    assert_eq!((fast["seed"].as_u64(), fast["replications"].as_u64()), (Some(5), Some(2)));
+    assert_eq!(fast["overrides"]["work"]["SIM_Duration"], "5 min");
+    assert_eq!(engine.undo_depth(), depth + 1, "defining a scenario is one undo step");
+    let slow: serde_json::Value = serde_json::from_str(
+        &engine
+            .define_bpmn_scenario(&serde_json::json!({"name": "Slow", "level": "resources", "overrides": {"work": {"SIM_Duration": "8 min"}}}))
+            .expect("the Slow scenario should save"),
+    )
+    .unwrap();
+    let slow_id = slow["id"].as_str().unwrap().to_string();
+    assert_eq!(engine.bpmn_scenarios_page().definitions.len(), 2);
+
+    // Running a scenario once uses its overrides and level; the base drawing is unchanged.
+    let single = engine.simulate_page_scenario(0, "Fast", &SimulationOptions::validation()).expect("the scenario should run");
+    assert_eq!((single.level, single.seed), (SimulationLevel::Resources, 5));
+    let Some(SimulationResults::Resources(results)) = &single.results else { panic!("expected Level 3 results") };
+    assert_eq!((results.time.makespan, results.costs.total_cost), (Some(5.0), 15.0));
+    let base = engine.simulate_page(0, &SimulationOptions::resources()).expect("the base page should simulate");
+    let Some(SimulationResults::Resources(results)) = &base.results else { panic!("expected Level 3 results") };
+    assert_eq!((results.time.makespan, results.costs.total_cost), (Some(10.0), 20.0));
+
+    // Replications run seeds 5 and 6 and aggregate key cells: makespan, throughput mean, total waiting, cost and resources.
+    let multi = engine.simulate_scenario(0, "Fast", &SimulationOptions::resources(), None).expect("the replicated scenario should run");
+    assert_eq!((multi.level, multi.seed, multi.replications), (SimulationLevel::Resources, 5, 2));
+    assert_eq!(multi.scenario.as_deref(), Some("Fast"));
+    assert_eq!(multi.runs.iter().map(|run| run.seed).collect::<Vec<_>>(), vec![5, 6]);
+    assert!(multi.runs.iter().all(|run| run.error().is_none()));
+    let aggregate = multi.aggregate.as_ref().expect("the deterministic replications aggregate");
+    assert_eq!(aggregate.runs, 2);
+    let makespan = aggregate.makespan.as_ref().unwrap();
+    assert_eq!((makespan.count, makespan.min, makespan.max, makespan.mean, makespan.sum), (2, 5.0, 5.0, 5.0, 10.0));
+    assert_eq!(aggregate.throughput_mean.as_ref().map(|stats| stats.mean), Some(5.0));
+    assert_eq!(aggregate.total_wait.as_ref().map(|stats| stats.sum), Some(0.0));
+    let total_cost = aggregate.total_cost.as_ref().unwrap();
+    assert_eq!((total_cost.count, total_cost.mean, total_cost.sum), (2, 15.0, 30.0));
+    assert_eq!(aggregate.activities["work"].service_mean.as_ref().map(|stats| stats.mean), Some(5.0));
+    let doctor = &aggregate.resources["perf_1"];
+    assert_eq!((doctor.available_time.mean, doctor.busy_time.mean, doctor.utilization.mean, doctor.total_cost.mean), (5.0, 5.0, 100.0, 15.0));
+
+    let slow_run = engine.simulate_scenario(0, "Slow", &SimulationOptions::resources(), None).expect("the Slow scenario should run");
+    assert_eq!(slow_run.replications, 1);
+    let Some(SimulationResults::Resources(results)) = &slow_run.runs[0].results else { panic!("expected Level 3 results") };
+    assert_eq!((results.time.makespan, results.costs.total_cost), (Some(8.0), 18.0));
+
+    // Duplicate copies the overrides; default names are numbered.
+    let copy1: serde_json::Value = serde_json::from_str(&engine.duplicate_bpmn_scenario("Fast", None).expect("the copy should save")).unwrap();
+    assert_eq!(copy1["name"], "Fast copy");
+    assert_eq!(copy1["overrides"]["work"]["SIM_Duration"], "5 min");
+    let copy2: serde_json::Value = serde_json::from_str(&engine.duplicate_bpmn_scenario("Fast", None).expect("the second copy should save")).unwrap();
+    assert_eq!(copy2["name"], "Fast copy 2");
+    let named: serde_json::Value = serde_json::from_str(&engine.duplicate_bpmn_scenario("Slow", Some("Custom")).expect("the named copy should save")).unwrap();
+    assert_eq!(named["name"], "Custom");
+    assert!(engine.duplicate_bpmn_scenario("Fast", Some("custom")).is_err(), "copy names are unique without case");
+    assert!(engine.define_bpmn_scenario(&serde_json::json!({"name": "fast"})).is_err(), "names are unique without case");
+    assert!(engine.define_bpmn_scenario(&serde_json::json!({"name": "Bad", "overrides": {"work": {"SIM_Speed": "x"}}})).is_err());
+    assert!(engine.define_bpmn_scenario(&serde_json::json!({"name": "Bad", "level": "speed"})).is_err());
+
+    // Updating by id keeps the id; removing returns the name.
+    let updated: serde_json::Value = serde_json::from_str(
+        &engine
+            .define_bpmn_scenario(&serde_json::json!({"id": slow_id, "name": "Slow", "overrides": {"work": {"SIM_Duration": "7 min"}}}))
+            .expect("the scenario should update"),
+    )
+    .unwrap();
+    assert_eq!(updated["id"], slow_id.as_str());
+    let run = engine.simulate_page_scenario(0, &slow_id, &SimulationOptions::resources()).expect("the updated scenario should run");
+    let Some(SimulationResults::Resources(results)) = &run.results else { panic!("expected Level 3 results") };
+    assert_eq!(results.time.makespan, Some(7.0));
+    assert_eq!(engine.remove_bpmn_scenario("Fast").unwrap(), "Fast");
+    assert!(engine.remove_bpmn_scenario("Fast").is_err());
+    assert!(engine.simulate_page_scenario(0, "No such", &SimulationOptions::resources()).is_err());
 }

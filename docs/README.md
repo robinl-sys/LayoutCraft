@@ -96,6 +96,7 @@ is intended to be read before changing the importer or writer.
 - [101 Simulation calendar start date, recurrence and holidays](101-simulation-calendar-recurrence.md) - SIM-31 second slice (Level 4): `SIM_StartDate`, Daily/Monthly/Yearly calendar clauses, whole-day holidays, date-anchored Level 4 schedule arithmetic, tests and limits
 - [102 Simulation named calendar definitions and default calendar](102-simulation-calendar-definitions.md) - SIM-31 third slice (Level 4): named model calendar definitions and default calendar fallback, performer calendar resolution, engine CRUD, four MCP tools (139 tools), tests and limits
 - [103 Simulation calendar editor window](103-calendar-editor-window.md) - SIM-31 fourth slice (SIM-31 complete): Process > Calendars window with definitions list/form, default checkbox, delete/new, resource availability matrix, one-step Save assignments, engine batch assignment methods, tests and limits
+- [104 Simulation named scenarios, Shape Data overrides and replications](104-simulation-scenarios-replications.md) - SIM-40 first slice: named model scenarios with level/seed/replications and per-element Shape Data overrides, duplicate/delete, scenario and replicated runs with aggregate statistics, four MCP scenario tools (143 tools) and `simulate_page` scenario/replications envelope, tests and limits
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

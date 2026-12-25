@@ -1262,6 +1262,32 @@ impl Server {
                 if let Some(given) = a.get("maxTime").filter(|v| !v.is_null()) {
                     options.max_time = given.as_f64().filter(|value| value.is_finite() && *value > 0.0).ok_or("maxTime must be a number greater than 0")?;
                 }
+                let scenario = match a.get("scenario") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(text)) if text.trim().is_empty() => None,
+                    Some(Value::String(text)) => Some(text.trim().to_string()),
+                    Some(other) => return Err(format!("scenario must be a scenario id or name, not {other}")),
+                };
+                let replications = match a.get("replications").filter(|value| !value.is_null()) {
+                    None => None,
+                    Some(given) => Some(given.as_u64().filter(|count| *count >= 1 && *count <= 10_000).ok_or("replications must be a whole number from 1 to 10000")?),
+                };
+                if let Some(scenario) = scenario {
+                    let multi = self.engine.simulate_scenario(p, &scenario, &options, replications)?;
+                    if let Some(error) = multi.error() {
+                        let shape = error.shape.as_deref().map(|shape| format!(" [shape {shape}]")).unwrap_or_default();
+                        return Err(format!("{}: {}{shape}", error.rule, error.message));
+                    }
+                    return Ok(pretty(&multi.to_json()));
+                }
+                if let Some(count) = replications.filter(|count| *count > 1) {
+                    let multi = self.engine.simulate_page_replications(p, &options, count)?;
+                    if let Some(error) = multi.error() {
+                        let shape = error.shape.as_deref().map(|shape| format!(" [shape {shape}]")).unwrap_or_default();
+                        return Err(format!("{}: {}{shape}", error.rule, error.message));
+                    }
+                    return Ok(pretty(&multi.to_json()));
+                }
                 let run = self.engine.simulate_page(p, &options)?;
                 if let Some(error) = run.error() {
                     let shape = error.shape.as_deref().map(|shape| format!(" [shape {shape}]")).unwrap_or_default();
@@ -1359,6 +1385,41 @@ impl Server {
                 let page = self.engine.bpmn_calendars_page();
                 let value = serde_json::from_str::<Value>(&serde_json::to_string(&page).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
                 Ok(pretty(&value))
+            }
+            "get_bpmn_scenarios" => {
+                let page = self.engine.bpmn_scenarios_page();
+                let value = serde_json::from_str::<Value>(&serde_json::to_string(&page).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                Ok(pretty(&value))
+            }
+            "define_bpmn_scenario" => {
+                let mut spec = serde_json::Map::new();
+                for key in ["id", "name", "description", "level", "seed", "replications", "overrides"] {
+                    if let Some(value) = a.get(key).filter(|value| !value.is_null()) {
+                        spec.insert(key.to_string(), value.clone());
+                    }
+                }
+                if spec.is_empty() {
+                    return Err("give the scenario definition (name and optional description, level, seed, replications or overrides)".into());
+                }
+                let stored = self.engine.define_bpmn_scenario(&Value::Object(spec))?;
+                let value: Value = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
+                Ok(pretty(&value))
+            }
+            "duplicate_bpmn_scenario" => {
+                let key = required_text(a, "scenario")?;
+                let name = match a.get("name") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(text)) => Some(text.as_str()),
+                    Some(other) => return Err(format!("name must be text, not {other}")),
+                };
+                let stored = self.engine.duplicate_bpmn_scenario(&key, name)?;
+                let value: Value = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
+                Ok(pretty(&value))
+            }
+            "delete_bpmn_scenario" => {
+                let key = required_text(a, "scenario")?;
+                let removed = self.engine.remove_bpmn_scenario(&key)?;
+                Ok(format!("removed {removed}"))
             }
             "define_bpmn_calendar" => {
                 let mut spec = serde_json::Map::new();
@@ -2154,7 +2215,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 139);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 143);
         for tool in want["tools"].as_array().unwrap() {
             assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
         }
@@ -3193,6 +3254,135 @@ mod tests {
         assert!(serde_json::from_str::<Value>(&out).unwrap()["defaultCalendar"].is_null());
         assert!(call(&mut s, "delete_bpmn_calendar", json!({"calendar": "No such"})).0);
         assert!(call(&mut s, "set_bpmn_default_calendar", json!({"calendar": 7})).0, "calendar must be text");
+    }
+
+    #[test]
+    fn bpmn_scenarios_and_replications_work_over_mcp() {
+        let dir = std::env::temp_dir().join(format!("lc-bpmnscenarios-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bpmn = r#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+        std::fs::write(dir.join("in.bpmn"), bpmn).unwrap();
+        let mut s = Server::new(dir.clone());
+        assert!(!call(&mut s, "import_bpmn", json!({"path":"in.bpmn"})).0);
+        let docs: Value = serde_json::from_str(&call(&mut s, "get_bpmn_docs", json!({})).1).unwrap();
+        let shape = |id: &str| docs["elements"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap()["shape"].as_str().unwrap().to_string();
+        let start = shape("start");
+        let task = shape("work");
+        assert!(!call(&mut s, "set_shape_data", json!({"id":start,"name":"SIM_TriggerCount","value":"1"})).0);
+        assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_Duration","value":"10 min"})).0);
+        assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_Resource","value":"Doctor"})).0);
+        let (err, made) = call(
+            &mut s,
+            "define_bpmn_performer",
+            json!({"name": "Doctor", "kind": "role", "resourceCount": 1, "resourceFixedCost": 10, "resourceHourlyCost": 60}),
+        );
+        assert!(!err, "{made}");
+
+        let (err, out) = call(&mut s, "get_bpmn_scenarios", json!({}));
+        assert!(!err, "{out}");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["definitions"].as_array().unwrap().len(), 0);
+        let (err, out) = call(
+            &mut s,
+            "define_bpmn_scenario",
+            json!({
+                "name": "Fast",
+                "description": "Shorter work",
+                "level": "resources",
+                "seed": 5,
+                "replications": 2,
+                "overrides": {"work": {"SIM_Duration": "5 min"}}
+            }),
+        );
+        assert!(!err, "{out}");
+        let fast: Value = serde_json::from_str(&out).unwrap();
+        let fast_id = fast["id"].as_str().unwrap().to_string();
+        assert_eq!(fast["overrides"]["work"]["SIM_Duration"], "5 min");
+        let (err, out) = call(
+            &mut s,
+            "define_bpmn_scenario",
+            json!({"name": "Slow", "level": "resources", "overrides": {"work": {"SIM_Duration": "8 min"}}}),
+        );
+        assert!(!err, "{out}");
+        let slow: Value = serde_json::from_str(&out).unwrap();
+        let slow_id = slow["id"].as_str().unwrap().to_string();
+        let before = revision(&mut s);
+        assert!(call(&mut s, "define_bpmn_scenario", json!({"name": "fast"})).0, "names are unique without case");
+        assert!(call(&mut s, "define_bpmn_scenario", json!({"name": "Bad", "level": "speed"})).0, "level is validated");
+        assert!(call(&mut s, "define_bpmn_scenario", json!({"name": "Bad", "overrides": {"work": {"SIM_Speed": "x"}}})).0, "override rows are validated");
+        assert!(call(&mut s, "duplicate_bpmn_scenario", json!({"scenario": "Fast", "name": "slow"})).0, "copy names are unique");
+        assert!(call(&mut s, "simulate_page", json!({"scenario": "No such"})).0, "an unknown scenario is refused");
+        assert!(call(&mut s, "simulate_page", json!({"replications": 0})).0, "replications must be at least 1");
+        assert_eq!(revision(&mut s), before, "refused scenario calls change nothing");
+
+        // The scenario supplies level, seed, replications and the duration override: two runs at seed 5 and 6.
+        let (err, out) = call(&mut s, "simulate_page", json!({"scenario": "Fast"}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["level"], "resources");
+        assert_eq!(out["seed"], 5);
+        assert_eq!(out["scenario"], "Fast");
+        assert_eq!(out["replications"], 2);
+        assert_eq!(out["runs"].as_array().unwrap().iter().map(|run| run["seed"].as_u64().unwrap()).collect::<Vec<_>>(), vec![5, 6]);
+        assert!(out["runs"].as_array().unwrap().iter().all(|run| run["results"]["makespan"] == 5.0));
+        assert_eq!(out["aggregate"]["runs"], 2);
+        assert_eq!(out["aggregate"]["makespan"]["mean"], 5.0);
+        assert_eq!(out["aggregate"]["makespan"]["sum"], 10.0);
+        assert_eq!(out["aggregate"]["throughputMean"]["mean"], 5.0);
+        assert_eq!(out["aggregate"]["totalWait"]["sum"], 0.0);
+        assert_eq!(out["aggregate"]["totalCost"]["mean"], 15.0);
+        assert_eq!(out["aggregate"]["totalCost"]["sum"], 30.0);
+        assert_eq!(out["aggregate"]["activities"]["work"]["serviceMean"]["mean"], 5.0);
+        assert_eq!(out["aggregate"]["resources"]["perf_1"]["utilization"]["mean"], 100.0);
+
+        let (err, out) = call(&mut s, "simulate_page", json!({"scenario": "Slow"}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["replications"], 1);
+        assert_eq!(out["runs"][0]["results"]["makespan"], 8.0);
+        assert_eq!(out["aggregate"]["totalCost"]["mean"], 18.0);
+
+        // Replications without a scenario run the base drawing at seeds 3 and 4.
+        let (err, out) = call(&mut s, "simulate_page", json!({"level":"time","seed":3,"replications":2}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["level"], "time");
+        assert_eq!(out["replications"], 2);
+        assert_eq!(out["runs"][0]["seed"], 3);
+        assert_eq!(out["runs"][1]["seed"], 4);
+        assert_eq!(out["aggregate"]["makespan"]["mean"], 10.0);
+        assert!(out["aggregate"]["totalCost"].is_null());
+        assert_eq!(out["aggregate"]["resources"].as_object().unwrap().len(), 0);
+
+        // Duplicate copies the overrides; update keeps the id; delete removes the scenario.
+        let (err, out) = call(&mut s, "duplicate_bpmn_scenario", json!({"scenario": fast_id}));
+        assert!(!err, "{out}");
+        let copy: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(copy["name"], "Fast copy");
+        assert_eq!(copy["overrides"]["work"]["SIM_Duration"], "5 min");
+        let (err, out) = call(&mut s, "define_bpmn_scenario", json!({"id": slow_id.clone(), "name": "Slow", "overrides": {"work": {"SIM_Duration": "7 min"}}}));
+        assert!(!err, "{out}");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["id"], slow_id);
+        let (err, out) = call(&mut s, "simulate_page", json!({"scenario": slow_id}));
+        assert!(!err, "{out}");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["runs"][0]["results"]["makespan"], 7.0);
+        let (err, out) = call(&mut s, "get_bpmn_scenarios", json!({}));
+        assert!(!err, "{out}");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["definitions"].as_array().unwrap().len(), 3);
+        let (err, out) = call(&mut s, "delete_bpmn_scenario", json!({"scenario": "Fast copy"}));
+        assert!(!err && out.contains("Fast copy"), "{out}");
+        assert!(call(&mut s, "delete_bpmn_scenario", json!({"scenario": "Fast copy"})).0);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

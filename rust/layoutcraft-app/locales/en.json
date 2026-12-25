@@ -2627,5 +2627,10 @@
   "simulate.scenario_replications_note": "This scenario has {count} replications; this view shows one run. What-If comparison and MCP report the aggregate.",
   "simulate.read_only": "Read-only results: nothing in this window changes the drawing.",
   "simulate.highlight_problems": "Highlight problems on the diagram",
-  "simulate.diagram_problem": "Problem"
+  "simulate.diagram_problem": "Problem",
+  "simulate.save_xlsx": "Export Excel...",
+  "simulate.precheck_heading": "Pre-run check (Check Process)",
+  "simulate.precheck_blocked": "The process check found {count} error(s); the simulation did not run.",
+  "simulate.run_anyway": "Run anyway",
+  "filetype.Excel workbooks": "Excel workbooks"
 }

@@ -1028,3 +1028,56 @@ fn scenarios_override_rows_duplicate_and_replications_aggregate() {
     assert!(engine.remove_bpmn_scenario("Fast").is_err());
     assert!(engine.simulate_page_scenario(0, "No such", &SimulationOptions::resources()).is_err());
 }
+
+#[test]
+fn simulation_results_export_as_csv_and_excel_workbook() {
+    let (mut engine, start, task, _end, _to_task, _to_end) = drawn_three_shapes();
+    let blocked = engine.simulate_page(0, &SimulationOptions::validation()).expect("the page should be read");
+    assert!(blocked.results.is_none());
+    assert!(blocked.to_csv("Page-1", "Base").is_none(), "a run without results has no CSV");
+    let error = blocked.to_xlsx("Page-1", "Base").expect_err("a run without results has no workbook");
+    assert!(error.contains("no results"), "{error}");
+
+    set_row(&mut engine, &start, "SIM_TriggerCount", "2");
+    set_row(&mut engine, &task, "SIM_Duration", "5 min");
+    set_row(&mut engine, &task, "SIM_Resource", "Doctor");
+    set_row(&mut engine, &task, "SIM_ActivityCost", "2");
+    set_row(&mut engine, &start, "SIM_StartDate", "2024-01-05 16:00");
+    engine
+        .define_bpmn_performer(&serde_json::json!({
+            "name": "Doctor", "kind": "role", "resourceCount": 1, "resourceFixedCost": 10, "resourceHourlyCost": 60
+        }))
+        .expect("the performer should be defined");
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+
+    let csv = run.to_csv("Page-1", "Base").expect("CSV for a run with results");
+    assert!(csv.starts_with("Page,Scenario,Level,Seed,Trigger tokens,Finished tokens,Unfinished tokens,All finished,Throughput count"), "{csv}");
+    assert!(csv.contains("\r\n\r\nActivities\r\nActivity,Name,Type,Tokens,Wait count"), "{csv}");
+    assert!(csv.contains("\r\n\r\nResources\r\nResource,Name,Capacity,Available,Busy,Idle,Utilization,Acquisitions"), "{csv}");
+    assert!(csv.contains("\r\n\r\nCosts\r\nActivity fixed,Resource fixed,Resource unit,Total fixed,Total unit,Total"), "{csv}");
+    assert!(csv.contains("\r\n\r\nSequence flows\r\nFlow,Name,Source,Target,Tokens"), "{csv}");
+    assert!(csv.contains("\r\n\r\nEnd events\r\nEnd event,Name,Tokens"), "{csv}");
+    assert!(csv.contains("Page-1,Base,resources,"), "{csv}");
+
+    let bytes = run.to_xlsx("Page-1", "Base").expect("workbook for a run with results");
+    assert!(bytes.starts_with(b"PK"), "an Office package");
+    let sheet = |name: &str| layoutcraft_engine::workbook::workbook_csv(&bytes, Some(name)).expect("the sheet should read back");
+    let summary = sheet("Summary");
+    assert!(summary.starts_with("Page,Scenario,Level,Seed,Trigger tokens,Finished tokens,Unfinished tokens,All finished,Throughput count,Throughput min,Throughput max,Throughput mean,Throughput sum,Makespan,Throughput std dev,Total wait\n"), "{summary}");
+    assert!(summary.contains("Page-1,Base,resources,"), "{summary}");
+    let activities = sheet("Activities");
+    assert!(activities.starts_with("Activity,Name,Type,Tokens,Wait count,Wait min,Wait max,Wait mean,Wait sum,Wait std dev,Service count,Service min,Service max,Service mean,Service sum,Service std dev,Throughput count,Throughput min,Throughput max,Throughput mean,Throughput sum,Throughput std dev\n"), "{activities}");
+    assert!(activities.lines().skip(1).any(|line| line.split(',').nth(2) == Some("task") && line.split(',').nth(3) == Some("2")), "{activities}");
+    let resources = sheet("Resources");
+    assert!(resources.starts_with("Resource,Name,Capacity,Available,Busy,Idle,Utilization,Acquisitions,Wait count,Wait min,Wait max,Wait mean,Wait sum,Wait std dev,Fixed cost,Hourly cost,Unit cost,Total cost,Bottleneck rank,Activities,Calendar\n"), "{resources}");
+    assert!(resources.contains("Doctor"), "{resources}");
+    let costs = sheet("Costs");
+    assert!(costs.starts_with("Activity fixed,Resource fixed,Resource unit,Total fixed,Total unit,Total\n"), "{costs}");
+    assert_eq!(sheet("Sequence flows").lines().next(), Some("Flow,Name,Source,Target,Tokens"));
+    assert_eq!(sheet("End events").lines().next(), Some("End event,Name,Tokens"));
+    let notes = sheet("Notes");
+    assert!(notes.starts_with("Severity,Rule,Message,Shape\n"), "notes sheet: {notes}");
+    assert!(notes.contains("unused-parameter"), "the unused SIM_StartDate note is in the workbook: {notes}");
+    assert!(layoutcraft_engine::workbook::workbook_csv(&bytes, Some("No such sheet")).is_err());
+}

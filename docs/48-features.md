@@ -287,9 +287,9 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), all four Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, the Process > Calendars window and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md), [103](103-calendar-editor-window.md)), SIM-31 is complete (with time zones/DST and recurrence end/count limits), both SIM-40 slices add named scenarios, Shape Data overrides, duplicate/delete, replicated runs with aggregate statistics, scenario tabs/override editor in Process > Simulate and the What-If Comparison window ([104](104-simulation-scenarios-replications.md), [105](105-what-if-comparison-window.md)), SIM-40 is complete (with subset scenario properties and key-mean comparison limits), and the first SIM-41 slice adds the read-only simulation view with red frames and `Problem` tags on shapes/connectors with missing or invalid data ([106](106-simulation-read-only-view.md)).
-- **Window:** level strip (1 Validation, 2 Time, 3 Resources, 4 Calendars), a read-only note, scenario name, scenario tabs (Drawing base + named scenarios) with New scenario / Duplicate / Delete scenario and an override editor (element, row, value), Run, Export CSV..., **Highlight problems on the diagram**, What-If..., result tables (resource table at Level 3), and findings with a link that selects
-  the shape or connector they are about; with the highlight checkbox on, shapes/connectors named by error findings are framed in red with a `Problem` tag on the drawing. The controls are named for assistive technology and work by keyboard. Opening, running, switching
+  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), all four Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, the Process > Calendars window and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md), [103](103-calendar-editor-window.md)), SIM-31 is complete (with time zones/DST and recurrence end/count limits), both SIM-40 slices add named scenarios, Shape Data overrides, duplicate/delete, replicated runs with aggregate statistics, scenario tabs/override editor in Process > Simulate and the What-If Comparison window ([104](104-simulation-scenarios-replications.md), [105](105-what-if-comparison-window.md)), SIM-40 is complete (with subset scenario properties and key-mean comparison limits), the first SIM-41 slice adds the read-only simulation view with red frames and `Problem` tags on shapes/connectors with missing or invalid data ([106](106-simulation-read-only-view.md)), and SIM-44 adds Excel results export and a pre-run Check Process gate ([107](107-simulation-export-precheck.md)); SIM-44 is complete (with text-only workbook and Check Process errors-only gate limits).
+- **Window:** level strip (1 Validation, 2 Time, 3 Resources, 4 Calendars), a read-only note, scenario name, scenario tabs (Drawing base + named scenarios) with New scenario / Duplicate / Delete scenario and an override editor (element, row, value), Run, Export CSV..., **Export Excel...**, **Highlight problems on the diagram**, What-If..., result tables (resource table at Level 3), and findings with a link that selects
+  the shape or connector they are about; with the highlight checkbox on, shapes/connectors named by error findings are framed in red with a `Problem` tag on the drawing. Before running, Check Process errors block the run and are listed under **Pre-run check (Check Process)** with a **Run anyway** checkbox. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
 - **MCP:** `simulate_page` takes the page, level (`validation`, `time` or `resources`), seed and run limits, changes nothing and returns the run as JSON;
   an error finding is an `isError` result naming its rule and shape. The server has 143 tools.
@@ -297,8 +297,8 @@ the rules, the supported and unsupported constructs and the result fields.
   it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
   under Notes (a call activity treated as an activity, an end event with a definition treated as plain, things the export could not say),
   and unsupported constructs are refused with errors naming the element. Only one process (the first with content) is simulated per page;
-  scenario description/level/seed/replications in the window, a seed field in Simulate, the animated live run with Start/Stop, BPSim import or export,
-  Excel results export and translation of the engine's simulation messages are not built. Tested by engine, app frame and MCP tests; the window was not tried by hand and results were not
+  scenario description/level/seed/replications in the window, a seed field in Simulate, the animated live run with Start/Stop, BPSim import or export
+  and translation of the engine's simulation messages are not built. Tested by engine, app frame and MCP tests; the window was not tried by hand and results were not
   compared with another simulator.
 
 ## Process simulation: inclusive gateway and event delays (docs/92, SIM-23 first slice)
@@ -537,6 +537,25 @@ fallback and four MCP tools (tool count 139).
   including `process_calendars_window_defines_defaults_assigns_and_removes_calendars_in_one_undo_step`; engine simulation 17; sim 89; MCP 52.
 - **Limits:** time zones/DST, recurrence end/count, last-day/nth-weekday and partial holidays are not built; definitions stay in metadata
   (not `.bpmn`); matrix assigns named definitions only; window not clicked by hand; see [103](103-calendar-editor-window.md).
+
+## Process simulation: results Excel export and pre-run check (docs/107, SIM-44)
+
+2026-12-25. SIM-44: simulation results export as an Excel workbook and Process > Simulate checks the process before running.
+
+- **Engine:** `SimulationRun::to_csv(page_name, scenario)` holds the CSV generation moved from the app unchanged (CRLF text, `None` without
+  results); `SimulationRun::to_xlsx(page_name, scenario)` writes one `.xlsx` package with one sheet per result table (Summary, Activities,
+  Resources, Costs, Sequence flows, End events, Unfinished tokens, Notes where present) with the CSV columns as inline text cells and `Err`
+  without results.
+- **App:** Process > Simulate adds **Export Excel...** beside Export CSV..., saving `simulation.xlsx` through the save dialog and reporting the
+  saved path. On every refresh the window runs `Engine::check_bpmn`; error findings are listed under **Pre-run check (Check Process)** with
+  select-shape links and block the simulation (`The process check found N error(s); the simulation did not run.`) until **Run anyway** is
+  ticked. Five new en/de/es labels (2634 keys each).
+- **Tests:** engine simulation 19 including `simulation_results_export_as_csv_and_excel_workbook` (CSV sections; workbook read back by sheet
+  with `workbook_csv`; missing-results errors); app frame test `process_simulate_precheck_blocks_invalid_diagram_until_run_anyway` and the
+  extended simulation frame test checking the Export Excel... button and workbook bytes; full app suite 448 + 1 + 5; sim 89, MCP 53 unchanged;
+  wasm check, provenance 1272 files, notices and locale parity pass.
+- **Limits:** workbook cells are text only and it was not opened in Microsoft Excel; sheet names are fixed; the pre-run gate uses Check Process
+  errors only (warnings/notes do not block) and Run anyway is per window; see [107](107-simulation-export-precheck.md).
 
 ## Process simulation: read-only view and missing-data highlights (docs/106, SIM-41 first slice)
 

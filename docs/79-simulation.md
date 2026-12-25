@@ -1,6 +1,6 @@
 # 79. Process simulation: scope and decisions
 
-Status: scope decision, Level 1 and Level 2 engine core, first Level 3 resource slice, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23; message, signal and link event matching added 2026-12-25 ([95](95-simulation-message-signal-link.md)), completing SIM-24; the first SIM-30 Level 3 resource-queueing slice added 2026-12-25 ([96](96-simulation-resources.md)); the second SIM-30 slice with resource counts and costs added 2026-12-25 ([97](97-simulation-resource-costs.md)); the third SIM-30 slice with multiple resource requirements and the fourth with standard deviation, total waiting, bottleneck ranking and per-resource tabs added 2026-12-25 ([98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), completing SIM-30; the first SIM-31 Level 4 slice with per-resource weekly calendars added 2026-12-25 ([100](100-simulation-calendars.md)); the second SIM-31 slice with a simulation start date/time, daily/monthly/yearly recurrence and holidays added 2026-12-25 ([101](101-simulation-calendar-recurrence.md)); the third SIM-31 slice with named calendar definitions, performer references and a default calendar added 2026-12-25 ([102](102-simulation-calendar-definitions.md)); the fourth SIM-31 slice with the Process > Calendars window added 2026-12-25 ([103](103-calendar-editor-window.md)), completing SIM-31; the first SIM-40 slice with named scenarios, Shape Data overrides and replications added 2026-12-25 ([104](104-simulation-scenarios-replications.md)); the second SIM-40 slice with scenario tabs/overrides and the What-If Comparison window added 2026-12-25 ([105](105-what-if-comparison-window.md)), completing SIM-40; the first SIM-41 slice with the read-only simulation view and missing-data highlights on the drawing added 2026-12-25 ([106](106-simulation-read-only-view.md)). Local note for the repository;
+Status: scope decision, Level 1 and Level 2 engine core, first Level 3 resource slice, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23; message, signal and link event matching added 2026-12-25 ([95](95-simulation-message-signal-link.md)), completing SIM-24; the first SIM-30 Level 3 resource-queueing slice added 2026-12-25 ([96](96-simulation-resources.md)); the second SIM-30 slice with resource counts and costs added 2026-12-25 ([97](97-simulation-resource-costs.md)); the third SIM-30 slice with multiple resource requirements and the fourth with standard deviation, total waiting, bottleneck ranking and per-resource tabs added 2026-12-25 ([98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), completing SIM-30; the first SIM-31 Level 4 slice with per-resource weekly calendars added 2026-12-25 ([100](100-simulation-calendars.md)); the second SIM-31 slice with a simulation start date/time, daily/monthly/yearly recurrence and holidays added 2026-12-25 ([101](101-simulation-calendar-recurrence.md)); the third SIM-31 slice with named calendar definitions, performer references and a default calendar added 2026-12-25 ([102](102-simulation-calendar-definitions.md)); the fourth SIM-31 slice with the Process > Calendars window added 2026-12-25 ([103](103-calendar-editor-window.md)), completing SIM-31; the first SIM-40 slice with named scenarios, Shape Data overrides and replications added 2026-12-25 ([104](104-simulation-scenarios-replications.md)); the second SIM-40 slice with scenario tabs/overrides and the What-If Comparison window added 2026-12-25 ([105](105-what-if-comparison-window.md)), completing SIM-40; the first SIM-41 slice with the read-only simulation view and missing-data highlights on the drawing added 2026-12-25 ([106](106-simulation-read-only-view.md)); SIM-44 with results Excel export and the pre-run Check Process gate added 2026-12-25 ([107](107-simulation-export-precheck.md)). Local note for the repository;
 the analysis that led here is in the private analysis workspace (not part of this repository). This note states what is built, what is
 decided, what is not built and how the feature is named. Suggestions about later phases are marked as later; the built sections describe code
 that exists.
@@ -46,20 +46,23 @@ Built:
   (`distribution.rs`: constant, uniform, normal clamped at zero, triangular, exponential, with a small text form and a parser).
 - **Engine glue** (`Engine::simulate_page`): reads the shown page as the BPMN model `export_bpmn` writes, reads the parameters from the `SIM_*`
   Shape Data rows of the drawn elements, runs Levels 1 to 4 and returns typed results with findings that name the shape or connector each
-  one is about, and as JSON (`SimulationRun::to_json`).
+  one is about, as JSON (`SimulationRun::to_json`), and the results as CSV (`to_csv`) or an Excel workbook (`to_xlsx`, one sheet per result
+  table with the CSV columns).
 - **Desktop windows**: Process > Simulate (`layoutcraft-app/src/simulation_ui.rs`): the page name, the level strip (1 Validation, 2 Time,
-  3 Resources, 4 Calendars), the read-only note, the scenario name, Run, Export CSV and the **Highlight problems on the diagram** checkbox,
-  the results tables and every finding with a link that selects the shape it is about; while the checkbox is on and the run has error
-  findings, the shapes and connectors they name are framed in red with a Problem tag on the canvas (read-only view, [106](106-simulation-read-only-view.md)). Process > Calendars (`layoutcraft-app/src/bpmn_calendars_ui.rs`): the named calendar definitions, default choice and
+  3 Resources, 4 Calendars), the read-only note, the scenario name, Run, Export CSV, **Export Excel...** and the **Highlight problems on
+  the diagram** checkbox, the results tables and every finding with a link that selects the shape it is about; while the checkbox is on and
+  the run has error findings, the shapes and connectors they name are framed in red with a Problem tag on the canvas (read-only view,
+  [106](106-simulation-read-only-view.md)). Before running, Check Process is run for the page: its error findings block the simulation and
+  are shown under **Pre-run check (Check Process)** until **Run anyway** is ticked ([107](107-simulation-export-precheck.md)). Process > Calendars (`layoutcraft-app/src/bpmn_calendars_ui.rs`): the named calendar definitions, default choice and
   resource availability matrix. Neither window changes the drawing except through accepted calendar operations.
 - **MCP tool** (`simulate_page` in `layoutcraft-mcp`): runs the same engine call for a page with the level, seed and limits as arguments and
   returns the run as JSON; an error finding is an `isError` result naming its rule and shape.
 - **Tests:** unit tests in `rng.rs`, `distribution.rs` and `calendar.rs`, integration tests in `tests/level1.rs`, `tests/level2.rs`,
-  `tests/events.rs`, `tests/level3.rs` and `tests/level4.rs` on hand-written BPMN processes of our own, eighteen engine tests in
+  `tests/events.rs`, `tests/level3.rs` and `tests/level4.rs` on hand-written BPMN processes of our own, nineteen engine tests in
   `layoutcraft-engine/tests/simulation.rs` on hand-drawn and imported pages with Shape Data, app frame tests in `layoutcraft-app` and MCP
   tests in `layoutcraft-mcp`.
 
-Not built yet: a seed field in the Simulate window, the animated live run with Start/Stop, BPSim import or export, Excel export and translation of the engine's
+Not built yet: a seed field in the Simulate window, the animated live run with Start/Stop, BPSim import or export and translation of the engine's
 simulation messages (new messages show in English until added to the engine tables). SIM-31 is complete in four slices: per-resource availability
 calendars, 24/7 default, queueing and work skipping closed periods ([100](100-simulation-calendars.md)), start date/time,
 daily/monthly/yearly recurrence and holidays ([101](101-simulation-calendar-recurrence.md)), named calendar definitions with a default
@@ -76,8 +79,8 @@ wait results ([96](96-simulation-resources.md)); configurable counts, resource f
 ([98](98-simulation-resource-requirements.md)); and population standard deviation, total waiting, bottleneck ranking, activities served and
 per-resource result tabs ([99](99-simulation-statistics-bottlenecks.md)). Parallel event-based gateways, complex gateways, multi-instance
 markers, transaction and ad-hoc sub-processes, non-timer boundary events, boundaries on expanded sub-processes, event sub-processes inside
-embedded sub-processes and non-timer event sub-processes remain explicit refusals; SIM-30, SIM-31 and SIM-40 are complete; the first SIM-41 slice (read-only view, missing-data highlights) is built; the remaining simulation
-work is the animated live run with Stop (SIM-41), then SIM-42 and SIM-44.
+embedded sub-processes and non-timer event sub-processes remain explicit refusals; SIM-30, SIM-31, SIM-40 and SIM-44 are complete; the first SIM-41 slice (read-only view, missing-data highlights) is built; the remaining simulation
+work is the animated live run with Stop (SIM-41), then SIM-42.
 
 ## Naming and wording
 
@@ -408,6 +411,19 @@ the event queue (Level 2), so the same model, parameters and seed give identical
   nothing to the drawing and adds no undo step; the existing **Select shape** link still selects the shape. See
   [106](106-simulation-read-only-view.md).
 
+## Results export and pre-run check (SIM-44)
+
+- **Engine export.** `SimulationRun::to_csv(page_name, scenario)` holds the CSV generation moved from the app (same CRLF text, `None`
+  without results); `SimulationRun::to_xlsx(page_name, scenario)` builds an `.xlsx` package with one sheet per result table (Summary,
+  Activities, Resources, Costs, Sequence flows, End events, Unfinished tokens, Notes where present) using the CSV columns as inline text
+  cells, and returns an `Err` without results. See [107](107-simulation-export-precheck.md).
+- **Export Excel in the window.** Process > Simulate adds **Export Excel...** next to Export CSV..., enabled when the run has results; it
+  saves `simulation.xlsx` through the save dialog and reports the saved path. Neither export changes the drawing or adds an undo step.
+- **Pre-run check.** On every refresh the window calls `Engine::check_bpmn`; error-severity findings are listed under **Pre-run check
+  (Check Process)** with select-shape links and block the simulation (`The process check found N error(s); the simulation did not run.`) until
+  **Run anyway** is ticked. Warnings and notes do not block; changing page or scenario clears Run anyway. See
+  [107](107-simulation-export-precheck.md).
+
 ## Supported and unsupported BPMN constructs (first version)
 
 | Construct | Behaviour at Levels 1 and 2 |
@@ -677,10 +693,14 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   for scenario CRUD, a scenario run envelope (Fast/Slow makespans 5/8, aggregate cost 15/18, seeds 5 and 6), base replications (seeds 3
   and 4) and refusals; MCP has 53 tests and 143 tools. The Process >
   Simulate, Process > Calendars and scenario/What-If frame tests cover Levels 3-4, the calendar editor and the comparison window; the full
-  app test suite passes (447 + 1 + 5) and the en/de/es locale key sets match (2629 keys each); there is no release build or manual click
+  app test suite passes (448 + 1 + 5) and the en/de/es locale key sets match (2634 keys each); there is no release build or manual click
   test yet. Engine library tests are 122, including `error_shapes_lists_each_error_shape_once_and_skips_notes_and_global_errors`; the
   missing-data engine test checks `error_shapes()` for the start and task shapes, and the simulation frame test checks the read-only line,
-  the red Problem frame and tag for the start shape with a missing trigger count, and that unchecking the checkbox removes both.
+  the red Problem frame and tag for the start shape with a missing trigger count, and that unchecking the checkbox removes both. The engine
+  export test `simulation_results_export_as_csv_and_excel_workbook` checks `to_csv` sections and reads back the `to_xlsx` Summary, Activities,
+  Resources, Costs, Sequence flows, End events and Notes sheets with `workbook_csv`; the frame test
+  `process_simulate_precheck_blocks_invalid_diagram_until_run_anyway` checks the Check Process gate and Run anyway on
+  `fixtures/public/bpmn/check-problems.bpmn`, and the existing simulation frame test checks the Export Excel... button and workbook bytes.
 - Not run: the app was not looked at by hand (no release build was opened), and the Export CSV dialog was not clicked in a test (its CSV text
   is checked directly). Nothing was compared with Bizagi Modeler or any other simulator. The distribution tests are unit tests with fixed seeds;
   no timing of the machine is asserted.
@@ -688,9 +708,9 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 ## Limits of this step
 
 - Levels 1 and 2, all four Level 3 resource slices (SIM-30 complete), all four Level 4 calendar slices (SIM-31 complete) and both SIM-40
-  slices (named scenarios, overrides, replications and what-if comparison) and the first SIM-41 slice (read-only simulation view framing missing-data
-  shapes on the drawing) are built; the animated live run with Stop and BPSim interchange are later phases and are described here only as the
-  ladder they will follow.
+  slices (named scenarios, overrides, replications and what-if comparison), the first SIM-41 slice (read-only simulation view framing missing-data
+  shapes on the drawing) and SIM-44 (results Excel export and the pre-run Check Process gate) are built; the animated live run with Stop and
+  BPSim interchange are later phases and are described here only as the ladder they will follow.
 - The Simulate window has no seed field and remembers no scenario between sessions (scenarios live in the model metadata and are selected
   through the scenario tabs or MCP); `SIM_StartDate` is set as a Shape Data row on a start event; the What-If window compares two sides at
   the selected level and seed with one run per side unless a scenario carries replications.
@@ -710,6 +730,9 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   and [105](105-what-if-comparison-window.md).
 - The read-only simulation view frames error findings with shapes only (not notes or global errors) while the Simulate window is open; the
   canvas stays editable and the animated live run with Start/Stop is not built. See [106](106-simulation-read-only-view.md).
+- The Excel workbook uses text cells only and fixed sheet names and has not been opened in Microsoft Excel; it is read back with the project's
+  workbook reader. The pre-run gate uses Check Process errors only (warnings and notes do not block) and Run anyway is a per-window choice. See
+  [107](107-simulation-export-precheck.md).
 - Calendars at Level 4 repeat from the simulation start date/time (`SIM_StartDate`, default Monday 2024-01-01 00:00) with weekly, daily,
   monthly and yearly rules and whole-day holidays; there is no time zone, daylight saving, recurrence end/count, last-day/nth-weekday
   form, partial holiday or extra open exception; work pauses when any held resource is closed, so activity `service`/`throughput` are

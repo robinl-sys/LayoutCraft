@@ -13,6 +13,7 @@ pub use layoutcraft_sim::{
     ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, Level1Results, Level2Results, Level3Results, ResourceResult, Stats, Stuck,
 };
 
+use crate::bpmn::{column_letters, escape_html, xml_text, zip_parts};
 use crate::Engine;
 
 pub(crate) const KNOWN_ROWS: [&str; 8] = [
@@ -595,6 +596,439 @@ impl SimulationRun {
             "issues": self.issues.iter().map(SimulationIssue::to_json).collect::<Vec<_>>(),
         })
     }
+
+    /// The results as CSV text (CRLF lines), for Export CSV; None when the run has no results.
+    pub fn to_csv(&self, page_name: &str, scenario: &str) -> Option<String> {
+        let tables = result_tables(self, page_name, scenario).ok()?;
+        let write = |out: &mut String, table: &ResultTable| {
+            sim_csv_row(out, &table.header);
+            for row in &table.rows {
+                sim_csv_row(out, row);
+            }
+        };
+        let named = |name: &str| tables.iter().find(|table| table.name == name);
+        let mut out = String::new();
+        if let Some(summary) = named("Summary") {
+            write(&mut out, summary);
+            out.push_str("\r\n");
+        }
+        if let Some(activities) = named("Activities") {
+            sim_csv_row(&mut out, &["Activities".to_string()]);
+            write(&mut out, activities);
+            out.push_str("\r\n");
+        }
+        if let (Some(resources), Some(costs)) = (named("Resources"), named("Costs")) {
+            sim_csv_row(&mut out, &["Resources".to_string()]);
+            write(&mut out, resources);
+            out.push_str("\r\n");
+            sim_csv_row(&mut out, &["Costs".to_string()]);
+            write(&mut out, costs);
+            out.push_str("\r\n");
+        }
+        if let Some(flows) = named("Sequence flows") {
+            sim_csv_row(&mut out, &["Sequence flows".to_string()]);
+            write(&mut out, flows);
+            out.push_str("\r\n");
+        }
+        if let Some(end_events) = named("End events") {
+            sim_csv_row(&mut out, &["End events".to_string()]);
+            write(&mut out, end_events);
+        }
+        if let Some(unfinished) = named("Unfinished tokens") {
+            out.push_str("\r\n");
+            sim_csv_row(&mut out, &["Unfinished tokens".to_string()]);
+            write(&mut out, unfinished);
+        }
+        if let Some(notes) = named("Notes") {
+            out.push_str("\r\n");
+            sim_csv_row(&mut out, &["Notes".to_string()]);
+            write(&mut out, notes);
+        }
+        Some(out)
+    }
+
+    /// The results as an Excel workbook (`.xlsx`): one sheet per result table (Summary, Activities, Resources, Costs, Sequence flows,
+    /// End events, Unfinished tokens, Notes where present) with the same columns as the CSV; Err when the run has no results.
+    /// Text cells only, so nothing in it is a formula.
+    pub fn to_xlsx(&self, page_name: &str, scenario: &str) -> Result<Vec<u8>, String> {
+        let tables = result_tables(self, page_name, scenario)?;
+        let sheets: Vec<(String, Vec<Vec<String>>)> = tables
+            .into_iter()
+            .map(|table| {
+                let mut rows = Vec::with_capacity(table.rows.len() + 1);
+                rows.push(table.header);
+                rows.extend(table.rows);
+                (table.name.to_string(), rows)
+            })
+            .collect();
+        simulation_xlsx(&sheets)
+    }
+}
+
+struct ResultTable {
+    name: &'static str,
+    header: Vec<String>,
+    rows: Vec<Vec<String>>,
+}
+
+fn sim_num(value: f64) -> String {
+    if value == 0.0 {
+        return "0".to_string();
+    }
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn sim_csv_field(value: &str) -> String {
+    if value.contains(['"', ',', '\r', '\n']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+fn sim_csv_row(out: &mut String, fields: &[String]) {
+    out.push_str(&fields.iter().map(|field| sim_csv_field(field)).collect::<Vec<_>>().join(","));
+    out.push_str("\r\n");
+}
+
+fn sim_stat_fields(stats: Option<&Stats>) -> [String; 6] {
+    match stats {
+        Some(stats) => [
+            stats.count.to_string(),
+            sim_num(stats.min),
+            sim_num(stats.max),
+            sim_num(stats.mean),
+            sim_num(stats.sum),
+            sim_num(stats.std_dev),
+        ],
+        None => std::array::from_fn(|_| String::new()),
+    }
+}
+
+fn sim_strings(fields: &[&str]) -> Vec<String> {
+    fields.iter().map(|field| field.to_string()).collect()
+}
+
+fn result_tables(run: &SimulationRun, page_name: &str, scenario: &str) -> Result<Vec<ResultTable>, String> {
+    let results = run.results.as_ref().ok_or("the run has no results to export")?;
+    let mut tables: Vec<ResultTable> = Vec::new();
+    let (flows, end_events, stuck) = match results {
+        SimulationResults::Validation(results) => (&results.flows, &results.end_events, &results.stuck),
+        SimulationResults::Time(results) => (&results.flows, &results.end_events, &results.stuck),
+        SimulationResults::Resources(results) | SimulationResults::Calendars(results) => {
+            (&results.time.flows, &results.time.end_events, &results.time.stuck)
+        }
+    };
+    match results {
+        SimulationResults::Validation(results) => {
+            tables.push(ResultTable {
+                name: "Summary",
+                header: sim_strings(&["Page", "Scenario", "Level", "Seed", "Trigger tokens", "Finished tokens", "Unfinished tokens", "All finished"]),
+                rows: vec![vec![
+                    page_name.to_string(),
+                    scenario.to_string(),
+                    "validation".to_string(),
+                    run.seed.to_string(),
+                    results.trigger_tokens.to_string(),
+                    results.finished_tokens.to_string(),
+                    results.unfinished_tokens.to_string(),
+                    results.all_finished.to_string(),
+                ]],
+            });
+            let rows = results
+                .activities
+                .iter()
+                .map(|activity| {
+                    vec![
+                        activity.id.clone(),
+                        activity.name.clone().unwrap_or_default(),
+                        activity.kind.to_string(),
+                        activity.tokens.to_string(),
+                    ]
+                })
+                .collect();
+            tables.push(ResultTable { name: "Activities", header: sim_strings(&["Activity", "Name", "Type", "Tokens"]), rows });
+        }
+        SimulationResults::Time(results) => push_time_tables(&mut tables, run, page_name, scenario, "time", results),
+        results @ (SimulationResults::Resources(_) | SimulationResults::Calendars(_)) => {
+            let (level, results) = match results {
+                SimulationResults::Resources(results) => ("resources", results),
+                SimulationResults::Calendars(results) => ("calendars", results),
+                _ => unreachable!("only the resource and calendar results carry resources"),
+            };
+            push_time_tables(&mut tables, run, page_name, scenario, level, &results.time);
+            let resource_header = sim_strings(&[
+                "Resource",
+                "Name",
+                "Capacity",
+                "Available",
+                "Busy",
+                "Idle",
+                "Utilization",
+                "Acquisitions",
+                "Wait count",
+                "Wait min",
+                "Wait max",
+                "Wait mean",
+                "Wait sum",
+                "Wait std dev",
+                "Fixed cost",
+                "Hourly cost",
+                "Unit cost",
+                "Total cost",
+                "Bottleneck rank",
+                "Activities",
+                "Calendar",
+            ]);
+            let resource_rows = results
+                .resources
+                .iter()
+                .map(|resource| {
+                    let mut row = vec![
+                        resource.id.clone(),
+                        resource.name.clone(),
+                        resource.capacity.to_string(),
+                        sim_num(resource.available_time),
+                        sim_num(resource.busy_time),
+                        sim_num(resource.idle_time),
+                        format!("{}%", sim_num(resource.utilization)),
+                        resource.acquisitions.to_string(),
+                    ];
+                    row.extend(sim_stat_fields(resource.wait.as_ref()));
+                    row.extend([
+                        sim_num(resource.fixed_cost),
+                        sim_num(resource.hourly_cost),
+                        sim_num(resource.unit_cost),
+                        sim_num(resource.total_cost),
+                        resource.bottleneck_rank.map(|rank| rank.to_string()).unwrap_or_default(),
+                        resource.activities.join("; "),
+                        resource.calendar.clone().unwrap_or_default(),
+                    ]);
+                    row
+                })
+                .collect();
+            tables.push(ResultTable { name: "Resources", header: resource_header, rows: resource_rows });
+            tables.push(ResultTable {
+                name: "Costs",
+                header: sim_strings(&["Activity fixed", "Resource fixed", "Resource unit", "Total fixed", "Total unit", "Total"]),
+                rows: vec![vec![
+                    sim_num(results.costs.activity_fixed_cost),
+                    sim_num(results.costs.resource_fixed_cost),
+                    sim_num(results.costs.resource_unit_cost),
+                    sim_num(results.costs.total_fixed_cost),
+                    sim_num(results.costs.total_unit_cost),
+                    sim_num(results.costs.total_cost),
+                ]],
+            });
+        }
+    }
+    let flow_rows = flows
+        .iter()
+        .map(|flow| {
+            vec![
+                flow.id.clone(),
+                flow.name.clone().unwrap_or_default(),
+                flow.source.clone(),
+                flow.target.clone(),
+                flow.tokens.to_string(),
+            ]
+        })
+        .collect();
+    tables.push(ResultTable { name: "Sequence flows", header: sim_strings(&["Flow", "Name", "Source", "Target", "Tokens"]), rows: flow_rows });
+    let end_rows = end_events
+        .iter()
+        .map(|end| vec![end.id.clone(), end.name.clone().unwrap_or_default(), end.tokens.to_string()])
+        .collect();
+    tables.push(ResultTable { name: "End events", header: sim_strings(&["End event", "Name", "Tokens"]), rows: end_rows });
+    if !stuck.is_empty() {
+        let rows = stuck
+            .iter()
+            .map(|item| {
+                vec![
+                    item.element.clone(),
+                    item.name.clone().unwrap_or_default(),
+                    item.tokens.to_string(),
+                    item.reason.to_string(),
+                ]
+            })
+            .collect();
+        tables.push(ResultTable { name: "Unfinished tokens", header: sim_strings(&["Element", "Name", "Tokens", "Reason"]), rows });
+    }
+    let notes: Vec<&SimulationIssue> = run.issues.iter().filter(|issue| issue.severity != "error").collect();
+    if !notes.is_empty() {
+        let rows = notes
+            .iter()
+            .map(|note| {
+                vec![
+                    note.severity.to_string(),
+                    note.rule.to_string(),
+                    note.message.clone(),
+                    note.shape.clone().unwrap_or_default(),
+                ]
+            })
+            .collect();
+        tables.push(ResultTable { name: "Notes", header: sim_strings(&["Severity", "Rule", "Message", "Shape"]), rows });
+    }
+    Ok(tables)
+}
+
+fn push_time_tables(tables: &mut Vec<ResultTable>, run: &SimulationRun, page_name: &str, scenario: &str, level: &str, results: &Level2Results) {
+    let throughput = sim_stat_fields(results.throughput.as_ref());
+    let summary = vec![
+        page_name.to_string(),
+        scenario.to_string(),
+        level.to_string(),
+        run.seed.to_string(),
+        results.trigger_tokens.to_string(),
+        results.finished_tokens.to_string(),
+        results.unfinished_tokens.to_string(),
+        results.all_finished.to_string(),
+        throughput[0].clone(),
+        throughput[1].clone(),
+        throughput[2].clone(),
+        throughput[3].clone(),
+        throughput[4].clone(),
+        results.makespan.map(sim_num).unwrap_or_default(),
+        throughput[5].clone(),
+        sim_num(results.total_wait),
+    ];
+    let summary_header = sim_strings(&[
+        "Page",
+        "Scenario",
+        "Level",
+        "Seed",
+        "Trigger tokens",
+        "Finished tokens",
+        "Unfinished tokens",
+        "All finished",
+        "Throughput count",
+        "Throughput min",
+        "Throughput max",
+        "Throughput mean",
+        "Throughput sum",
+        "Makespan",
+        "Throughput std dev",
+        "Total wait",
+    ]);
+    tables.push(ResultTable { name: "Summary", header: summary_header, rows: vec![summary] });
+    let activity_header = sim_strings(&[
+        "Activity",
+        "Name",
+        "Type",
+        "Tokens",
+        "Wait count",
+        "Wait min",
+        "Wait max",
+        "Wait mean",
+        "Wait sum",
+        "Wait std dev",
+        "Service count",
+        "Service min",
+        "Service max",
+        "Service mean",
+        "Service sum",
+        "Service std dev",
+        "Throughput count",
+        "Throughput min",
+        "Throughput max",
+        "Throughput mean",
+        "Throughput sum",
+        "Throughput std dev",
+    ]);
+    let rows = results
+        .activities
+        .iter()
+        .map(|activity| {
+            let mut row = vec![activity.id.clone(), activity.name.clone().unwrap_or_default(), activity.kind.to_string(), activity.tokens.to_string()];
+            row.extend(sim_stat_fields(activity.wait.as_ref()));
+            row.extend(sim_stat_fields(activity.service.as_ref()));
+            row.extend(sim_stat_fields(activity.throughput.as_ref()));
+            row
+        })
+        .collect();
+    tables.push(ResultTable { name: "Activities", header: activity_header, rows });
+}
+
+fn simulation_xlsx(sheets: &[(String, Vec<Vec<String>>)]) -> Result<Vec<u8>, String> {
+    const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+    const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    if sheets.is_empty() || sheets.iter().any(|(name, _)| name.trim().is_empty() || name.chars().count() > 31) {
+        return Err("the workbook needs at least one sheet with a short name".to_string());
+    }
+    let mut content_types = format!(
+        "{HEAD}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
+    );
+    let mut workbook_sheets = String::new();
+    let mut workbook_rels = String::new();
+    let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
+    for (index, (name, rows)) in sheets.iter().enumerate() {
+        let number = index + 1;
+        content_types.push_str(&format!(
+            "<Override PartName=\"/xl/worksheets/sheet{number}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+        ));
+        workbook_sheets.push_str(&format!(
+            "<sheet name=\"{}\" sheetId=\"{number}\" r:id=\"rId{number}\"/>",
+            escape_html(&xml_text(name))
+        ));
+        workbook_rels.push_str(&format!(
+            "<Relationship Id=\"rId{number}\" Type=\"{RELS}/worksheet\" Target=\"worksheets/sheet{number}.xml\"/>"
+        ));
+        let width = rows.first().map(Vec::len).unwrap_or(1).max(1).min(31);
+        let mut sheet = format!(
+            "{HEAD}<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols>"
+        );
+        for column in 0..width {
+            sheet.push_str(&format!(
+                "<col min=\"{}\" max=\"{}\" width=\"24\" customWidth=\"1\"/>",
+                column + 1,
+                column + 1
+            ));
+        }
+        sheet.push_str("</cols><sheetData>");
+        for (r, cells) in rows.iter().enumerate() {
+            sheet.push_str(&format!("<row r=\"{}\">", r + 1));
+            for (c, text) in cells.iter().enumerate() {
+                let escaped = escape_html(&xml_text(text).chars().take(32_767).collect::<String>());
+                sheet.push_str(&format!(
+                    "<c r=\"{}{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
+                    column_letters(c),
+                    r + 1,
+                    escaped
+                ));
+            }
+            sheet.push_str("</row>");
+        }
+        sheet.push_str("</sheetData></worksheet>");
+        parts.push((format!("xl/worksheets/sheet{number}.xml"), sheet.into_bytes()));
+    }
+    content_types.push_str("</Types>");
+    let mut all: Vec<(String, Vec<u8>)> = vec![
+        ("[Content_Types].xml".to_string(), content_types.into_bytes()),
+        (
+            "_rels/.rels".to_string(),
+            format!(
+                "{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{RELS}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"
+            )
+            .into_bytes(),
+        ),
+        (
+            "xl/workbook.xml".to_string(),
+            format!(
+                "{HEAD}<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"{RELS}\"><sheets>{workbook_sheets}</sheets></workbook>"
+            )
+            .into_bytes(),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels".to_string(),
+            format!(
+                "{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{workbook_rels}</Relationships>"
+            )
+            .into_bytes(),
+        ),
+    ];
+    all.extend(parts);
+    zip_parts(all.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())))
 }
 
 fn data_value<'a>(shape: &'a layoutcraft_model::Shape, name: &str) -> Option<&'a str> {

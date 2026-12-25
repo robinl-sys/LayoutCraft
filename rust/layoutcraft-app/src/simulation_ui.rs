@@ -8,6 +8,7 @@ use layoutcraft_engine::simulation::{
     ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, Level2Results, Level3Results, ResourceResult, SimulationIssue, SimulationLevel,
     SimulationOptions, SimulationResults, SimulationRun, Stats, Stuck,
 };
+use layoutcraft_engine::bpmn::BpmnIssue;
 use layoutcraft_engine::bpmn_scenarios::ScenarioDef;
 use layoutcraft_engine::Engine;
 use serde_json::{json, Map, Value};
@@ -36,6 +37,10 @@ pub(crate) struct SimulationWindow {
     pub(crate) resource_tab: Option<String>,
     /// Whether error findings are framed on the drawing while the window is open (read-only simulation view).
     pub(crate) highlight_problems: bool,
+    /// Check Process errors of the page that block a run until `run_anyway` is chosen.
+    pub(crate) precheck_errors: Vec<BpmnIssue>,
+    /// Whether the user chose to run despite Check Process errors.
+    pub(crate) run_anyway: bool,
     /// Why the engine could not read the page at all (no document, no such page, an export failure other than a page without BPMN shapes).
     pub(crate) failure: Option<String>,
 }
@@ -56,6 +61,8 @@ impl Default for SimulationWindow {
             run: None,
             resource_tab: None,
             highlight_problems: true,
+            precheck_errors: Vec::new(),
+            run_anyway: false,
             failure: None,
         }
     }
@@ -66,6 +73,7 @@ impl Default for SimulationWindow {
 pub(crate) struct Outcome {
     pub(crate) select_shape: Option<String>,
     pub(crate) export_csv: bool,
+    pub(crate) export_xlsx: bool,
     pub(crate) open_whatif: bool,
 }
 
@@ -112,6 +120,15 @@ impl SimulationWindow {
                 self.selected_scenario = None;
             }
         }
+        self.precheck_errors = engine
+            .check_bpmn(page)
+            .map(|issues| issues.into_iter().filter(|issue| issue.severity == "error").collect::<Vec<_>>())
+            .unwrap_or_default();
+        if !self.precheck_errors.is_empty() && !self.run_anyway {
+            self.run = None;
+            self.failure = None;
+            return;
+        }
         let options = self.options();
         let result = match &self.selected_scenario {
             Some(id) => engine.simulate_page_scenario(page, id, &options),
@@ -131,7 +148,12 @@ impl SimulationWindow {
 
     /// The results of the last run as CSV text, when it has results.
     pub(crate) fn csv(&self, page_name: &str) -> Option<String> {
-        results_csv(self.run.as_ref()?, page_name, &self.scenario)
+        self.run.as_ref()?.to_csv(page_name, &self.scenario)
+    }
+
+    /// The results of the last run as an Excel workbook, or why there is none.
+    pub(crate) fn xlsx(&self, page_name: &str) -> Result<Vec<u8>, String> {
+        self.run.as_ref().ok_or_else(|| "the run has no results to export".to_string())?.to_xlsx(page_name, &self.scenario)
     }
 
     /// Shapes and connectors named by error findings of the last run, for framing on the drawing.
@@ -163,6 +185,21 @@ fn stat_cell(stats: Option<&Stats>) -> String {
 }
 
 fn issue_row(ui: &mut egui::Ui, issue: &SimulationIssue, select: &mut Option<String>) {
+    ui.horizontal(|ui| {
+        ui.strong(format!("{} ({})", issue.severity, issue.rule));
+        if let Some(id) = &issue.shape {
+            if ui.link(i18n::trf("simulate.select", &[("id", id)])).on_hover_text(i18n::tr("simulate.select_hover")).clicked() {
+                *select = Some(id.clone());
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(12.0);
+        ui.label(i18n::engine(&issue.message));
+    });
+}
+
+fn precheck_row(ui: &mut egui::Ui, issue: &BpmnIssue, select: &mut Option<String>) {
     ui.horizontal(|ui| {
         ui.strong(format!("{} ({})", issue.severity, issue.rule));
         if let Some(id) = &issue.shape {
@@ -491,6 +528,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
     }
     // The results are about one page: showing another page runs that page.
     if window.page != Some(page) {
+        window.run_anyway = false;
         window.refresh(engine, page);
     }
     let mut open = true;
@@ -521,7 +559,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
             level_changed = window.level != before;
         });
         ui.add(egui::Label::new(egui::RichText::new(i18n::tr("simulate.read_only")).small().weak()).wrap());
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let label = ui.label(i18n::tr("simulate.scenario"));
             ui.add(egui::TextEdit::singleline(&mut window.scenario).desired_width(220.0)).labelled_by(label.id);
             if ui.button(i18n::tr("simulate.run")).clicked() {
@@ -530,6 +568,9 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
             let can_export = window.run.as_ref().is_some_and(|run| run.results.is_some());
             if ui.add_enabled(can_export, egui::Button::new(i18n::tr("simulate.save"))).clicked() {
                 outcome.export_csv = true;
+            }
+            if ui.add_enabled(can_export, egui::Button::new(i18n::tr("simulate.save_xlsx"))).clicked() {
+                outcome.export_xlsx = true;
             }
             let has_problem_shapes = window.run.as_ref().is_some_and(|run| !run.error_shapes().is_empty());
             ui.add_enabled(has_problem_shapes, egui::Checkbox::new(&mut window.highlight_problems, i18n::tr("simulate.highlight_problems")));
@@ -599,6 +640,21 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
             });
         }
         ui.separator();
+        if !window.precheck_errors.is_empty() {
+            ui.label(egui::RichText::new(i18n::tr("simulate.precheck_heading")).strong());
+            if !window.run_anyway {
+                ui.label(i18n::trf("simulate.precheck_blocked", &[("count", &window.precheck_errors.len().to_string())]));
+            }
+            for issue in &window.precheck_errors {
+                precheck_row(ui, issue, &mut outcome.select_shape);
+            }
+            let mut run_anyway = window.run_anyway;
+            if ui.checkbox(&mut run_anyway, i18n::tr("simulate.run_anyway")).changed() {
+                window.run_anyway = run_anyway;
+                rerun = true;
+            }
+            ui.separator();
+        }
         if let Some(failure) = &window.failure {
             ui.label(i18n::engine(failure));
             return;
@@ -638,6 +694,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
     window.resource_tab = resource_tab;
     if let Some(choice) = select_scenario {
         window.selected_scenario = choice;
+        window.run_anyway = false;
         window.scenario_status.clear();
         if let Some(id) = window.selected_scenario.clone() {
             if let Some(def) = window.scenarios.iter().find(|scenario| scenario.id == id) {
@@ -740,267 +797,4 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
     }
     window.open = open;
     outcome
-}
-
-fn csv_field(value: &str) -> String {
-    if value.contains(['"', ',', '\r', '\n']) {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value.to_string()
-    }
-}
-
-fn csv_row(out: &mut String, fields: &[String]) {
-    out.push_str(&fields.iter().map(|field| csv_field(field)).collect::<Vec<_>>().join(","));
-    out.push_str("\r\n");
-}
-
-fn stat_fields(stats: Option<&Stats>) -> [String; 6] {
-    match stats {
-        Some(stats) => [
-            stats.count.to_string(),
-            fmt_num(stats.min),
-            fmt_num(stats.max),
-            fmt_num(stats.mean),
-            fmt_num(stats.sum),
-            fmt_num(stats.std_dev),
-        ],
-        None => std::array::from_fn(|_| String::new()),
-    }
-}
-
-/// The results of `run` as CSV text (CRLF lines), for the Export CSV button; None when the run has no results.
-fn time_csv_rows(out: &mut String, results: &Level2Results, page_name: &str, scenario: &str, seed: u64, level: &str) {
-    let strings = |fields: &[&str]| fields.iter().map(|field| field.to_string()).collect::<Vec<String>>();
-    let throughput = stat_fields(results.throughput.as_ref());
-    csv_row(
-        out,
-        &strings(&[
-            "Page",
-            "Scenario",
-            "Level",
-            "Seed",
-            "Trigger tokens",
-            "Finished tokens",
-            "Unfinished tokens",
-            "All finished",
-            "Throughput count",
-            "Throughput min",
-            "Throughput max",
-            "Throughput mean",
-            "Throughput sum",
-            "Makespan",
-            "Throughput std dev",
-            "Total wait",
-        ]),
-    );
-    csv_row(
-        out,
-        &[
-            page_name.to_string(),
-            scenario.to_string(),
-            level.to_string(),
-            seed.to_string(),
-            results.trigger_tokens.to_string(),
-            results.finished_tokens.to_string(),
-            results.unfinished_tokens.to_string(),
-            results.all_finished.to_string(),
-            throughput[0].clone(),
-            throughput[1].clone(),
-            throughput[2].clone(),
-            throughput[3].clone(),
-            throughput[4].clone(),
-            results.makespan.map(fmt_num).unwrap_or_default(),
-            throughput[5].clone(),
-            fmt_num(results.total_wait),
-        ],
-    );
-    out.push_str("\r\n");
-    csv_row(out, &strings(&["Activities"]));
-    csv_row(
-        out,
-        &strings(&[
-            "Activity",
-            "Name",
-            "Type",
-            "Tokens",
-            "Wait count",
-            "Wait min",
-            "Wait max",
-            "Wait mean",
-            "Wait sum",
-            "Wait std dev",
-            "Service count",
-            "Service min",
-            "Service max",
-            "Service mean",
-            "Service sum",
-            "Service std dev",
-            "Throughput count",
-            "Throughput min",
-            "Throughput max",
-            "Throughput mean",
-            "Throughput sum",
-            "Throughput std dev",
-        ]),
-    );
-    for activity in &results.activities {
-        let mut row = vec![activity.id.clone(), activity.name.clone().unwrap_or_default(), activity.kind.to_string(), activity.tokens.to_string()];
-        row.extend(stat_fields(activity.wait.as_ref()));
-        row.extend(stat_fields(activity.service.as_ref()));
-        row.extend(stat_fields(activity.throughput.as_ref()));
-        csv_row(out, &row);
-    }
-    out.push_str("\r\n");
-}
-
-pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) -> Option<String> {
-    let results = run.results.as_ref()?;
-    let mut out = String::new();
-    let strings = |fields: &[&str]| fields.iter().map(|field| field.to_string()).collect::<Vec<String>>();
-    match results {
-        SimulationResults::Validation(results) => {
-            csv_row(
-                &mut out,
-                &strings(&["Page", "Scenario", "Level", "Seed", "Trigger tokens", "Finished tokens", "Unfinished tokens", "All finished"]),
-            );
-            csv_row(
-                &mut out,
-                &[
-                    page_name.to_string(),
-                    scenario.to_string(),
-                    "validation".to_string(),
-                    run.seed.to_string(),
-                    results.trigger_tokens.to_string(),
-                    results.finished_tokens.to_string(),
-                    results.unfinished_tokens.to_string(),
-                    results.all_finished.to_string(),
-                ],
-            );
-            out.push_str("\r\n");
-            csv_row(&mut out, &strings(&["Activities"]));
-            csv_row(&mut out, &strings(&["Activity", "Name", "Type", "Tokens"]));
-            for activity in &results.activities {
-                csv_row(
-                    &mut out,
-                    &[activity.id.clone(), activity.name.clone().unwrap_or_default(), activity.kind.to_string(), activity.tokens.to_string()],
-                );
-            }
-            out.push_str("\r\n");
-        }
-        SimulationResults::Time(results) => time_csv_rows(&mut out, results, page_name, scenario, run.seed, "time"),
-        results @ (SimulationResults::Resources(_) | SimulationResults::Calendars(_)) => {
-            let (level, results) = match results {
-                SimulationResults::Resources(results) => ("resources", results),
-                SimulationResults::Calendars(results) => ("calendars", results),
-                _ => unreachable!("only the resource and calendar results carry resources"),
-            };
-            time_csv_rows(&mut out, &results.time, page_name, scenario, run.seed, level);
-            let strings = |fields: &[&str]| fields.iter().map(|field| field.to_string()).collect::<Vec<String>>();
-            csv_row(&mut out, &strings(&["Resources"]));
-            csv_row(
-                &mut out,
-                &strings(&[
-                    "Resource",
-                    "Name",
-                    "Capacity",
-                    "Available",
-                    "Busy",
-                    "Idle",
-                    "Utilization",
-                    "Acquisitions",
-                    "Wait count",
-                    "Wait min",
-                    "Wait max",
-                    "Wait mean",
-                    "Wait sum",
-                    "Wait std dev",
-                    "Fixed cost",
-                    "Hourly cost",
-                    "Unit cost",
-                    "Total cost",
-                    "Bottleneck rank",
-                    "Activities",
-                    "Calendar",
-                ]),
-            );
-            for resource in &results.resources {
-                let mut row = vec![
-                    resource.id.clone(),
-                    resource.name.clone(),
-                    resource.capacity.to_string(),
-                    fmt_num(resource.available_time),
-                    fmt_num(resource.busy_time),
-                    fmt_num(resource.idle_time),
-                    format!("{}%", fmt_num(resource.utilization)),
-                    resource.acquisitions.to_string(),
-                ];
-                row.extend(stat_fields(resource.wait.as_ref()));
-                row.extend([
-                    fmt_num(resource.fixed_cost),
-                    fmt_num(resource.hourly_cost),
-                    fmt_num(resource.unit_cost),
-                    fmt_num(resource.total_cost),
-                    resource.bottleneck_rank.map(|rank| rank.to_string()).unwrap_or_default(),
-                    resource.activities.join("; "),
-                    resource.calendar.clone().unwrap_or_default(),
-                ]);
-                csv_row(&mut out, &row);
-            }
-            out.push_str("\r\n");
-            csv_row(&mut out, &strings(&["Costs"]));
-            csv_row(&mut out, &strings(&["Activity fixed", "Resource fixed", "Resource unit", "Total fixed", "Total unit", "Total"]));
-            csv_row(
-                &mut out,
-                &[
-                    fmt_num(results.costs.activity_fixed_cost),
-                    fmt_num(results.costs.resource_fixed_cost),
-                    fmt_num(results.costs.resource_unit_cost),
-                    fmt_num(results.costs.total_fixed_cost),
-                    fmt_num(results.costs.total_unit_cost),
-                    fmt_num(results.costs.total_cost),
-                ],
-            );
-            out.push_str("\r\n");
-        }
-    }
-    let (flows, end_events, stuck) = match results {
-        SimulationResults::Validation(results) => (&results.flows, &results.end_events, &results.stuck),
-        SimulationResults::Time(results) => (&results.flows, &results.end_events, &results.stuck),
-        SimulationResults::Resources(results) | SimulationResults::Calendars(results) => {
-            (&results.time.flows, &results.time.end_events, &results.time.stuck)
-        }
-    };
-    csv_row(&mut out, &strings(&["Sequence flows"]));
-    csv_row(&mut out, &strings(&["Flow", "Name", "Source", "Target", "Tokens"]));
-    for flow in flows {
-        csv_row(
-            &mut out,
-            &[flow.id.clone(), flow.name.clone().unwrap_or_default(), flow.source.clone(), flow.target.clone(), flow.tokens.to_string()],
-        );
-    }
-    out.push_str("\r\n");
-    csv_row(&mut out, &strings(&["End events"]));
-    csv_row(&mut out, &strings(&["End event", "Name", "Tokens"]));
-    for end in end_events {
-        csv_row(&mut out, &[end.id.clone(), end.name.clone().unwrap_or_default(), end.tokens.to_string()]);
-    }
-    if !stuck.is_empty() {
-        out.push_str("\r\n");
-        csv_row(&mut out, &strings(&["Unfinished tokens"]));
-        csv_row(&mut out, &strings(&["Element", "Name", "Tokens", "Reason"]));
-        for item in stuck {
-            csv_row(&mut out, &[item.element.clone(), item.name.clone().unwrap_or_default(), item.tokens.to_string(), item.reason.to_string()]);
-        }
-    }
-    let notes: Vec<&SimulationIssue> = run.issues.iter().filter(|issue| issue.severity != "error").collect();
-    if !notes.is_empty() {
-        out.push_str("\r\n");
-        csv_row(&mut out, &strings(&["Notes"]));
-        csv_row(&mut out, &strings(&["Severity", "Rule", "Message", "Shape"]));
-        for note in notes {
-            csv_row(&mut out, &[note.severity.to_string(), note.rule.to_string(), note.message.clone(), note.shape.clone().unwrap_or_default()]);
-        }
-    }
-    Some(out)
 }

@@ -2627,5 +2627,10 @@
   "simulate.scenario_replications_note": "Este escenario tiene {count} repeticiones; esta vista muestra una ejecución. La comparación de escenarios y MCP informan el agregado.",
   "simulate.read_only": "Resultados de solo lectura: nada en esta ventana cambia el dibujo.",
   "simulate.highlight_problems": "Resaltar problemas en el diagrama",
-  "simulate.diagram_problem": "Problema"
+  "simulate.diagram_problem": "Problema",
+  "simulate.save_xlsx": "Exportar a Excel...",
+  "simulate.precheck_heading": "Comprobación previa (Revisar proceso)",
+  "simulate.precheck_blocked": "La revisión del proceso encontró {count} error(es); la simulación no se ejecutó.",
+  "simulate.run_anyway": "Ejecutar de todos modos",
+  "filetype.Excel workbooks": "Libros de Excel"
 }

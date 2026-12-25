@@ -2627,5 +2627,10 @@
   "simulate.scenario_replications_note": "Dieses Szenario hat {count} Wiederholungen; diese Ansicht zeigt einen Lauf. Was-wäre-wenn-Vergleich und MCP melden die aggregierten Werte.",
   "simulate.read_only": "Nur-Lese-Ergebnisse: Nichts in diesem Fenster ändert die Zeichnung.",
   "simulate.highlight_problems": "Probleme im Diagramm hervorheben",
-  "simulate.diagram_problem": "Problem"
+  "simulate.diagram_problem": "Problem",
+  "simulate.save_xlsx": "Excel exportieren...",
+  "simulate.precheck_heading": "Prüfung vor dem Lauf (Prozess prüfen)",
+  "simulate.precheck_blocked": "Die Prozessprüfung hat {count} Fehler gefunden; die Simulation wurde nicht ausgeführt.",
+  "simulate.run_anyway": "Trotzdem ausführen",
+  "filetype.Excel workbooks": "Excel-Arbeitsmappen"
 }

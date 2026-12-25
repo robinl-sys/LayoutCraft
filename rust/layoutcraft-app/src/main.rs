@@ -9342,6 +9342,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(csv.contains("Page-1,Scenario 1,validation,1,4,4,0,true"), "{csv}");
         assert!(csv.contains("Do it,task,4"), "{csv}");
         assert!(csv.contains("f1,,") || csv.contains("Sequence flows"), "{csv}");
+        assert!(!driver.texts("Export Excel...").is_empty(), "the Excel export button is drawn");
+        let xlsx = driver.app.simulate.xlsx("Page-1").expect("the results as an Excel workbook");
+        assert!(xlsx.starts_with(b"PK"), "the Excel export is an Office package");
 
         // Level 2 reads the task's duration from Shape Data and switching the level runs it
         driver.app.engine.edit(0, 17, &format!("{task_shape}\n{}", row("SIM_Duration", "5 min")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
@@ -9509,6 +9512,35 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let performers = driver.app.engine.bpmn_performers_page(0).unwrap();
         assert!(performers.definitions.iter().find(|def| def.id == doctor_id).unwrap().calendar.is_none());
         assert!(!driver.texts("No calendar definitions yet.").is_empty(), "the empty list is shown again");
+    }
+
+    /// Process > Simulate runs Check Process first: errors block the simulation until Run anyway is chosen, without
+    /// changing the drawing.
+    #[test]
+    fn process_simulate_precheck_blocks_invalid_diagram_until_run_anyway() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/check-problems.bpmn");
+        driver.app.load(&ctx, &file);
+        let depth = driver.app.engine.undo_depth();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Simulate));
+        driver.frames(4);
+        assert!(driver.app.simulate.open, "the window is shown");
+        assert!(driver.app.simulate.run.is_none(), "the simulation did not run while Check Process reports errors");
+        let errors = driver.app.simulate.precheck_errors.len();
+        assert!(errors > 0, "the fixture has Check Process errors");
+        assert!(!driver.texts("Pre-run check (Check Process)").is_empty(), "the pre-run check heading is shown");
+        let blocked = format!("The process check found {errors} error(s); the simulation did not run.");
+        assert!(!driver.texts(&blocked).is_empty(), "the pre-run check explains why no run happened: {blocked}");
+        let first = driver.app.simulate.precheck_errors.iter().find(|issue| issue.shape.is_some()).expect("a pre-run finding names its shape");
+        assert!(!driver.texts(&format!("{} ({})", first.severity, first.rule)).is_empty(), "the pre-run finding lists its severity and rule");
+        assert!(driver.app.simulate.xlsx("Page-1").is_err(), "there is no Excel export without a run");
+        let run_anyway = *driver.texts("Run anyway").first().expect("the Run anyway checkbox label");
+        driver.click(run_anyway.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert!(driver.app.simulate.run_anyway, "Run anyway is checked");
+        assert!(driver.app.simulate.run.is_some(), "Run anyway runs the simulation");
+        assert_eq!(driver.app.engine.undo_depth(), depth, "the pre-run check and the simulation change nothing on the drawing");
     }
 
     /// Process > Simulate scenario tabs, overrides, duplicate and the What-If comparison window mark the differing cells
@@ -24694,6 +24726,20 @@ impl eframe::App for LayoutCraftApp {
                         },
                         None => {}
                     }
+                }
+            }
+            if outcome.export_xlsx {
+                match self.simulate.xlsx(&page_name) {
+                    Ok(bytes) => match file_dialog::save_ext("simulation.xlsx", &i18n::tr("filetype.Excel workbooks"), "xlsx") {
+                        Some(path) => match host::write_file(&path, &bytes) {
+                            Ok(()) => self.status = i18n::trf("app.saved_the_list_to", &[("path", &path.display().to_string())]),
+                            Err(error) => {
+                                self.status = i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())])
+                            }
+                        },
+                        None => {}
+                    },
+                    Err(error) => self.status = i18n::engine(&error),
                 }
             }
             if outcome.open_whatif {

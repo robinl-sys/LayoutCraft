@@ -1,7 +1,7 @@
 # Changelog
 
 What changed for people who use LayoutCraft, newest first. Each line names the pull request it came from. The newest
-section is **0.3.2** (20 December 2026, prepared for tagging); anything under "Not released yet" came after it. How a release is
+section is **0.3.5** (25 December 2026, prepared for tagging); anything under "Not released yet" came after it. How a release is
 put together: [docs/68-release-checklist.md](docs/68-release-checklist.md).
 
 Entries up to 322 were written from the titles and descriptions of the merged pull requests; the notes of the earlier releases are on
@@ -9,50 +9,67 @@ the GitHub releases page.
 
 ## Not released yet
 
-- Process simulation SIM-41 second slice (live progress with Stop/cancel, no token movement): Process > Simulate adds a **Start live run** button that runs the shown page or scenario in a worker thread, showing a spinner, a progress line (simulated time, tokens finished/created, events processed) and a **Stop** button; stopping keeps the previous results, and finishing puts the live run's results in the window. The simulation crate and engine gain progress/cancel callbacks and a cancelled-run finding. Nine new interface labels in English, German and Spanish. SIM-41 is complete as built (read-only view, live progress and Stop); token movement on the canvas is optional and not built.
-- Process simulation SIM-42 seventh slice (SIM-42 complete): named simulation calendar definitions now export as BPSim Scenario Calendar elements (iCalendar VEVENT carrying the availability text) and importing a BPSim document (`.bpm`, standalone import in the app or MCP) updates a matching calendar definition or creates one; the standalone import summary lists the calendars touched. BPSim parameter, scenario, resource-setting, export and import support is complete with the documented subset limits.
-- Process simulation SIM-42 sixth slice (BPSim performer resource settings): performer capacity, fixed cost and hourly cost now export as BPSim resource parameters (Quantity, FixedCost, UnitCost) and importing a BPSim document (`.bpm`, standalone import in the app or MCP) updates a matching performer or creates one; the standalone import summary lists the performers touched.
-- Process simulation SIM-42 fifth slice (standalone BPSim import in the app and MCP): Process > Simulate adds an **Import BPSim...** button that reads a `.bpsim` file into the open page's simulation rows and/or named scenarios in one undo step and reports the imported version, row and scenario counts; the MCP server adds an `import_bpsim` tool (path, page) returning the import summary (144 tools in all). Five new interface labels in English, German and Spanish.
-- Process simulation SIM-42 fourth slice (standalone BPSim import engine API): `Engine::import_bpsim_xml(page, bytes)` applies a BPSim 1.0/2.0 XML document to an open page's simulation Shape Data and/or named scenarios in one undo step, allocating unique scenario ids and names and returning a JSON summary; bad documents are refused without changes. Engine API only so far; no app or MCP entry yet.
-- Process simulation SIM-42 third slice (BPSim export in the app and MCP): File > Export adds BPSim 1.0 and BPSim 2.0 formats that save the current page's simulation parameters as a `.bpsim` XML file (one Scenario per named scenario) and report the version and notes in the status line; the MCP `export` tool accepts `bpsim1` and `bpsim2` to return or write the same XML. Five new interface labels in English, German and Spanish.
-- Process simulation SIM-42 second slice (BPSim scenario properties and named scenarios): BPSim scenarios now carry description, seed and replication into and out of LayoutCraft's named scenarios. Exporting writes one BPSim Scenario per named scenario with its effective parameters; importing a Bizagi `.bpm` keeps a single scenario's properties as a named scenario and maps several BPSim scenarios to named scenarios. Engine and `.bpm` import only so far; no app or MCP entry yet.
-- Process simulation SIM-42 first slice (BPSim XML and `.bpm` simulation data): the engine reads and writes a documented subset of BPSim 1.0 and 2.0 `BPSimData` (trigger counts, probabilities, inter-trigger timers, processing times with five distribution forms, fixed costs and simple roles) and reports what is not mapped; importing a Bizagi `.bpm` now applies non-empty `BPSimData.xml` parameters to the drawing's Shape Data instead of ignoring them, and notes the mapped and unmapped items. Engine and `.bpm` import only so far; no app or MCP entry yet.
-- Process simulation SIM-44 (Excel results export and pre-run check): simulation results export as an `.xlsx` workbook with one sheet per result table (Summary, Activities, Resources, Costs, Sequence flows, End events, Unfinished tokens, Notes) using the same columns as CSV, through the new **Export Excel...** button in Process > Simulate. Before running, Check Process is run for the page and its error findings block the simulation under **Pre-run check (Check Process)** until **Run anyway** is ticked. Five new interface labels in English, German and Spanish.
-- Process simulation SIM-41 first slice (read-only view and missing-data highlights): the Process > Simulate window says that its results are read-only and has a **Highlight problems on the diagram** checkbox (on by default when the run has error findings that name a shape). While it is on, shapes and connectors with missing or invalid data are framed in red with a **Problem** tag on the drawing; unchecking it, closing the window or changing page removes the frames. The engine adds `SimulationRun::error_shapes()`. Three new interface labels in English, German and Spanish.
-- Typed attribute tables: stored table values use sorted column keys in every build, so the saved JSON text is the same with or without the MCP crate's `serde_json` `preserve_order` feature (fixes the workspace CI test failures).
-- Process simulation SIM-40 second slice (SIM-40 complete): Process > Simulate gains a scenario strip (Drawing base plus named scenarios), New scenario / Duplicate / Delete scenario and an override editor (element, row, value; one undo step per edit), and runs the selected scenario. **What-If...** opens a What-If Comparison window that runs two scenarios (or the base drawing) at a chosen level and seed and lists Element, Metric, Left, Right and Changed, marking differing cells in red. The engine adds compare_scenarios over aggregate summary, activity and resource means. 54 new interface labels in English, German and Spanish.
-- Process simulation SIM-40 first slice (named scenarios, overrides and replications): named scenarios are stored in the model metadata with an optional preferred level, seed, replication count and per-element `SIM_*` Shape Data overrides; scenario runs apply overrides without changing the drawing, scenarios can be duplicated or deleted, and replicated runs use seeds `seed + i` and return aggregate statistics for makespan, throughput, waiting, cost, activities and resources. MCP adds `get_bpmn_scenarios`, `define_bpmn_scenario`, `duplicate_bpmn_scenario` and `delete_bpmn_scenario` (143 tools in all), and `simulate_page` accepts `scenario` and `replications`; the Process > Simulate scenario tabs and comparison window followed in #389.
-- Process simulation SIM-31 fourth slice (SIM-31 complete): the Process tab adds a **Calendars** command opening the BPMN Calendars window with the named calendar definitions list and form, a default-calendar checkbox, New/Delete, and a resource availability matrix that assigns a named calendar (or blank default/24/7) to each performer; saving assignments is one undo step. The engine adds single and batch performer calendar assignment methods. No new MCP tools (139).
-- Process simulation SIM-31 third slice (named calendar definitions and default calendar): the model metadata can hold named simulation calendar definitions (id, unique name, optional description and availability text) and a default calendar; a performer's calendar setting may name a definition by id/name, be inline availability text, or be blank to fall back to the default (24/7 when none). MCP adds four tools — `get_bpmn_calendars`, `define_bpmn_calendar`, `delete_bpmn_calendar` and `set_bpmn_default_calendar` — bringing the server to 139 tools; edits are one undo step and refused calls change nothing. Existing Process > Simulate **4 Calendars** and MCP `simulate_page` level `calendars` resolve named and default calendars automatically.
-- Process simulation SIM-31 second slice (calendar start date, recurrence and holidays): a `SIM_StartDate` Shape Data row on a top-level start event (default Monday 2024-01-01 00:00) anchors the week to a real calendar date and time; calendar text accepts `Daily`, `Monthly` (day numbers or ranges), `Yearly` (month-day dates) and whole-day `Holidays`/`Closed` dates alongside weekly clauses. Level 4 waits, work progress, busy/available time and utilisation follow the dated schedule; invalid/conflicting start dates and calendars that never overlap are refused. Existing Process > Simulate **4 Calendars** and MCP `simulate_page` level `calendars` pick the rules up without new tools.
-- Process simulation SIM-31 first slice (Level 4 calendar analysis): performer definitions accept an optional weekly availability `calendar` (text such as `Mo-Fr 08:00-17:00`, repeated from Monday 00:00 in simulated minutes; empty means 24/7), editable in the Performers window and MCP `define_bpmn_performer`. Process > Simulate adds **4 Calendars** and MCP `simulate_page` accepts `level: "calendars"`: queued activities wait for the next opening, work crosses closed nights and weekends, activity/timer times stay wall-clock while resource busy time counts open working minutes and resource rows add `availableTime` and `calendar` (Available and Calendar columns in the window and CSV). Level 3 still assumes 24/7.
-- Process simulation SIM-30 fourth slice (SIM-30 complete): every simulation statistic gains a population standard deviation (`stdDev` in JSON, std-dev columns in CSV, `min / mean ± std / max` in the window), time results gain total waiting time (`totalWait`, CSV Total wait, a summary line), resource rows gain a bottleneck rank (`bottleneckRank`, ranked by utilisation, waiting total, busy time and id; unused resources unranked) and the activities that acquired them (`activities`), and the Process > Simulate window adds a **Summary** tab plus one tab per resource showing its rank, metrics, costs, waiting statistics and served activities. Existing Process > Simulate and MCP `simulate_page` level `resources` pick the fields up without new tools.
-- Process simulation SIM-30 third slice (multiple resource requirements): timed activities can require several resources with `SIM_Resource` required groups separated by `;`, alternatives separated by `|` and optional quantities `Name x2` (or `Name x 2`, `Name *2`, `Name*2`); a ready activity acquires one option per group all-or-nothing (listed-order first fit with backtracking) through one shared FIFO queue, quantities scale busy time and time cost, and undefined names, zero/above-capacity quantities, empty groups and impossible combinations are refused with plain findings. Result JSON, Process > Simulate window, CSV and MCP `simulate_page` level `resources` pick the rules up without new tools.
-- Process simulation SIM-30 second slice (resource counts and cost): performer definitions gain `resourceCount`, `resourceFixedCost` and `resourceHourlyCost` (metadata, Performers window and MCP `define_bpmn_performer`), timed activities accept `SIM_ActivityCost`, and Level 3 results add per-resource fixed/hourly/time/total cost rows plus run cost totals shown in the Process > Simulate summary, resource table and CSV.
-- Process simulation SIM-30 first slice (Level 3 resource queueing): Process > Simulate adds **3 Resources** with a resource table and CSV section, and MCP `simulate_page` accepts `level: "resources"`; resources come from Performers definitions (capacity 1 in this slice), timed activities claim one via `SIM_Resource` or `BPMN_Performers`, FIFO queueing adds activity waiting and per-resource busy/idle/utilisation/acquisitions/wait results, and interrupting boundaries/event sub-processes release resources. Cost, configurable counts and multiple resources are the next slice.
-- Process simulation SIM-24: all page processes (pools) are simulated together with collaboration message flows counted in results; intermediate message events match by message flow or key (messages are queued when sent before the catch arrives), signal throws broadcast to waiting catches by name, link throws jump to the same-named link catch, and missing/ambiguous pairs are refused with plain findings. Existing Process > Simulate and MCP `simulate_page` pick the rules up without new tools.
-- Process simulation SIM-23 third slice (SIM-23 complete): top-level timer event sub-processes at Level 2 (interrupting cancels other active tokens and records elapsed active activity time, non-interrupting spawns a token, late timers after the main flow do not fire) and standard-loop activities driven by the new `SIM_LoopCount` Shape Data row (Level 1 counts executions, Level 2 sums independently sampled durations; expanded sub-process loops and multi-instance markers are refused). Existing Process > Simulate and MCP `simulate_page` pick the rules up without new tools.
-- Process simulation SIM-23 second slice: exclusive event-based gateways choose one catching-event route by probability/equal shares at Validation and the catching event with the shortest sampled `SIM_Duration` wait at Time analysis; timer boundary events on timed activities interrupt or run beside their host at Level 2. Parallel event-based gateways, non-timer boundary definitions, boundary events on expanded sub-processes and Validation boundary timers are refused with plain messages. Existing Process > Simulate and MCP `simulate_page` pick the rules up without new rows or tools.
-- Process simulation SIM-23 first slice: inclusive gateways split by independent `SIM_Probability` activation probabilities (with default fallback) and join only for the selected branches of an activation group, and intermediate catch/throw events accept an optional `SIM_Duration` delay at Level 2; nested inclusive splits and standard loops are refused with plain messages. Existing Process > Simulate and MCP `simulate_page` pick the rules up without new rows or tools.
-- Visio BPMN-stencil mapping: opening a `.vsdx` drawn with the Visio BPMN stencil maps its shapes to LayoutCraft BPMN stencil masters and `BPMN_*` Shape Data rows (`Engine::map_visio_bpmn`, `map_visio_bpmn_all`), automatically in the app and MCP `open`; unknown or invalid combinations are left untouched and reported, and BPMN export now writes `isCollection="true"` for data object collections.
-- On-premise collaboration design note (`docs/90-on-prem-collaboration-design.md`): proposed shared folder bundle, per-page lock/lease and local profiles, sync/conflict phases and tests; design only, no collaboration feature yet.
-- XPDL 2.2 export: File > Export adds `XPDL 2.2` and MCP `export` adds format `xpdl`; one page is written as an XPDL 2.2 package (pools, lanes, processes, activities, events, gateways, sub-processes, transitions with conditions/defaults, message flows, data, artifacts, documentation, extended attributes, graphics) with notes for what the mapping cannot carry.
-- Comment categories: define, rename and delete categories for the drawing's comments, tag a comment with one category, and filter the Comments pane by category (threads with a matching comment stay whole); MCP `comment_categories` and `edit_comment` `category` (135 tools in all).
-- Plain XPDL 2.2 import (read-only): open `.xpdl` files in the app, through MCP `import_bpmn` or through `--publish-doc`; XPDL pools, lanes, tasks, events, gateways, sub-processes, data, conditions and graphics are drawn with the BPMN stencil, inline extended attributes become Shape Data, attachment paths become file name only, unsupported XPDL workflow parts are reported, and the drawing exports as `.bpmn`. No `.xpdl` writer.
-- User documentation styles: load a JSON style file (name, base default or classic, serif choice and colours paper, body, heading, muted, rule, grid, headFill) in File > Export's `Pages and title...` wizard, by MCP `style` object or `styleFile`, or by `--publish-doc --style-file`; HTML, Word and PDF follow the custom look.
-- Batch BPMN documentation publisher: `layoutcraft-app --publish-doc <file>... --out <folder>` publishes `.bpmn`, `.bpm`, `.vsdx` and `.layoutcraft.json` files without a window as HTML, PDF, Word, CSV or Excel (default style or classic, optional title), writes `<folder>/publish.log`, continues past a failing file and exits 0/1/2.
-- Model-wide BPMN documentation element selection: choose per page which flow nodes and sequence flows appear in the elements tables of the HTML, Word, PDF, CSV and Excel exports (File > Export wizard's `Elements` checklist; MCP `export` `elements` argument); processes and the diagram stay complete.
-- Model-wide BPMN documentation PDF: one PDF with a cover, a section and embedded diagram picture per selected page, its elements table with repeated headers across pages, a glossary and page numbers, in the default or classic look; File > Export adds `Model documentation (PDF...)` and MCP `export` adds `bpmn-model-pdf`.
-- Model-wide BPMN documentation wizard and built-in classic style: File > Export's `Pages and title...` window chooses the title, `default` or `classic` look and page order for the model-wide HTML/Word/CSV/Excel exports; MCP `export` accepts optional `style`.
-- Model-wide BPMN documentation (first slice): File > Export offers model documentation HTML (process list, search, element anchors and deep links), Word with a section and diagram per page, and model elements CSV/Excel with a Page column; MCP `export` adds `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx` and `bpmn-model-docx` with optional page selection/order and title.
-- BPMN multi-page export and data/collaboration drawing: exporting one page of a multi-page file keeps the other pages' elements in the written model; hidden-element notes follow the diagram's process; process/activity data inputs/outputs and event data associations are drawn and kept; raw kept ids no longer look dangling to the reference check.
-- BPMN performers and resources: Process > Performers defines Role and Entity performers with a name and description, assigns them to a process (pool) and to activities, shows them in process documentation and the elements table, reads and writes standard `.bpmn` `<resource>` roots and performer references, and exposes the definitions as default simulation resources.
-- MCP tools `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers` and `set_bpmn_element_performers` (134 tools in all).
-- BPMN connection rules and drawing advice: while a connector is pulled from a BPMN shape, legal targets are outlined and an illegal one is refused with the reason; Check Process gains message-flow endpoint, same-pool/process and no-pool checks, event-based start gateway incoming checks, always-interrupting boundary triggers and cancel host checks, and same-scope boundary hosts.
+Nothing yet.
+
+## 0.3.5 (25 December 2026)
+
+The changes since 0.3.2. This release turns LayoutCraft's BPMN support into a complete process modelling and simulation toolkit:
+documentation and typed attributes, properties and connection checks, performers, XPDL import and export, Visio BPMN-stencil
+mapping, model-wide publishing, and a four-level process simulation with resources, calendars, scenarios, What-If comparison, Excel
+export, live progress and BPSim interchange. It also brings smaller fixes and improvements across the desktop app and browser.
+
+### Highlights
+
+- **BPMN modelling and documentation.** Process > Documentation edits process and element documentation (bold, italic, underline,
+  lists, links) and typed attributes shared across element types; Process > BPMN Properties edits `BPMN_*` details with pickers and
+  transforms to the matching BPMN shapes; Process > Performers defines Role and Entity performers for activities and processes; the
+  BPMN connection rules advise while drawing and Check Process checks message flows, pools, gateways and boundary events; comment
+  categories filter and tag comments. The MCP server now has 144 tools (#389).
+- **Exchange and publishing.** Plain XPDL 2.2 files open read-only and export as XPDL 2.2; Visio BPMN-stencil drawings map to BPMN
+  shapes when they open; model-wide documentation publishes to one interactive HTML file, Word, PDF, CSV or Excel with page order, a
+  title, default/classic/custom styles, element selection and a batch publisher for folders (#389).
+- **Process simulation at all four levels.** Level 1 validation and Level 2 time analysis gain inclusive and event-based gateways,
+  timer boundary events, top-level timer event sub-processes, standard loops and message/signal/link matching across pools; Level 3 adds
+  resource pools with capacity and costs, AND/OR requirements with quantities, waiting/busy/utilisation statistics, bottlenecks,
+  per-resource tabs and cost totals; Level 4 adds resource calendars (weekly/daily/monthly/yearly, holidays, a start date, named
+  definitions, a default fallback and the Process > Calendars editor) (#389).
+- **Scenarios, comparison and results.** Named scenarios store per-element Shape Data overrides with level, seed and replications;
+  Process > Simulate gains scenario tabs, New/Duplicate/Delete and an override editor; **What-If...** compares two scenarios side by
+  side and marks the differing cells; results export as an Excel workbook, a pre-run Check Process gate blocks invalid diagrams until
+  **Run anyway**, a read-only view frames shapes with missing data, and **Start live run** shows progress with **Stop** (#389).
+- **BPSim interchange.** BPSim 1.0 and 2.0 XML export and import cover the documented element parameter subset (trigger counts,
+  probabilities, inter-trigger timers, processing time distributions, fixed costs, roles), named scenarios, performer capacity and
+  cost settings and Scenario calendars; Bizagi `.bpm` import reads non-empty `BPSimData.xml` and explains what was not mapped; the
+  app and MCP can export `.bpsim` files and import them into the open page (#389).
+- **Known limits:** Windows builds are not code-signed yet; Word `.dot`/`.docx` templates, logos and watermarks, Bizagi presentation
+  artifacts and `.bpm` writing are out of scope; `.bpm` remains read-only; BPSim support is a documented subset without a conformance
+  claim (iCalendar recurrence rules are not converted and default or per-performer calendar links are not stored in BPSim); live runs
+  need the desktop app (the browser has no worker version and MCP stays synchronous); the browser still lacks printing and some file
+  dialogs; token movement on the canvas is optional and not built; simulation results are estimates from a seeded run, not a guarantee;
+  some imports and exports were checked with our own files and tests, not opened by hand in Visio, Word or Excel.
+
+### Also in this release
+
+- BPMN documentation and typed attributes: Process > Documentation edits process and element documentation (a safe rich-text subset: bold, italic, underline, lists, links) and typed attributes shared across element types (text, long text, number, date, choice, multiple choice, URL, file, table), saved with the drawing and in `.bpmn`, exchanged as attribute XML, and shown as columns in the process documentation exports.
 - BPMN properties, transforms and flow markers: Process > BPMN Properties (also in the shape and connection context menu) edits the `BPMN_*` details with dedicated fields and pickers for references and reusable targets, transforms tasks, events, sub-processes, call activities, loops and gateways to the matching BPMN shapes, and shows the default-flow slash and conditional-flow diamond as line ends; changing a master keeps Shape Data, documentation, attributes and connectors.
-- MCP tools `get_bpmn_properties`, `set_bpmn_properties` and `transform_bpmn_element` (134 tools in all).
-- BPMN documentation and extended attributes: Process > Documentation edits process and element documentation (a safe rich-text subset: bold, italic, underline, lists, links) and typed attributes shared across element types (text, long text, number, date, choice, multiple choice, URL, file, table), saved with the drawing and in `.bpmn`, exchanged as attribute XML, and shown as columns in the process documentation exports.
-- MCP tools `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes` and `import_bpmn_attributes` (134 tools in all).
+- BPMN connection rules and drawing advice: while a connector is pulled from a BPMN shape, legal targets are outlined and an illegal one is refused with the reason; Check Process gains message-flow endpoint, same-pool/process and no-pool checks, event-based start gateway incoming checks, always-interrupting boundary triggers and cancel host checks, and same-scope boundary hosts.
+- BPMN performers and resources: Process > Performers defines Role and Entity performers with a name and description, assigns them to a process (pool) and to activities, shows them in process documentation and the elements table, reads and writes standard `.bpmn` `<resource>` roots and performer references, and exposes the definitions as default simulation resources.
+- BPMN multi-page export and data/collaboration drawing: exporting one page of a multi-page file keeps the other pages' elements in the written model; hidden-element notes follow the diagram's process; process/activity data inputs/outputs and event data associations are drawn and kept; raw kept ids no longer look dangling to the reference check.
+- Model-wide BPMN documentation: File > Export offers model documentation HTML (process list, search, element anchors and deep links), Word with a section and diagram per page, PDF with cover, glossary and page numbers, and model elements CSV/Excel with a Page column; the `Pages and title...` wizard chooses the title, `default` or `classic` look and page order; MCP `export` accepts optional page order, title, style, styleFile and per-page element selection; File > Export's element checklists choose which flow nodes and sequence flows appear in the tables.
+- User documentation styles: load a JSON style file (name, base default or classic, serif choice and colours paper, body, heading, muted, rule, grid, headFill) in File > Export's `Pages and title...` wizard, by MCP `style` object or `styleFile`, or by `--publish-doc --style-file`; HTML, Word and PDF follow the custom look.
+- Batch BPMN documentation publisher: `layoutcraft-app --publish-doc <file>... --out <folder>` publishes `.bpmn`, `.bpm`, `.vsdx` and `.layoutcraft.json` files without a window as HTML, PDF, Word, CSV or Excel (default style or classic, optional title), writes a `publish.log`, continues past a failing file and exits 0/1/2.
+- Plain XPDL 2.2 import (read-only): open `.xpdl` files in the app, through MCP `import_bpmn` or through `--publish-doc`; XPDL pools, lanes, tasks, events, gateways, sub-processes, data, conditions and graphics are drawn with the BPMN stencil, inline extended attributes become Shape Data, attachment paths become file name only, unsupported XPDL workflow parts are reported, and the drawing exports as `.bpmn`.
+- XPDL 2.2 export: File > Export adds `XPDL 2.2` and MCP `export` adds format `xpdl`; one page is written as an XPDL 2.2 package (pools, lanes, processes, activities, events, gateways, sub-processes, transitions with conditions/defaults, message flows, data, artifacts, documentation, extended attributes, graphics) with notes for what the mapping cannot carry.
+- Visio BPMN-stencil mapping: opening a `.vsdx` drawn with the Visio BPMN stencil maps its shapes to LayoutCraft BPMN stencil masters and `BPMN_*` Shape Data rows, automatically in the app and MCP `open`; unknown or invalid combinations are left untouched and reported, and BPMN export writes `isCollection="true"` for data object collections.
+- Comment categories: define, rename and delete categories for the drawing's comments, tag a comment with one category, and filter the Comments pane by category (threads with a matching comment stay whole); MCP `comment_categories` and `edit_comment` category.
+- On-premise collaboration design note: proposed shared folder bundle, per-page lock/lease and local profiles, sync/conflict phases and tests; design only, no collaboration feature yet.
+- Process simulation Level 1 and Level 2: inclusive gateways split by independent activation probabilities and join only for the selected branches of an activation group; exclusive event-based gateways choose one catching route by probability at validation and the shortest sampled wait at time analysis; timer boundary events interrupt or run beside timed activities; top-level timer event sub-processes interrupt or run beside the main flow; standard loops repeat by `SIM_LoopCount`; message events match across pools by message flow or key, signals broadcast to waiting catches by name and link throws jump to same-named catch events. Process > Simulate runs validation or time analysis, exports CSV and shows findings with links that select the shape they are about; MCP `simulate_page` returns the same run as JSON.
+- Process simulation Level 3 resources: resources come from Performers definitions, timed activities claim one via `SIM_Resource` or `BPMN_Performers`, FIFO queueing adds activity waiting and per-resource busy/idle/utilisation/acquisitions/wait results, performer definitions gain capacity and fixed/hourly costs, timed activities accept `SIM_ActivityCost`, multiple resource requirements support `;` required groups, `|` alternatives and `Name xN` quantities acquired all-or-nothing, and every statistic has a population standard deviation, total waiting, bottleneck ranking, activities served and per-resource result tabs.
+- Process simulation Level 4 calendars: performer definitions accept a weekly availability `calendar` (or a named definition with a default fallback), `SIM_StartDate` anchors the week to a real date and time, calendar text accepts `Daily`, `Monthly`, `Yearly` and whole-day `Holidays`/`Closed`, queued work waits for the next opening and counts only open working minutes, available time and calendar text appear in results, and Process > Calendars edits definitions, the default and performer assignments.
+- Process simulation scenarios and comparison: named scenarios with level, seed, replications and per-element `SIM_*` overrides; Process > Simulate has scenario tabs, New/Duplicate/Delete and an override editor; replicated runs use seeds `seed + i` and return aggregate statistics; **What-If...** opens a comparison window with left/right scenario choices, level, seed, a sides line, changed-cell count and red changed rows; MCP adds `get_bpmn_scenarios`, `define_bpmn_scenario`, `duplicate_bpmn_scenario`, `delete_bpmn_scenario` and `simulate_page` `scenario`/`replications` arguments.
+- Process simulation results, checks and live run: **Export Excel...** writes a workbook with one sheet per result table; Check Process error findings block a run under **Pre-run check (Check Process)** until **Run anyway**; a **Highlight problems on the diagram** checkbox frames error shapes/connectors with a `Problem` tag; **Start live run** runs in a worker thread with a progress line and **Stop** in the desktop app (SIM-41 complete; token-movement animation is optional and not built).
+- BPSim 1.0/2.0 interchange: File > Export offers BPSim 1.0 and BPSim 2.0 `.bpsim` files and MCP `export` accepts `bpsim1`/`bpsim2`; Process > Simulate's **Import BPSim...** and MCP `import_bpsim` import a `.bpsim`/`.xml` document into the open page in one undo step; `.bpm` import applies non-empty `BPSimData.xml` parameters, scenarios, performer capacity/cost settings and Scenario calendars and reports what was not mapped, with documented subset limits and no conformance claim.
+- Typed attribute tables: stored table values use sorted column keys in every build, so the saved JSON text is the same with or without workspace feature flags.
 - The Comments pane can be dragged narrower: its action buttons, headings and text boxes wrap instead of snapping the pane back to the width of the longest row.
 - A review that is still open when the app is closed is there again when the drawing is opened (desktop, saved drawings).
 - Edit text shows characters that are larger or smaller than the rest at a matching size (the font itself is still seen on the page only).
@@ -89,7 +106,6 @@ the GitHub releases page.
 - BPMN: the process elements table (name, type, pool/lane, documentation) can be exported as CSV, in File > Export and MCP `export` `bpmn-csv` (#354).
 - Browser build: choosing a file while the open drawing has unsaved changes now asks whether to discard them, instead of refusing (#354).
 - Opening a `.bpmn` file with absurdly large diagram coordinates no longer asks for a page of that size: such values become 0 and are
-  reported (#354).
 - A new callout can be a rounded rectangle, a box or an oval: shape menu **Add box callout** / **Add oval callout**, and `shape` on MCP `add_callout` (#354).
 - Desktop app: the fill, line and text colour windows have **Pick from the page**, an eyedropper (#354).
 - MCP: `new_from_template` now lists the `bpmn` template, which it could already draw (#354).
@@ -99,167 +115,58 @@ the GitHub releases page.
 - The colour picker shows, under each slider, the colours that moving it would give (#354).
 - Desktop app: New from template shows a small picture beside each template file in your folders (#354).
 - Desktop app: with a list and other shapes selected, the right-click menu has **Add to list**; the shapes join the end of the list in
-  one undo step (#354).
 - `large_drawing_bench --json` prints the raw measurement document instead of the Markdown table: platform, flags, and for each size
-  every run's samples (ms) and medians, for keeping raw performance data beside a write-up (#354).
 - Languages: the message table (`locales/en.json`) now covers 44 windows besides the file-changed pilot: New from template, Zoom, Ruler The File > Options pane, the Comments panel and the ribbon's text formatting, effect, font and fill controls, and the Export and Document properties views, and the stencil naming and saving dialogs, the status bar and Inspector, the Shapes panel header, the empty-page hint, the zoom menu, the page tabs and the theme and page size menus followed. The ribbon's tab, group, menu and command names are in it too, and the table is now read once instead of on every lookup (#354). The app's remaining screen text (shortcut and help lists, status messages, dialogs, menus, tooltips) followed, and a test fails when new words are written straight into a widget; there is still no second language (#354).
-  and Grid, Background page, Paper colour, Container, Snap and Attach, Link to page, Page Overview, Outline, Hyperlinks, Borders & Titles,
-  Shape Formulas, Page setup, Undo history, Recovered drawings, Version history, Diagram from a table, Check Drawing, Check Process, Compare
-  Documents, Inventory report, Link data to shapes, Check a file, Open and Repair, Rename page, Lay out the page, Insert table, Review
-  changes, About, Welcome, What's New, AI assistant (MCP), Spell Check, Find, Edit text, Layers, Shape Fields, Named styles, Print and Print Preview, the frame of Keyboard shortcuts, the unsaved-changes and quit questions, the right-click menus of the page, the page tabs and the stencils, the stencil pane, the File page's commands and New and Open views and the colour window, with shared `common.apply` / `common.cancel` /
-  `common.ok`; the key check
-  test covers every key (#354).
 - File > New from template shows a preview picture of every built-in template above its button, drawn by the engine and our own renderer
-  on US Letter or A4 (redrawn when the A4 choice changes); the `.vstx` folder list stays names only (#354).
 - BPMN process documentation (engine): `Engine::bpmn_documentation(page)` makes a standalone HTML page from the drawing's BPMN
-  export with its processes and pools, the diagram as inline SVG, a table of elements (name, type, pool/lane, documentation), the export's
-  notes and a glossary, with all model text escaped; MCP `export` format `bpmn-doc` returns it or writes it below the root, and desktop
-  File > Export has Process documentation (HTML) for the current page. No Word/Excel exports yet (#354).
 - `cargo xtask bpmn-miwg` draws, renders, checks and writes back every file of the local BPMN MIWG reference set and prints a pass,
-  partial and fail table (saved in `docs/77-bpmn-miwg.md`; test ids and counts only, the reference files stay uncommitted) (#354).
 - New from template: a built-in **BPMN diagram** starter of our own on US Letter or A4: one pool with Sales and Warehouse lanes, an order
-  received, checked, approved or rejected at a gateway, packed and shipped, drawn with the BPMN stencil's own masters so the page passes the
-  process checks and exports as `.bpmn` (#354).
 - GraphML export writes containers and lists as their node with a nested `<graph>` holding the shapes inside (nested ones
-  flattened into the outer graph and noted); the GraphML reader already draws them flat (#354).
 - Graphviz DOT export writes containers and lists as `subgraph cluster_...` blocks with their shapes inside (the container or
-  list text is the cluster label; nested ones go inside the outer cluster) (#354).
 - Quick access toolbar: the Undo and Redo buttons have small arrows (Undo steps / Redo steps) that list the steps; picking one
-  undoes or redoes through it (#354).
 - Automatic layout gives a connector that spans several layers dummy points in the layers it crosses: it takes its place in the
-  ordering and leaves a gap for itself in the layers it skips (#354).
 - Colour picker recent colours: up to 12 recently chosen colours appear in a Recent row of swatches; a click picks one, a drag
-  records the colour it ends on, and an open swatch pop-up records the colour it closes with (#354).
 - Copy Format now copies the shadow's colour, offset, blur, transparency, kind, scale and angle and the bevel's size too
-  (when the source has them; a shape without a shadow stays without one) (#354).
 - Version history: each kept version has a Compare version with the drawing button that opens Compare Documents against that version
-  (the open drawing is not changed) (#354).
 - Undo history lists the undone steps for Redo as well: pick one to redo it and the steps before it; the names follow the engine's redo
-  stack and per-tab parking, and a new edit drops the redo list (#354).
 - Lay out the page from the ribbon: the Insert tab's Layout group has an **Auto Layout** button (with a hand-drawn layout icon) that
-  opens the same window as right-clicking the page, with layers or tree layout; Ctrl+Shift+M does the same (editable in Options >
-  Keyboard shortcuts) (#354).
 - Link data to shapes: after linking, the window stays open and lists the shapes with no row and the table rows with no shape (and
-  says when all found their partner), with a Close button; a failed link says why in the window (#354).
 - Linking data remembers the values its table wrote (a `User` row `LCDataLink` on the shape): linking the same table again updates an older
-  table value (new `refreshed` count in the engine report, MCP `link_data` and the app status) instead of treating it as typed by hand; a
-  value changed by hand is still kept unless `overwrite` is on (#354).
 - Add an item to an existing list at an index: engine `Engine::list_add_item` and MCP `add_list_item` (index 0 = first, default
-  the end) move the items into their places in the list's direction, grow the list and name the new item in it, as one undo step;
-  Visio's measured list relationships are updated (craft-vsdx `list_info` / `set_list_items`). The tool list is 116 tools (#354).
 - Insert a table from the desktop app: the page right-click menu has **Insert table...** (rows, columns, cell width and height,
-  header row), which puts a group of rectangles in the middle of the page as one undo step (engine `table_create`; cells are
-  edited as rectangles, there is no native table object yet) (#354). The Insert tab's Diagram Parts group also has **Table**,
-  **Callout** and **List** buttons (List is left to right, one undo step; its new table icon is drawn for this project) (#354).
 - Accessibility round 2: the control-name test now opens the shape context menu, the Styles and Select ribbon drop-downs and the page
-  tab context menu (all named); the text alignment and vertical alignment buttons draw a 2 px focus outline and a 2 px selected border
-  (#354).
 - Printed header and footer marks now go on pages the PDF carries as pictures too (drawn as text over the picture; `PdfExport::marks_skipped`
-  stays empty for callers) and Print Preview draws them over the page picture where the PDF puts them (#354).
 - Review partial keep: `Engine::review_accept_partial` keeps only chosen differences of a review batch (the drawing goes back to
-  Before with those applied; one undo brings the whole batch back; pages added/removed and pictures are refused and leave the review
-  going), `layoutcraft_vsdx::merge_review_edits` merges shape/connector XML and glue rows, and MCP `review_accept` takes an optional
-  `keep` list of difference positions (#354). The Review window ticks each difference and has Keep selected differences; a refused
-  partial keep says why in the window and leaves the review open.
 - MCP revision checks: the new `document_revision` tool returns a token of the drawing's current state (engine `Engine::revision`),
-  and every MCP tool accepts an optional `expectedRevision`; a call whose revision is stale is refused before it runs, names both
-  revisions and changes nothing. Edits, undo, redo, open and new drawings change the token; undo returns to the earlier one (#354).
 - Excel workbooks in tables: File > "Diagram from a table..." and File > "Link data to shapes..." (and the MCP tools `import_table`
-  and `link_data`, with an optional `sheet`) now read `.xlsx`, `.xlsm`, `.xltx`, `.xltm` and `.xlsb` workbooks through the vendored
-  `craft-xlsx` from craft-libs, besides CSV, TSV and text: the first visible worksheet (or the named one) becomes the table text, with
-  200 rows and 64 columns at most and saved values only (#350).
 - craft-libs upkeep: `rust/craft-libs.json` records the reviewed craft-libs commit and each vendored crate's source commit;
-  `cargo xtask craft-libs` checks that record, `--online` or `--repo <checkout>` lists what changed upstream since the review, and
-  a weekly workflow runs the check as a reminder. `docs/51-craft-libs.md` has the 2026-12-21 review of craft-libs (#350).
 - Repository practices from ArtCraft: `CLAUDE.md` imports `AGENTS.md`; `AGENTS.md` adds the rules that do not fit this
-  repository, what CI runs and does not run, the `unsafe` allow-list and nested `AGENTS.md` rules beside the app, engine, vsdx
-  and MCP crates; `ROADMAP.md`, `docs/75-artcraft-practices.md` and `docs/76-regressions.md` (first entry: obstacle avoidance off
-  by default); Dependabot pull requests carry `chore(deps)` / `ci(deps)` prefixes; and `cargo xtask artcraft` with the weekly
-  `.github/workflows/artcraft.yml` watches the tracked ArtCraft practice files for changes (`rust/artcraft.json`) (#351).
-
 - PNG export options: File > Export > PNG now takes a resolution (48 to 600 dpi; 96 dpi is screen size, 192 the default that
-  was the old twice-screen size) and a "Transparent background (no paper colour)" checkbox. The engine
-  (`Engine::png_with_options`) and the MCP `export` tool (`dpi` and `transparent` for `png`) do the same, and the
-  renderer can leave the paper rectangle out of SVG and PNG rasters (#349).
 - Select > By type: pick the pictures (shapes or groups holding a picture), the groups (not containers) or the shapes with
-  text on the shown page, with their counts in the menu; engine `shapes_by_type` and `page_shape_types_json` (#349).
 - Connection points on hover: resting the pointer on a shape (without dragging or using a connector tool) draws the X
-  marks of its connection points, so where a connector will attach is visible before one is started (#349).
 - Connector route style: Options > This drawing and Snap and Attach choose what new connectors are drawn as —
-  right-angle elbows (the default) or straight lines — as a session setting; straight connectors are written with
-  `ShapeRouteStyle` 2 and stay straight when their shapes move. The engine has `ConnectorRouteStyle` with
-  `connector_route_style`/`set_connector_route_style`, and the MCP tool `set_connector_route_style` (108 tools) does the
-  same for AI assistants (#349).
 - Performance benchmark: `large_drawing_bench` now also times PNG renders at 0.5x, 1x and 2x and has a `--pictures` mode for
-  generated drawings of embedded SVG pictures; `tools/bench-large-drawings.sh` runs both and the timings are recorded in
-  docs/07 (#349). Measurement only, no timing assertions.
 - Insert a shape on a connector: right-click a connector > Insert shape on connector (rectangle, rounded rectangle,
-  ellipse, diamond, triangle or text box) puts a new shape halfway along its route and splits the connector into two;
-  glued ends stay glued, loose ends stay put, and the halves keep the connector's route style and arrowheads, in one undo
-  step. Engine `insert_shape_on_connector` and MCP `insert_shape_on_connector` (109 tools) (#349).
 - Diagram from a table: a parent cell may list several parent ids separated by `;` or `|` (a connector from each), every
-  column other than label and parent becomes a Shape Data row named after the column, and a parent that is not a row can
-  name a shape already on the page (by its text or Shape Data `id`), so a second table adds to an existing tree: those
-  boxes are placed to the right of the existing drawing and the preview counts their connectors (#349).
 - Mermaid export: plain boxes with text drawn behind other shapes (and holding no connector) are written as nested
-  `subgraph ... end` frames instead of plain nodes; fills, line colours/widths/dash, text colours and font sizes become
-  `style` and `linkStyle` lines; two-way connectors use `<-->` and arrowless ones `---`; what Mermaid cannot hold (bold,
-  italic, font family, opacity, gradients, alignment, exotic arrowhead shapes) is named in the notes (#349).
 - Graphviz DOT and GraphML export: File > Export (and MCP `export` with `format: "dot"` or `"graphml"`) write the current
-  page as a DOT `digraph` (rank direction, node label/shape/fill/line/text look, edges with label, direction, colour, width
-  and dash) or as GraphML (node label and shape, directed edges with label); `Engine::export_dot` / `export_graphml`
-  return notes for what cannot be written (#349).
 - Comments: a thread can be resolved and reopened (Resolve thread / Reopen thread in the Comments window; marked
-  Resolved), a comment's author and initials can be changed (Edit author), and new comments and replies carry the name in
-  the window's Your name field (default "Me", kept in `comment-author.txt`) instead of always "Me". Engine
-  `edit_comment` and MCP `edit_comment` (optional `text`, `author`, `initials`, `resolved`) do the same in one undo step
-  (#349).
 - Comments pane: the Comments view is now docked at the right side of the window (resizable panel with a Close button;
-  Review > Comments opens and closes it; Esc closes it when no field has the keyboard) instead of a floating window (#349).
 - Review changes: the Review window now shows the Before and After pictures of the shown page side by side, both framed to the
-  whole page at the same scale so changes line up, and redraws them as the drawing changes (engine `review_before_rgba` /
-  `review_after_rgba`) (#349).
 - Help > Keyboard shortcuts: a search box filters the rows by keys or action (without case); a group's name shows all its rows
-  and a search with no match says so (#349).
 - Automatic layout as a tree (org chart): the Lay out the page window has a Layout choice (Layers along connectors / Tree
-  (org chart)) and a Root choice; each parent is centred above its children and a chosen root turns the tree through its
-  connectors. Engine `layout_tree_plan` / `layout_tree_apply`; MCP `layout_page` takes `layout: "tree"` and `root` (#349).
 - Automatic layout keeps containers and lists together: a container or list and what it holds are one unit (its box is the union of
-  the unit, connectors of its members connect the unit) and move together in the layered and the tree layout; a unit with a locked,
-  grouped or unselected shape stays put (#349).
 - Lay out the page shows where the shapes will go: while the window is open, ghost outlines on the page mark the new places (a
-  container or list with its contents), and they follow the chosen layout, direction, spacing and root (#349).
 - Outline window: View > Show > Outline opens a window listing every page and, under each, its shapes (group members nested)
-  and connectors; click a page to go to it or a shape/connector to select it (engine `outline_json`) (#349).
 - First-run welcome guide: on a new installation a Welcome to LayoutCraft window lists six first steps (draw, connect, style,
-  lay out the page, save and export, help) with a Start drawing button that marks the guide as seen (`welcome-seen.txt`);
-  Help > First steps opens it again at any time (#349).
 - MCP parity tools (114 tools): `fit_curve` fits a smooth curve through an open polyline's points (the desktop's Home >
-  Tools > Fit Curve), and `background_pages`, `set_background_page`, `make_background_page` and `make_foreground_page`
-  read, assign, clear and change background pages like Design > Background page (#349).
 - Review marks on the drawing: while the Review window is open, shapes and connectors added or changed since the review
-  began are framed on the page and tagged Added (green) or Changed (amber), also by their wording and not by colour
-  alone; the marks go when the changes are kept, rejected or the window is closed (removed shapes stay in the list and
-  the Before picture) (#349).
 - `page_picture` can draw a selection: give `selection` as a list of shape or connector ids and only their box (with a
-  small margin) is rendered, at the same bounded scale as the whole page (engine `picture_region` / `png_region`,
-  renderer `render_region_png`); an unknown id or an empty list is refused with the reason (#349).
 - File picker for CSV tables: the "Diagram from a table" and "Link data to shapes" windows have a Choose file...
-  button that opens a file dialog for `.csv`, `.tsv` and `.txt` and loads the file, beside the typed path and Load
-  (the browser says choosing a table file is not available) (#349).
 - Presentation (.pptx) export writes the drawing's document properties (title, subject, creator, keywords, description,
-  category) into `docProps/core.xml`, with the content type and package relationship; with every property empty the
-  package has no core properties part, as before (#349).
 - Accessibility: the control-name test for assistive technology now also opens the Welcome guide, the Lay out the page
-  window (layers and tree with root), the Outline window, the Background page window and the Review window; every control
-  in them has a name (#349).
 - Add callout: a shape's right-click menu adds a rounded callout with the text "Callout" up and to the right of the
-  shape, attached to it with a tail that follows; one undo step, and the new callout is selected for typing. Engine
-  `callout_add` now does the shape, text and attachment as one undo step, and the MCP `add_callout` tool calls it (#349).
 - Detach callout and Make list: a callout's right-click menu lets it go from its target (it stays on the page, one undo
-  step), and the right-click menu of selected shapes puts them into a new list top to bottom, left to right, bottom to top
-  or right to left (the items line up 1.5 mm apart and the new list is selected; one undo step; engine `list_create`)
-  (#349).
 
 ## 0.3.2 (20 December 2026)
 

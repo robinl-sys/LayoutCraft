@@ -48,7 +48,7 @@ saves Visio-compatible `.vsdx`, and works with draw.io, Excalidraw and SVG.
 | Older Visio files (`.vsd`, `.vdx`) | `████████████░░░░░░░░` | 60 % |
 | Export (PDF, SVG, DXF, draw.io, Excalidraw, web page) | `█████████████████░░░` | 85 % |
 
-<sub>Progress estimates from 20 December 2026; this is version 0.3.2. The two command rows are counted from the
+<sub>Progress estimates from 25 December 2026; this is version 0.3.5. The two command rows are counted from the
 [comparison table](docs/43-ui-parity.md) (a command that is only partly there counts half); the other rows are the maintainers'
 estimates. What is still missing is listed under [known gaps](docs/07-known-gaps.md).</sub>
 
@@ -67,9 +67,23 @@ estimates. What is still missing is listed under [known gaps](docs/07-known-gaps
   files, and from My Shapes — the wider your stencil library, the more of it you can use.
 - **Work beyond Visio:** open and save draw.io and Excalidraw files (draw.io labels, containers and annotation stencils come in as
   themselves), and bring SVG in as a picture or as editable shapes.
-- **BPMN and Bizagi:** open and export `.bpmn` process diagrams, map Visio BPMN-stencil drawings to BPMN shapes when they open, open Bizagi `.bpm` and plain XPDL 2.2 `.xpdl` files read-only, check process diagrams
-  for common mistakes with Process > Check Process, and run a Level 1 validation or Level 2 time analysis of a BPMN process with
-  Process > Simulate (results are estimates, not a guarantee; inclusive and event-based gateways, intermediate-event delays, timer boundary events, top-level timer event sub-processes, `SIM_LoopCount` standard loops, message/signal/link event matching across pools and Level 3 resource queueing, configurable capacity/costs, activity fixed costs, multiple resource requirements (AND/OR groups and quantities), statistics with standard deviation, total waiting, bottleneck ranking, per-resource result tabs, Level 4 resource calendars (weekly/daily/monthly/yearly availability, named calendar definitions with a default fallback, a `SIM_StartDate` start date/time, whole-day holidays, 24/7 default and the Process > Calendars editor) named scenarios with Shape Data overrides and replications, scenario tabs/override editor in Process > Simulate, a What-If Comparison window that marks changed cells, a read-only Simulate view that frames shapes with missing data on the diagram, Excel export of results, a pre-run Check Process gate and engine BPSim 1.0/2.0 XML read/write with `.bpm` BPSimData and scenario import, plus Export pane and MCP BPSim 1.0/2.0 `.bpsim` export and standalone BPSim import in Process > Simulate and MCP `import_bpsim`, BPSim performer capacity/cost settings and BPSim Scenario calendars and live runs with progress and Stop, are supported; [docs/79](docs/79-simulation.md), [docs/92](docs/92-simulation-inclusive-gateway.md), [docs/93](docs/93-simulation-event-gateway-boundary.md), [docs/94](docs/94-simulation-event-subprocess-loop.md), [docs/95](docs/95-simulation-message-signal-link.md), [docs/96](docs/96-simulation-resources.md), [docs/97](docs/97-simulation-resource-costs.md), [docs/98](docs/98-simulation-resource-requirements.md), [docs/99](docs/99-simulation-statistics-bottlenecks.md), [docs/100](docs/100-simulation-calendars.md), [docs/101](docs/101-simulation-calendar-recurrence.md), [docs/102](docs/102-simulation-calendar-definitions.md), [docs/103](docs/103-calendar-editor-window.md), [docs/104](docs/104-simulation-scenarios-replications.md), [docs/105](docs/105-what-if-comparison-window.md), [docs/106](docs/106-simulation-read-only-view.md), [docs/107](docs/107-simulation-export-precheck.md), [docs/108](docs/108-simulation-bpsim.md), [docs/109](docs/109-simulation-bpsim-scenarios.md), [docs/110](docs/110-simulation-bpsim-export-app-mcp.md), [docs/111](docs/111-simulation-bpsim-standalone-import.md), [docs/112](docs/112-simulation-bpsim-import-app-mcp.md), [docs/113](docs/113-simulation-bpsim-resource-settings.md), [docs/114](docs/114-simulation-bpsim-calendars.md), [docs/115](docs/115-simulation-live-progress.md)).
+- **BPMN and Bizagi:** open and export `.bpmn` process diagrams, save XPDL 2.2 `.xpdl` packages and open plain XPDL 2.2 and
+  Bizagi `.bpm` files read-only, map Visio BPMN-stencil drawings to BPMN shapes when they open, and check process diagrams for
+  common mistakes with Process > Check Process. Process > Documentation edits process and element documentation and typed
+  attributes; Process > BPMN Properties edits element details, transforms shapes and shows conditional/default flow markers;
+  Process > Performers defines Role and Entity performers for processes and activities; comment categories tag and filter the
+  comments; model-wide documentation publishes to one interactive HTML file, Word, PDF, CSV or Excel with styles, page order,
+  element selection and a batch publisher.
+- **Process simulation:** Process > Simulate runs four levels of what-if analysis on a BPMN diagram — 1 Validation, 2 Time,
+  3 Resources (capacity, costs, AND/OR requirements, statistics, bottlenecks, per-resource tabs) and 4 Calendars (weekly, daily,
+  monthly and yearly availability, holidays, a start date, named calendars with a default and the Process > Calendars editor).
+  It supports inclusive and event-based gateways, intermediate-event delays, timer boundary events, timer event sub-processes,
+  standard loops and message/signal/link matching across pools; named scenarios with Shape Data overrides, replications and a
+  What-If Comparison window that marks differing cells; a read-only view that frames shapes with missing data; Excel export of
+  results; a pre-run Check Process gate; and a live run with progress and Stop. BPSim 1.0/2.0 XML export and import cover the
+  documented parameter, scenario, resource-setting and calendar subset, including `.bpm` `BPSimData.xml` on import and
+  `.bpsim` files in the app and MCP. Results are estimates from a seeded run, not a guarantee; see
+  [docs/79](docs/79-simulation.md) and [docs/48](docs/48-features.md).
 - **Check your work:** find loose connectors and overlapping shapes, compare two files, list the data on your shapes.
 - **Share the result:** save as `.vsdx`, or export to PDF, PNG, SVG, DXF, draw.io, Excalidraw, a presentation (`.pptx`, one slide per page), a web page, or one read-only HTML file with page tabs and comments.
 - **Bring data in:** a diagram from a CSV table, Mermaid flowcharts and Graphviz DOT and GraphML graphs (File > Open or an AI assistant), AutoCAD drawings, and your table's columns as shape data. Start from a built-in template of our own (flowchart, org chart, timeline, network, floor plan, cross-functional flowchart or basic electrical).

@@ -2000,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "layoutcraft-app"
-version = "0.3.2"
+version = "0.3.5"
 dependencies = [
  "craft-atomic",
  "craft-xlsx",
@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "layoutcraft-mcp"
-version = "0.3.2"
+version = "0.3.5"
 dependencies = [
  "craft-atomic",
  "craft-xlsx",

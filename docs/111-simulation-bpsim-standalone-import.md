@@ -3,7 +3,7 @@
 Status: fourth SIM-42 slice built 2026-12-25 in the simulation loop on the rolling branch `loop/2026-12-25` (PR #389):
 `Engine::import_bpsim_xml(page, bytes)` applies a standalone BPSim 1.0/2.0 `BPSimData` XML document to the drawing's existing page and
 named scenarios in one undo step. Engine in `rust/layoutcraft-engine/src/bpsim.rs`; tests in
-`rust/layoutcraft-engine/tests/bpsim.rs`. No app, locale or MCP entry yet (tool count stays **143**). Attribution and provenance as in
+`rust/layoutcraft-engine/tests/bpsim.rs`. The fifth slice adds the app **Import BPSim...** button and MCP `import_bpsim` tool ([112](112-simulation-bpsim-import-app-mcp.md)); tool count is 144. Attribution and provenance as in
 [108](108-simulation-bpsim.md): schemas read from the CC BY 3.0 BusinessProcessSimulation/BPSim repository, no schema file committed,
 no BPSim conformance claim.
 
@@ -46,8 +46,8 @@ no BPSim conformance claim.
 
 ## Limits and what remains
 
-- No app command, MCP tool or file-dialog entry calls `import_bpsim_xml` yet; it is an engine API for now. There is no import of BPSim
-  embedded in a BPMN `relationship` extension.
+- The fifth SIM-42 slice adds the app **Import BPSim...** button and MCP `import_bpsim` tool ([112](112-simulation-bpsim-import-app-mcp.md)).
+  There is no import of BPSim embedded in a BPMN `relationship` extension.
 - The same subset as the earlier slices: resource definitions from performer metadata (capacity, fixed/hourly costs) and BPSim
   calendars (iCalendar) are still not mapped, complex `SIM_Resource` requirements and `SIM_LoopCount`/`SIM_StartDate` are not
   exported, scenario attributes other than name/description/seed/replication (author, version, Start, Duration, base currency) stay

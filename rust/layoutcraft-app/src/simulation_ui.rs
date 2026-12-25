@@ -43,6 +43,8 @@ pub(crate) struct SimulationWindow {
     pub(crate) run_anyway: bool,
     /// Why the engine could not read the page at all (no document, no such page, an export failure other than a page without BPMN shapes).
     pub(crate) failure: Option<String>,
+    /// The last standalone BPSim import's result or error, shown in the window.
+    pub(crate) import_status: String,
 }
 
 impl Default for SimulationWindow {
@@ -64,6 +66,7 @@ impl Default for SimulationWindow {
             precheck_errors: Vec::new(),
             run_anyway: false,
             failure: None,
+            import_status: String::new(),
         }
     }
 }
@@ -74,6 +77,7 @@ pub(crate) struct Outcome {
     pub(crate) select_shape: Option<String>,
     pub(crate) export_csv: bool,
     pub(crate) export_xlsx: bool,
+    pub(crate) import_bpsim: bool,
     pub(crate) open_whatif: bool,
 }
 
@@ -154,6 +158,30 @@ impl SimulationWindow {
     /// The results of the last run as an Excel workbook, or why there is none.
     pub(crate) fn xlsx(&self, page_name: &str) -> Result<Vec<u8>, String> {
         self.run.as_ref().ok_or_else(|| "the run has no results to export".to_string())?.to_xlsx(page_name, &self.scenario)
+    }
+
+    /// Imports a standalone BPSim 1.0/2.0 XML document into the page (`Engine::import_bpsim_xml`) and refreshes the window; keeps a
+    /// short result or error line for the window and returns the engine's JSON summary (or its error).
+    pub(crate) fn import_bpsim(&mut self, engine: &mut Engine, page: usize, bytes: &[u8]) -> Result<String, String> {
+        match engine.import_bpsim_xml(page, bytes) {
+            Ok(summary) => {
+                let value: Value = serde_json::from_str(&summary).unwrap_or(Value::Null);
+                let version = value["version"].as_str().unwrap_or("");
+                let rows = value["rows"].as_u64().unwrap_or(0).to_string();
+                let scenarios = value["scenarios"].as_array().map_or(0, Vec::len).to_string();
+                let page_name = value["pageName"].as_str().unwrap_or("").to_string();
+                self.import_status = i18n::trf(
+                    "simulate.imported",
+                    &[("version", version), ("rows", &rows), ("scenarios", &scenarios), ("page", &page_name)],
+                );
+                self.refresh(engine, page);
+                Ok(summary)
+            }
+            Err(error) => {
+                self.import_status = i18n::engine(&error);
+                Err(error)
+            }
+        }
     }
 
     /// Shapes and connectors named by error findings of the last run, for framing on the drawing.
@@ -529,6 +557,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
     // The results are about one page: showing another page runs that page.
     if window.page != Some(page) {
         window.run_anyway = false;
+        window.import_status.clear();
         window.refresh(engine, page);
     }
     let mut open = true;
@@ -559,6 +588,9 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
             level_changed = window.level != before;
         });
         ui.add(egui::Label::new(egui::RichText::new(i18n::tr("simulate.read_only")).small().weak()).wrap());
+        if !window.import_status.is_empty() {
+            ui.label(window.import_status.as_str());
+        }
         ui.horizontal_wrapped(|ui| {
             let label = ui.label(i18n::tr("simulate.scenario"));
             ui.add(egui::TextEdit::singleline(&mut window.scenario).desired_width(220.0)).labelled_by(label.id);
@@ -571,6 +603,9 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
             }
             if ui.add_enabled(can_export, egui::Button::new(i18n::tr("simulate.save_xlsx"))).clicked() {
                 outcome.export_xlsx = true;
+            }
+            if ui.button(i18n::tr("simulate.import_bpsim")).clicked() {
+                outcome.import_bpsim = true;
             }
             let has_problem_shapes = window.run.as_ref().is_some_and(|run| !run.error_shapes().is_empty());
             ui.add_enabled(has_problem_shapes, egui::Checkbox::new(&mut window.highlight_problems, i18n::tr("simulate.highlight_problems")));

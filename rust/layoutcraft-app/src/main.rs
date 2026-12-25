@@ -9464,6 +9464,28 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(csv.contains("Capacity,Available,Busy,Idle,Utilization"), "{csv}");
         assert!(csv.contains("Calendar"), "{csv}");
         assert!(csv.contains("Mo-Fr 08:00-17:00"), "{csv}");
+
+        // Standalone BPSim import into the open page: one undo step, rows applied and reported in the window.
+        assert!(!driver.texts("Import BPSim...").is_empty(), "the Import BPSim... button is drawn");
+        let bpsim = r#"<?xml version="1.0" encoding="UTF-8"?>
+<BPSimData xmlns="http://www.bpsim.org/schemas/1.0">
+  <Scenario id="sc" name="Imported" seed="3">
+    <ScenarioParameters baseTimeUnit="min"/>
+    <ElementParameters elementRef="s"><ControlParameters><TriggerCount><NumericParameter value="5"/></TriggerCount></ControlParameters></ElementParameters>
+    <ElementParameters elementRef="t"><TimeParameters><ProcessingTime><FloatingParameter value="7" timeUnit="min"/></ProcessingTime></TimeParameters></ElementParameters>
+  </Scenario>
+</BPSimData>"#;
+        let depth = driver.app.engine.undo_depth();
+        let summary = driver.app.simulate.import_bpsim(&mut driver.app.engine, 0, bpsim.as_bytes()).expect("the BPSim document imports");
+        assert!(summary.contains("\"rows\":2") && summary.contains("\"version\":\"BPSim 1.0\""), "{summary}");
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "the standalone BPSim import is one undo step");
+        assert!(
+            !driver.texts("Imported BPSim 1.0 data: 2 row(s), 1 scenario(s) on page minimal-no-diagram.").is_empty(),
+            "the window reports the import: {}",
+            driver.app.simulate.import_status
+        );
+        assert_eq!(driver.app.simulate.import_status, "Imported BPSim 1.0 data: 2 row(s), 1 scenario(s) on page minimal-no-diagram.");
     }
 
     /// Process > Calendars defines named simulation calendars, sets the default, assigns calendars to performers and deletes one,
@@ -12147,6 +12169,13 @@ mod file_dialog {
         run_ext(false, &crate::i18n::tr("filetype.open_attributes"), None, &crate::i18n::tr("filetype.attributes_xml"), "xml")
     }
 
+    pub fn open_bpsim() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        run_ext(false, &crate::i18n::tr("filetype.open_bpsim"), None, &crate::i18n::tr("filetype.BPSim files"), "bpsim")
+    }
+
     pub fn open_style() -> Option<PathBuf> {
         if cfg!(test) {
             return None;
@@ -12174,6 +12203,7 @@ mod file_dialog {
     pub fn open_csv() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.choosing_a_table_file")); None }
     pub fn save_attributes(default_name: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
     pub fn open_attributes() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.opening_an_attributes_file")); None }
+    pub fn open_bpsim() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.opening_a_bpsim_file")); None }
     pub fn open_style() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.choosing_a_doc_style_file_here")); None }
 }
 
@@ -12259,6 +12289,12 @@ mod file_dialog {
             return None;
         }
         FileDialog::new().set_title(&crate::i18n::tr("filetype.open_attributes")).add_filter(&crate::i18n::tr("filetype.attributes_xml"), &["xml"]).pick_file()
+    }
+    pub fn open_bpsim() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        FileDialog::new().set_title(&crate::i18n::tr("filetype.open_bpsim")).add_filter(&crate::i18n::tr("filetype.BPSim files"), &["bpsim", "xml"]).pick_file()
     }
     pub fn open_style() -> Option<PathBuf> {
         if cfg!(test) {
@@ -24767,6 +24803,17 @@ impl eframe::App for LayoutCraftApp {
                         None => {}
                     },
                     Err(error) => self.status = i18n::engine(&error),
+                }
+            }
+            if outcome.import_bpsim {
+                if let Some(path) = file_dialog::open_bpsim() {
+                    match std::fs::read(&path) {
+                        Ok(bytes) => {
+                            let page = self.page_index;
+                            let _ = self.simulate.import_bpsim(&mut self.engine, page, &bytes);
+                        }
+                        Err(error) => self.simulate.import_status = i18n::engine(&error.to_string()),
+                    }
                 }
             }
             if outcome.open_whatif {

@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 143 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 144 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -105,6 +105,7 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `set_bpmn_attribute_value` | set or clear a typed attribute value on a BPMN element (`shape`, `attribute`, `value`); validated against the definition; one undo step |
 | `export_bpmn_attributes` | the attribute definitions as XML; with `path` below the root the file is written, without it the XML is returned |
 | `import_bpmn_attributes` | import attribute definitions from XML below the root; `append` true (default) adds, false replaces; one undo step; returns `{added, replaced, attributes}` |
+| `import_bpsim` | import a standalone BPSim 1.0/2.0 XML file (`.bpsim` or `.xml`) below the root into the open drawing's page: mapped rows become `SIM_*` Shape Data rows on matching shapes/connectors (one Scenario) or named scenarios with complete overrides (several Scenarios), avoiding existing ids/names; one undo step; returns `{page, pageName, version, rows, elements, scenarios, notes}` ([108](108-simulation-bpsim.md) to [112](112-simulation-bpsim-import-app-mcp.md)) |
 | `import_bpmn` | draw `.bpmn`, `.bpm` (read-only) or plain `.xpdl` (XPDL 2.2, read-only) below the root on a NEW page as one undo step; returns `{page, pages, shapes, connectors, losses}` ([72](72-bpmn.md), [74](74-bizagi-bpm.md), [87](87-xpdl.md)) |
 | `check_diagram` | problems on a page: loose connector ends, duplicate connectors, shapes nothing connects to, overlaps, shapes outside the page, and with `altText: true` shapes with neither text nor alt text; changes nothing ; `allPages: true` checks every page (each problem then has a page index); `csv: path` also writes the list as a CSV file (Page, Problem, Shape, Message, Fix) |
 | `inventory` | the Report of the application: a row per shape (page, shape id, text, one column per Shape Data name; `columns` picks and orders them, `allPages`, optional `csv` file) |

@@ -180,7 +180,7 @@ Rows where all three hosts have the feature are left out.
 | Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
-| Process simulation (Levels 1, 2, four Level 3 resource slices, four Level 4 calendar slices and both SIM-40 slices 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs, AND/OR quantities, std dev/total wait/bottlenecks/resource tabs, weekly/dated/named calendars, default fallback, holidays, Calendars window, named scenarios/overrides/replications via engine and MCP, Simulate scenario tabs/override editor and What-If Comparison window, read-only Simulate view highlighting missing-data shapes with red frames and Problem tags, Excel results export and pre-run Check Process gate, BPSim 1.0/2.0 XML subset, `.bpm` BPSimData import, BPSim scenario properties/named scenario mapping, Export pane/MCP BPSim 1.0/2.0 `.bpsim` export and engine standalone BPSim import into an open page) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, 4 Calendars; Process > Calendars window (definitions, default, performer matrix); Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`; `define_bpmn_performer` resource settings; four calendar tools and four scenario tools (tool count 143) |
+| Process simulation (Levels 1, 2, four Level 3 resource slices, four Level 4 calendar slices and both SIM-40 slices 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs, AND/OR quantities, std dev/total wait/bottlenecks/resource tabs, weekly/dated/named calendars, default fallback, holidays, Calendars window, named scenarios/overrides/replications via engine and MCP, Simulate scenario tabs/override editor and What-If Comparison window, read-only Simulate view highlighting missing-data shapes with red frames and Problem tags, Excel results export and pre-run Check Process gate, BPSim 1.0/2.0 XML subset, `.bpm` BPSimData import, BPSim scenario properties/named scenario mapping, Export pane/MCP BPSim 1.0/2.0 `.bpsim` export, engine standalone BPSim import and the Simulate Import BPSim... button) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, 4 Calendars; Process > Calendars window (definitions, default, performer matrix); Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`; `define_bpmn_performer` resource settings; four calendar tools and four scenario tools (tool count 143) |
 | BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
@@ -197,7 +197,7 @@ Two notes for the people who change the hosts:
 
 - The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
   `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
-- The MCP server has 143 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
+- The MCP server has 144 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
   version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 
@@ -562,6 +562,20 @@ there (over white paper) into the window, without changing the selection; Esc pu
 2026-12-19. The desktop app keeps several drawings open in tabs: File > New tab (Ctrl+T) and File > Open in new tab... (desktop; the browser build says it is not available there), with a document tab strip above the ribbon while more than one document is open. Each tab keeps its own engine, file path, baseline, dirty state, undo labels, selection, page index and page-link history; switching parks the shown document and restores the other (view reset to fit). A tab with no unsaved changes closes with its × (Ctrl+W is not bound); closing a tab with unsaved changes says so in the status line and keeps it open until it is saved (or its changes are undone). Closing the window with any tab dirty asks the existing quit question, saving or asking for each dirty tab in turn. Tests: `open_tabs_keep_their_own_documents_and_undo_history`, `a_file_opens_in_a_new_tab_and_a_tab_with_changes_is_not_closed`.
 
 Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).
+
+## Process simulation: standalone BPSim import in the app and MCP (docs/112, SIM-42 fifth slice, 2026-12-25)
+
+SIM-42 fifth slice: Process > Simulate adds **Import BPSim...** (file dialog `.bpsim`; on Linux/macOS also `.xml`), calling
+`SimulationWindow::import_bpsim` / `Engine::import_bpsim_xml`, showing `Imported {version} data: {rows} row(s), {scenarios}
+scenario(s) on page {page}.` or the engine error and refreshing; one undo step. MCP adds tool `import_bpsim` (path, page,
+expectedRevision) returning the JSON summary; oracle and count test now 144 tools. Five new en/de/es keys (2644 each); new MCP test and
+extended simulation frame test; docs 112.
+
+- **Built:** Simulate Import BPSim... button/status and `import_bpsim` method; `file_dialog::open_bpsim` in three hosts; main outcome
+  handling; MCP tool/oracle; locale keys; tests; docs 32/79/112.
+- **Not built:** BPSim resource definitions/calendars, embedded BPSim, browser file chooser for BPSim; animated live run (remaining
+  SIM-41).
+- **Not tried by hand** (no release build opened; not checked against the XSD validator or Bizagi Modeler).
 
 ## Process simulation: standalone BPSim import (docs/111, SIM-42 fourth slice, 2026-12-25)
 

@@ -2637,5 +2637,10 @@
   "export.format_bpsim2": "BPSim 2.0 (los parámetros de simulación de la página actual como archivo XML de BPSim 2.0)",
   "app.the_page_as_bpsim": "los parámetros de simulación de la página como XML de {version}{notes}",
   "filetype.BPSim 1.0 files": "Archivos BPSim 1.0",
-  "filetype.BPSim 2.0 files": "Archivos BPSim 2.0"
+  "filetype.BPSim 2.0 files": "Archivos BPSim 2.0",
+  "simulate.import_bpsim": "Importar BPSim...",
+  "simulate.imported": "Datos de {version} importados: {rows} fila(s), {scenarios} escenario(s) en la página {page}.",
+  "filetype.open_bpsim": "Abrir archivo BPSim",
+  "filetype.BPSim files": "Archivos BPSim",
+  "app.opening_a_bpsim_file": "Abrir un archivo BPSim aún no está disponible aquí."
 }

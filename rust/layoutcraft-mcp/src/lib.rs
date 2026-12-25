@@ -1516,6 +1516,16 @@ impl Server {
                 let summary = self.engine.import_bpmn_attributes_xml(&bytes, append)?;
                 Ok(pretty(&serde_json::from_str::<Value>(&summary).map_err(|e| e.to_string())?))
             }
+            "import_bpsim" => {
+                let full = self.inside(a.get("path"))?;
+                let extension = full.extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase);
+                if !extension.as_deref().is_some_and(|x| x == "bpsim" || x == "xml") {
+                    return Err("give a .bpsim or .xml BPSim file".into());
+                }
+                let bytes = std::fs::read(&full).map_err(|e| format!("could not read the BPSim file: {e}"))?;
+                let summary = self.engine.import_bpsim_xml(self.page(a)?, &bytes)?;
+                Ok(pretty(&serde_json::from_str::<Value>(&summary).map_err(|e| e.to_string())?))
+            }
             "check_spelling" => {
                 let all = a.get("allPages").is_some_and(truthy);
                 let p = if all { 0 } else { self.page(a)? };
@@ -2217,7 +2227,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 143);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 144);
         for tool in want["tools"].as_array().unwrap() {
             assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
         }
@@ -4299,5 +4309,42 @@ mod tests {
         let (err, text) = call(&mut s, "open_and_repair", json!({"path":"junk.vsdx"}));
         assert!(err && text.contains("cannot be repaired"), "{text}");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn bpsim_import_tool_applies_rows_and_scenarios() {
+        let dir = std::env::temp_dir().join(format!("lc-bpsim-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/public/bpmn/minimal-no-diagram.bpmn"), dir.join("in.bpmn")).unwrap();
+        let mut s = Server::new(dir.clone());
+        let (err, out) = call(&mut s, "import_bpmn", json!({"path":"in.bpmn"}));
+        assert!(!err, "{out}");
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<BPSimData xmlns="http://www.bpsim.org/schemas/1.0">
+  <Scenario id="sc" name="Imported" description="From MCP" seed="3">
+    <ScenarioParameters baseTimeUnit="min"/>
+    <ElementParameters elementRef="s"><ControlParameters><TriggerCount><NumericParameter value="2"/></TriggerCount></ControlParameters></ElementParameters>
+    <ElementParameters elementRef="t"><TimeParameters><ProcessingTime><FloatingParameter value="5" timeUnit="min"/></ProcessingTime></TimeParameters></ElementParameters>
+  </Scenario>
+</BPSimData>"#;
+        std::fs::write(dir.join("sim.bpsim"), xml).unwrap();
+        let (err, out) = call(&mut s, "import_bpsim", json!({"path":"sim.bpsim"}));
+        assert!(!err, "{out}");
+        let summary: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((summary["version"].as_str(), summary["rows"].as_u64()), (Some("BPSim 1.0"), Some(2)), "{summary}");
+        assert_eq!(summary["elements"], json!(["s", "t"]), "{summary}");
+        assert_eq!(summary["scenarios"], json!(["Imported (scn_1)"]), "{summary}");
+        let (err, out) = call(&mut s, "simulate_page", json!({"level":"time"}));
+        assert!(!err, "{out}");
+        let run: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((run["results"]["triggerTokens"].as_u64(), run["results"]["makespan"].as_f64()), (Some(2), Some(5.0)), "{run}");
+        let (err, out) = call(&mut s, "get_bpmn_scenarios", json!({}));
+        assert!(!err && out.contains("Imported") && out.contains("\"seed\": 3"), "{out}");
+        assert!(call(&mut s, "import_bpsim", json!({"path":"../sim.bpsim"})).0, "outside the root is refused");
+        std::fs::write(dir.join("sim.txt"), xml).unwrap();
+        let (err, why) = call(&mut s, "import_bpsim", json!({"path":"sim.txt"}));
+        assert!(err && why.contains(".bpsim or .xml"), "{why}");
+        assert!(call(&mut s, "import_bpsim", json!({"path":"missing.bpsim"})).0);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

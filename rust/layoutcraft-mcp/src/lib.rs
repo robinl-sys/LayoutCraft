@@ -1355,6 +1355,35 @@ impl Server {
                 let value = serde_json::from_str::<Value>(&serde_json::to_string(&page).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
                 Ok(pretty(&value))
             }
+            "get_bpmn_calendars" => {
+                let page = self.engine.bpmn_calendars_page();
+                let value = serde_json::from_str::<Value>(&serde_json::to_string(&page).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                Ok(pretty(&value))
+            }
+            "define_bpmn_calendar" => {
+                let mut spec = serde_json::Map::new();
+                for key in ["id", "name", "description", "availability"] {
+                    if let Some(value) = a.get(key).filter(|value| !value.is_null()) {
+                        spec.insert(key.to_string(), value.clone());
+                    }
+                }
+                if spec.is_empty() {
+                    return Err("give the calendar definition (name and availability, optional id or description)".into());
+                }
+                let stored = self.engine.define_bpmn_calendar(&Value::Object(spec))?;
+                let value: Value = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
+                Ok(pretty(&value))
+            }
+            "delete_bpmn_calendar" => {
+                let key = required_text(a, "calendar")?;
+                let removed = self.engine.remove_bpmn_calendar(&key)?;
+                Ok(format!("removed {removed}"))
+            }
+            "set_bpmn_default_calendar" => {
+                let key = a.get("calendar").and_then(Value::as_str).ok_or("calendar must be a calendar id or name (an empty string clears the default)")?;
+                self.engine.set_bpmn_default_calendar(key)?;
+                Ok("ok".into())
+            }
             "define_bpmn_performer" => {
                 let mut spec = serde_json::Map::new();
                 for key in [
@@ -2125,7 +2154,7 @@ mod tests {
         let got = s.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap()["result"].clone();
         let want: Value = serde_json::from_str(TOOLS_LIST).unwrap();
         assert_eq!(got, want);
-        assert_eq!(want["tools"].as_array().unwrap().len(), 135);
+        assert_eq!(want["tools"].as_array().unwrap().len(), 139);
         for tool in want["tools"].as_array().unwrap() {
             assert!(tool["inputSchema"]["properties"]["expectedRevision"]["type"] == "string", "{} accepts expectedRevision", tool["name"]);
         }
@@ -3098,6 +3127,72 @@ mod tests {
         assert_eq!(page["elements"].as_array().unwrap().iter().find(|e| e["id"] == "Task_Check").unwrap()["performers"], json!([]));
         assert!(call(&mut s, "delete_bpmn_performer", json!({"performer":"No such"})).0);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bpmn_calendars_work_over_mcp() {
+        let mut s = Server::new(std::env::temp_dir());
+        assert!(!call(&mut s, "new_drawing", json!({})).0);
+        let (err, out) = call(&mut s, "get_bpmn_calendars", json!({}));
+        assert!(!err, "{out}");
+        let page: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(page["definitions"].as_array().unwrap().len(), 0);
+        assert!(page["defaultCalendar"].is_null());
+        let (err, out) = call(
+            &mut s,
+            "define_bpmn_calendar",
+            json!({"name": "Day shift", "description": "Office hours", "availability": "Mo-Fr 08:00-17:00"}),
+        );
+        assert!(!err, "{out}");
+        let day: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(day["name"], "Day shift");
+        assert_eq!(day["availability"], "Mo-Fr 08:00-17:00");
+        let day_id = day["id"].as_str().expect("calendar id").to_string();
+        let (err, out) = call(&mut s, "define_bpmn_calendar", json!({"name": "Night shift", "availability": "Mo-Su 18:00-23:00"}));
+        assert!(!err, "{out}");
+        let night: Value = serde_json::from_str(&out).unwrap();
+        let night_id = night["id"].as_str().expect("calendar id").to_string();
+        let before = revision(&mut s);
+        assert!(call(&mut s, "define_bpmn_calendar", json!({"name": "day shift", "availability": "Daily 09:00-12:00"})).0, "names are unique without case");
+        assert!(call(&mut s, "define_bpmn_calendar", json!({"name": "Broken", "availability": "Mo 25:00-26:00"})).0, "invalid availability is refused");
+        assert!(call(&mut s, "define_bpmn_calendar", json!({"name": "Missing"})).0, "availability is required");
+        assert!(call(&mut s, "set_bpmn_default_calendar", json!({"calendar": "No such"})).0, "an unknown default is refused");
+        assert_eq!(revision(&mut s), before, "refused calendar calls change nothing");
+
+        assert!(!call(&mut s, "set_bpmn_default_calendar", json!({"calendar": "Day shift"})).0);
+        let (err, out) = call(&mut s, "get_bpmn_calendars", json!({}));
+        assert!(!err, "{out}");
+        let page: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(page["defaultCalendar"], day_id);
+        let (err, out) = call(&mut s, "define_bpmn_performer", json!({"name": "Doctor", "kind": "role", "calendar": "Day shift"}));
+        assert!(!err, "{out}");
+        let (err, out) = call(
+            &mut s,
+            "define_bpmn_calendar",
+            json!({"id": day_id, "name": "Day shift", "availability": "Mo-Fr 08:00-17:00; Holidays 2026-12-25"}),
+        );
+        assert!(!err, "{out}");
+        let updated: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(updated["availability"], "Mo-Fr 08:00-17:00; Holidays 2026-12-25");
+        let (err, out) = call(&mut s, "delete_bpmn_calendar", json!({"calendar": day_id}));
+        assert!(!err && out.contains("Day shift"), "{out}");
+        let (err, out) = call(&mut s, "get_bpmn_calendars", json!({}));
+        assert!(!err, "{out}");
+        let page: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(page["definitions"].as_array().unwrap().len(), 1);
+        assert_eq!(page["definitions"][0]["id"], night_id);
+        assert!(page["defaultCalendar"].is_null(), "deleting the default clears it");
+        let (err, out) = call(&mut s, "get_bpmn_performers", json!({}));
+        assert!(!err, "{out}");
+        let performers: Value = serde_json::from_str(&out).unwrap();
+        assert!(performers["definitions"][0].get("calendar").is_none(), "deleting the calendar clears the performer reference");
+        assert!(!call(&mut s, "set_bpmn_default_calendar", json!({"calendar": "Night shift"})).0);
+        assert!(!call(&mut s, "set_bpmn_default_calendar", json!({"calendar": ""})).0);
+        let (err, out) = call(&mut s, "get_bpmn_calendars", json!({}));
+        assert!(!err, "{out}");
+        assert!(serde_json::from_str::<Value>(&out).unwrap()["defaultCalendar"].is_null());
+        assert!(call(&mut s, "delete_bpmn_calendar", json!({"calendar": "No such"})).0);
+        assert!(call(&mut s, "set_bpmn_default_calendar", json!({"calendar": 7})).0, "calendar must be text");
     }
 
     #[test]

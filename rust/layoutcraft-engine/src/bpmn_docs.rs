@@ -1526,6 +1526,12 @@ pub struct BpmnMeta {
     /// Process-level performer ids by process id (pools and processes without a pool).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub process_performers: BTreeMap<String, Vec<String>>,
+    /// Named simulation calendar definitions, model-wide (Level 4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calendars: Vec<crate::bpmn_calendars::CalendarDef>,
+    /// Id of the default calendar for performers whose calendar setting is blank (Level 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_calendar: Option<String>,
 }
 
 fn meta_version() -> u32 {
@@ -1534,7 +1540,12 @@ fn meta_version() -> u32 {
 
 impl BpmnMeta {
     pub fn is_empty(&self) -> bool {
-        self.processes.is_empty() && self.attributes.is_empty() && self.performers.is_empty() && self.process_performers.is_empty()
+        self.processes.is_empty()
+            && self.attributes.is_empty()
+            && self.performers.is_empty()
+            && self.process_performers.is_empty()
+            && self.calendars.is_empty()
+            && self.default_calendar.is_none()
     }
 
     pub fn schema(&self) -> AttributeSchema {
@@ -1543,6 +1554,22 @@ impl BpmnMeta {
 
     pub fn validate(&self) -> Result<(), String> {
         self.schema().validate()?;
+        let mut calendar_ids = BTreeSet::new();
+        let mut calendar_names = BTreeSet::new();
+        for def in &self.calendars {
+            def.validate()?;
+            if !calendar_ids.insert(def.id.clone()) {
+                return Err(format!("the calendar id \"{}\" is defined more than once", def.id));
+            }
+            if !calendar_names.insert(def.name.trim().to_ascii_lowercase()) {
+                return Err(format!("the calendar name \"{}\" is defined more than once", def.name.trim()));
+            }
+        }
+        if let Some(default) = &self.default_calendar {
+            if !calendar_ids.contains(default) {
+                return Err(format!("the default calendar \"{default}\" is not defined"));
+            }
+        }
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
         for def in &self.performers {
@@ -1552,6 +1579,12 @@ impl BpmnMeta {
             }
             if !names.insert(def.name.trim().to_ascii_lowercase()) {
                 return Err(format!("the performer name \"{}\" is defined more than once", def.name.trim()));
+            }
+            if let Some(calendar) = def.calendar.as_deref().map(str::trim).filter(|calendar| !calendar.is_empty()) {
+                let named = calendar_ids.contains(calendar) || calendar_names.contains(&calendar.to_ascii_lowercase());
+                if !named {
+                    layoutcraft_sim::Calendar::parse(calendar).map_err(|error| format!("the resource calendar is not valid: {error}"))?;
+                }
             }
         }
         for (process, assigned) in &self.process_performers {

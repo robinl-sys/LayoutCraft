@@ -92,8 +92,8 @@ impl PerformerDef {
             }
         }
         if let Some(calendar) = &self.calendar {
-            if !calendar.trim().is_empty() {
-                layoutcraft_sim::Calendar::parse(calendar).map_err(|error| format!("the resource calendar is not valid: {error}"))?;
+            if calendar.chars().count() > 2000 || calendar.chars().any(char::is_control) {
+                return Err("the resource calendar may have at most 2000 characters and no control characters".to_string());
             }
         }
         Ok(())
@@ -272,7 +272,7 @@ mod tests {
         assert!(PerformerDef { id: "perf_9".into(), name: "  ".into(), kind: PerformerKind::Role, description: String::new(), resource_count: None, resource_fixed_cost: None, resource_hourly_cost: None, calendar: None }.validate().is_err());
         let with_calendar = PerformerDef::from_spec(&json!({"name":"Shift","kind":"role","calendar":"Mo-Fr 08:00-17:00"}), None, || "perf_4".into()).unwrap();
         assert_eq!(with_calendar.to_json()["calendar"], "Mo-Fr 08:00-17:00");
-        assert!(PerformerDef::from_spec(&json!({"name":"Bad","kind":"role","calendar":"Mo-Fr 17:00-08:00"}), None, || "perf_5".into()).is_err());
+        assert!(PerformerDef::from_spec(&json!({"name":"Bad","kind":"role","calendar": 7}), None, || "perf_5".into()).is_err(), "a calendar must be text");
         let defs = vec![role.clone(), entity.clone()];
         assert_eq!(parse_ids("perf_1; perf_2;perf_1;"), vec!["perf_1", "perf_2"]);
         assert_eq!(row_text(&parse_ids("perf_1;perf_2")), "perf_1;perf_2");

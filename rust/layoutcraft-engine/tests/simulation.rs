@@ -787,3 +787,93 @@ fn calendar_analysis_reads_start_date_holidays_and_rejects_a_bad_date() {
     assert_eq!(error.shape.as_deref(), Some(start.as_str()), "{error:?}");
     assert!(error.message.contains("not valid"), "{}", error.message);
 }
+
+#[test]
+fn named_calendars_and_the_default_calendar_resolve_for_level_4() {
+    let mut engine = Engine::new();
+    let bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    engine.import_bpmn(bpmn, "Named calendars").expect("the BPMN should import");
+    let day: serde_json::Value = serde_json::from_str(
+        &engine
+            .define_bpmn_calendar(&serde_json::json!({"name": "Day shift", "availability": "Mo-Fr 08:00-17:00"}))
+            .expect("the day calendar should be defined"),
+    )
+    .expect("calendar JSON");
+    let day_id = day["id"].as_str().expect("calendar id").to_string();
+    engine
+        .define_bpmn_calendar(&serde_json::json!({"name": "Night shift", "availability": "Daily 18:00-23:00"}))
+        .expect("the night calendar should be defined");
+    assert!(engine.define_bpmn_calendar(&serde_json::json!({"name": "Day shift", "availability": "Daily 09:00-12:00"})).is_err());
+    assert!(engine.define_bpmn_calendar(&serde_json::json!({"name": "Broken", "availability": "Mo 25:00-26:00"})).is_err());
+    let calendars: serde_json::Value = serde_json::from_str(&engine.bpmn_calendars_json().unwrap()).unwrap();
+    assert_eq!(calendars["definitions"].as_array().unwrap().len(), 2);
+
+    let start = shape_by_bpmn_id(&engine, "start").visio_id.clone().expect("start id");
+    let work = shape_by_bpmn_id(&engine, "work").visio_id.clone().expect("work id");
+    set_row(&mut engine, &start, "SIM_TriggerCount", "1");
+    set_row(&mut engine, &work, "SIM_Duration", "10 h");
+    set_row(&mut engine, &work, "SIM_Resource", "Doctor");
+    // A performer naming a calendar definition resolves to its availability.
+    let doctor: serde_json::Value = serde_json::from_str(
+        &engine
+            .define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role", "calendar": "day shift"}))
+            .expect("the performer should be defined"),
+    )
+    .unwrap();
+    let doctor_id = doctor["id"].as_str().expect("performer id").to_string();
+    let run = engine.simulate_page(0, &SimulationOptions::calendars()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Calendars(results)) = &run.results else { panic!("expected Level 4 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(1980.0));
+    assert_eq!(results.resources[0].calendar.as_deref(), Some("Mo-Fr 08:00-17:00"));
+    assert_eq!(results.resources[0].available_time, 600.0);
+
+    // A blank performer calendar falls back to the default calendar.
+    engine
+        .define_bpmn_performer(&serde_json::json!({"id": doctor_id, "calendar": ""}))
+        .expect("the performer calendar should clear");
+    assert!(engine.set_bpmn_default_calendar("Day shift").is_ok());
+    let run = engine.simulate_page(0, &SimulationOptions::calendars()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Calendars(results)) = &run.results else { panic!("expected Level 4 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(1980.0), "the default Day shift calendar applies");
+    assert_eq!(results.resources[0].calendar.as_deref(), Some("Mo-Fr 08:00-17:00"));
+
+    // Changing the default to Night shift changes the dated schedule: 10 hours are Monday 18:00-23:00 and Tuesday 18:00-23:00.
+    engine.set_bpmn_default_calendar("Night shift").expect("the night default should set");
+    let run = engine.simulate_page(0, &SimulationOptions::calendars()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Calendars(results)) = &run.results else { panic!("expected Level 4 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(2820.0));
+    assert_eq!(results.time.total_wait, 1080.0);
+    assert_eq!(results.resources[0].calendar.as_deref(), Some("Daily 18:00-23:00"));
+    assert_eq!((results.resources[0].available_time, results.resources[0].busy_time), (600.0, 600.0));
+
+    // A named reference by id works too.
+    engine
+        .define_bpmn_performer(&serde_json::json!({"id": doctor_id, "calendar": day_id}))
+        .expect("the calendar id reference should save");
+    let run = engine.simulate_page(0, &SimulationOptions::calendars()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Calendars(results)) = &run.results else { panic!("expected Level 4 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(1980.0));
+
+    // Clearing the default and the reference returns to 24/7.
+    engine.set_bpmn_default_calendar("").expect("the default should clear");
+    engine.define_bpmn_performer(&serde_json::json!({"id": doctor_id, "calendar": ""})).expect("the reference should clear");
+    let run = engine.simulate_page(0, &SimulationOptions::calendars()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Calendars(results)) = &run.results else { panic!("expected Level 4 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(600.0));
+    assert_eq!(results.resources[0].calendar, None);
+}

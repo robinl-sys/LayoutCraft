@@ -287,12 +287,12 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), and the first two Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, queueing/work across closed periods and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md)); named calendar definitions, a default calendar fallback and a calendar editor are not built.
+  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), and the first three Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, queueing/work across closed periods and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md)); a calendar editor window is not built.
 - **Window:** level strip (1 Validation, 2 Time, 3 Resources), scenario name, Run, Export CSV..., result tables (resource table at Level 3), and findings with a link that selects
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
 - **MCP:** `simulate_page` takes the page, level (`validation`, `time` or `resources`), seed and run limits, changes nothing and returns the run as JSON;
-  an error finding is an `isError` result naming its rule and shape. The server has 135 tools.
+  an error finding is an `isError` result naming its rule and shape. The server has 139 tools.
 - **Wording and limits:** this is a what-if **estimate from one seeded run, not a guarantee**, and it is **not** a BPMN execution engine:
   it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
   under Notes (a call activity treated as an activity, an end event with a definition treated as plain, things the export could not say),
@@ -500,6 +500,27 @@ available time/calendar text in results.
   Shape Data row and not repeated in results JSON/CSV; named calendar definitions, default calendar fallback and calendar editor remain;
   see [101](101-simulation-calendar-recurrence.md).
 
+## Process simulation: named calendar definitions and default calendar (docs/102, SIM-31 third slice)
+
+2026-12-25. Third Level 4 slice: model-wide named calendar definitions, performer references by id/name or inline text, a default calendar
+fallback and four MCP tools (tool count 139).
+
+- **Engine:** `CalendarDef { id, name, description, availability }` and `BpmnMeta.calendars`/`default_calendar` in metadata (model JSON and
+  `.vsdx`); validation of unique id/name, availability text, default existence and performer calendar references (defined id/name or inline
+  availability). Level 4 resolves a performer's calendar: non-empty id/name match uses the definition's availability; otherwise inline text;
+  blank uses the default calendar; no default means 24/7. Level 3 ignores calendars/default; `ResourceResult.calendar` shows resolved
+  availability text. Engine operations `bpmn_calendars_page`/`json`, `define_bpmn_calendar` (generated `cal_N` id or update by id, rename
+  updates old name references), `remove_bpmn_calendar` (clears default and matching performer references), `set_bpmn_default_calendar` (empty
+  clears); each accepted edit is one undo step and refused calls change nothing.
+- **MCP:** new tools `get_bpmn_calendars`, `define_bpmn_calendar`, `delete_bpmn_calendar`, `set_bpmn_default_calendar`; oracle list and
+  count test now 139 tools. No app source, window or locale change (Performers calendar field can hold a definition id/name; editor window
+  next slice).
+- **Tests:** `bpmn_calendars` unit test; engine simulation test 17 (named resolution by name/id, default Day shift vs Night shift, 24/7
+  after clearing); MCP suite 52 tests including `bpmn_calendars_work_over_mcp`; sim tests unchanged 89; full app suite 444 + 1 + 5 passed;
+  wasm check, provenance and notices pass.
+- **Limits:** no calendar editor window; definitions in metadata/model JSON/`.vsdx` only (not `.bpmn` roots); deleting a calendar clears
+  references rather than refusing; no time zones/DST or recurrence end/count; see [102](102-simulation-calendar-definitions.md).
+
 ## BPMN documentation and typed extended attributes (docs/80)
 
 2026-12-24. Process > Documentation (ribbon command **Documentation**, id `bpmnDocs`, Process > Verify) opens a window for the BPMN process
@@ -580,7 +601,7 @@ simulation defaults.
   with a note and `.bpm` performer import stays out.
 - **UI:** Process > Performers (ribbon command **Performers**, id `bpmnPerformers`); labels in
   English, German and Spanish. **MCP:** six tools (`get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`,
-  `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers`), 135 tools in all.
+  `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers`), 139 tools in all.
 - **Simulation:** the definitions are returned as `defaultResources` and consumed by simulation Levels 3 and 4
   ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md),
   [100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md)). Limits: not checked by eye in a release build, not compared with Bizagi Modeler or Visio; see

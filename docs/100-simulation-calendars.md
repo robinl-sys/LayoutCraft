@@ -79,7 +79,8 @@ semantics or a conformance claim; results remain estimates from a seeded sample.
 
 - The first slice was weekly repeating availability from Monday 00:00 only; the second slice
   ([101](101-simulation-calendar-recurrence.md)) adds `SIM_StartDate`, daily/monthly/yearly clauses and whole-day holidays. Time zones,
-  daylight saving, recurrence end/count and named calendar definitions remain open.
+  daylight saving and recurrence end/count remain open; named calendar definitions and default fallback were added in
+  [102](102-simulation-calendar-definitions.md).
 - Service progress pauses whenever any held resource is closed; activity `service`/`throughput` stay wall-clock elapsed time while
   `busy_time` counts only working minutes. A resource is held (not re-queued) across closed periods while its activity is paused.
 - Calendars live on performer definitions only; there is no calendar editor window, no calendar shape or per-activity calendar, and

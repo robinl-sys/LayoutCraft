@@ -458,7 +458,9 @@ impl Engine {
         let mut parse_errors: Vec<SimulationIssue> = Vec::new();
         let mut resource_by_name: HashMap<String, String> = HashMap::new();
         if resources_level {
-            for definition in &self.bpmn_meta().performers {
+            let meta = self.bpmn_meta();
+            let default_calendar = meta.default_calendar.as_ref().and_then(|id| meta.calendars.iter().find(|calendar| &calendar.id == id));
+            for definition in &meta.performers {
                 parameters.set_resource_details(
                     definition.id.clone(),
                     definition.name.clone(),
@@ -467,13 +469,32 @@ impl Engine {
                     definition.resource_hourly_cost.unwrap_or(0.0),
                 );
                 if calendars_level {
-                    if let Some(text) = definition.calendar.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-                        match layoutcraft_sim::Calendar::parse(text) {
+                    let explicit = definition.calendar.as_deref().map(str::trim).filter(|text| !text.is_empty());
+                    let (text, inline) = match explicit {
+                        Some(reference) => match meta
+                            .calendars
+                            .iter()
+                            .find(|calendar| calendar.id == reference || calendar.name.eq_ignore_ascii_case(reference))
+                        {
+                            Some(calendar) => (Some(calendar.availability.clone()), false),
+                            None => (Some(reference.to_string()), true),
+                        },
+                        None => (default_calendar.map(|calendar| calendar.availability.clone()), false),
+                    };
+                    if let Some(text) = text {
+                        match layoutcraft_sim::Calendar::parse(&text) {
                             Ok(calendar) => parameters.set_resource_calendar(definition.id.clone(), calendar),
                             Err(error) => parse_errors.push(issue_error(
                                 "invalid-parameter",
                                 None,
-                                format!("The calendar \"{text}\" of resource \"{}\" is not valid: {error}.", definition.name),
+                                if inline {
+                                    format!(
+                                        "The calendar \"{text}\" of resource \"{}\" is neither a defined calendar nor valid availability: {error}.",
+                                        definition.name
+                                    )
+                                } else {
+                                    format!("The calendar \"{text}\" of resource \"{}\" is not valid: {error}.", definition.name)
+                                },
                             )),
                         }
                     }

@@ -74,7 +74,7 @@ semantics or a conformance claim; results remain estimates from a seeded sample.
   extra open exception).
 - The start date is a Shape Data row on a start event, not a field in the Process > Simulate window, and it is not repeated in the JSON
   results or CSV; the window has no parameter or calendar editor yet.
-- Named calendar definitions with a model-wide list, a default calendar fallback when a resource leaves its calendar blank, and a
-  calendar editor window remain for the next SIM-31 slice. The overlap validation checks 28 years from the start; no BPSim iCalendar
+- Named calendar definitions with a model-wide list and a default calendar fallback when a resource leaves its calendar blank were
+  added in [102](102-simulation-calendar-definitions.md); a calendar editor window remains for the next SIM-31 slice. The overlap validation checks 28 years from the start; no BPSim iCalendar
   import/export is built.
 - Not tried by hand in the app (no release build opened) and not compared with Bizagi Modeler.

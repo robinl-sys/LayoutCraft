@@ -2,7 +2,7 @@
 
 `layoutcraft-mcp` (crate `rust/layoutcraft-mcp`, see also [35](35-mcp-native.md)) lets an AI assistant (Claude Code, Claude Desktop, any MCP client) create and edit LayoutCraft drawings. It drives the same engine
 (`layoutcraft-engine`) as the desktop app and the browser shell, so every format they handle works here too. No network, no shell: stdio only, one JSON-RPC 2.0 message per line
-(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 135 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
+(protocol revisions 2025-06-18, 2025-03-26, 2024-11-05; spec: modelcontextprotocol.io). It serves the 139 tools below. Until the JavaScript editor was removed ([42](42-javascript-removal.md)) a Node server,
 `mcp/server.mjs`, served the same tool list; it is gone, and so is the need for Node or for a built `layoutcraft.wasm`.
 
 ## Start
@@ -84,11 +84,15 @@ Inches. The origin is the lower left corner of the page and y grows upward (the 
 | `set_bpmn_properties` | change BPMN Shape Data and/or transform one BPMN element or sequence flow in one undo step: `properties` accepts `condition`, `default`, `defaultFlow`, `timer`, `timerKind`, `reference`, `callTarget`, `toTask`, `toSubProcess`, `toCallActivity`, `taskKind`, `subProcessKind`, `loop`, `eventPosition`, `eventSign`, `eventInterrupting`, `gatewayKind`; validated before writing; refused calls change nothing |
 | `transform_bpmn_element` | apply one BPMN-aware transform to an element in one undo step: `action` (one of the transform names) and `value` (the choice); refused transforms change nothing; returns the properties with `changed` |
 | `get_bpmn_performers` | the BPMN performers of a page: definitions (id, name, kind role or entity, description), the same definitions as `defaultResources` for simulation Level 3, processes with assigned performer ids and elements with `activity` and assigned performer ids ([84](84-bpmn-performers.md)) |
-| `define_bpmn_performer` | add or update (with `id`) a performer definition: name (unique without case), kind role or entity, description, optional Level 3 resource settings `resourceCount` (whole number at least 1), `resourceFixedCost` and `resourceHourlyCost` (numbers 0 or more; empty/null clears) and Level 4 `calendar` (availability text such as `Mo-Fr 08:00-17:00`, with `Daily`, `Monthly`, `Yearly` and `Holidays` clauses; empty/null clears); returns the stored definition; one undo step |
+| `define_bpmn_performer` | add or update (with `id`) a performer definition: name (unique without case), kind role or entity, description, optional Level 3 resource settings `resourceCount` (whole number at least 1), `resourceFixedCost` and `resourceHourlyCost` (numbers 0 or more; empty/null clears) and Level 4 `calendar` (a named calendar definition's id/name or availability text such as `Mo-Fr 08:00-17:00`, with `Daily`, `Monthly`, `Yearly` and `Holidays` clauses; empty/null falls back to the default calendar); returns the stored definition; one undo step |
 | `delete_bpmn_performer` | remove a performer definition by id or name, its process assignments and its activity rows on every page; one undo step |
 | `move_bpmn_performer` | move a performer definition earlier or later in order (`delta`); one undo step |
 | `set_bpmn_process_performers` | set a process's performer ids (`performers` list; empty clears); `process` optional for the first process; one undo step |
 | `set_bpmn_element_performers` | set the performer ids of an activity shape (`shape`, `performers`; empty clears); a non-activity is refused; one undo step |
+| `get_bpmn_calendars` | the model's named simulation calendar definitions (id, name, description, availability) and the default calendar id; changes nothing |
+| `define_bpmn_calendar` | add or update (with `id`) a calendar definition: name (unique without case), availability text (weekly/daily/monthly/yearly clauses and holidays), optional description; one undo step; returns the stored definition |
+| `delete_bpmn_calendar` | remove a calendar definition by id or name, clearing it as default and clearing performer calendar references that name it; one undo step |
+| `set_bpmn_default_calendar` | set the default simulation calendar by id or name, or clear it with an empty string (performers with a blank calendar then use 24/7); one undo step |
 | `get_bpmn_docs` | the BPMN documentation and extended attributes of a page: processes, elements as drawn with their documentation and applicable attribute values, and the attribute definitions in order ([80](80-bpmn-documentation.md)) |
 | `set_bpmn_documentation` | set or clear the documentation of one BPMN element (`shape`) or process (`process`: an id, or true for the first process), `format` plain or html (safe subset; unsafe links refused), empty clears; one undo step |
 | `define_bpmn_attribute` | add or update (with `id`) a typed extended attribute definition: name, type, description, options, min, max, columns, appliesTo; a change that would invalidate a stored value is refused; one undo step; returns the stored definition |

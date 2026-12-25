@@ -62,8 +62,9 @@ text from that repository is committed; `bpsim.rs` is our own code.
 
 ## Limits and what remains
 
-- Still no app or MCP BPSim export/import entry, no standalone import into an open drawing, and no BPSim embedded in a BPMN
-  `relationship` extension; `.bpm` writing stays out of scope.
+- The third SIM-42 slice adds the app Export pane and MCP `bpsim1`/`bpsim2` formats ([110](110-simulation-bpsim-export-app-mcp.md));
+  there is still no standalone import into an open drawing and no BPSim embedded in a BPMN `relationship` extension; `.bpm` writing
+  stays out of scope.
 - Scenario properties are the subset LayoutCraft models: id, name, description, seed and replication. Author, version, vendor,
   creation/modification dates, inherits/result, currency, ScenarioParameters Start/Duration/Warmup and BPSim `Calendar`s stay unmapped
   and reported.

@@ -2632,5 +2632,10 @@
   "simulate.precheck_heading": "Prüfung vor dem Lauf (Prozess prüfen)",
   "simulate.precheck_blocked": "Die Prozessprüfung hat {count} Fehler gefunden; die Simulation wurde nicht ausgeführt.",
   "simulate.run_anyway": "Trotzdem ausführen",
-  "filetype.Excel workbooks": "Excel-Arbeitsmappen"
+  "filetype.Excel workbooks": "Excel-Arbeitsmappen",
+  "export.format_bpsim1": "BPSim 1.0 (die Simulationsparameter der aktuellen Seite als BPSim-1.0-XML-Datei)",
+  "export.format_bpsim2": "BPSim 2.0 (die Simulationsparameter der aktuellen Seite als BPSim-2.0-XML-Datei)",
+  "app.the_page_as_bpsim": "die Simulationsparameter der Seite als {version}-XML{notes}",
+  "filetype.BPSim 1.0 files": "BPSim-1.0-Dateien",
+  "filetype.BPSim 2.0 files": "BPSim-2.0-Dateien"
 }

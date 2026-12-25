@@ -637,6 +637,8 @@ impl Server {
                     "dot" => self.engine.export_dot(p)?.text,
                     "graphml" => self.engine.export_graphml(p)?.text,
                     "xpdl" => self.engine.export_xpdl(p)?.text,
+                    "bpsim1" => self.engine.export_bpsim(p, layoutcraft_engine::bpsim::BpsimVersion::V1)?.xml,
+                    "bpsim2" => self.engine.export_bpsim(p, layoutcraft_engine::bpsim::BpsimVersion::V2)?.xml,
                     "bpmn-doc" => self.engine.bpmn_documentation(p)?.html,
                     "bpmn-csv" => self.engine.bpmn_documentation(p)?.csv,
                     "bpmn-model-doc" => {
@@ -647,7 +649,7 @@ impl Server {
                         let options = model_args()?;
                         self.engine.bpmn_model_documentation_with_options(&options)?.csv
                     }
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, mermaid-sequence, mermaid-classes, dot, graphml, xpdl, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx, bpmn-model-doc, bpmn-model-csv, bpmn-model-xlsx, bpmn-model-docx, bpmn-model-pdf or share".into()),
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, mermaid-sequence, mermaid-classes, dot, graphml, xpdl, bpsim1, bpsim2, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx, bpmn-model-doc, bpmn-model-csv, bpmn-model-xlsx, bpmn-model-docx, bpmn-model-pdf or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -2491,6 +2493,13 @@ mod tests {
         assert!(err && why.contains("no lifelines"), "{why}");
         let (err, why) = call(&mut s, "export", json!({"format":"mermaid-classes","page":0}));
         assert!(err && why.contains("no classes"), "{why}");
+        let (err, xml) = call(&mut s, "export", json!({"format":"bpsim1","page":0}));
+        assert!(!err && xml.contains("<BPSimData xmlns=\"http://www.bpsim.org/schemas/1.0\">") && xml.contains("<Scenario id=\"scenario_1\""), "{xml}");
+        let (err, xml) = call(&mut s, "export", json!({"format":"bpsim2","page":0}));
+        assert!(!err && xml.contains("http://www.bpsim.org/schemas/2.0"), "{xml}");
+        let (err, out) = call(&mut s, "export", json!({"format":"bpsim2","page":0,"path":"out/sim.bpsim"}));
+        assert!(!err && std::fs::read_to_string(dir.join("out/sim.bpsim")).unwrap().contains("<BPSimData"), "{out}");
+        assert!(call(&mut s, "export", json!({"format":"bpsim2","path":"../sim.xml"})).0, "outside the root is refused");
         assert!(call(&mut s, "export", json!({"format":"bpmn-xlsx","path":"../e.xlsx"})).0, "outside the root is refused");
         std::fs::remove_dir_all(&dir).ok();
     }

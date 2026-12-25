@@ -2632,5 +2632,10 @@
   "simulate.precheck_heading": "Comprobación previa (Revisar proceso)",
   "simulate.precheck_blocked": "La revisión del proceso encontró {count} error(es); la simulación no se ejecutó.",
   "simulate.run_anyway": "Ejecutar de todos modos",
-  "filetype.Excel workbooks": "Libros de Excel"
+  "filetype.Excel workbooks": "Libros de Excel",
+  "export.format_bpsim1": "BPSim 1.0 (los parámetros de simulación de la página actual como archivo XML de BPSim 1.0)",
+  "export.format_bpsim2": "BPSim 2.0 (los parámetros de simulación de la página actual como archivo XML de BPSim 2.0)",
+  "app.the_page_as_bpsim": "los parámetros de simulación de la página como XML de {version}{notes}",
+  "filetype.BPSim 1.0 files": "Archivos BPSim 1.0",
+  "filetype.BPSim 2.0 files": "Archivos BPSim 2.0"
 }

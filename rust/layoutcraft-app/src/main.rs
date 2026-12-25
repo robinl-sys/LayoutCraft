@@ -8144,6 +8144,26 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(what.contains("XPDL 2.2"), "the status line says what was made: {what}");
     }
 
+    /// File > Export offers BPSim 1.0 and 2.0 XML for the current page's simulation parameters.
+    #[test]
+    fn the_export_pane_offers_bpsim_xml() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.engine.new_from_builtin("bpmn", false).expect("the BPMN starter template");
+        driver.app.build_page(&driver.ctx.clone(), true);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(3);
+        assert!(!driver.texts("BPSim 1.0 (the current page's simulation parameters as a BPSim 1.0 XML file)").is_empty(), "the Export pane lists BPSim 1.0");
+        assert!(!driver.texts("BPSim 2.0 (the current page's simulation parameters as a BPSim 2.0 XML file)").is_empty(), "the Export pane lists BPSim 2.0");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "bpsim1", false, 2.0, false, None).expect("BPSim 1.0 export");
+        let xml = String::from_utf8(bytes).unwrap();
+        assert!(xml.starts_with("<?xml version=\"1.0\"") && xml.contains("http://www.bpsim.org/schemas/1.0") && xml.contains("<BPSimData") && xml.contains("<Scenario id=\"scenario_1\""), "{what}: {xml}");
+        assert!(what.contains("BPSim 1.0") && what.contains("no simulation parameters"), "the status line names the version and notes: {what}");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "bpsim2", false, 2.0, false, None).expect("BPSim 2.0 export");
+        let xml = String::from_utf8(bytes).unwrap();
+        assert!(xml.contains("http://www.bpsim.org/schemas/2.0") && what.contains("BPSim 2.0"), "{what}: {xml}");
+    }
+
     /// File > Export offers model-wide BPMN documentation, and the desktop export path writes the interactive HTML page and
     /// the all-pages CSV, Excel and Word documents.
     #[test]
@@ -12947,6 +12967,12 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.text.into_bytes(), i18n::trf("app.the_page_as_an_xpdl_2", &[("notes", &notes.to_string())]))
         })
+    } else if ext == "bpsim1" || ext == "bpsim2" {
+        let version = if ext == "bpsim1" { layoutcraft_engine::bpsim::BpsimVersion::V1 } else { layoutcraft_engine::bpsim::BpsimVersion::V2 };
+        engine.export_bpsim(page, version).map(|made| {
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
+            (made.xml.into_bytes(), i18n::trf("app.the_page_as_bpsim", &[("version", &version.label().to_string()), ("notes", &notes.to_string())]))
+        })
     } else if ext == "pptx" {
         engine.export_pptx().map(|bytes| {
             let pages = engine.page_count().unwrap_or(0);
@@ -13981,7 +14007,7 @@ impl LayoutCraftApp {
             return;
         }
         self.model_docs.ensure(&self.engine);
-        const FORMATS: [(&str, &str, &str); 25] = [("export.format_dxf", "dxf", "DXF files"), ("export.format_svg", "svg", "SVG files"), ("export.format_html", "html", "HTML files"), ("export.format_excalidraw", "excalidraw", "Excalidraw files"), ("export.format_drawio", "drawio", "draw.io files"), ("export.format_pdf", "pdf", "PDF files"), ("export.format_png", "png", "PNG files"), ("export.format_share", "html", "HTML files"), ("export.format_bpmn", "bpmn", "BPMN files"), ("export.format_xpdl", "xpdl", "XPDL files"), ("export.format_pptx", "pptx", "PPTX files"), ("export.format_mmd", "mmd", "Mermaid files"), ("export.format_dot", "dot", "DOT files"), ("export.format_graphml", "graphml", "GraphML files"), ("export.format_html_doc", "html-doc", "HTML files"), ("export.format_csv_doc", "csv-doc", "CSV files"), ("export.format_xlsx_doc", "xlsx-doc", "Excel workbooks"), ("export.format_docx_doc", "docx-doc", "Word documents"), ("export.format_html_model_doc", "html-model-doc", "HTML files"), ("export.format_csv_model_doc", "csv-model-doc", "CSV files"), ("export.format_xlsx_model_doc", "xlsx-model-doc", "Excel workbooks"), ("export.format_docx_model_doc", "docx-model-doc", "Word documents"), ("export.format_pdf_model_doc", "pdf-model-doc", "PDF files"), ("export.format_mmd_seq", "mmd-seq", "Mermaid files"), ("export.format_mmd_class", "mmd-class", "Mermaid files")];
+        const FORMATS: [(&str, &str, &str); 27] = [("export.format_dxf", "dxf", "DXF files"), ("export.format_svg", "svg", "SVG files"), ("export.format_html", "html", "HTML files"), ("export.format_excalidraw", "excalidraw", "Excalidraw files"), ("export.format_drawio", "drawio", "draw.io files"), ("export.format_pdf", "pdf", "PDF files"), ("export.format_png", "png", "PNG files"), ("export.format_share", "html", "HTML files"), ("export.format_bpmn", "bpmn", "BPMN files"), ("export.format_xpdl", "xpdl", "XPDL files"), ("export.format_pptx", "pptx", "PPTX files"), ("export.format_mmd", "mmd", "Mermaid files"), ("export.format_dot", "dot", "DOT files"), ("export.format_graphml", "graphml", "GraphML files"), ("export.format_html_doc", "html-doc", "HTML files"), ("export.format_csv_doc", "csv-doc", "CSV files"), ("export.format_xlsx_doc", "xlsx-doc", "Excel workbooks"), ("export.format_docx_doc", "docx-doc", "Word documents"), ("export.format_html_model_doc", "html-model-doc", "HTML files"), ("export.format_csv_model_doc", "csv-model-doc", "CSV files"), ("export.format_xlsx_model_doc", "xlsx-model-doc", "Excel workbooks"), ("export.format_docx_model_doc", "docx-model-doc", "Word documents"), ("export.format_pdf_model_doc", "pdf-model-doc", "PDF files"), ("export.format_mmd_seq", "mmd-seq", "Mermaid files"), ("export.format_mmd_class", "mmd-class", "Mermaid files"), ("export.format_bpsim1", "bpsim1", "BPSim 1.0 files"), ("export.format_bpsim2", "bpsim2", "BPSim 2.0 files")];
         let (mut go, mut cancel) = (false, false);
         ui.heading(i18n::tr("export.title"));
         ui.label(i18n::tr("export.current_as"));
@@ -14056,6 +14082,7 @@ impl LayoutCraftApp {
                 "docx-doc" | "docx-model-doc" => "docx",
                 "pdf-model-doc" => "pdf",
                 "mmd-seq" | "mmd-class" => "mmd",
+                "bpsim1" | "bpsim2" => "bpsim",
                 other => other,
             };
             let message = match made {

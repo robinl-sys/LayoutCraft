@@ -2632,5 +2632,10 @@
   "simulate.precheck_heading": "Pre-run check (Check Process)",
   "simulate.precheck_blocked": "The process check found {count} error(s); the simulation did not run.",
   "simulate.run_anyway": "Run anyway",
-  "filetype.Excel workbooks": "Excel workbooks"
+  "filetype.Excel workbooks": "Excel workbooks",
+  "export.format_bpsim1": "BPSim 1.0 (the current page's simulation parameters as a BPSim 1.0 XML file)",
+  "export.format_bpsim2": "BPSim 2.0 (the current page's simulation parameters as a BPSim 2.0 XML file)",
+  "app.the_page_as_bpsim": "the page's simulation parameters as {version} XML{notes}",
+  "filetype.BPSim 1.0 files": "BPSim 1.0 files",
+  "filetype.BPSim 2.0 files": "BPSim 2.0 files"
 }

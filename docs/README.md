@@ -102,6 +102,7 @@ is intended to be read before changing the importer or writer.
 - [107 Simulation results Excel export and pre-run check](107-simulation-export-precheck.md) - SIM-44: engine `SimulationRun::to_csv`/`to_xlsx` with one sheet per result table, Export Excel... in Process > Simulate, pre-run Check Process gate with Run anyway, tests and limits
 - [108 BPSim 1.0/2.0 XML and .bpm BPSimData import](108-simulation-bpsim.md) - SIM-42 first slice: engine `bpsim.rs` parser/writer subset, `Engine::export_bpsim`, notes for unmapped items, `.bpm` non-empty BPSim parts mapped to Shape Data, attribution, tests and limits
 - [109 BPSim scenario properties and named scenarios](109-simulation-bpsim-scenarios.md) - SIM-42 second slice: `BpsimScenario` seed/replications, one exported Scenario per named `ScenarioDef` with effective rows, `.bpm` single/multiple BPSim scenario mapping to named scenarios, tests and limits
+- [110 BPSim export in the app and MCP](110-simulation-bpsim-export-app-mcp.md) - SIM-42 third slice: Export pane BPSim 1.0/2.0 `.bpsim` formats, MCP `export` `bpsim1`/`bpsim2`, oracle update, tests and limits
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

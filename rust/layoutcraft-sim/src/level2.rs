@@ -39,13 +39,15 @@ impl Default for Level2Options {
     }
 }
 
-/// Minimum, maximum, mean and sum of a set of values, and how many there were.
+/// Minimum, maximum, mean, population standard deviation and sum of a set of values, and how many there were.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stats {
     pub count: u64,
     pub min: f64,
     pub max: f64,
     pub mean: f64,
+    /// Population standard deviation over the values: `sqrt(sum((x - mean)^2) / count)`; zero for one value.
+    pub std_dev: f64,
     pub sum: f64,
 }
 
@@ -86,6 +88,9 @@ pub struct Level2Results {
     pub throughput: Option<Stats>,
     /// The simulated time, in minutes, at which the last token finished at a top-level end event. None when no token finished.
     pub makespan: Option<f64>,
+    /// Total time tokens waited at activities, in minutes: the sum of every activity's `wait.sum`. Zero at Level 2; at Level 3 it is the
+    /// total time tokens waited for resources.
+    pub total_wait: f64,
     /// One entry per sequence flow, in graph order.
     pub flows: Vec<FlowResult>,
     /// One entry per task, sub-process, call activity and intermediate event, in graph order.
@@ -112,6 +117,11 @@ pub struct ResourceResult {
     pub utilization: f64,
     /// How many times an activity acquired the resource.
     pub acquisitions: u64,
+    /// 1-based bottleneck rank among resources that were acquired at least once: highest utilisation first, then highest waiting total,
+    /// then highest busy time, then id ascending. None when the resource was never acquired.
+    pub bottleneck_rank: Option<u64>,
+    /// Ids of timed activities that acquired the resource, in first-acquisition order, without duplicates.
+    pub activities: Vec<String>,
     /// Waiting time for the resource (arrival until acquisition), over acquisitions; None when never acquired.
     pub wait: Option<Stats>,
     /// Fixed cost charged for this resource: `capacity * fixed cost per unit`.
@@ -452,6 +462,7 @@ struct ResourceRuntime {
     busy: u64,
     busy_time: f64,
     acquisitions: u64,
+    activities: Vec<String>,
     wait: StatsAcc,
 }
 
@@ -480,6 +491,9 @@ struct StatsAcc {
     min: f64,
     max: f64,
     sum: f64,
+    mean: f64,
+    /// Sum of squared deviations from the running mean (Welford's algorithm).
+    m2: f64,
 }
 
 impl StatsAcc {
@@ -493,10 +507,21 @@ impl StatsAcc {
         }
         self.count += 1;
         self.sum += value;
+        let delta = value - self.mean;
+        self.mean += delta / self.count as f64;
+        let delta_after = value - self.mean;
+        self.m2 += delta * delta_after;
     }
 
     fn finish(&self) -> Option<Stats> {
-        (self.count > 0).then(|| Stats { count: self.count, min: self.min, max: self.max, mean: self.sum / self.count as f64, sum: self.sum })
+        (self.count > 0).then(|| Stats {
+            count: self.count,
+            min: self.min,
+            max: self.max,
+            mean: self.mean,
+            std_dev: (self.m2 / self.count as f64).max(0.0).sqrt(),
+            sum: self.sum,
+        })
     }
 }
 
@@ -578,6 +603,7 @@ impl<'a> Runner<'a> {
                 busy: 0,
                 busy_time: 0.0,
                 acquisitions: 0,
+                activities: Vec::new(),
                 wait: StatsAcc::default(),
             })
             .collect();
@@ -987,10 +1013,14 @@ impl<'a> Runner<'a> {
             let Some(holdings) = self.plan_requirement(&front.groups) else { break };
             let request = self.pending_activities.pop_front().expect("the front activity exists");
             let wait = (time - request.arrival_time).max(0.0);
+            let activity_id = self.graph.nodes[request.host].id.clone();
             for &(resource_index, quantity) in &holdings {
                 let resource = &mut self.resources[resource_index];
                 resource.busy += quantity;
                 resource.acquisitions += 1;
+                if !resource.activities.iter().any(|id| id == &activity_id) {
+                    resource.activities.push(activity_id.clone());
+                }
                 resource.wait.add(wait);
             }
             self.start_timed_activity(request.host, request.token, time, wait, request.service, holdings)?;
@@ -1370,7 +1400,7 @@ impl<'a> Runner<'a> {
                 tokens: self.flow_counts[index],
             })
             .collect();
-        let activities = self
+        let activities: Vec<ActivityTimeResult> = self
             .graph
             .nodes
             .iter()
@@ -1412,7 +1442,8 @@ impl<'a> Runner<'a> {
             })
             .collect();
         let unfinished_tokens: u64 = self.stuck.iter().sum();
-        let resource_results: Vec<ResourceResult> = self
+        let total_wait: f64 = activities.iter().filter_map(|activity| activity.wait.as_ref()).map(|stats| stats.sum).sum();
+        let mut resource_results: Vec<ResourceResult> = self
             .resources
             .iter()
             .map(|resource| {
@@ -1430,6 +1461,8 @@ impl<'a> Runner<'a> {
                     idle_time,
                     utilization,
                     acquisitions: resource.acquisitions,
+                    bottleneck_rank: None,
+                    activities: resource.activities.clone(),
                     wait: resource.wait.finish(),
                     fixed_cost,
                     hourly_cost: resource.hourly_cost,
@@ -1438,6 +1471,24 @@ impl<'a> Runner<'a> {
                 }
             })
             .collect();
+        // Rank the resources that were acquired at least once: highest utilisation first, then highest waiting total, then highest busy
+        // time, then id ascending. Unused resources are not ranked.
+        let mut ranked: Vec<usize> = resource_results.iter().enumerate().filter(|(_, resource)| resource.acquisitions > 0).map(|(index, _)| index).collect();
+        ranked.sort_by(|&a, &b| {
+            let left = &resource_results[a];
+            let right = &resource_results[b];
+            let left_wait = left.wait.as_ref().map_or(0.0, |stats| stats.sum);
+            let right_wait = right.wait.as_ref().map_or(0.0, |stats| stats.sum);
+            right
+                .utilization
+                .total_cmp(&left.utilization)
+                .then_with(|| right_wait.total_cmp(&left_wait))
+                .then_with(|| right.busy_time.total_cmp(&left.busy_time))
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        for (position, index) in ranked.into_iter().enumerate() {
+            resource_results[index].bottleneck_rank = Some(position as u64 + 1);
+        }
         let resource_fixed_cost: f64 = resource_results.iter().map(|resource| resource.fixed_cost).sum();
         let resource_unit_cost: f64 = resource_results.iter().map(|resource| resource.unit_cost).sum();
         let activity_fixed_cost = self.activity_fixed_total;
@@ -1462,6 +1513,7 @@ impl<'a> Runner<'a> {
                 all_finished: unfinished_tokens == 0,
                 throughput: self.process_throughput.finish(),
                 makespan: self.last_finish,
+                total_wait,
                 flows,
                 activities,
                 end_events,

@@ -534,6 +534,17 @@ fn resource_analysis_reads_performers_and_resource_rows_and_queues_tokens() {
     assert_eq!((doctor.capacity, doctor.acquisitions), (1, 2));
     assert_eq!((doctor.busy_time, doctor.idle_time, doctor.utilization), (20.0, 0.0, 100.0));
     assert_eq!(doctor.wait.as_ref().map(|stats| stats.mean), Some(5.0));
+    assert_eq!(doctor.wait.as_ref().map(|stats| stats.std_dev), Some(5.0));
+    assert_eq!(doctor.bottleneck_rank, Some(1));
+    assert_eq!(doctor.activities, vec!["work".to_string()]);
+    assert_eq!(results.time.total_wait, 10.0);
+    let json = run.to_json();
+    assert_eq!(json["results"]["totalWait"], 10.0);
+    assert_eq!(json["results"]["throughput"]["stdDev"], 5.0);
+    assert_eq!(json["results"]["activities"][0]["wait"]["stdDev"], 5.0);
+    assert_eq!(json["results"]["resources"][0]["bottleneckRank"], 1);
+    assert_eq!(json["results"]["resources"][0]["wait"]["stdDev"], 5.0);
+    assert_eq!(json["results"]["resources"][0]["activities"][0], "work");
 
     // With SIM_Resource empty, the activity's performer assignment from the Performers model is the resource claim.
     set_row(&mut engine, &work, "SIM_Resource", "");

@@ -49,8 +49,9 @@ definition, not BPMN execution semantics or a conformance claim; results remain 
 
 ## Limits and what remains of SIM-30
 
-- Multiple resources per activity (AND/OR selection and quantities) were added in [98](98-simulation-resource-requirements.md); standard
-  deviation and total waiting, bottleneck ranking and per-resource result tabs remain the next SIM-30 slice.
+- Multiple resources per activity (AND/OR selection and quantities) were added in [98](98-simulation-resource-requirements.md) and standard
+  deviation, total waiting, bottleneck ranking and per-resource result tabs in [99](99-simulation-statistics-bottlenecks.md), completing
+  SIM-30.
 - Resource cost assumes one run and simulated minutes (60-minute hours) with no currency unit or calendars; fixed resource cost is
   charged for capacity even when idle; these are explicit product rules, not Bizagi's exact cost presentation.
 - Resource definitions still come from Performers metadata (no dedicated resource shape); `SIM_ResourceCount`/`SIM_ResourceCost` Shape

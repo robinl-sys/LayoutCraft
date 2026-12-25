@@ -2543,12 +2543,19 @@ mod tests {
         assert_eq!(out["level"], "resources");
         assert_eq!(out["results"]["makespan"], 15.0, "three 5-minute services on one resource");
         assert_eq!(out["results"]["activities"][0]["wait"]["max"], 10.0);
+        assert_eq!(out["results"]["totalWait"], 15.0, "0 + 5 + 10 minutes waiting for the doctor");
+        let doctor_wait_std = out["results"]["activities"][0]["wait"]["stdDev"].as_f64().expect("wait std dev");
+        assert!((doctor_wait_std - (50.0_f64 / 3.0).sqrt()).abs() < 1e-6, "{doctor_wait_std}");
         assert_eq!(out["results"]["resources"][0]["name"], "Doctor");
         assert_eq!(out["results"]["resources"][0]["capacity"], 1);
         assert_eq!(out["results"]["resources"][0]["busyTime"], 15.0);
         assert_eq!(out["results"]["resources"][0]["utilization"], 100.0);
         assert_eq!(out["results"]["resources"][0]["acquisitions"], 3);
+        assert_eq!(out["results"]["resources"][0]["bottleneckRank"], 1);
+        assert_eq!(out["results"]["resources"][0]["activities"][0], "t");
         assert_eq!(out["results"]["resources"][0]["wait"]["max"], 10.0);
+        let resource_wait_std = out["results"]["resources"][0]["wait"]["stdDev"].as_f64().expect("resource wait std dev");
+        assert!((resource_wait_std - (50.0_f64 / 3.0).sqrt()).abs() < 1e-6, "{resource_wait_std}");
         assert_eq!(out["results"]["resources"][0]["fixedCost"], 10.0);
         assert_eq!(out["results"]["resources"][0]["hourlyCost"], 60.0);
         assert_eq!(out["results"]["resources"][0]["unitCost"], 15.0);
@@ -2570,11 +2577,16 @@ mod tests {
         assert!(!err, "{out}");
         let out: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(out["results"]["makespan"], 10.0, "one token takes Doctor and one two-unit Nurse; the third waits for Doctor");
+        assert_eq!(out["results"]["totalWait"], 5.0, "the third token waits 5 minutes for Doctor");
         let resources = out["results"]["resources"].as_array().unwrap();
         let doctor = resources.iter().find(|resource| resource["name"] == "Doctor").expect("Doctor");
         assert_eq!((doctor["acquisitions"].as_u64(), doctor["busyTime"].as_f64()), (Some(2), Some(10.0)));
+        assert_eq!(doctor["bottleneckRank"], 1, "Doctor is busy 100% of the run, Nurse 50%");
+        assert_eq!(doctor["activities"][0], "t");
         let nurse = resources.iter().find(|resource| resource["name"] == "Nurse").expect("Nurse");
         assert_eq!((nurse["capacity"].as_u64(), nurse["acquisitions"].as_u64(), nurse["busyTime"].as_f64()), (Some(2), Some(1), Some(10.0)));
+        assert_eq!(nurse["bottleneckRank"], 2);
+        assert_eq!(nurse["activities"][0], "t");
         assert_eq!(revision(&mut s), before_or_run, "resource analysis changes nothing");
 
         assert!(call(&mut s, "simulate_page", json!({"level":"speed"})).0, "an unknown level is refused");

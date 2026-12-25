@@ -287,7 +287,7 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  Level 3 resource queues, capacity/cost configuration and multiple resource requirements are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md)); remaining Level 3 statistics/tabs and Level 4 calendars are not built.
+  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)); Level 4 calendars are not built.
 - **Window:** level strip (1 Validation, 2 Time, 3 Resources), scenario name, Run, Export CSV..., result tables (resource table at Level 3), and findings with a link that selects
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
@@ -387,9 +387,9 @@ the rules, the supported and unsupported constructs and the result fields.
   `level: "resources"`. No new MCP tools (135).
 - **Tests:** `layoutcraft-sim/tests/level3.rs` (5 queueing/capacity/interruption/refusal tests), engine `tests/simulation.rs` Performers +
   `SIM_Resource`/`BPMN_Performers` resource test, MCP Level 3 assertion; app `cargo check` passed.
-- **Limits:** resource cost, configurable counts (`SIM_ResourceCount`/`SIM_ResourceCost`), multiple resources per activity (AND/OR/quantity),
-  standard deviation, bottleneck ranking and per-resource tabs are the next SIM-30 slice; configured capacity and costs are in
-  [97](97-simulation-resource-costs.md); no currency unit; calendars are SIM-31; see [96](96-simulation-resources.md).
+- **Limits:** resource cost, configurable counts, multiple resources per activity, standard deviation, bottleneck ranking and
+  per-resource tabs were added in [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md) and
+  [99](99-simulation-statistics-bottlenecks.md), completing SIM-30; no currency unit; calendars are SIM-31; see [96](96-simulation-resources.md).
 
 ## Process simulation: resource counts and cost (docs/97, SIM-30 second slice)
 
@@ -405,9 +405,9 @@ the rules, the supported and unsupported constructs and the result fields.
   the cost fields. No new MCP tools (135).
 - **Tests:** `layoutcraft-sim/tests/level3.rs` cost/capacity/refusal tests (74 sim tests total), engine simulation test with performer
   count/costs and `SIM_ActivityCost` (13 engine tests), MCP Level 3 cost assertions; app `cargo check` passed.
-- **Limits:** multiple resources per activity (AND/OR/quantity) were added in [98](98-simulation-resource-requirements.md); standard
-  deviation, bottleneck ranking and per-resource tabs remain the next SIM-30 slice; one run in simulated minutes with no currency unit; see
-  [97](97-simulation-resource-costs.md).
+- **Limits:** multiple resources per activity (AND/OR/quantity) were added in [98](98-simulation-resource-requirements.md) and standard
+  deviation, total waiting, bottleneck ranking and per-resource tabs in [99](99-simulation-statistics-bottlenecks.md), completing SIM-30;
+  one run in simulated minutes with no currency unit; see [97](97-simulation-resource-costs.md).
 
 ## Process simulation: multiple resource requirements (docs/98, SIM-30 third slice)
 
@@ -428,10 +428,32 @@ all-or-nothing shared FIFO queueing.
 - **Tests:** `layoutcraft-sim/tests/level3.rs` 9 tests (77 sim tests total), engine `tests/simulation.rs` 14 tests including
   `resource_requirement_syntax_supports_and_or_and_quantity` (2 performer tests), MCP Level 3 test extended with `Doctor | Nurse x2`;
   no app source or locale change.
-- **Limits:** standard deviation, total waiting, bottleneck ranking and per-resource tabs remain the next SIM-30 slice; option choice is
-  listed-order first-fit with backtracking (no cost/load optimisation); strict FIFO can idle a free resource behind a blocked front
-  request; no parameter editor in the window; no currency unit; calendars are SIM-31; see
-  [98](98-simulation-resource-requirements.md).
+- **Limits:** standard deviation, total waiting, bottleneck ranking and per-resource tabs were added in
+  [99](99-simulation-statistics-bottlenecks.md), completing SIM-30; option choice is listed-order first-fit with backtracking (no
+  cost/load optimisation); strict FIFO can idle a free resource behind a blocked front request; no parameter editor in the window; no
+  currency unit; calendars are SIM-31; see [98](98-simulation-resource-requirements.md).
+
+## Process simulation: statistics, total waiting, bottleneck ranking and resource tabs (docs/99, SIM-30 fourth slice, SIM-30 complete)
+
+2026-12-25. Fourth and final Level 3 slice: population standard deviation in every statistic, run total waiting, bottleneck ranking,
+served activities per resource and per-resource result tabs.
+
+- **Engine:** `Stats` gains `std_dev` (population standard deviation via Welford; zero for one sample) for throughput, activity and
+  resource wait statistics; `Level2Results` gains `total_wait` (sum of activity wait sums, zero at Level 2); `ResourceResult` gains
+  `bottleneck_rank` (1-based among acquired resources, sorted by utilisation, waiting total, busy time and id; unused unranked) and
+  `activities` (timed activity ids that acquired it, first-acquisition order, unique). JSON adds `stdDev`, `totalWait`, `bottleneckRank`
+  and `activities`. No new Shape Data rows or MCP tools (135).
+- **Hosts:** Process > Simulate shows total waiting under the time summary, compact statistic cells as `min / mean ± std / max`, a
+  bottleneck summary line, a **Summary** tab and one tab per resource; a resource tab shows rank, capacity/busy/idle/utilisation/
+  acquisitions, fixed/hourly/time/total cost, a wait-statistics grid (count, min, max, mean, std dev, total) and the activities it served
+  with their time statistics. CSV adds throughput/activity/resource std-dev columns, a Total wait summary column, Bottleneck rank and
+  Activities resource columns; new labels in en/de/es.
+- **Tests:** `layoutcraft-sim/tests/level3.rs` 10 tests (78 sim tests total), engine simulation test 14 (plus 2 performer tests), MCP
+  Level 3 JSON assertions (`totalWait`, `stdDev`, `bottleneckRank`, `activities`), app frame test extended with a Doctor resource, total
+  waiting, bottleneck summary, Doctor tab selection and Level 3 CSV columns.
+- **Limits:** population std dev over one run's samples; `total_wait` sums activity entries (not per-token accumulated wait); bottleneck
+  ranking is a deterministic utilisation/wait/busy/id heuristic, not causal analysis; one run in simulated minutes, no currency unit, no
+  parameter editor or saved scenarios; calendars are SIM-31; see [99](99-simulation-statistics-bottlenecks.md).
 
 ## BPMN documentation and typed extended attributes (docs/80)
 

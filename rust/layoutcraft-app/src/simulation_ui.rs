@@ -22,6 +22,8 @@ pub(crate) struct SimulationWindow {
     /// The page the last run was for.
     pub(crate) page: Option<usize>,
     pub(crate) run: Option<SimulationRun>,
+    /// The resource detail tab chosen in Level 3 results, by resource id; None shows the Summary tab.
+    pub(crate) resource_tab: Option<String>,
     /// Why the engine could not read the page at all (no document, no such page, an export failure other than a page without BPMN shapes).
     pub(crate) failure: Option<String>,
 }
@@ -34,6 +36,7 @@ impl Default for SimulationWindow {
             scenario: i18n::tr("simulate.scenario_default"),
             page: None,
             run: None,
+            resource_tab: None,
             failure: None,
         }
     }
@@ -58,6 +61,7 @@ impl SimulationWindow {
     /// Runs the simulation of `page` at the chosen level and keeps the result; the drawing is not changed.
     pub(crate) fn refresh(&mut self, engine: &Engine, page: usize) {
         self.page = Some(page);
+        self.resource_tab = None;
         let options = self.options();
         match engine.simulate_page(page, &options) {
             Ok(run) => {
@@ -94,7 +98,7 @@ fn element_label(name: &Option<String>, id: &str) -> String {
 
 fn stat_cell(stats: Option<&Stats>) -> String {
     match stats {
-        Some(stats) => format!("{} / {} / {}", fmt_num(stats.min), fmt_num(stats.mean), fmt_num(stats.max)),
+        Some(stats) => format!("{} / {} ± {} / {}", fmt_num(stats.min), fmt_num(stats.mean), fmt_num(stats.std_dev), fmt_num(stats.max)),
         None => "-".to_string(),
     }
 }
@@ -221,6 +225,7 @@ fn draw_time(ui: &mut egui::Ui, results: &layoutcraft_engine::simulation::Level2
     } else {
         ui.label(i18n::tr("simulate.no_time"));
     }
+    ui.label(i18n::trf("simulate.total_wait", &[("total", &fmt_num(results.total_wait))]));
     ui.add_space(4.0);
     if !results.activities.is_empty() {
         ui.label(egui::RichText::new(i18n::tr("simulate.activities")).strong());
@@ -240,40 +245,80 @@ fn draw_time(ui: &mut egui::Ui, results: &layoutcraft_engine::simulation::Level2
     draw_counts(ui, &results.flows, &results.end_events, &results.stuck);
 }
 
-fn draw_resources(ui: &mut egui::Ui, results: &Level3Results) {
+fn draw_resources(ui: &mut egui::Ui, results: &Level3Results, resource_tab: &mut Option<String>) {
     draw_time(ui, &results.time);
-    if !results.resources.is_empty() {
-        ui.add_space(4.0);
-        ui.label(i18n::trf(
-            "simulate.cost_summary",
-            &[
-                ("fixed", &fmt_num(results.costs.total_fixed_cost)),
-                ("unit", &fmt_num(results.costs.total_unit_cost)),
-                ("total", &fmt_num(results.costs.total_cost)),
-            ],
-        ));
-        ui.label(egui::RichText::new(i18n::tr("simulate.resources")).strong());
-        egui::Grid::new("simulate-resources").striped(true).show(ui, |ui| {
-            ui.strong(i18n::tr("simulate.col.resource"));
-            ui.strong(i18n::tr("simulate.col.capacity"));
-            ui.strong(i18n::tr("simulate.col.busy"));
-            ui.strong(i18n::tr("simulate.col.idle"));
-            ui.strong(i18n::tr("simulate.col.utilization"));
-            ui.strong(i18n::tr("simulate.col.acquisitions"));
-            ui.strong(i18n::tr("simulate.col.wait"));
-            ui.strong(i18n::tr("simulate.col.fixed_cost"));
-            ui.strong(i18n::tr("simulate.col.unit_cost"));
-            ui.strong(i18n::tr("simulate.col.total_cost"));
-            ui.end_row();
-            for resource in &results.resources {
-                resource_row(ui, resource);
-            }
-        });
+    if results.resources.is_empty() {
+        return;
     }
+    if let Some(id) = resource_tab.as_ref() {
+        if !results.resources.iter().any(|resource| &resource.id == id) {
+            *resource_tab = None;
+        }
+    }
+    ui.add_space(4.0);
+    ui.label(i18n::trf(
+        "simulate.cost_summary",
+        &[
+            ("fixed", &fmt_num(results.costs.total_fixed_cost)),
+            ("unit", &fmt_num(results.costs.total_unit_cost)),
+            ("total", &fmt_num(results.costs.total_cost)),
+        ],
+    ));
+    match results.resources.iter().find(|resource| resource.bottleneck_rank == Some(1)) {
+        Some(top) => {
+            let name = element_label(&Some(top.name.clone()), &top.id);
+            ui.label(i18n::trf(
+                "simulate.bottleneck_summary",
+                &[("name", &name), ("utilization", &format!("{}%", fmt_num(top.utilization)))],
+            ));
+        }
+        None => {
+            ui.label(i18n::tr("simulate.no_bottleneck"));
+        }
+    }
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui.selectable_label(resource_tab.is_none(), i18n::tr("simulate.resource_summary_tab")).clicked() {
+            *resource_tab = None;
+        }
+        for resource in &results.resources {
+            let selected = resource_tab.as_deref() == Some(resource.id.as_str());
+            if ui.selectable_label(selected, resource.name.clone()).clicked() {
+                *resource_tab = Some(resource.id.clone());
+            }
+        }
+    });
+    ui.add_space(4.0);
+    match resource_tab.as_ref().and_then(|id| results.resources.iter().find(|resource| &resource.id == id)) {
+        Some(resource) => draw_resource_tab(ui, results, resource),
+        None => draw_resource_table(ui, &results.resources),
+    }
+}
+
+fn draw_resource_table(ui: &mut egui::Ui, resources: &[ResourceResult]) {
+    ui.label(egui::RichText::new(i18n::tr("simulate.resources")).strong());
+    egui::Grid::new("simulate-resources").striped(true).show(ui, |ui| {
+        ui.strong(i18n::tr("simulate.col.resource"));
+        ui.strong(i18n::tr("simulate.col.rank"));
+        ui.strong(i18n::tr("simulate.col.capacity"));
+        ui.strong(i18n::tr("simulate.col.busy"));
+        ui.strong(i18n::tr("simulate.col.idle"));
+        ui.strong(i18n::tr("simulate.col.utilization"));
+        ui.strong(i18n::tr("simulate.col.acquisitions"));
+        ui.strong(i18n::tr("simulate.col.wait"));
+        ui.strong(i18n::tr("simulate.col.fixed_cost"));
+        ui.strong(i18n::tr("simulate.col.unit_cost"));
+        ui.strong(i18n::tr("simulate.col.total_cost"));
+        ui.end_row();
+        for resource in resources {
+            resource_row(ui, resource);
+        }
+    });
 }
 
 fn resource_row(ui: &mut egui::Ui, resource: &ResourceResult) {
     ui.label(element_label(&Some(resource.name.clone()), &resource.id));
+    ui.label(resource.bottleneck_rank.map(|rank| rank.to_string()).unwrap_or_else(|| "-".to_string()));
     ui.label(resource.capacity.to_string());
     ui.label(fmt_num(resource.busy_time));
     ui.label(fmt_num(resource.idle_time));
@@ -284,6 +329,91 @@ fn resource_row(ui: &mut egui::Ui, resource: &ResourceResult) {
     ui.label(fmt_num(resource.unit_cost));
     ui.label(fmt_num(resource.total_cost));
     ui.end_row();
+}
+
+fn draw_stats_grid(ui: &mut egui::Ui, id: &str, stats: Option<&Stats>) {
+    egui::Grid::new(id).striped(true).show(ui, |ui| {
+        for key in ["simulate.col.count", "simulate.col.min", "simulate.col.max", "simulate.col.mean", "simulate.col.std_dev", "simulate.col.sum"] {
+            ui.strong(i18n::tr(key));
+        }
+        ui.end_row();
+        match stats {
+            Some(stats) => {
+                ui.label(stats.count.to_string());
+                ui.label(fmt_num(stats.min));
+                ui.label(fmt_num(stats.max));
+                ui.label(fmt_num(stats.mean));
+                ui.label(fmt_num(stats.std_dev));
+                ui.label(fmt_num(stats.sum));
+            }
+            None => {
+                for _ in 0..6 {
+                    ui.label("-");
+                }
+            }
+        }
+        ui.end_row();
+    });
+}
+
+fn draw_resource_tab(ui: &mut egui::Ui, results: &Level3Results, resource: &ResourceResult) {
+    ui.label(egui::RichText::new(i18n::trf("simulate.resource_tab_title", &[("name", &resource.name), ("id", &resource.id)])).strong());
+    match resource.bottleneck_rank {
+        Some(rank) => ui.label(i18n::trf("simulate.resource_rank", &[("rank", &rank.to_string())])),
+        None => ui.label(i18n::tr("simulate.resource_unranked")),
+    };
+    egui::Grid::new(format!("simulate-resource-details-{}", resource.id)).striped(true).show(ui, |ui| {
+        ui.label(i18n::tr("simulate.col.capacity"));
+        ui.label(resource.capacity.to_string());
+        ui.end_row();
+        ui.label(i18n::tr("simulate.col.busy"));
+        ui.label(fmt_num(resource.busy_time));
+        ui.end_row();
+        ui.label(i18n::tr("simulate.col.idle"));
+        ui.label(fmt_num(resource.idle_time));
+        ui.end_row();
+        ui.label(i18n::tr("simulate.col.utilization"));
+        ui.label(format!("{}%", fmt_num(resource.utilization)));
+        ui.end_row();
+        ui.label(i18n::tr("simulate.col.acquisitions"));
+        ui.label(resource.acquisitions.to_string());
+        ui.end_row();
+        ui.label(i18n::tr("simulate.col.fixed_cost"));
+        ui.label(fmt_num(resource.fixed_cost));
+        ui.end_row();
+        ui.label(i18n::tr("simulate.col.hourly_cost"));
+        ui.label(fmt_num(resource.hourly_cost));
+        ui.end_row();
+        ui.label(i18n::tr("simulate.col.unit_cost"));
+        ui.label(fmt_num(resource.unit_cost));
+        ui.end_row();
+        ui.label(i18n::tr("simulate.col.total_cost"));
+        ui.label(fmt_num(resource.total_cost));
+        ui.end_row();
+    });
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(i18n::tr("simulate.resource_wait")).strong());
+    draw_stats_grid(ui, &format!("simulate-resource-wait-{}", resource.id), resource.wait.as_ref());
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(i18n::tr("simulate.resource_activities")).strong());
+    let acquired: Vec<&ActivityTimeResult> =
+        results.time.activities.iter().filter(|activity| resource.activities.iter().any(|id| id == &activity.id)).collect();
+    if acquired.is_empty() {
+        ui.label(i18n::tr("simulate.resource_no_activities"));
+        return;
+    }
+    egui::Grid::new(format!("simulate-resource-activities-{}", resource.id)).striped(true).show(ui, |ui| {
+        ui.strong(i18n::tr("simulate.col.element"));
+        ui.strong(i18n::tr("simulate.col.kind"));
+        ui.strong(i18n::tr("simulate.col.tokens"));
+        ui.strong(i18n::tr("simulate.col.wait"));
+        ui.strong(i18n::tr("simulate.col.service"));
+        ui.strong(i18n::tr("simulate.col.throughput"));
+        ui.end_row();
+        for activity in acquired {
+            time_row(ui, activity);
+        }
+    });
 }
 
 /// Draws the window when it is open and refreshes it for a new page; returns what the app should do after the frame.
@@ -299,6 +429,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
     let mut open = true;
     let mut rerun = false;
     let mut level_changed = false;
+    let mut resource_tab = window.resource_tab.clone();
     egui::Window::new(i18n::tr("simulate.title")).open(&mut open).collapsible(false).default_width(760.0).default_height(480.0).show(ctx, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(i18n::trf("simulate.page", &[("name", page_name)])).strong());
@@ -343,7 +474,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
                 match results {
                     SimulationResults::Validation(results) => draw_validation(ui, results),
                     SimulationResults::Time(results) => draw_time(ui, results),
-                    SimulationResults::Resources(results) => draw_resources(ui, results),
+                    SimulationResults::Resources(results) => draw_resources(ui, results, &mut resource_tab),
                 }
             }
             if !notes.is_empty() {
@@ -355,6 +486,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
             }
         });
     });
+    window.resource_tab = resource_tab;
     if level_changed || rerun {
         window.refresh(engine, page);
     }
@@ -375,9 +507,16 @@ fn csv_row(out: &mut String, fields: &[String]) {
     out.push_str("\r\n");
 }
 
-fn stat_fields(stats: Option<&Stats>) -> [String; 5] {
+fn stat_fields(stats: Option<&Stats>) -> [String; 6] {
     match stats {
-        Some(stats) => [stats.count.to_string(), fmt_num(stats.min), fmt_num(stats.max), fmt_num(stats.mean), fmt_num(stats.sum)],
+        Some(stats) => [
+            stats.count.to_string(),
+            fmt_num(stats.min),
+            fmt_num(stats.max),
+            fmt_num(stats.mean),
+            fmt_num(stats.sum),
+            fmt_num(stats.std_dev),
+        ],
         None => std::array::from_fn(|_| String::new()),
     }
 }
@@ -403,6 +542,8 @@ fn time_csv_rows(out: &mut String, results: &Level2Results, page_name: &str, sce
             "Throughput mean",
             "Throughput sum",
             "Makespan",
+            "Throughput std dev",
+            "Total wait",
         ]),
     );
     csv_row(
@@ -422,6 +563,8 @@ fn time_csv_rows(out: &mut String, results: &Level2Results, page_name: &str, sce
             throughput[3].clone(),
             throughput[4].clone(),
             results.makespan.map(fmt_num).unwrap_or_default(),
+            throughput[5].clone(),
+            fmt_num(results.total_wait),
         ],
     );
     out.push_str("\r\n");
@@ -438,16 +581,19 @@ fn time_csv_rows(out: &mut String, results: &Level2Results, page_name: &str, sce
             "Wait max",
             "Wait mean",
             "Wait sum",
+            "Wait std dev",
             "Service count",
             "Service min",
             "Service max",
             "Service mean",
             "Service sum",
+            "Service std dev",
             "Throughput count",
             "Throughput min",
             "Throughput max",
             "Throughput mean",
             "Throughput sum",
+            "Throughput std dev",
         ]),
     );
     for activity in &results.activities {
@@ -514,10 +660,13 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
                     "Wait max",
                     "Wait mean",
                     "Wait sum",
+                    "Wait std dev",
                     "Fixed cost",
                     "Hourly cost",
                     "Unit cost",
                     "Total cost",
+                    "Bottleneck rank",
+                    "Activities",
                 ]),
             );
             for resource in &results.resources {
@@ -536,6 +685,8 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
                     fmt_num(resource.hourly_cost),
                     fmt_num(resource.unit_cost),
                     fmt_num(resource.total_cost),
+                    resource.bottleneck_rank.map(|rank| rank.to_string()).unwrap_or_default(),
+                    resource.activities.join("; "),
                 ]);
                 csv_row(&mut out, &row);
             }

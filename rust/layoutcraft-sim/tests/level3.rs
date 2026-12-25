@@ -70,12 +70,19 @@ fn one_resource_with_two_simultaneous_tokens_queues_the_second_for_ten_minutes()
     assert_eq!((service.count, service.min, service.max, service.mean, service.sum), (2, 10.0, 10.0, 10.0, 20.0));
     let throughput = stats(work.throughput.as_ref(), "work throughput");
     assert_eq!((throughput.count, throughput.min, throughput.max, throughput.mean, throughput.sum), (2, 10.0, 20.0, 15.0, 30.0));
+    assert_eq!(throughput.std_dev, 5.0, "population standard deviation of 10 and 20");
+    assert_eq!(wait.std_dev, 5.0, "population standard deviation of 0 and 10");
+    assert_eq!(service.std_dev, 0.0);
+    assert_eq!(result.time.total_wait, 10.0, "the second token waited 10 minutes for the doctor");
 
     let doctor = resource(&result, "doctor");
     assert_eq!((doctor.capacity, doctor.acquisitions), (1, 2));
     assert_eq!((doctor.busy_time, doctor.idle_time, doctor.utilization), (20.0, 0.0, 100.0));
     let resource_wait = stats(doctor.wait.as_ref(), "resource wait");
     assert_eq!((resource_wait.count, resource_wait.min, resource_wait.max, resource_wait.mean, resource_wait.sum), (2, 0.0, 10.0, 5.0, 10.0));
+    assert_eq!(resource_wait.std_dev, 5.0);
+    assert_eq!(doctor.bottleneck_rank, Some(1));
+    assert_eq!(doctor.activities, vec!["work".to_string()]);
 }
 
 #[test]
@@ -287,6 +294,57 @@ fn a_quantity_holds_several_units_and_scales_busy_time_and_cost() {
     assert_eq!(result.costs.total_cost, 40.0);
     let team_wait = stats(team.wait.as_ref(), "team wait");
     assert_eq!((team_wait.count, team_wait.min, team_wait.max, team_wait.sum), (2, 0.0, 10.0, 10.0));
+}
+
+#[test]
+fn standard_deviation_total_wait_and_bottleneck_ranking_follow_the_hand_calculation() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="task_a"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:task id="task_b"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="task_a"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="task_a" targetRef="task_b"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="task_b" targetRef="end"/>"#;
+    let process = parse_process(body);
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 2)
+        .with_duration("task_a", constant(10.0))
+        .with_duration("task_b", constant(5.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource("nurse", "Nurse", 1)
+        .with_resource("assistant", "Assistant", 1)
+        .with_resource_requirement("task_a", vec!["doctor".to_string()])
+        .with_resource_requirement("task_b", vec!["nurse".to_string()]);
+    let result = simulate_level3(&process, &parameters, &Level2Options::default()).expect("the ranked resource run should pass");
+    assert_eq!(result.time.makespan, Some(25.0), "token 1: task_a 0-10, task_b 10-15; token 2: task_a 10-20, task_b 20-25");
+    assert_eq!(result.time.total_wait, 10.0, "token 2 waited once for the doctor; the nurse was free at 20");
+    let throughput = stats(result.time.throughput.as_ref(), "process throughput");
+    assert_eq!((throughput.min, throughput.max, throughput.mean, throughput.sum), (15.0, 25.0, 20.0, 40.0));
+    assert_eq!(throughput.std_dev, 5.0, "population standard deviation of 15 and 25");
+
+    let task_a = result.time.activities.iter().find(|activity| activity.id == "task_a").expect("task_a");
+    let task_b = result.time.activities.iter().find(|activity| activity.id == "task_b").expect("task_b");
+    let doctor = resource(&result, "doctor");
+    assert_eq!((doctor.acquisitions, doctor.busy_time, doctor.idle_time), (2, 20.0, 5.0));
+    assert!((doctor.utilization - 80.0).abs() < 1e-9, "{}", doctor.utilization);
+    let doctor_wait = stats(doctor.wait.as_ref(), "doctor wait");
+    assert_eq!((doctor_wait.min, doctor_wait.max, doctor_wait.mean, doctor_wait.std_dev, doctor_wait.sum), (0.0, 10.0, 5.0, 5.0, 10.0));
+    assert_eq!(doctor.bottleneck_rank, Some(1), "Doctor is the most loaded resource");
+    assert_eq!(doctor.activities, vec!["task_a".to_string()]);
+    let nurse = resource(&result, "nurse");
+    assert_eq!((nurse.acquisitions, nurse.busy_time, nurse.idle_time), (2, 10.0, 15.0));
+    assert!((nurse.utilization - 40.0).abs() < 1e-9, "{}", nurse.utilization);
+    let nurse_wait = stats(nurse.wait.as_ref(), "nurse wait");
+    assert_eq!((nurse_wait.min, nurse_wait.max, nurse_wait.mean, nurse_wait.std_dev, nurse_wait.sum), (0.0, 0.0, 0.0, 0.0, 0.0));
+    assert_eq!(nurse.bottleneck_rank, Some(2), "Nurse is the second most loaded resource");
+    assert_eq!(nurse.activities, vec!["task_b".to_string()]);
+    let assistant = resource(&result, "assistant");
+    assert_eq!((assistant.acquisitions, assistant.busy_time, assistant.utilization), (0, 0.0, 0.0));
+    assert_eq!(assistant.bottleneck_rank, None, "a resource that was never acquired is not ranked");
+    assert!(assistant.activities.is_empty());
+    assert!(assistant.wait.is_none());
+    assert_eq!(task_a.wait.as_ref().map(|stats| stats.std_dev), Some(5.0));
+    assert_eq!(task_b.wait.as_ref().map(|stats| stats.std_dev), Some(0.0));
 }
 
 #[test]

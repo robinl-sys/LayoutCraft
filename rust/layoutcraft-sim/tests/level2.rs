@@ -73,6 +73,8 @@ fn one_task_with_a_constant_duration_gives_exact_min_max_mean_and_sum() {
     assert_eq!(result.makespan, Some(10.0), "without an inter-arrival all three tokens start at time 0");
     let throughput = stats(result.throughput.as_ref(), "process throughput");
     assert_eq!((throughput.count, throughput.min, throughput.max, throughput.mean, throughput.sum), (3, 10.0, 10.0, 10.0, 30.0));
+    assert_eq!(throughput.std_dev, 0.0, "identical throughput times have no spread");
+    assert_eq!(result.total_wait, 0.0, "Level 2 has unlimited capacity, so nothing waits");
 
     let work = activity(&result, "work");
     assert_eq!(work.tokens, 3);

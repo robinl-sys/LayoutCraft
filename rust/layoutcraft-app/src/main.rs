@@ -9298,6 +9298,60 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let csv = driver.app.simulate.csv("Page-1").expect("the Level 2 results as CSV");
         assert!(csv.contains("Page-1,Scenario 1,time,1,4,4,0,true,4,5,5,5,20,5"), "{csv}");
         assert!(csv.contains("Service count,Service min"), "{csv}");
+        assert!(csv.contains("Throughput std dev,Total wait"), "{csv}");
+
+        // Level 3: one Doctor resource queues the four tokens, shows standard deviation, total waiting, bottleneck and a resource tab
+        let performer: serde_json::Value = serde_json::from_str(
+            &driver.app.engine.define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role"})).expect("the performer is defined"),
+        )
+        .expect("performer JSON");
+        let doctor_id = performer["id"].as_str().expect("performer id").to_string();
+        driver
+            .app
+            .engine
+            .edit(0, 17, &format!("{task_shape}\n{}", row("SIM_Resource", "Doctor")), 0.0, 0.0, 0.0, 0.0, 0)
+            .unwrap();
+        let resources_level = *driver.texts("3 Resources").first().expect("the Resources level in the strip");
+        driver.click(resources_level.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.texts("Total waiting time (min): 30.").is_empty(), "waits 0, 5, 10 and 15 add up to 30");
+        assert!(
+            !driver.texts(&format!("Bottleneck: Doctor ({doctor_id}) (utilization 100%).")).is_empty(),
+            "the busy resource is named as the bottleneck"
+        );
+        let doctor_tab = *driver.texts("Doctor").first().expect("the Doctor resource tab");
+        let tab_center = doctor_tab.center();
+        driver.click(tab_center, Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.simulate.resource_tab.as_deref(), Some(doctor_id.as_str()), "the resource tab is selected");
+        // The resource details sit below the time tables in the scrolling results area.
+        driver.run(vec![egui::Event::PointerMoved(tab_center)]);
+        driver.run(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -300.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        }]);
+        driver.frames(2);
+        assert!(!driver.texts("Bottleneck rank: 1.").is_empty(), "the resource tab shows the rank");
+        driver.run(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -300.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        }]);
+        driver.frames(2);
+        assert!(!driver.texts("Waiting for the resource (min)").is_empty(), "the resource tab shows its waiting statistics");
+        assert!(!driver.texts("Activities served").is_empty(), "the resource tab lists the activities it served");
+        let csv = driver.app.simulate.csv("Page-1").expect("the Level 3 results as CSV");
+        assert!(
+            csv.contains("Page-1,Scenario 1,resources,1,4,4,0,true,4,5,20,12.5,50,20,5.59,30"),
+            "throughput std dev 5.59 and total wait 30 follow makespan 20: {csv}"
+        );
+        assert!(csv.contains("Wait std dev"), "{csv}");
+        assert!(csv.contains("Bottleneck rank,Activities"), "{csv}");
     }
 
     /// Process > Documentation edits process and element documentation and typed extended attributes, saves all edited

@@ -74,9 +74,9 @@ claim; results remain estimates from a seeded sample.
 
 ## Limits and what remains of SIM-30
 
-- Standard deviation in statistics (activity and resource), total waiting, bottleneck ranking and per-resource result tabs remain the next
-  SIM-30 slice. The Process > Simulate window still has no parameter editor, so `SIM_Resource`/`SIM_ActivityCost` are set through Shape
-  Data or MCP rather than in the window.
+- Standard deviation in statistics (activity and resource), total waiting, bottleneck ranking and per-resource result tabs were added in
+  [99](99-simulation-statistics-bottlenecks.md), completing SIM-30. The Process > Simulate window still has no parameter editor, so
+  `SIM_Resource`/`SIM_ActivityCost` are set through Shape Data or MCP rather than in the window.
 - The option planner tries listed order with backtracking over groups (exact for the requirement groups written, with no preference
   beyond the first feasible combination in listed order); it does not optimize a cost or balance load across alternatives.
 - Strict shared FIFO can leave a free resource idle while the waiting activity at the front still needs another busy resource; this is the

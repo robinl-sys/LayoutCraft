@@ -110,7 +110,10 @@ impl SimulationIssue {
 
 fn stats_json(stats: Option<&Stats>) -> Value {
     match stats {
-        Some(stats) => json!({"count": stats.count, "min": stats.min, "max": stats.max, "mean": stats.mean, "sum": stats.sum}),
+        Some(stats) => json!({
+            "count": stats.count, "min": stats.min, "max": stats.max, "mean": stats.mean,
+            "stdDev": stats.std_dev, "sum": stats.sum,
+        }),
         None => Value::Null,
     }
 }
@@ -145,6 +148,7 @@ fn resources_json(resources: &[ResourceResult]) -> Value {
                     "id": resource.id, "name": resource.name, "capacity": resource.capacity,
                     "busyTime": resource.busy_time, "idleTime": resource.idle_time,
                     "utilization": resource.utilization, "acquisitions": resource.acquisitions,
+                    "bottleneckRank": resource.bottleneck_rank, "activities": resource.activities,
                     "wait": stats_json(resource.wait.as_ref()),
                     "fixedCost": resource.fixed_cost, "hourlyCost": resource.hourly_cost,
                     "unitCost": resource.unit_cost, "totalCost": resource.total_cost,
@@ -175,6 +179,7 @@ fn time_results_json(level: &str, results: &Level2Results) -> Value {
         "allFinished": results.all_finished,
         "throughput": stats_json(results.throughput.as_ref()),
         "makespan": results.makespan,
+        "totalWait": results.total_wait,
         "flows": flows_json(&results.flows),
         "activities": results.activities.iter().map(|activity: &ActivityTimeResult| json!({
             "id": activity.id, "name": activity.name, "kind": activity.kind, "tokens": activity.tokens,

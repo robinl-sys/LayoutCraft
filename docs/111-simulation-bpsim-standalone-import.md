@@ -25,7 +25,7 @@ no BPSim conformance claim.
   - **One undo step:** row edits and the metadata write are merged with `collapse_history`, so one Undo takes back every row and
     every scenario the import added/changed, and Redo applies them again; a refused import adds no undo step.
   - **Result:** a JSON summary string `{page, pageName, version ("BPSim 1.0"/"BPSim 2.0"), rows (base rows written), elements (BPMN
-    ids written, sorted), scenarios (added "name (id)" strings), notes}`.
+    ids written, sorted), scenarios (added "name (id)" strings), resources (performer names touched, since [113](113-simulation-bpsim-resource-settings.md)), notes}`.
 - **`page_element_targets` helper:** builds the BPMN element id -> shape or connector Visio id map for a page (labels excluded,
   fallback ids as in `export_bpsim`), so the import can apply rows to shapes and connectors exactly as the exporter reads them.
 

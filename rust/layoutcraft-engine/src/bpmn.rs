@@ -995,6 +995,9 @@ impl Engine {
                     extra_rows.entry(element).or_default().extend(rows);
                 }
                 meta.scenarios.extend(imported.scenarios);
+                if !imported.resources.is_empty() {
+                    crate::bpsim::apply_bpsim_resources_to_meta(&mut meta, &imported.resources, &mut notes);
+                }
             }
             (defs, report, meta, extra_rows, notes)
         } else if layoutcraft_bpmn::xpdl::looks_like_xpdl(bytes) {

@@ -11,6 +11,8 @@ use layoutcraft_sim::Distribution;
 use serde_json::json;
 
 use crate::bpmn::escape_html;
+use crate::bpmn_docs::BpmnMeta;
+use crate::bpmn_performers::{PerformerDef, PerformerKind, MAX_PERFORMER_NAME};
 use crate::bpmn_scenarios::{ScenarioDef, MAX_SCENARIO_DESCRIPTION, MAX_SCENARIO_NAME};
 use crate::Engine;
 
@@ -56,6 +58,14 @@ pub struct BpsimExport {
     pub notes: Vec<String>,
 }
 
+/// LayoutCraft resource settings read from a BPSim resource ElementParameters: capacity (`quantity`), fixed cost and per-hour cost.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BpsimResource {
+    pub count: Option<u64>,
+    pub fixed_cost: Option<f64>,
+    pub hourly_cost: Option<f64>,
+}
+
 /// One BPSim Scenario read from a document, with the LayoutCraft simulation rows its ElementParameters mapped to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BpsimScenario {
@@ -68,6 +78,8 @@ pub struct BpsimScenario {
     pub replications: Option<u64>,
     /// BPMN element id -> mapped `SIM_*` rows (text values), in element and row order.
     pub rows: BTreeMap<String, Vec<(String, String)>>,
+    /// Performer/resource name or id -> resource capacity and cost settings mapped from resource ElementParameters.
+    pub resources: BTreeMap<String, BpsimResource>,
     /// Scenario attributes, parameters and values that are not mapped in this slice.
     pub notes: Vec<String>,
 }
@@ -207,14 +219,22 @@ fn element_ref_local(reference: &str) -> String {
     reference.trim().rsplit(':').next().unwrap_or(reference.trim()).to_string()
 }
 
-fn parse_element_parameters(element: &Element, base_factor: f64, notes: &mut Vec<String>) -> Option<(String, Vec<(String, String)>)> {
-    let reference = element.attr("elementRef")?.trim();
+fn parse_element_parameters(element: &Element, base_factor: f64, notes: &mut Vec<String>) -> (Option<(String, Vec<(String, String)>)>, Option<(String, BpsimResource)>) {
+    let Some(reference) = element.attr("elementRef").map(str::trim) else {
+        note(notes, "An ElementParameters element has no elementRef and was skipped.".to_string());
+        return (None, None);
+    };
     if reference.is_empty() {
         note(notes, "An ElementParameters element has no elementRef and was skipped.".to_string());
-        return None;
+        return (None, None);
     }
     let local = element_ref_local(reference);
     let mut rows: BTreeMap<String, String> = BTreeMap::new();
+    let mut roles: Vec<String> = Vec::new();
+    let mut quantity: Option<u64> = None;
+    let mut fixed_cost: Option<f64> = None;
+    let mut unit_cost: Option<f64> = None;
+    let mut unit_cost_present = false;
     for group in element.elements() {
         match group.name.local.as_str() {
             "TimeParameters" => {
@@ -263,7 +283,7 @@ fn parse_element_parameters(element: &Element, base_factor: f64, notes: &mut Vec
                                 if value < 0.0 {
                                     note(notes, format!("{local}: FixedCost {} is negative and was skipped.", clean_number(value)));
                                 } else {
-                                    rows.insert("SIM_ActivityCost".to_string(), clean_number(value));
+                                    fixed_cost = Some(value);
                                 }
                                 if let Some(currency) = currency.filter(|unit| !unit.trim().is_empty()) {
                                     note(notes, format!("{local}: currencyUnit \"{currency}\" is not mapped."));
@@ -271,13 +291,27 @@ fn parse_element_parameters(element: &Element, base_factor: f64, notes: &mut Vec
                             }
                             Err(error) => note(notes, format!("{local}: FixedCost: {error}")),
                         },
-                        "UnitCost" => note(notes, format!("{local}: CostParameters/UnitCost is not mapped.")),
+                        "UnitCost" => {
+                            unit_cost_present = true;
+                            match number_parameter(parameter) {
+                                Ok((value, currency)) => {
+                                    if value < 0.0 {
+                                        note(notes, format!("{local}: UnitCost {} is negative and was skipped.", clean_number(value)));
+                                    } else {
+                                        unit_cost = Some(value);
+                                    }
+                                    if let Some(currency) = currency.filter(|unit| !unit.trim().is_empty()) {
+                                        note(notes, format!("{local}: currencyUnit \"{currency}\" is not mapped."));
+                                    }
+                                }
+                                Err(error) => note(notes, format!("{local}: UnitCost: {error}")),
+                            }
+                        }
                         other => note(notes, format!("{local}: CostParameters/{other} is not mapped.")),
                     }
                 }
             }
             "ResourceParameters" => {
-                let mut roles: Vec<String> = Vec::new();
                 for parameter in group.elements() {
                     match parameter.name.local.as_str() {
                         "Role" => match string_parameter(parameter) {
@@ -289,22 +323,44 @@ fn parse_element_parameters(element: &Element, base_factor: f64, notes: &mut Vec
                             Ok(None) => note(notes, format!("{local}: an empty Role parameter was skipped.")),
                             Err(error) => note(notes, format!("{local}: Role: {error}")),
                         },
+                        "Quantity" => match integer_parameter(parameter) {
+                            Ok(count) => quantity = Some(count),
+                            Err(error) => note(notes, format!("{local}: Quantity: {error}")),
+                        },
                         other => note(notes, format!("{local}: ResourceParameters/{other} is not mapped.")),
                     }
-                }
-                if !roles.is_empty() {
-                    rows.insert("SIM_Resource".to_string(), roles.join("; "));
                 }
             }
             "VendorExtension" => note(notes, format!("{local}: VendorExtension is not mapped.")),
             other => note(notes, format!("{local}: {other} is not mapped.")),
         }
     }
-    if rows.is_empty() {
-        None
-    } else {
-        Some((local, rows.into_iter().collect()))
+    // A resource element (performer/role definition) carries a quantity or a unit cost and no Role parameter; an activity carries its
+    // resource requirement as Role (and optionally quantity).
+    let is_resource = roles.is_empty() && (quantity.is_some() || unit_cost.is_some());
+    if is_resource {
+        let settings = BpsimResource { count: quantity, fixed_cost, hourly_cost: unit_cost };
+        return (None, Some((local, settings)));
     }
+    if !roles.is_empty() {
+        let mut text = roles.join("; ");
+        if let Some(count) = quantity {
+            if roles.len() == 1 {
+                text = format!("{} x{count}", roles[0]);
+            } else {
+                note(notes, format!("{local}: ResourceParameters/Quantity is not mapped."));
+            }
+        }
+        rows.insert("SIM_Resource".to_string(), text);
+    }
+    if let Some(value) = fixed_cost {
+        rows.insert("SIM_ActivityCost".to_string(), clean_number(value));
+    }
+    if unit_cost_present {
+        note(notes, format!("{local}: CostParameters/UnitCost is not mapped."));
+    }
+    let parsed_rows = if rows.is_empty() { None } else { Some((local, rows.into_iter().collect())) };
+    (parsed_rows, None)
 }
 
 fn parse_scenario(scenario: &Element, index: usize, notes: &mut Vec<String>) -> BpsimScenario {
@@ -359,11 +415,25 @@ fn parse_scenario(scenario: &Element, index: usize, notes: &mut Vec<String>) -> 
         }
     }
     let mut merged: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut resources: BTreeMap<String, BpsimResource> = BTreeMap::new();
     for element in scenario.elements() {
         match element.name.local.as_str() {
             "ElementParameters" => {
-                if let Some((local, rows)) = parse_element_parameters(element, base_factor, notes) {
+                let (parsed_rows, resource) = parse_element_parameters(element, base_factor, notes);
+                if let Some((local, rows)) = parsed_rows {
                     merged.entry(local).or_default().extend(rows);
+                }
+                if let Some((local, settings)) = resource {
+                    let entry = resources.entry(local).or_default();
+                    if settings.count.is_some() {
+                        entry.count = settings.count;
+                    }
+                    if settings.fixed_cost.is_some() {
+                        entry.fixed_cost = settings.fixed_cost;
+                    }
+                    if settings.hourly_cost.is_some() {
+                        entry.hourly_cost = settings.hourly_cost;
+                    }
                 }
             }
             "Calendar" => note(notes, format!("Calendar \"{}\" is not mapped.", element.attr("name").or_else(|| element.attr("id")).unwrap_or("(no name)"))),
@@ -373,7 +443,7 @@ fn parse_scenario(scenario: &Element, index: usize, notes: &mut Vec<String>) -> 
         }
     }
     let rows = merged.into_iter().map(|(element, rows)| (element, rows.into_iter().collect())).collect();
-    BpsimScenario { id, name, description, seed, replications, rows, notes: notes.clone() }
+    BpsimScenario { id, name, description, seed, replications, rows, resources, notes: notes.clone() }
 }
 
 /// Parses a BPSim 1.0 or 2.0 `BPSimData` XML document into scenarios and mapped `SIM_*` rows. Everything not mapped is reported in each
@@ -420,6 +490,83 @@ pub(crate) fn definitions_element_ids(defs: &layoutcraft_bpmn::model::Definition
 pub(crate) struct BpsimPartsImport {
     pub base_rows: HashMap<String, Vec<(String, String)>>,
     pub scenarios: Vec<ScenarioDef>,
+    pub resources: BTreeMap<String, BpsimResource>,
+}
+
+/// Applies BPSim resource settings (`quantity`, `fixedCost`, `unitCost`) to model performer definitions: an existing performer matched
+/// by id or name is updated, otherwise a new Role performer is created with the reference as its name (id the same when it is a valid
+/// performer id, else `perf_N`). Returns the names of the performers touched.
+pub(crate) fn apply_bpsim_resources_to_meta(meta: &mut BpmnMeta, resources: &BTreeMap<String, BpsimResource>, notes: &mut Vec<String>) -> Vec<String> {
+    fn valid_id(id: &str) -> bool {
+        let mut chars = id.chars();
+        matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            && id.len() <= 128
+    }
+    let mut touched: Vec<String> = Vec::new();
+    for (reference, settings) in resources {
+        let reference = reference.trim();
+        if reference.is_empty() {
+            continue;
+        }
+        if let Some(def) = meta.performers.iter_mut().find(|def| def.id == reference || def.name.eq_ignore_ascii_case(reference)) {
+            if let Some(count) = settings.count {
+                def.resource_count = Some(count);
+            }
+            if let Some(cost) = settings.fixed_cost {
+                def.resource_fixed_cost = Some(cost);
+            }
+            if let Some(cost) = settings.hourly_cost {
+                def.resource_hourly_cost = Some(cost);
+            }
+            touched.push(def.name.clone());
+            continue;
+        }
+        let name: String = reference
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(MAX_PERFORMER_NAME)
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let existing_ids: Vec<String> = meta.performers.iter().map(|def| def.id.clone()).collect();
+        let id = if valid_id(&name) && !existing_ids.iter().any(|known| known == &name) {
+            name.clone()
+        } else {
+            let mut number = 1usize;
+            loop {
+                let candidate = format!("perf_{number}");
+                if !existing_ids.iter().any(|known| known == &candidate) {
+                    break candidate;
+                }
+                number += 1;
+            }
+        };
+        let def = PerformerDef {
+            id,
+            name: name.clone(),
+            kind: PerformerKind::Role,
+            description: String::new(),
+            resource_count: settings.count,
+            resource_fixed_cost: settings.fixed_cost,
+            resource_hourly_cost: settings.hourly_cost,
+            calendar: None,
+        };
+        match def.validate() {
+            Ok(()) => {
+                note(notes, format!("Created performer \"{name}\" from BPSim resource settings."));
+                touched.push(name);
+                meta.performers.push(def);
+            }
+            Err(error) => note(notes, format!("BPSim resource \"{reference}\" was not created: {error}.")),
+        }
+    }
+    touched.sort();
+    touched.dedup();
+    touched
 }
 
 fn clean_scenario_name(raw: &str, id: &str, index: usize, taken: &[String]) -> String {
@@ -490,13 +637,18 @@ pub(crate) fn bpsim_parts_import(
     }
     let total: usize = parsed.iter().map(|(_, document)| document.scenarios.len()).sum();
     let single = total == 1;
-    let mut imported = BpsimPartsImport { base_rows: HashMap::new(), scenarios: Vec::new() };
+    let mut imported = BpsimPartsImport { base_rows: HashMap::new(), scenarios: Vec::new(), resources: BTreeMap::new() };
     let mut names: Vec<String> = Vec::new();
     let mut index = 0usize;
     for (part_name, document) in parsed {
         for scenario in &document.scenarios {
             let mut filtered: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
             let mut mapped = 0usize;
+            if index == 0 {
+                imported.resources = scenario.resources.clone();
+            } else if scenario.resources != imported.resources {
+                note(notes, format!("\"{part_name}\": resource settings differ between BPSim scenarios; only the first scenario's resource settings were used."));
+            }
             for (element, element_rows) in &scenario.rows {
                 if !known_ids.contains(element) {
                     note(notes, format!("\"{part_name}\": BPSim parameters for \"{element}\" were not applied (no element with this id)."));
@@ -653,7 +805,7 @@ fn page_sim_elements(engine: &Engine, page: usize) -> Result<(String, BTreeMap<S
     Ok((page_data.name.clone(), elements))
 }
 
-fn bpsim_parameters_xml(elements: &BTreeMap<String, BTreeMap<String, String>>, notes: &mut Vec<String>) -> String {
+fn bpsim_parameters_xml(elements: &BTreeMap<String, BTreeMap<String, String>>, resources: &BTreeMap<String, BpsimResource>, notes: &mut Vec<String>) -> String {
     let mut parameters = String::new();
     for (element, rows) in elements {
         let mut time_xml = String::new();
@@ -735,6 +887,29 @@ fn bpsim_parameters_xml(elements: &BTreeMap<String, BTreeMap<String, String>>, n
             parameters.push_str(&format!("    <ElementParameters elementRef=\"{}\">{body}</ElementParameters>\n", escape_html(element)));
         }
     }
+    for (reference, resource) in resources {
+        let mut resource_xml = String::new();
+        let mut cost_xml = String::new();
+        if let Some(count) = resource.count {
+            resource_xml.push_str(&format!("<Quantity><NumericParameter value=\"{count}\"/></Quantity>"));
+        }
+        if let Some(cost) = resource.fixed_cost {
+            cost_xml.push_str(&format!("<FixedCost><FloatingParameter value=\"{}\"/></FixedCost>", clean_number(cost)));
+        }
+        if let Some(cost) = resource.hourly_cost {
+            cost_xml.push_str(&format!("<UnitCost><FloatingParameter value=\"{}\"/></UnitCost>", clean_number(cost)));
+        }
+        let mut body = String::new();
+        if !resource_xml.is_empty() {
+            body.push_str(&format!("<ResourceParameters>{resource_xml}</ResourceParameters>"));
+        }
+        if !cost_xml.is_empty() {
+            body.push_str(&format!("<CostParameters>{cost_xml}</CostParameters>"));
+        }
+        if !body.is_empty() {
+            parameters.push_str(&format!("    <ElementParameters elementRef=\"{}\">{body}</ElementParameters>\n", escape_html(reference)));
+        }
+    }
     parameters
 }
 
@@ -767,9 +942,26 @@ impl Engine {
         let (page_name, base_elements) = page_sim_elements(self, page)?;
         let meta = self.bpmn_meta();
         let mut notes: Vec<String> = Vec::new();
+        let mut resources: BTreeMap<String, BpsimResource> = BTreeMap::new();
+        for def in &meta.performers {
+            if def.resource_count.is_some() || def.resource_fixed_cost.is_some() || def.resource_hourly_cost.is_some() {
+                let reference = if def.name.trim().is_empty() { def.id.clone() } else { def.name.trim().to_string() };
+                resources.insert(
+                    reference,
+                    BpsimResource {
+                        count: Some(def.resource_count.unwrap_or(1)),
+                        fixed_cost: def.resource_fixed_cost,
+                        hourly_cost: def.resource_hourly_cost,
+                    },
+                );
+            }
+        }
+        if !resources.is_empty() {
+            note(&mut notes, "Performer names are used as elementRef; kinds, descriptions and calendars are not represented in BPSim. Only resource counts and costs were exported.".to_string());
+        }
         let mut scenarios = String::new();
         if meta.scenarios.is_empty() {
-            let parameters = bpsim_parameters_xml(&base_elements, &mut notes);
+            let parameters = bpsim_parameters_xml(&base_elements, &resources, &mut notes);
             if parameters.is_empty() {
                 note(&mut notes, "The page has no simulation parameters to export.".to_string());
             }
@@ -785,7 +977,7 @@ impl Engine {
                     }
                 }
                 let mut scenario_notes: Vec<String> = Vec::new();
-                let parameters = bpsim_parameters_xml(&effective, &mut scenario_notes);
+                let parameters = bpsim_parameters_xml(&effective, &resources, &mut scenario_notes);
                 any_parameters |= !parameters.is_empty();
                 if let Some(level) = &def.level {
                     scenario_notes.push(format!("the scenario level \"{level}\" is not represented in BPSim and was not exported."));
@@ -835,7 +1027,9 @@ impl Engine {
         elements.dedup();
         let mut added: Vec<String> = Vec::new();
         let had_scenarios = !imported.scenarios.is_empty();
-        if had_scenarios {
+        let has_resources = !imported.resources.is_empty();
+        let mut resource_names: Vec<String> = Vec::new();
+        if had_scenarios || has_resources {
             let mut meta = self.bpmn_meta();
             let existing_scenarios = meta.scenarios.clone();
             let mut next_id = 1usize;
@@ -854,6 +1048,9 @@ impl Engine {
                 to_add.push(unique);
             }
             meta.scenarios.extend(to_add);
+            if has_resources {
+                resource_names = apply_bpsim_resources_to_meta(&mut meta, &imported.resources, &mut notes);
+            }
             self.write_bpmn_meta(&meta, true)?;
         }
         if self.undo_depth() > depth {
@@ -869,6 +1066,7 @@ impl Engine {
             "rows": rows,
             "elements": elements,
             "scenarios": added,
+            "resources": resource_names,
             "notes": notes,
         })
         .to_string())

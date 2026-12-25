@@ -272,6 +272,10 @@ fn bpm_import_applies_bpsim_data_and_reports_unmapped_parts() {
     <ElementParameters elementRef="Id_missing">
       <ControlParameters><TriggerCount><NumericParameter value="1"/></TriggerCount></ControlParameters>
     </ElementParameters>
+    <ElementParameters elementRef="Doctor">
+      <ResourceParameters><Quantity><NumericParameter value="2"/></Quantity></ResourceParameters>
+      <CostParameters><FixedCost><FloatingParameter value="15"/></FixedCost></CostParameters>
+    </ElementParameters>
     <Calendar id="cal" name="Shift">Mo-Fr 09:00-17:00</Calendar>
   </Scenario>
 </BPSimData>"#;
@@ -289,6 +293,10 @@ fn bpm_import_applies_bpsim_data_and_reports_unmapped_parts() {
     assert_eq!(task.get("SIM_Duration").map(String::as_str), Some("tri(4, 6, 10)"));
     assert_eq!(task.get("SIM_Resource").map(String::as_str), Some("Doctor"));
     assert_eq!(task.get("SIM_ActivityCost").map(String::as_str), Some("3"));
+    let performers = engine.bpmn_performers_page(0).unwrap().definitions;
+    assert_eq!(performers.len(), 1, "the BPSim resource settings create a performer: {performers:?}");
+    assert_eq!((performers[0].name.as_str(), performers[0].resource_count, performers[0].resource_fixed_cost), ("Doctor", Some(2), Some(15.0)));
+    assert!(text.contains("Created performer \"Doctor\" from BPSim resource settings."), "{text}");
     let scenarios = engine.bpmn_scenarios_page().definitions;
     assert_eq!(scenarios.len(), 1, "the single BPSim Scenario is also kept as a named scenario: {scenarios:?}");
     assert_eq!((scenarios[0].name.as_str(), scenarios[0].description.as_str(), scenarios[0].seed, scenarios[0].replications), ("Bizagi scenario", "From Bizagi", Some(7), Some(3)));
@@ -423,4 +431,70 @@ fn standalone_bpsim_import_maps_several_scenarios_and_avoids_name_and_id_clashes
     assert!(engine.undo().expect("undo"));
     assert_eq!(engine.bpmn_scenarios_page().definitions.len(), 1, "the imported scenarios are undone together");
     assert_eq!(shapes_by_bpmn(&engine)["a"].1.get("SIM_Duration").map(String::as_str), Some("9 min"), "the base row was already there before the import");
+}
+
+
+#[test]
+fn bpsim_round_trip_keeps_performer_resource_settings() {
+    let mut source = Engine::new();
+    source.import_bpmn(&inline_process(), "BPSim resources").expect("the inline process imports");
+    let doctor: serde_json::Value = serde_json::from_str(
+        &source
+            .define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role", "resourceCount": 2, "resourceFixedCost": 10, "resourceHourlyCost": 60}))
+            .expect("the performer is defined"),
+    )
+    .unwrap();
+    assert_eq!(doctor["resourceCount"], 2);
+    let shapes = shapes_by_bpmn(&source);
+    let start = shapes["s"].0.clone();
+    let task = shapes["a"].0.clone();
+    set_row(&mut source, &start, "SIM_TriggerCount", "1");
+    set_row(&mut source, &task, "SIM_Duration", "5 min");
+    set_row(&mut source, &task, "SIM_Resource", "Doctor");
+    let exported = source.export_bpsim(0, BpsimVersion::V2).expect("the page exports");
+    assert!(exported.xml.contains("<ElementParameters elementRef=\"Doctor\"><ResourceParameters><Quantity><NumericParameter value=\"2\"/></Quantity></ResourceParameters><CostParameters><FixedCost><FloatingParameter value=\"10\"/></FixedCost><UnitCost><FloatingParameter value=\"60\"/></UnitCost></CostParameters></ElementParameters>"), "{}", exported.xml);
+    assert!(exported.notes.iter().any(|note| note.contains("kinds, descriptions and calendars are not represented")), "{:?}", exported.notes);
+    let parsed = parse_bpsim(exported.xml.as_bytes()).expect("the exported resources read back");
+    let settings = &parsed.scenarios[0].resources["Doctor"];
+    assert_eq!((settings.count, settings.fixed_cost, settings.hourly_cost), (Some(2), Some(10.0), Some(60.0)));
+    assert!(!parsed.scenarios[0].notes.iter().any(|note| note.contains("UnitCost")), "resource UnitCost is mapped: {:?}", parsed.scenarios[0].notes);
+
+    // Import into a drawing that already has a performer with the same name: the performer is updated, not duplicated.
+    let mut target = Engine::new();
+    target.import_bpmn(&inline_process(), "BPSim resources target").expect("the inline process imports");
+    let existing: serde_json::Value = serde_json::from_str(&target.define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role"})).unwrap()).unwrap();
+    let existing_id = existing["id"].as_str().unwrap().to_string();
+    let summary: serde_json::Value = serde_json::from_str(&target.import_bpsim_xml(0, exported.xml.as_bytes()).expect("the resources import")).unwrap();
+    assert_eq!(summary["resources"], serde_json::json!(["Doctor"]), "{summary}");
+    let performers = target.bpmn_performers_page(0).unwrap().definitions;
+    assert_eq!(performers.len(), 1, "the existing performer is updated, not duplicated");
+    assert_eq!((performers[0].id.as_str(), performers[0].resource_count, performers[0].resource_fixed_cost, performers[0].resource_hourly_cost), (existing_id.as_str(), Some(2), Some(10.0), Some(60.0)));
+    let before = source.simulate_page(0, &SimulationOptions::resources()).expect("the source simulates");
+    let after = target.simulate_page(0, &SimulationOptions::resources()).expect("the target simulates");
+    assert!(before.error().is_none() && after.error().is_none(), "{:?} {:?}", before.issues, after.issues);
+    assert_eq!(before.to_json(), after.to_json(), "resource settings and page rows survive the round trip");
+}
+
+#[test]
+fn bpsim_resource_settings_create_a_performer_when_none_matches() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<BPSimData xmlns="http://www.bpsim.org/schemas/2.0">
+  <Scenario id="r" name="Resources">
+    <ScenarioParameters baseTimeUnit="min"/>
+    <ElementParameters elementRef="Nurse">
+      <ResourceParameters><Quantity><NumericParameter value="3"/></Quantity></ResourceParameters>
+      <CostParameters><FixedCost><FloatingParameter value="12.5"/></FixedCost><UnitCost><FloatingParameter value="20"/></UnitCost></CostParameters>
+    </ElementParameters>
+  </Scenario>
+</BPSimData>"#;
+    let mut engine = Engine::new();
+    engine.import_bpmn(&inline_process(), "BPSim create performer").expect("the inline process imports");
+    let summary: serde_json::Value = serde_json::from_str(&engine.import_bpsim_xml(0, xml).expect("the resource settings import")).unwrap();
+    assert_eq!(summary["resources"], serde_json::json!(["Nurse"]), "{summary}");
+    assert_eq!(summary["rows"].as_u64(), Some(0), "{summary}");
+    assert!(summary["notes"].as_array().unwrap().iter().any(|note| note.as_str().unwrap_or("").contains("Created performer \"Nurse\"")), "{summary}");
+    let performers = engine.bpmn_performers_page(0).unwrap().definitions;
+    assert_eq!(performers.len(), 1);
+    assert_eq!(performers[0].id, "Nurse");
+    assert_eq!((performers[0].resource_count, performers[0].resource_fixed_cost, performers[0].resource_hourly_cost), (Some(3), Some(12.5), Some(20.0)));
 }

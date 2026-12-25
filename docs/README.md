@@ -105,6 +105,7 @@ is intended to be read before changing the importer or writer.
 - [110 BPSim export in the app and MCP](110-simulation-bpsim-export-app-mcp.md) - SIM-42 third slice: Export pane BPSim 1.0/2.0 `.bpsim` formats, MCP `export` `bpsim1`/`bpsim2`, oracle update, tests and limits
 - [111 Standalone BPSim import into an open drawing](111-simulation-bpsim-standalone-import.md) - SIM-42 fourth slice: `Engine::import_bpsim_xml(page, bytes)` rows/scenarios in one undo step, JSON summary, tests and limits
 - [112 Standalone BPSim import in the app and MCP](112-simulation-bpsim-import-app-mcp.md) - SIM-42 fifth slice: Process > Simulate Import BPSim... button, MCP `import_bpsim` tool (144 tools), locales, tests and limits
+- [113 BPSim performer resource settings](113-simulation-bpsim-resource-settings.md) - SIM-42 sixth slice: `BpsimResource` Quantity/FixedCost/UnitCost to performer capacity/costs, create/update performers on import, tests and limits
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

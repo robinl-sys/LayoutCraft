@@ -10,13 +10,14 @@ no BPSim conformance claim.
 ## What is built
 
 - **Process > Simulate: Import BPSim...** a new button beside Export Excel... reads a `.bpsim` file through the file dialog (on
-  Linux/macOS the chooser also offers `.xml`), calls `Engine::import_bpsim_xml` for the shown page and refreshes the window. The window
+  Linux/macOS the chooser also offers `.xml`), calls `Engine::import_bpsim_xml` for the shown page (rows, named scenarios and performer
+  resource settings since [113](113-simulation-bpsim-resource-settings.md)) and refreshes the window. The window
   shows a status line from the JSON summary (`Imported BPSim 1.0 data: 2 row(s), 1 scenario(s) on page Page-1.`) or the engine error;
   the import is ONE undo step and the refresh shows the updated run, scenarios and findings. In the browser the file chooser reports
   that opening a BPSim file is not available there yet. `SimulationWindow::import_bpsim` keeps the logic testable without a dialog.
 - **MCP tool `import_bpsim`:** takes `path` (a `.bpsim` or `.xml` file below the root), optional `page` (default 0) and
   `expectedRevision`; reads the file, calls `Engine::import_bpsim_xml` and returns the JSON summary `{page, pageName, version, rows,
-  elements, scenarios, notes}`. A wrong extension, a path outside the root, unreadable XML or a refused document is an error result
+  elements, scenarios, resources, notes}`. A wrong extension, a path outside the root, unreadable XML or a refused document is an error result
   that changes nothing. The tool is in the oracle list and the count test is updated to **144 tools**.
 - **Locales:** five new labels in English, German and Spanish (`simulate.import_bpsim`, `simulate.imported`, `filetype.open_bpsim`,
   `filetype.BPSim files`, `app.opening_a_bpsim_file`; 2644 keys each).

@@ -4,7 +4,7 @@ Status: first SIM-41 slice built 2026-12-25 in the simulation loop: a read-only 
 missing or invalid data on the drawing, backed by `SimulationRun::error_shapes`. App UI in
 `rust/layoutcraft-app/src/simulation_ui.rs` and `main.rs`; engine helper in `rust/layoutcraft-engine/src/simulation.rs`; en/de/es
 labels. No new MCP tool (tool count stays **143**). This is LayoutCraft's own product definition, not BPMN execution semantics or a
-conformance claim. The animated live run with Stop remains the next SIM-41 slice.
+conformance claim. SIM-41 was then completed by the live progress/Stop slice ([115](115-simulation-live-progress.md)) and the maintainer's option 1 decision (2026-12-25); token-movement canvas animation is optional and not built.
 
 ## What is built
 
@@ -42,6 +42,7 @@ conformance claim. The animated live run with Stop remains the next SIM-41 slice
   change the drawing, not that editing is locked. A dedicated locked simulation mode is not built.
 - Only error findings with a shape are framed; notes and global errors (no BPMN process, no resource definitions) are shown in the window
   only. The overlay shows on the current page.
-- The animated live run with Start/Stop, live progress and token movement is the next SIM-41 slice; the window stays the fast synchronous
-  path.
+- The animated live run with Start/Stop was added in the next slice ([115](115-simulation-live-progress.md)) without token movement; the window's
+  synchronous path stays the fast path; token-movement canvas animation is optional and not built (SIM-41 complete by maintainer decision
+  2026-12-25).
 - Not tried by hand in a release build and not compared with Bizagi Modeler.

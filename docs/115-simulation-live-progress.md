@@ -2,7 +2,8 @@
 
 Status: second SIM-41 slice built 2026-12-25 in the simulation loop on the rolling branch `loop/2026-12-25` (PR #389), by maintainer
 decision after the first slice: a smaller slice with live progress and Stop/cancel for a running simulation, **without** token
-movement or canvas animation. The animated token run remains a later design item. Sim crate in `rust/layoutcraft-sim/src/lib.rs`,
+movement or canvas animation. **SIM-41 was marked complete as built by the maintainer after this slice (option 1, 2026-12-25): canvas
+token-movement animation is optional and not built.** Sim crate in `rust/layoutcraft-sim/src/lib.rs`,
 `level1.rs`, `level2.rs`; engine in `rust/layoutcraft-engine/src/simulation.rs`; app in `rust/layoutcraft-app/src/simulation_ui.rs`
 and `main.rs`; en/de/es labels. No new MCP tool (count stays 144) and no MCP progress/Stop. This is LayoutCraft's own design (not a
 copy of another product's simulation screen) and not BPMN execution semantics or a conformance claim.
@@ -54,8 +55,9 @@ copy of another product's simulation screen) and not BPMN execution semantics or
 
 ## Limits and what remains
 
-- No token movement, canvas overlay or animation: this slice only shows textual progress and allows Stop/cancel. The animated live
-  run remains a design item ([106](106-simulation-read-only-view.md), `docs/81-bpmn-loop.md`).
+- No token movement, canvas overlay or animation: this slice only shows textual progress and allows Stop/cancel. SIM-41 is complete as
+  built (maintainer decision 2026-12-25, option 1); token movement on the canvas is optional and not built ([106](106-simulation-read-only-view.md),
+  `docs/81-bpmn-loop.md`).
 - Progress is reported at every sim event to the worker callback but the window only shows an update every 64 events; a run that
   finishes in very few events shows "Starting live run..." then the finished result. Cancellation is cooperative at the next
   callback; the worker runs on a copy of the package, so edits made while it runs do not affect that run (most controls are disabled

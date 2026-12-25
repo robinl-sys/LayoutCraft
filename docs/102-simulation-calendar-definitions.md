@@ -66,8 +66,8 @@ execution semantics or a conformance claim; results remain estimates from a seed
 
 ## Limits and what remains of SIM-31
 
-- There is no calendar editor window in the app yet: MCP or the engine defines calendars, assigns a calendar id/name in the Performers
-  calendar field or sets the default. The next SIM-31 slice is the calendar editor (list, form, default choice and performer matrix).
+- The calendar editor window (list, form, default choice and performer matrix) was added in [103](103-calendar-editor-window.md),
+  completing SIM-31.
 - Calendar definitions are not written to `.bpmn` resource roots (metadata/model JSON/`.vsdx` only); no time zone, daylight saving,
   recurrence end/count, last-day/nth-weekday, partial holiday or extra open exception. Deleting a calendar clears performer references
   rather than refusing; renaming by id leaves id references intact and updates old name references.

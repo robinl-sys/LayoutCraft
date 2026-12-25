@@ -358,6 +358,9 @@
       },
       {
        "id": "bpmnPerformers"
+      },
+      {
+       "id": "bpmnCalendars"
       }
      ]
     }
@@ -654,6 +657,7 @@
   "autoLayout": "auto-layout",
   "bpmnDocs": "check",
   "bpmnProps": "check",
-  "bpmnPerformers": "check"
+  "bpmnPerformers": "check",
+  "bpmnCalendars": "check"
  }
 }

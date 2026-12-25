@@ -287,7 +287,7 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), and the first three Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, queueing/work across closed periods and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md)); a calendar editor window is not built.
+  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), and all four Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, the Process > Calendars window and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md), [103](103-calendar-editor-window.md)); SIM-31 is complete (with time zones/DST and recurrence end/count limits).
 - **Window:** level strip (1 Validation, 2 Time, 3 Resources), scenario name, Run, Export CSV..., result tables (resource table at Level 3), and findings with a link that selects
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
@@ -520,6 +520,23 @@ fallback and four MCP tools (tool count 139).
   wasm check, provenance and notices pass.
 - **Limits:** no calendar editor window; definitions in metadata/model JSON/`.vsdx` only (not `.bpmn` roots); deleting a calendar clears
   references rather than refusing; no time zones/DST or recurrence end/count; see [102](102-simulation-calendar-definitions.md).
+
+## Process simulation: calendar editor window (docs/103, SIM-31 fourth slice, SIM-31 complete)
+
+2026-12-25. Fourth and final SIM-31 slice: Process > **Calendars** window and one-step performer calendar assignments.
+
+- **Engine:** `set_bpmn_performer_calendar(performer, Option<calendar>)` and `set_bpmn_performer_calendars(&[(performer, Option<calendar>)])`
+  validate performer and calendar ids/names, reject unknown or duplicate entries, store named calendars by id, skip no-op assignments and
+  write all accepted changes in one metadata write/undo step. Refused calls change nothing.
+- **App:** ribbon command `bpmnCalendars` (Process > Verify, Calendars) in native/web ribbon; `bpmn_calendars_ui` BPMN Calendars window with
+  definitions list (`name — availability`, default tag), New/Delete, Name/Description/Availability form with localized example hint,
+  Default calendar checkbox (immediate set/clear, one undo step, disabled before first save), Save calendar, and resource availability
+  matrix (blank = Use default/24/7 or a named definition; custom inline text shown as Custom and left untouched; Save assignments sends only
+  changed rows in one undo step). Reloads on revision/page change; en/de/es labels (2572 keys each). No new MCP tools (139).
+- **Tests:** engine performer tests 3 (`calendar_definitions_and_performer_assignments_are_one_undo_step_each`); app full suite 445 + 1 + 5
+  including `process_calendars_window_defines_defaults_assigns_and_removes_calendars_in_one_undo_step`; engine simulation 17; sim 89; MCP 52.
+- **Limits:** time zones/DST, recurrence end/count, last-day/nth-weekday and partial holidays are not built; definitions stay in metadata
+  (not `.bpmn`); matrix assigns named definitions only; window not clicked by hand; see [103](103-calendar-editor-window.md).
 
 ## BPMN documentation and typed extended attributes (docs/80)
 

@@ -223,3 +223,74 @@ fn imported_resource_roots_and_performer_references_are_mapped_and_written_back(
     assert_eq!(back.definitions.iter().find(|def| def.id == "Res-1").unwrap().kind, PerformerKind::Entity);
     assert_eq!(back.elements.iter().find(|element| element.id == "T1").unwrap().performers, ["Res-2"]);
 }
+
+#[test]
+fn calendar_definitions_and_performer_assignments_are_one_undo_step_each() {
+    let mut engine = order_page();
+    let depth = engine.undo_depth();
+    let day: Value = serde_json::from_str(
+        &engine.define_bpmn_calendar(&json!({"name": "Day shift", "availability": "Mo-Fr 08:00-17:00"})).expect("the day calendar is defined"),
+    )
+    .unwrap();
+    let day_id = day["id"].as_str().unwrap().to_string();
+    assert_eq!(engine.undo_depth(), depth + 1);
+    let night: Value = serde_json::from_str(
+        &engine.define_bpmn_calendar(&json!({"name": "Night shift", "availability": "Daily 18:00-23:00"})).expect("the night calendar is defined"),
+    )
+    .unwrap();
+    let night_id = night["id"].as_str().unwrap().to_string();
+    let depth = engine.undo_depth();
+    engine.set_bpmn_default_calendar("Night shift").expect("the default is set");
+    assert_eq!(engine.undo_depth(), depth + 1);
+    assert_eq!(engine.bpmn_calendars_page().default_calendar.as_deref(), Some(night_id.as_str()));
+    let buyer: Value = serde_json::from_str(&engine.define_bpmn_performer(&json!({"name": "Buyer", "kind": "role"})).unwrap()).unwrap();
+    let buyer_id = buyer["id"].as_str().unwrap().to_string();
+    let clerk: Value = serde_json::from_str(
+        &engine.define_bpmn_performer(&json!({"name": "Clerk", "kind": "role", "calendar": "Day shift"})).unwrap(),
+    )
+    .unwrap();
+    let clerk_id = clerk["id"].as_str().unwrap().to_string();
+    let depth = engine.undo_depth();
+    engine
+        .set_bpmn_performer_calendars(&[(buyer_id.clone(), Some("Day shift".into())), (clerk_id.clone(), Some(night_id.clone()))])
+        .expect("the assignments are saved in one undo step");
+    assert_eq!(engine.undo_depth(), depth + 1);
+    let page = engine.bpmn_performers_page(0).unwrap();
+    assert_eq!(page.definitions.iter().find(|def| def.id == buyer_id).unwrap().calendar.as_deref(), Some(day_id.as_str()));
+    assert_eq!(page.definitions.iter().find(|def| def.id == clerk_id).unwrap().calendar.as_deref(), Some(night_id.as_str()));
+    let before = engine.revision();
+    assert!(engine.set_bpmn_performer_calendars(&[(buyer_id.clone(), Some("No such".into()))]).is_err());
+    assert!(engine.set_bpmn_performer_calendar("Nobody", None).is_err());
+    assert!(engine.set_bpmn_performer_calendars(&[(buyer_id.clone(), None), (buyer_id.clone(), None)]).is_err(), "duplicate performer");
+    assert_eq!(engine.revision(), before, "refused assignment calls change nothing");
+    let depth = engine.undo_depth();
+    engine.set_bpmn_performer_calendar(&buyer_id, Some("day shift")).unwrap();
+    assert_eq!(engine.undo_depth(), depth, "setting the same calendar through its name changes nothing");
+    engine.set_bpmn_performer_calendar(&clerk_id, None).unwrap();
+    assert_eq!(engine.undo_depth(), depth + 1);
+    assert!(engine.bpmn_performers_page(0).unwrap().definitions.iter().find(|def| def.id == clerk_id).unwrap().calendar.is_none());
+
+    // Renaming a calendar updates references that used its old name; references by id keep working.
+    let clerk2: Value = serde_json::from_str(
+        &engine.define_bpmn_performer(&json!({"name": "Clerk 2", "kind": "role", "calendar": "Day shift"})).unwrap(),
+    )
+    .unwrap();
+    let clerk2_id = clerk2["id"].as_str().unwrap().to_string();
+    engine
+        .define_bpmn_calendar(&json!({"id": day_id, "name": "Office hours", "availability": "Mo-Fr 09:00-17:00"}))
+        .expect("the calendar is renamed");
+    let page = engine.bpmn_performers_page(0).unwrap();
+    assert_eq!(page.definitions.iter().find(|def| def.id == buyer_id).unwrap().calendar.as_deref(), Some(day_id.as_str()));
+    assert_eq!(page.definitions.iter().find(|def| def.id == clerk2_id).unwrap().calendar.as_deref(), Some("Office hours"));
+
+    // Deleting the default calendar clears the default and references that name it.
+    engine.set_bpmn_performer_calendar(&clerk2_id, Some("Night shift")).unwrap();
+    assert!(engine.remove_bpmn_calendar("Night shift").is_ok());
+    let calendars = engine.bpmn_calendars_page();
+    assert_eq!(calendars.definitions.len(), 1);
+    assert_eq!(calendars.default_calendar, None);
+    let page = engine.bpmn_performers_page(0).unwrap();
+    assert_eq!(page.definitions.iter().find(|def| def.id == buyer_id).unwrap().calendar.as_deref(), Some(day_id.as_str()));
+    assert!(page.definitions.iter().find(|def| def.id == clerk2_id).unwrap().calendar.is_none());
+    assert!(engine.remove_bpmn_calendar("No such").is_err());
+}

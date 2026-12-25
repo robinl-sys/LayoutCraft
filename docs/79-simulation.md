@@ -1,6 +1,6 @@
 # 79. Process simulation: scope and decisions
 
-Status: scope decision, Level 1 and Level 2 engine core, first Level 3 resource slice, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23; message, signal and link event matching added 2026-12-25 ([95](95-simulation-message-signal-link.md)), completing SIM-24; the first SIM-30 Level 3 resource-queueing slice added 2026-12-25 ([96](96-simulation-resources.md)); the second SIM-30 slice with resource counts and costs added 2026-12-25 ([97](97-simulation-resource-costs.md)); the third SIM-30 slice with multiple resource requirements and the fourth with standard deviation, total waiting, bottleneck ranking and per-resource tabs added 2026-12-25 ([98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), completing SIM-30; the first SIM-31 Level 4 slice with per-resource weekly calendars added 2026-12-25 ([100](100-simulation-calendars.md)); the second SIM-31 slice with a simulation start date/time, daily/monthly/yearly recurrence and holidays added 2026-12-25 ([101](101-simulation-calendar-recurrence.md)); the third SIM-31 slice with named calendar definitions, performer references and a default calendar added 2026-12-25 ([102](102-simulation-calendar-definitions.md)). Local note for the repository;
+Status: scope decision, Level 1 and Level 2 engine core, first Level 3 resource slice, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23; message, signal and link event matching added 2026-12-25 ([95](95-simulation-message-signal-link.md)), completing SIM-24; the first SIM-30 Level 3 resource-queueing slice added 2026-12-25 ([96](96-simulation-resources.md)); the second SIM-30 slice with resource counts and costs added 2026-12-25 ([97](97-simulation-resource-costs.md)); the third SIM-30 slice with multiple resource requirements and the fourth with standard deviation, total waiting, bottleneck ranking and per-resource tabs added 2026-12-25 ([98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), completing SIM-30; the first SIM-31 Level 4 slice with per-resource weekly calendars added 2026-12-25 ([100](100-simulation-calendars.md)); the second SIM-31 slice with a simulation start date/time, daily/monthly/yearly recurrence and holidays added 2026-12-25 ([101](101-simulation-calendar-recurrence.md)); the third SIM-31 slice with named calendar definitions, performer references and a default calendar added 2026-12-25 ([102](102-simulation-calendar-definitions.md)); the fourth SIM-31 slice with the Process > Calendars window added 2026-12-25 ([103](103-calendar-editor-window.md)), completing SIM-31. Local note for the repository;
 the analysis that led here is in the private analysis workspace (not part of this repository). This note states what is built, what is
 decided, what is not built and how the feature is named. Suggestions about later phases are marked as later; the built sections describe code
 that exists.
@@ -37,15 +37,16 @@ Built:
 - **Level 4, calendar analysis** (`calendar.rs` and the shared `level2.rs` runner): a repeating weekly, daily, monthly or yearly
   availability calendar per resource, inline or as a named model calendar definition with a default fallback (24/7 when none is set),
   anchored to a simulation start date/time, with whole-day holidays; queueing and work that skips closed periods, common open periods
-  for several held resources, available time and calendar text in resource results. The first three SIM-31 slices are built.
+  for several held resources, available time and calendar text in resource results. SIM-31 is complete (four slices).
 - **A seeded generator** (`rng.rs`, xoshiro256** seeded with SplitMix64, owned here so no dependency is added) and **duration distributions**
   (`distribution.rs`: constant, uniform, normal clamped at zero, triangular, exponential, with a small text form and a parser).
 - **Engine glue** (`Engine::simulate_page`): reads the shown page as the BPMN model `export_bpmn` writes, reads the parameters from the `SIM_*`
   Shape Data rows of the drawn elements, runs Levels 1 to 4 and returns typed results with findings that name the shape or connector each
   one is about, and as JSON (`SimulationRun::to_json`).
-- **Desktop window** (Process > Simulate, `layoutcraft-app/src/simulation_ui.rs`): the page name, the level strip (1 Validation, 2 Time,
+- **Desktop windows**: Process > Simulate (`layoutcraft-app/src/simulation_ui.rs`): the page name, the level strip (1 Validation, 2 Time,
   3 Resources, 4 Calendars), the scenario name, Run and Export CSV, the results tables and every finding with a link that selects the shape
-  it is about. It never changes the drawing.
+  it is about. Process > Calendars (`layoutcraft-app/src/bpmn_calendars_ui.rs`): the named calendar definitions, default choice and
+  resource availability matrix. Neither window changes the drawing except through accepted calendar operations.
 - **MCP tool** (`simulate_page` in `layoutcraft-mcp`): runs the same engine call for a page with the level, seed and limits as arguments and
   returns the run as JSON; an error finding is an `isError` result naming its rule and shape.
 - **Tests:** unit tests in `rng.rs`, `distribution.rs` and `calendar.rs`, integration tests in `tests/level1.rs`, `tests/level2.rs`,
@@ -55,10 +56,10 @@ Built:
 
 Not built yet: named scenarios and what-if comparison with saved scenarios, replications, a seed field in the window, canvas animation, BPSim
 import or export, Excel export and translation of the engine's simulation messages (new messages show in English until added to the engine
-tables). SIM-31 has three slices built: per-resource availability calendars, 24/7 default, queueing and work skipping closed periods
+tables). SIM-31 is complete in four slices: per-resource availability calendars, 24/7 default, queueing and work skipping closed periods
 ([100](100-simulation-calendars.md)), start date/time, daily/monthly/yearly recurrence and holidays
-([101](101-simulation-calendar-recurrence.md)), and named calendar definitions with a default fallback
-([102](102-simulation-calendar-definitions.md)); a calendar editor window remains. SIM-23 is complete in three slices: inclusive gateway and intermediate-event delays
+([101](101-simulation-calendar-recurrence.md)), named calendar definitions with a default fallback
+([102](102-simulation-calendar-definitions.md)), and the Process > Calendars editor window ([103](103-calendar-editor-window.md)). SIM-23 is complete in three slices: inclusive gateway and intermediate-event delays
 ([92](92-simulation-inclusive-gateway.md)), event-based gateway and timer boundary events ([93](93-simulation-event-gateway-boundary.md)), and
 top-level timer event sub-processes and standard loops ([94](94-simulation-event-subprocess-loop.md)). SIM-24 is built
 ([95](95-simulation-message-signal-link.md)): message events and message flows across pools, signal broadcast and link throw/catch pairs by
@@ -68,8 +69,8 @@ wait results ([96](96-simulation-resources.md)); configurable counts, resource f
 ([98](98-simulation-resource-requirements.md)); and population standard deviation, total waiting, bottleneck ranking, activities served and
 per-resource result tabs ([99](99-simulation-statistics-bottlenecks.md)). Parallel event-based gateways, complex gateways, multi-instance
 markers, transaction and ad-hoc sub-processes, non-timer boundary events, boundaries on expanded sub-processes, event sub-processes inside
-embedded sub-processes and non-timer event sub-processes remain explicit refusals; the next simulation work is the rest of SIM-31 (calendar
-editor window) and SIM-40/41/42/44.
+embedded sub-processes and non-timer event sub-processes remain explicit refusals; SIM-30 and SIM-31 are complete; the next simulation work
+is SIM-40/41/42/44.
 
 ## Naming and wording
 
@@ -330,8 +331,9 @@ the event queue (Level 2), so the same model, parameters and seed give identical
 - **Calendar definitions and resolution.** The model metadata may define named calendars (`id`, unique `name`, optional description,
   `availability`) and one default calendar. A non-empty performer `calendar` equal to a definition id or name uses that definition's
   availability; otherwise it is parsed as inline availability text; a blank performer calendar uses the default calendar when one is set;
-  with none it is 24/7. Level 3 ignores calendars and the default. Definitions are edited by MCP (`get_bpmn_calendars`,
-  `define_bpmn_calendar`, `delete_bpmn_calendar`, `set_bpmn_default_calendar`) or the engine until a calendar editor window exists.
+  with none it is 24/7. Level 3 ignores calendars and the default. Definitions are edited in Process > Calendars, by MCP
+  (`get_bpmn_calendars`, `define_bpmn_calendar`, `delete_bpmn_calendar`, `set_bpmn_default_calendar`) or the engine; performer assignments
+  can be changed in the Performers window, the Calendars matrix (`set_bpmn_performer_calendars`) or MCP.
 - **Calendar text and dates.** A performer's optional `calendar` is availability text in clauses separated by `;`: weekly day lists
   (`Mo`, `Tu`, `We`, `Th`, `Fr`, `Sa`, `Su`, case-insensitive, `-` ranges that wrap, `Fr-Mo`), `Daily`, `Monthly` day numbers (`1,15` or
   `1-5`, 1 to 31), `Yearly` month-days (`12-25`, `02-29` only in leap years) and `Holidays`/`Closed` whole dates (`2026-12-25` once or
@@ -474,6 +476,20 @@ Process Simulation window (`layoutcraft-app/src/simulation_ui.rs`), which:
 On a page without BPMN shapes the window shows the plain message that there is no BPMN process to simulate. The window does not remember a
 scenario between sessions yet.
 
+## Desktop window: Process > Calendars
+
+The Process tab's Verify group also has a **Calendars** command (id `bpmnCalendars`, `layoutcraft-app/src/bpmn_calendars_ui.rs`), opening
+the **BPMN Calendars** window for the model-wide named calendar definitions and performer resources:
+
+- shows the default calendar line, the definitions list (`name — availability`, with a localized default tag), **New calendar** and
+  **Delete calendar**, and a form with Name, Description and Availability (localized example hint), a **Default calendar** checkbox for a
+  saved calendar and **Save calendar**;
+- shows the resource availability matrix: each performer with a choice of blank ("Use default (Name)" or "24/7 (no calendar)") or a named
+  calendar definition; custom inline availability text is shown as custom and left untouched unless changed; **Save assignments** saves
+  only changed rows in one undo step;
+- each accepted edit is one undo step; the window reloads when the engine revision or page changes, never changes the drawing otherwise,
+  and all labels are in English, German and Spanish. See [103](103-calendar-editor-window.md).
+
 ## MCP tool: `simulate_page`
 
 `simulate_page` takes `page` (default 0), `level` (`validation` the default, `time`, `resources`, or `calendars`), `seed` (default 1), `maxSteps`, `maxTokens`, `maxTime`
@@ -555,7 +571,7 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   available 540); a Friday 2024-01-05 16:00 start works 60 minutes Friday and 60 Monday (makespan 3900, available/busy 120); a Monday
   holiday delays to Tuesday 08:00 (wait 1920, makespan 1980); monthly day 15 waits to 2024-01-15 09:00 (20760) and yearly 01-02 to
   2024-01-02 09:00 (2040); yearly dates 01-01 and 12-25 never overlap and are refused.
-- `cargo test -p layoutcraft-engine --test simulation` runs 17 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
+- `cargo test -p layoutcraft-engine --test simulation` runs 17 tests (plus 3 performer tests): a hand-drawn page with Shape Data simulates without a file on disk at both
   levels; Level 2 reads duration and inter-arrival text from Shape Data; inclusive gateway probabilities, intermediate-event delays,
   event-based gateway catches, timer boundary waits, standard-loop `SIM_LoopCount` and event sub-process timer waits are read from Shape
   Data; a two-pool collaboration with a message flow simulates both processes together with the message flow counted, and a missing message
@@ -570,7 +586,10 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   level `calendars`; `SIM_StartDate` `2024-01-05 16:00` with a `Holidays 2024-01-08` calendar gives makespan 5340 and available/busy 120,
   Level 3 reports `SIM_StartDate` as an unused-parameter note and an invalid date is a finding on the start shape; named calendar
   definitions (`Day shift`, `Night shift`) resolve by name or id, a blank performer calendar falls back to the default (Day shift makespan
-  1980, Night shift makespan 2820 with wait 1080 and available/busy 600) and clearing default and reference returns to 24/7 (makespan 600); a missing row or a bad value is reported with the shape it is about; a blank page gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one
+  1980, Night shift makespan 2820 with wait 1080 and available/busy 600) and clearing default and reference returns to 24/7 (makespan 600);
+  the performer tests (3) include `calendar_definitions_and_performer_assignments_are_one_undo_step_each` (definition/default/assignment
+  undo steps, refusals, renaming updates old name references, deleting clears default and references); a missing row or a bad value is
+  reported with the shape it is about; a blank page gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one
   step; an imported BPMN drawing reads its Shape Data; unknown or higher-level rows are notes, not errors.
 - The app frame test `process_simulate_window_runs_the_page_from_shape_data_and_selects_a_missing_shape` (in `layoutcraft-app/src/main.rs`)
   opens the window from the action, checks the plain no-BPMN message, loads a public fixture, checks the missing trigger count in words and
@@ -579,7 +598,11 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   checks total waiting 30, the bottleneck summary, the Doctor tab selection, rank 1 and activities served, and checks the Level 3 CSV
   std-dev, total-wait, bottleneck-rank and activities columns, sets the Doctor calendar and switches to 4 Calendars, checks total waiting
   1950 and the calendar CSV summary row, Available and Calendar columns and calendar text, and checks that running, switching level and
-  exporting add no undo step and no drawing change. The ribbon tests check the new command's id, label, icon and grouping.
+  exporting add no undo step and no drawing change. The new frame test
+  `process_calendars_window_defines_defaults_assigns_and_removes_calendars_in_one_undo_step` opens Process > Calendars, checks the empty
+  list and default line, defines a performer, saves `Day shift` (one undo step), toggles the default checkbox (one undo step), saves the
+  matrix choice (one undo step) and deletes the calendar (one undo step, default and reference cleared). The ribbon tests check the new
+  commands' ids, labels, icons and grouping.
 - The MCP test `simulate_page_runs_from_shape_data_and_changes_nothing` imports a BPMN file, checks the error result naming the start shape when
   the trigger count is missing, sets Shape Data through the tool, checks the Level 1 and Level 2 JSON, defines a performer and sets
   `SIM_Resource` to run Level 3 (`level: "resources"`) with queued makespan 15, busy 15, utilisation 100%, acquisitions 3 and wait max 10,
@@ -590,20 +613,20 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   the same, and the refused arguments and pages. It also checks `totalWait` 15 and wait std dev `sqrt(50/3)` in the three-token queue run
   and a dated calendar run (`SIM_StartDate` `2024-01-05 16:00`, holiday 2024-01-08, makespan 5340, available/busy 120, bad date error on
   the start shape), plus `bpmn_calendars_work_over_mcp` for the four calendar tools; MCP has 52 tests and 139 tools. The Process >
-  Simulate frame test covers Level 3 results, a resource tab and Level 4 Calendars; the full app test suite passes (444 + 1 + 5); there is
-  no release build or manual click test yet.
+  Simulate and Process > Calendars frame tests cover Levels 3-4 and the calendar editor; the full app test suite passes (445 + 1 + 5);
+  there is no release build or manual click test yet.
 - Not run: the app was not looked at by hand (no release build was opened), and the Export CSV dialog was not clicked in a test (its CSV text
   is checked directly). Nothing was compared with Bizagi Modeler or any other simulator. The distribution tests are unit tests with fixed seeds;
   no timing of the machine is asserted.
 
 ## Limits of this step
 
-- Levels 1 and 2, all four Level 3 resource slices (SIM-30 complete) and the first three Level 4 calendar slices (SIM-31: weekly/daily/
+- Levels 1 and 2, all four Level 3 resource slices (SIM-30 complete) and all four Level 4 calendar slices (SIM-31 complete: weekly/daily/
   monthly/yearly calendars, named definitions with default fallback, start date/time, holidays, 24/7 default, queueing/work skipping
-  closed periods, available time and calendar text); named scenarios, replications, animation and BPSim interchange are later phases and
-  are described here only as the ladder they will follow.
-- The window has no parameter editor, no seed field, no saved scenarios and no calendar editor yet; `SIM_StartDate` is set as a Shape Data
-  row on a start event, and MCP has the one `simulate_page` tool.
+  closed periods, available time and calendar text, Process > Calendars window); named scenarios, replications, animation and BPSim
+  interchange are later phases and are described here only as the ladder they will follow.
+- The windows have no parameter editor, no seed field and no saved scenarios; `SIM_StartDate` is set as a Shape Data row on a start event,
+  and MCP has the one `simulate_page` tool.
 - Level 3 resources come from Performers metadata with configurable count and fixed/hourly costs; timed activities claim AND/OR
   requirement groups with quantities via `SIM_Resource` (or `BPMN_Performers`); activity fixed cost via `SIM_ActivityCost`; no currency
   unit; `SIM_ResourceCount`/`SIM_ResourceCost` Shape Data rows are not read. Shared FIFO waiting is strict head-of-line (a front request
@@ -617,9 +640,9 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   form, partial holiday or extra open exception; work pauses when any held resource is closed, so activity `service`/`throughput` are
   wall-clock elapsed minutes while `busy_time` counts only common open working minutes; timers stay wall-clock; `available_time` is open
   minutes up to the horizon times capacity. Calendars are assigned on performer definitions, inline or by named model calendar definition
-  with a default fallback; there is no calendar editor window and BPSim iCalendar is not built. The calendar overlap validation checks 28
-  years from the start. See [100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md) and
-  [102](102-simulation-calendar-definitions.md).
+  with a default fallback, and edited in Process > Calendars; BPSim iCalendar is not built. The calendar overlap validation checks 28 years
+  from the start. See [100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md),
+  [102](102-simulation-calendar-definitions.md) and [103](103-calendar-editor-window.md).
 - All page processes with content are simulated together; a page with several unrelated processes now needs a trigger count on every start
   event. Message, signal and link matching covers intermediate events and message flows between message throw and catch events; message
   start/end events, send/receive tasks, message boundary events and message/signal event sub-process starts are not matched yet. Signal

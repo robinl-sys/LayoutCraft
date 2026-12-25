@@ -108,4 +108,52 @@ impl Engine {
         meta.version = 1;
         self.write_bpmn_meta(&meta, true)
     }
+
+    /// Set the calendar of one performer to a named calendar definition (by id or name), or clear it with None/empty so the performer
+    /// falls back to the default calendar (or 24/7). ONE undo step; a refused call changes nothing.
+    pub fn set_bpmn_performer_calendar(&mut self, performer: &str, calendar: Option<&str>) -> Result<(), String> {
+        self.set_bpmn_performer_calendars(&[(performer.to_string(), calendar.map(str::to_string))])
+    }
+
+    /// Set the calendars of several performers in one undo step (the calendar editor matrix): each entry is a performer id or name and
+    /// a calendar definition id or name, or None/empty to clear it. Unknown performers or calendars are refused and change nothing.
+    pub fn set_bpmn_performer_calendars(&mut self, assignments: &[(String, Option<String>)]) -> Result<(), String> {
+        if assignments.is_empty() {
+            return Ok(());
+        }
+        let mut meta = self.bpmn_meta();
+        let mut resolved: Vec<(String, Option<String>)> = Vec::new();
+        for (key, calendar) in assignments {
+            let performer = meta
+                .performers
+                .iter()
+                .find(|def| def.id == *key || def.name.eq_ignore_ascii_case(key.trim()))
+                .ok_or_else(|| format!("no performer \"{key}\""))?;
+            if resolved.iter().any(|(id, _)| id == &performer.id) {
+                return Err(format!("the performer \"{}\" is assigned more than once", performer.name.trim()));
+            }
+            let wanted = match calendar.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+                Some(reference) => {
+                    let def = find_calendar(&meta, reference).ok_or_else(|| format!("no calendar \"{reference}\""))?;
+                    Some(def.id.clone())
+                }
+                None => None,
+            };
+            resolved.push((performer.id.clone(), wanted));
+        }
+        let mut changed = false;
+        for (id, wanted) in resolved {
+            if let Some(performer) = meta.performers.iter_mut().find(|def| def.id == id) {
+                if performer.calendar != wanted {
+                    performer.calendar = wanted;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        meta.version = 1;
+        self.write_bpmn_meta(&meta, true)
+    }
 }

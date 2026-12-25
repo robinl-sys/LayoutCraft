@@ -47,6 +47,7 @@ mod shortcuts;
 mod bpmn_docs_ui;
 mod bpmn_props_ui;
 mod bpmn_performers_ui;
+mod bpmn_calendars_ui;
 mod model_docs_ui;
 mod simulation_ui;
 mod staging;
@@ -9387,6 +9388,74 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(csv.contains("Mo-Fr 08:00-17:00"), "{csv}");
     }
 
+    /// Process > Calendars defines named simulation calendars, sets the default, assigns calendars to performers and deletes one,
+    /// each accepted edit in one undo step (docs/103-calendar-editor-window.md).
+    #[test]
+    fn process_calendars_window_defines_defaults_assigns_and_removes_calendars_in_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::BpmnCalendars));
+        driver.frames(3);
+        assert!(driver.app.bpmn_calendars.open, "the window is shown");
+        assert!(!driver.texts("BPMN Calendars").is_empty(), "the window has its title");
+        assert!(!driver.texts("No calendar definitions yet.").is_empty(), "an empty model is explained");
+        assert!(!driver.texts("Default: none (blank calendars are 24/7)").is_empty(), "the default line names 24/7 when none is set");
+
+        let doctor: serde_json::Value = serde_json::from_str(
+            &driver.app.engine.define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role"})).expect("the performer is defined"),
+        )
+        .expect("performer JSON");
+        let doctor_id = doctor["id"].as_str().expect("performer id").to_string();
+        driver.frames(3);
+        assert!(!driver.texts("Doctor").is_empty(), "the performer matrix lists the Doctor");
+
+        driver.app.bpmn_calendars.calendar_form = Some(crate::bpmn_calendars_ui::CalendarForm {
+            id: None,
+            name: "Day shift".to_string(),
+            description: "Office hours".to_string(),
+            availability: "Mo-Fr 08:00-17:00".to_string(),
+        });
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let save = *driver.texts("Save calendar").first().expect("the Save calendar button");
+        driver.click(save.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving a calendar definition is one undo step");
+        let page = driver.app.engine.bpmn_calendars_page();
+        assert_eq!(page.definitions.len(), 1);
+        assert_eq!(page.definitions[0].name, "Day shift");
+        let day_id = page.definitions[0].id.clone();
+        assert!(!driver.texts("Calendar \"Day shift\" saved.").is_empty(), "the window confirms the save");
+
+        let default_label = *driver.texts("Default calendar").first().expect("the default checkbox label");
+        driver.click(default_label.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 2, "making the calendar default is one undo step");
+        assert_eq!(driver.app.engine.bpmn_calendars_page().default_calendar.as_deref(), Some(day_id.as_str()));
+        assert!(!driver.texts("Default calendar: Day shift").is_empty(), "the default line names the chosen calendar");
+
+        let draft = driver.app.bpmn_calendars.performer_drafts.iter_mut().find(|(id, _)| id == &doctor_id).expect("the Doctor row");
+        draft.1 = day_id.clone();
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let save_assignments = *driver.texts("Save assignments").first().expect("the Save assignments button");
+        driver.click(save_assignments.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving the performer matrix is one undo step");
+        let performers = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert_eq!(performers.definitions.iter().find(|def| def.id == doctor_id).unwrap().calendar.as_deref(), Some(day_id.as_str()));
+
+        let delete = *driver.texts("Delete calendar").first().expect("the Delete calendar button");
+        driver.click(delete.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 2, "deleting a calendar is one undo step");
+        assert!(driver.app.engine.bpmn_calendars_page().definitions.is_empty());
+        assert_eq!(driver.app.engine.bpmn_calendars_page().default_calendar, None);
+        let performers = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert!(performers.definitions.iter().find(|def| def.id == doctor_id).unwrap().calendar.is_none());
+        assert!(!driver.texts("No calendar definitions yet.").is_empty(), "the empty list is shown again");
+    }
+
     /// Process > Documentation edits process and element documentation and typed extended attributes, saves all edited
     /// documentation in one undo step, saves definitions and values, and shows the attributes in the window.
     #[test]
@@ -13223,6 +13292,8 @@ struct LayoutCraftApp {
     bpmn_props: bpmn_props_ui::BpmnPropsWindow,
     /// The Process > Performers window (docs/84-bpmn-performers.md).
     bpmn_performers: bpmn_performers_ui::BpmnPerformersWindow,
+    /// The Process > Calendars window (docs/103-calendar-editor-window.md).
+    bpmn_calendars: bpmn_calendars_ui::BpmnCalendarsWindow,
     /// The model documentation wizard (pages, order, title, style; docs/86-bpmn-model-docs.md).
     model_docs: model_docs_ui::ModelDocsWindow,
     page_setup_size: (f64, f64),
@@ -13558,6 +13629,7 @@ impl LayoutCraftApp {
             bpmn_docs: bpmn_docs_ui::BpmnDocsWindow::default(),
             bpmn_props: bpmn_props_ui::BpmnPropsWindow::default(),
             bpmn_performers: bpmn_performers_ui::BpmnPerformersWindow::default(),
+            bpmn_calendars: bpmn_calendars_ui::BpmnCalendarsWindow::default(),
             model_docs: model_docs_ui::ModelDocsWindow::default(),
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
@@ -18713,6 +18785,7 @@ impl LayoutCraftApp {
             N::BpmnDocs => Action::BpmnDocs,
             N::BpmnProps => Action::BpmnProps,
             N::BpmnPerformers => Action::BpmnPerformers,
+            N::BpmnCalendars => Action::BpmnCalendars,
             N::Spelling => Action::SpellCheck,
             N::Compare => Action::Compare,
             N::Reports => Action::Reports,
@@ -24441,6 +24514,12 @@ impl eframe::App for LayoutCraftApp {
                 self.status = i18n::tr("bpmnperformers.saved");
             }
         }
+        if self.bpmn_calendars.open {
+            let outcome = bpmn_calendars_ui::show(&ctx, &mut self.bpmn_calendars, &mut self.engine, self.page_index);
+            if outcome.changed {
+                self.status = i18n::tr("bpmncalendars.saved");
+            }
+        }
         if self.model_docs.open {
             model_docs_ui::show(&ctx, &mut self.model_docs, &self.engine);
         }
@@ -26031,6 +26110,9 @@ impl LayoutCraftApp {
             Some(Action::BpmnPerformers) => {
                 self.bpmn_performers.open = true;
             }
+            Some(Action::BpmnCalendars) => {
+                self.bpmn_calendars.open = true;
+            }
             Some(Action::ZoomIn) => {
                 self.zoom = (self.zoom * 1.25).min(16.0);
                 self.fit_pending = false;
@@ -26320,6 +26402,8 @@ enum Action {
     BpmnProps,
     /// Show the BPMN performers and resources window.
     BpmnPerformers,
+    /// Show the BPMN simulation calendars window.
+    BpmnCalendars,
     Compare,
     Reports,
     Borders,

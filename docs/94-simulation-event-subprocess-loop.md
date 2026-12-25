@@ -61,6 +61,7 @@ sample.
 - `SIM_LoopCount` is our product rule because the manual does not define how a standard-loop condition is evaluated; BPMN
   `loopCondition`/`loopMaximum` expressions are not evaluated.
 - Event sub-process triggers are timer waits from the run start; message/error/signal/conditional event sub-process starts wait for
-  event matching (SIM-24). Event sub-process throughput time starts at the trigger time, and cancelled tokens are not counted as
+  event matching by a later slice (message/signal/link intermediate events are built in
+  [95](95-simulation-message-signal-link.md)). Event sub-process throughput time starts at the trigger time, and cancelled tokens are not counted as
   finished or unfinished.
 - Not tried by hand in the app or compared with Bizagi Modeler; results are estimates from one seeded run.

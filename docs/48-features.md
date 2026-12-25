@@ -355,6 +355,24 @@ the rules, the supported and unsupported constructs and the result fields.
   loop condition/`loopMaximum` are not evaluated; SIM-23 is complete with documented refusals; see
   [94](94-simulation-event-subprocess-loop.md).
 
+## Process simulation: message, signal and link event matching (docs/95, SIM-24)
+
+2026-12-25. SIM-24: all page processes (pools) are simulated together, with message, signal and link intermediate events matched by flow or key.
+
+- **Engine:** `layoutcraft-sim` adds `ProcessGraph::from_processes`, `simulate_level1_processes` and `simulate_level2_processes`; all page
+  processes with content are simulated together and collaboration message flows are counted in `flows`. Intermediate message throw/catch
+  events match by outgoing message flow or key (message reference, event name, id), queue messages sent before a catch arrives, and report
+  waiting tokens as `waiting for a message`; signal throws broadcast to currently waiting catches of the same name (`waiting for a signal`);
+  link throws jump to the same-named link catch. Missing/ambiguous pairs and message flows with wrong endpoints are refused with plain
+  `InvalidModel`/`Unsupported` findings naming the event; message/signal/link events take no `SIM_Duration`. `Engine::simulate_page` passes
+  all processes and message flows and notes how many were simulated together.
+- **Hosts:** no new Shape Data rows or MCP tools; tool count stays 135.
+- **Tests:** new `layoutcraft-sim/tests/events.rs` (link jump, missing pairs, signal broadcast, two-pool message flow Levels 1 and 2) and
+  `layoutcraft-engine/tests/simulation.rs` two-pool collaboration and missing message pair from Shape Data.
+- **Limits:** intermediate message/signal/link events only; message start/end events, send/receive tasks, message boundary events and
+  message/signal event sub-process starts are not matched yet; signals are not queued when no catch is waiting; link keys need one catch;
+  see [95](95-simulation-message-signal-link.md).
+
 ## BPMN documentation and typed extended attributes (docs/80)
 
 2026-12-24. Process > Documentation (ribbon command **Documentation**, id `bpmnDocs`, Process > Verify) opens a window for the BPMN process

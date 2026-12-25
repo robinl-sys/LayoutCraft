@@ -1,6 +1,6 @@
 # 79. Process simulation: scope and decisions
 
-Status: scope decision, Level 1 and Level 2 engine core, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23. Local note for the repository;
+Status: scope decision, Level 1 and Level 2 engine core, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23; message, signal and link event matching added 2026-12-25 ([95](95-simulation-message-signal-link.md)), completing SIM-24. Local note for the repository;
 the analysis that led here is in the private analysis workspace (not part of this repository). This note states what is built, what is
 decided, what is not built and how the feature is named. Suggestions about later phases are marked as later; the built sections describe code
 that exists.
@@ -14,13 +14,15 @@ the same input and seed (rule 8). The engine calls it from `layoutcraft-engine/s
 
 Built:
 
-- **The process graph** (`graph.rs`): built from `layoutcraft_bpmn::model::Process`, keeping element ids and names; it decides which BPMN
-  constructs are simulated and refuses the others with a plain error naming the element.
+- **The process graph** (`graph.rs`): built from one or more `layoutcraft_bpmn::model::Process` values and their collaboration message flows,
+  keeping element ids and names; it decides which BPMN constructs are simulated, matches message/signal/link event keys and refuses the
+  others with a plain error naming the element.
 - **Level 1, process validation** (`level1.rs`): tokens generated at the top-level start events travel through tasks, gateways and events; the
   result counts what passed through every sequence flow, activity and end event, how many tokens finished and where tokens stopped. Routing at
   an exclusive gateway uses the seeded generator and the probabilities of its outgoing flows; an inclusive gateway selects one or more ways out
   by activation probability and its join waits for the selected branches of the same activation group; an event-based gateway chooses one
-  catching-event route by probabilities (equal shares when unset).
+  catching-event route by probabilities (equal shares when unset). Message events match across pools by message flow or key; signal throws
+  broadcast to waiting catches of the same name; link throws jump to the matching link catch; missing pairs are refused.
 - **Level 2, time analysis** (`level2.rs`): a discrete-event queue over simulated minutes. Tokens arrive at the start events and at an interval;
   activities take a sampled service time, intermediate events take an optional timer/event delay, an event-based gateway chooses the catching
   event with the shortest wait, timer boundary events interrupt or run beside their host activity, a top-level timer event sub-process runs
@@ -37,13 +39,13 @@ Built:
   drawing.
 - **MCP tool** (`simulate_page` in `layoutcraft-mcp`): runs the same engine call for a page with the level, seed and limits as arguments and
   returns the run as JSON; an error finding is an `isError` result naming its rule and shape.
-- **Tests:** unit tests in `rng.rs` and `distribution.rs`, integration tests in `tests/level1.rs` and `tests/level2.rs` on hand-written BPMN
-  processes of our own, eleven engine tests in `layoutcraft-engine/tests/simulation.rs` on hand-drawn and imported pages with Shape Data, an
-  app frame test in `layoutcraft-app` and an MCP test in `layoutcraft-mcp`.
+- **Tests:** unit tests in `rng.rs` and `distribution.rs`, integration tests in `tests/level1.rs`, `tests/level2.rs` and `tests/events.rs` on
+  hand-written BPMN processes of our own, twelve engine tests in `layoutcraft-engine/tests/simulation.rs` on hand-drawn and imported pages with
+  Shape Data, an app frame test in `layoutcraft-app` and an MCP test in `layoutcraft-mcp`.
 
 Not built yet: resources and cost (Level 3), calendars (Level 4), named scenarios and what-if comparison with saved scenarios, a seed field in
 the window, canvas animation, BPSim import or export, and translation of the engine's simulation messages (new messages show in English until
-added to the engine tables). SIM-23 is complete in three slices: inclusive gateway and intermediate-event delays ([92](92-simulation-inclusive-gateway.md)), event-based gateway and timer boundary events ([93](93-simulation-event-gateway-boundary.md)), and top-level timer event sub-processes and standard loops ([94](94-simulation-event-subprocess-loop.md)). Parallel event-based gateways, complex gateways, multi-instance markers, transaction and ad-hoc sub-processes, non-timer boundary events, boundaries on expanded sub-processes, event sub-processes inside embedded sub-processes and non-timer event sub-processes remain explicit refusals; message/signal/link matching starts SIM-24.
+added to the engine tables). SIM-23 is complete in three slices: inclusive gateway and intermediate-event delays ([92](92-simulation-inclusive-gateway.md)), event-based gateway and timer boundary events ([93](93-simulation-event-gateway-boundary.md)), and top-level timer event sub-processes and standard loops ([94](94-simulation-event-subprocess-loop.md)). SIM-24 is built ([95](95-simulation-message-signal-link.md)): message events and message flows across pools, signal broadcast and link throw/catch pairs by name, and missing-pair validation. Parallel event-based gateways, complex gateways, multi-instance markers, transaction and ad-hoc sub-processes, non-timer boundary events, boundaries on expanded sub-processes, event sub-processes inside embedded sub-processes and non-timer event sub-processes remain explicit refusals; the next simulation items are SIM-30/31/40/41/42/44.
 
 ## Naming and wording
 
@@ -81,7 +83,7 @@ BPMN element id. `Engine::simulate_page` reads them from Shape Data rows on the 
 | `SIM_TriggerCount` | Top-level start event | Whole number, at least 1 | `Parameters::trigger_counts` | `triggerCount` |
 | `SIM_Probability` | Sequence flow out of an exclusive, inclusive or event-based gateway (Validation for event-based) | Percent, 0 to 100 (exclusive share, inclusive activation probability or Validation route share) | `Parameters::probabilities` | `probability` |
 | `SIM_InterArrival` | Top-level start event (Level 2) | Distribution text in minutes, or a bare number of minutes | `Parameters::inter_arrivals` | `interTriggerTimer` |
-| `SIM_Duration` | Task, call activity, empty embedded sub-process, intermediate event, timer boundary event or event sub-process start event (Level 2; optional on intermediate events, required on timer boundary events and event sub-process start events) | Distribution text in minutes | `Parameters::durations` | `processingTime` |
+| `SIM_Duration` | Task, call activity, empty embedded sub-process, timer/plain intermediate event, timer boundary event or event sub-process start event (Level 2; optional on timer/plain intermediate events, required on timer boundary events and event sub-process start events; refused on message/signal/link events) | Distribution text in minutes | `Parameters::durations` | `processingTime` |
 | `SIM_LoopCount` | Activity with a standard loop marker (Levels 1 and 2; required) | Whole number, at least 1 | `Parameters::loop_counts` | (our product rule; no BPSim equivalent) |
 | `SIM_Resource`, `SIM_ResourceCount`, `SIM_ResourceCost` (Level 3) | Activity, resource definition | Text, whole number, cost | Later | `role`, `quantity`, `unitCost` |
 | `SIM_Calendar` (Level 4) | Resource definition | Availability text | Later | iCalendar in BPSim; our own text first |
@@ -171,6 +173,12 @@ the event queue (Level 2), so the same model, parameters and seed give identical
 - **Event-based gateway.** One outgoing catching-event route is chosen by the probability rules above; the target catching event is entered
   and leaves along its outgoing flows (its definition does not delay or wait at Validation). Timer boundary events are refused at Validation
   because there is no time to place the timer.
+- **Message, signal and link events.** Intermediate message throw events send one message along each outgoing message flow (counting that
+  flow) or, with no message flow, to every message catch event with the same key (message reference, event name or id), then continue along
+  their outgoing flows. A message catch consumes a pending message or waits. Signal throws broadcast to every waiting signal catch token with
+  the same key and then continue; a signal with no waiting catch is lost. Link throws jump to the matching link catch at once. Missing or
+  ambiguous pairs are refused before tokens move; tokens still waiting at the end are unfinished with reason `waiting for a message` or
+  `waiting for a signal`. Message, signal and link events take no `SIM_Duration`.
 - **Parallel gateway.** Arriving along one incoming flow (or with a single incoming flow) a token leaves along every outgoing flow. With several
   incoming flows the gateway waits until one token has arrived on each incoming flow, then consumes one from each and fires one token along
   every outgoing flow. Tokens waiting for the other ways in are not lost; when the run ends they are reported as unfinished at the gateway.
@@ -211,6 +219,11 @@ the event queue (Level 2), so the same model, parameters and seed give identical
   evaluated. Its `SIM_Duration` is sampled independently for each iteration and the activity's service time is their sum. The activity's
   `tokens` is the number of token entries (one per token), and its `service` and `throughput` statistics are the total of all iterations.
   A timer boundary on the same activity can interrupt the whole loop. A standard loop on an expanded sub-process with content is refused.
+- **Message, signal and link events.** The matching rules of Level 1 hold with times: a message sent before a catch token arrives is queued
+  for that catch; a message throw releases a waiting catch at the throw time (the catch token continues along its outgoing flows at that
+  time), and a signal throw releases all waiting catches at the throw time; a link throw schedules the matching link catch at the same
+  simulated time. Message flow traversal is counted like a sequence flow (`flows` includes message flows). Waiting catch tokens still waiting
+  at the end are unfinished with reason `waiting for a message` or `waiting for a signal`.
 - **Timer event sub-process.** A top-level sub-process with `triggeredByEvent="true"` needs exactly one timer start event; its start
   event's `SIM_Duration` is the wait from the run start. A non-interrupting start (`isInterrupting="false"`) spawns an event sub-process
   token at the trigger time while the main flow continues; an interrupting start (the default when absent) cancels the other active
@@ -245,17 +258,18 @@ the event queue (Level 2), so the same model, parameters and seed give identical
 | Call activity | Plain activity, with a note that the called process is not simulated; duration required at Level 2 |
 | Embedded sub-process (with content) | Simulated in its parent; no time of its own at Level 2 |
 | Embedded sub-process (empty) | Plain activity; duration required at Level 2 |
-| Intermediate catch and throw events | Pass-through activity; optional `SIM_Duration` delay at Level 2 (timer wait or event processing time); event definitions do not match messages/signals yet |
+| Intermediate catch and throw events | Timer/plain events pass through with optional `SIM_Duration` delay at Level 2 (timer wait or event processing time); message events match by message flow or key, signal events broadcast/wait by name, link throw jumps to the same-named link catch; message/signal/link events take no duration; waiting catches reported unfinished; missing/ambiguous pairs refused |
 | End events (any definition) | Token finishes; a definition is noted and treated as plain |
 | Exclusive gateway | One way out by probability and default flow |
 | Inclusive gateway | Split takes one or more ways out by activation probability (default fallback); join waits for the selected branches of the same activation group and passes unselected branches by; nested inclusive splits refused |
 | Parallel gateway | Split on every way out; join waits for one token on every way in |
 | Sequence flow | Traversed and counted |
+| Message flow between pools | All page processes with content are simulated together; a message throw sends along its message flows, counts each message flow in `flows`, and delivers to the target message catch event; ends must be a message throw event and a message catch event |
 | Data objects, data store references, text annotations, associations, groups, lanes | Ignored: no effect on the token flow |
 | Boundary event | Timer boundary events on timed activities at Level 2 (interrupting/non-interrupting, `SIM_Duration` wait); refused at Level 1; boundary on expanded sub-process and non-timer definitions refused |
 | Event-based gateway (exclusive) | Level 1 one catching-event route by probability/equal split; Level 2 target with shortest sampled `SIM_Duration` wait (missing 0, ties model order); targets must be catching events with a definition |
 | Parallel event-based gateway, complex gateway | Refused: unsupported |
-| Event sub-process (`triggeredByEvent`) | Top-level timer event sub-process at Level 2 with one timer start event (`SIM_Duration` wait); interrupting cancels other active tokens, non-interrupting spawns a token; refused at Validation; nested, non-timer, multi-start and flow-touching event sub-processes refused |
+| Event sub-process (`triggeredByEvent`) | Top-level timer event sub-process at Level 2 with one timer start event (`SIM_Duration` wait); interrupting cancels other active tokens, non-interrupting spawns a token; refused at Validation; nested, non-timer (including message/signal starts), multi-start and flow-touching event sub-processes refused |
 | Ad-hoc sub-process, transaction sub-process | Refused: unsupported |
 | Standard loop marker on an activity | `SIM_LoopCount` repeats the activity (required, >=1): Level 1 counts executions, Level 2 sums independently sampled durations; loop condition not evaluated; refused on expanded sub-processes |
 | Multi-instance marker on an activity | Refused: unsupported |
@@ -280,11 +294,11 @@ model. `Engine::simulate_page` wraps the chosen one in `SimulationResults::Valid
 | `finished_tokens` | Tokens that reached a top-level end event |
 | `unfinished_tokens` | Tokens that stopped at a dead end or wait at a parallel join |
 | `all_finished` | `unfinished_tokens == 0` |
-| `flows` | Per sequence flow: id, name, source id, target id, `tokens` traversed. A flow is activated when `tokens > 0` |
+| `flows` | Per sequence flow and message flow: id, name, source id, target id, `tokens` traversed (message flows count messages sent). A flow is activated when `tokens > 0` |
 | `activities` (Level 1) | Per task, sub-process, call activity and intermediate event: id, name, BPMN element name (`kind`), `tokens` entered |
 | `activities` (Level 2) | Same rows plus `wait`, `service` and `throughput` statistics (count, min, max, mean, sum), each empty when no token entered. A sub-process container shows zero time; an intermediate event shows its optional delay (zero when no `SIM_Duration` row); a standard-loop activity's service is the sum of its iterations; cancelled activities record elapsed time |
 | `end_events` | Per end event (including sub-process and event sub-process end events): id, name, `tokens` reached |
-| `stuck` | Only elements with unfinished tokens: id, name, `tokens`, `reason` (`no outgoing flow`, `waiting at a parallel join` or `waiting at an inclusive join`) |
+| `stuck` | Only elements with unfinished tokens: id, name, `tokens`, `reason` (`no outgoing flow`, `waiting at a parallel join`, `waiting at an inclusive join`, `waiting for a message` or `waiting for a signal`) |
 | `notes` | Things that were done in a plain way: a call activity treated as an activity, an end event with a definition treated as plain |
 | `throughput` (Level 2) | Statistics of finished tokens' throughput time; empty when no token finished |
 | `makespan` (Level 2) | Simulated minutes at the last finish at a top-level end event; empty when no token finished |
@@ -298,8 +312,9 @@ Whether everything finished is `all_finished`, which is true only when no token 
 
 - Reads the page through `export_bpmn` and reads that text back with `layoutcraft_bpmn::read`, so the simulated model is the one the page
   exports; a hand-drawn page needs no `.bpmn` file on disk. Nothing is written or changed on the page.
-- Picks the first process of the page that has nodes or flows; when the page has several, a note says which one was simulated and how many
-  there are. Flow nodes inside embedded sub-processes and their flows are included.
+- Simulates every process of the page that has nodes or flows together (all pools), connected by collaboration message flows; when the page
+  has several processes, a `process-chosen` note says how many processes and message flows were simulated together. Flow nodes inside
+  embedded sub-processes, event sub-processes and their flows are included, and message flows are graph flows in `flows`.
 - A page with no BPMN stencil shapes (or no process with content) is not an `Err`: the run has no results and one error finding, rule
   `no-process`, with the plain message that the page has no BPMN process to simulate and that the process is drawn with the BPMN stencil. Only a
   missing document or page, or an export or read failure other than "no BPMN stencil shapes", returns `Err`.
@@ -307,8 +322,8 @@ Whether everything finished is `all_finished`, which is true only when no token 
   and `SimulationOptions::time()` give the defaults, and `Default` is Validation.
 - `SimulationRun` has the level, the seed, `results` (`None` when an error finding stopped the run) and `issues`: findings with `severity`
   (`error` or `note`), a short `rule`, a `message` and the `shape` (shape or connector id on the page) when there is one. Error rules:
-  `no-process`, `invalid-parameter`, `unsupported`, `invalid-model`, `limit`. Note rules: `export`, `process-chosen`, `unused-parameter`,
-  `simulation-note`.
+  `no-process`, `invalid-parameter`, `unsupported`, `invalid-model`, `limit`. Note rules: `export`, `process-chosen` (several processes),
+  `unused-parameter`, `simulation-note`.
 - A missing parameter or a bad Shape Data value is therefore reported with the shape or connector it is on, ready for a host to select it and
   list it as missing data.
 - `SimulationRun::to_json` gives `{level, seed, results (null when an error stopped it), issues}` with camelCase fields; each issue is
@@ -365,8 +380,8 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 
 ## Tests and evidence
 
-- `cargo test -p layoutcraft-sim` runs 63 tests: 12 unit tests for the generator, the distribution text form and sampling; 33 integration tests
-  for Level 1 (`tests/level1.rs`) and 18 for Level 2 (`tests/level2.rs`) on hand-written BPMN processes of our own.
+- `cargo test -p layoutcraft-sim` runs 68 tests: 12 unit tests for the generator, the distribution text form and sampling; 5 event-matching
+  tests (`tests/events.rs`), 33 for Level 1 (`tests/level1.rs`) and 18 for Level 2 (`tests/level2.rs`) on hand-written BPMN processes of our own.
 - Level 1 fixtures are worked out by hand where the route is deterministic (single path, parallel split and join, inclusive split and join
   taking every activated flow, inclusive join not waiting for an unselected branch, inclusive default fallback and probability refusals,
   nested inclusive split refusal, event-based gateway equal split/forced route and invalid targets, parallel event-based refusal, timer
@@ -386,12 +401,18 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   event sub-process timer duration is refused; a seeded distribution run repeats for the same seed and differs for another; missing and
   invalid durations and inter-arrivals, the time limit, the token limit, the step limit, an embedded sub-process and an empty one, and
   intermediate and call activities are each covered.
-- `cargo test -p layoutcraft-engine --test simulation` runs 11 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
+- Event-matching fixtures (`tests/events.rs`): a link throw jumps to the same-named link catch (2 tokens), missing signal throw, message
+  catch and link catch pairs each give a plain `InvalidModel`, a signal throw broadcasts to both waiting catches beside the thrower (2
+  triggers + 1 parallel fork = 3 created and 3 finished), a two-pool message flow carries the token across pools at Level 1 (every sequence
+  flow and the message flow 1 token, matching by name works without a flow too), and a Level 2 message flow releases a waiting catch at
+  minute 0 with a 5-minute makespan.
+- `cargo test -p layoutcraft-engine --test simulation` runs 12 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
   levels; Level 2 reads duration and inter-arrival text from Shape Data; inclusive gateway probabilities, intermediate-event delays,
   event-based gateway catches, timer boundary waits, standard-loop `SIM_LoopCount` and event sub-process timer waits are read from Shape
-  Data; a missing row or a bad value is reported with the shape it is about; a blank page gets the plain no-BPMN message; a Shape Data edit
-  changes the result and undoes in one step; an imported BPMN drawing reads its Shape Data; unknown or higher-level rows are notes, not
-  errors.
+  Data; a two-pool collaboration with a message flow simulates both processes together with the message flow counted, and a missing message
+  pair is reported as an `invalid-model` finding with the catch shape; a missing row or a bad value is reported with the shape it is about; a
+  blank page gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one step; an imported BPMN drawing reads its
+  Shape Data; unknown or higher-level rows are notes, not errors.
 - The app frame test `process_simulate_window_runs_the_page_from_shape_data_and_selects_a_missing_shape` (in `layoutcraft-app/src/main.rs`)
   opens the window from the action, checks the plain no-BPMN message, loads a public fixture, checks the missing trigger count in words and
   selects the start shape through the named link, checks that Run shows the Level 1 summary and table, checks the CSV text, adds a duration,
@@ -409,7 +430,10 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 - Levels 1 and 2 only; Levels 3 and 4, named scenarios, animation and BPSim interchange are later phases and are described here only as the
   ladder they will follow.
 - The window has no parameter editor, no seed field, no saved scenarios and no Levels 3 or 4 yet; MCP has the one `simulate_page` tool.
-- One process (the first with content) is simulated per page; message flows between pools and other processes are not simulated.
+- All page processes with content are simulated together; a page with several unrelated processes now needs a trigger count on every start
+  event. Message, signal and link matching covers intermediate events and message flows between message throw and catch events; message
+  start/end events, send/receive tasks, message boundary events and message/signal event sub-process starts are not matched yet. Signal
+  broadcasts are not queued when no catch is waiting. See [95](95-simulation-message-signal-link.md).
 - The probability, joining and timing rules above are LayoutCraft's own product definition, not BPMN execution semantics. Level 2 assumes
   unlimited activity capacity, so waiting time at an activity is zero until resources arrive in Level 3.
 - Inclusive join synchronization tracks one activation group per token and counts selected flows that can reach the join in the graph; nested
@@ -417,10 +441,13 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   join token waiting (reported stuck) rather than guessing. See [92](92-simulation-inclusive-gateway.md).
 - Event-based gateway support is exclusive only (parallel event-based refused); its Validation probabilities are refused at Level 2 and
   Level 2 waits come from `SIM_Duration` on the catching events (missing = 0). Timer boundary events cover timed activities only; boundaries
-  on expanded sub-processes and non-timer boundary definitions wait for SIM-24 or a later slice. See [93](93-simulation-event-gateway-boundary.md).
+  on expanded sub-processes and non-timer boundary definitions wait for a later slice. See [93](93-simulation-event-gateway-boundary.md).
 - Event sub-process support is top-level timer event sub-processes only (one timer start event, wait from the run start; interrupting or
-  non-interrupting), with message/error/signal/conditional event sub-process starts waiting for SIM-24; event sub-processes inside
+  non-interrupting), with message/error/signal/conditional event sub-process starts waiting for a later slice; event sub-processes inside
   embedded sub-processes are refused. Standard loops repeat by `SIM_LoopCount`; the BPMN loop condition is not evaluated and an expanded
   sub-process cannot loop. See [94](94-simulation-event-subprocess-loop.md).
+- SIM-24 message/signal/link matching is a product definition: message flows must connect message throw to message catch events, name/key
+  matching is exact, signals are broadcast without queueing, links need exactly one catch per name, and tokens carry no data. See
+  [95](95-simulation-message-signal-link.md).
 - The engine's simulation messages are not translated in the German and Spanish engine tables yet (the window's own labels are).
 - Nothing in this note claims BPMN or BPSim conformance, and results are estimates from a seeded sample.

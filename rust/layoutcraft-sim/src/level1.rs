@@ -7,9 +7,9 @@
 //! instead of hanging.
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use layoutcraft_bpmn::model::Process;
+use layoutcraft_bpmn::model::{MessageFlow, Process};
 
-use crate::graph::{NodeKind, ProcessGraph};
+use crate::graph::{EventBehavior, FlowKind, NodeKind, ProcessGraph};
 use crate::rng::Rng;
 use crate::{Error, Note, Parameters};
 
@@ -101,9 +101,19 @@ pub struct Level1Results {
     pub notes: Vec<Note>,
 }
 
-/// Runs Level 1 (process validation) on `process` with `parameters` and `options`.
+/// Runs Level 1 (process validation) on one `process` with `parameters` and `options`.
 pub fn simulate_level1(process: &Process, parameters: &Parameters, options: &Level1Options) -> Result<Level1Results, Error> {
-    let graph = ProcessGraph::from_process(process)?;
+    simulate_level1_processes(&[process], &[], parameters, options)
+}
+
+/// Runs Level 1 (process validation) on one or more `processes` connected by `message_flows`.
+pub fn simulate_level1_processes(
+    processes: &[&Process],
+    message_flows: &[&MessageFlow],
+    parameters: &Parameters,
+    options: &Level1Options,
+) -> Result<Level1Results, Error> {
+    let graph = ProcessGraph::from_processes(processes, message_flows)?;
     if let Some(node) = graph.nodes.iter().find(|node| matches!(node.kind, NodeKind::Boundary { .. })) {
         return Err(Error::Unsupported {
             element: node.id.clone(),
@@ -416,6 +426,11 @@ struct Runner<'a> {
     /// Tokens waiting at an inclusive join, by activation group.
     inclusive_pending: Vec<HashMap<u64, Vec<Token>>>,
     next_group: u64,
+    /// Messages delivered before a message catch event had a waiting token, and tokens waiting at message catch events.
+    message_pending: Vec<u64>,
+    message_waiting: Vec<Vec<Token>>,
+    /// Tokens waiting at signal catch events by signal key.
+    signal_waiting: HashMap<String, Vec<(usize, Token)>>,
     created: u64,
     finished: u64,
 }
@@ -448,6 +463,9 @@ impl<'a> Runner<'a> {
             pending,
             inclusive_pending: (0..graph.nodes.len()).map(|_| HashMap::new()).collect(),
             next_group: 0,
+            message_pending: vec![0; graph.nodes.len()],
+            message_waiting: (0..graph.nodes.len()).map(|_| Vec::new()).collect(),
+            signal_waiting: HashMap::new(),
             created: 0,
             finished: 0,
         }
@@ -587,6 +605,75 @@ impl<'a> Runner<'a> {
         self.emit_selected(index, &selected, token)
     }
 
+    fn deliver_message(&mut self, target: usize) -> Result<(), Error> {
+        if let Some(token) = self.message_waiting[target].pop() {
+            self.emit_all(target, token)?;
+        } else {
+            self.message_pending[target] += 1;
+        }
+        Ok(())
+    }
+
+    fn message_throw(&mut self, index: usize, token: Token) -> Result<(), Error> {
+        let outgoing: Vec<usize> = self
+            .graph
+            .flows
+            .iter()
+            .enumerate()
+            .filter(|(_, flow)| flow.kind == FlowKind::Message && flow.source == index)
+            .map(|(flow_index, _)| flow_index)
+            .collect();
+        if !outgoing.is_empty() {
+            for flow_index in outgoing {
+                self.flow_counts[flow_index] += 1;
+                let target = self.graph.flows[flow_index].target;
+                self.deliver_message(target)?;
+            }
+        } else if let NodeKind::Activity { event: EventBehavior::MessageThrow { key }, .. } = &self.graph.nodes[index].kind {
+            let key = key.clone();
+            let targets: Vec<usize> = self
+                .graph
+                .nodes
+                .iter()
+                .enumerate()
+                .filter_map(|(target, node)| match &node.kind {
+                    NodeKind::Activity { event: EventBehavior::MessageCatch { key: other }, .. } if other == &key => Some(target),
+                    _ => None,
+                })
+                .collect();
+            for target in targets {
+                self.deliver_message(target)?;
+            }
+        }
+        self.emit_all(index, token)
+    }
+
+    fn signal_throw(&mut self, index: usize, token: Token) -> Result<(), Error> {
+        let key = match &self.graph.nodes[index].kind {
+            NodeKind::Activity { event: EventBehavior::SignalThrow { key }, .. } => key.clone(),
+            _ => String::new(),
+        };
+        let waiting = self.signal_waiting.remove(&key).unwrap_or_default();
+        for (catch, waiting_token) in waiting {
+            self.emit_all(catch, waiting_token)?;
+        }
+        self.emit_all(index, token)
+    }
+
+    fn link_throw(&mut self, index: usize, token: Token) -> Result<(), Error> {
+        let target = match &self.graph.nodes[index].kind {
+            NodeKind::Activity { event: EventBehavior::LinkThrow { target: Some(target), .. }, .. } => *target,
+            _ => {
+                return Err(Error::InvalidModel {
+                    element: self.graph.nodes[index].id.clone(),
+                    message: format!("The link throw event \"{}\" has no matching link catch event.", self.graph.nodes[index].id),
+                });
+            }
+        };
+        self.queue.push_back(Token { at: target, via: None, steps: token.steps, activation: token.activation });
+        Ok(())
+    }
+
     fn run(mut self, parameters: &Parameters) -> Result<Level1Results, Error> {
         for &start in &self.graph.starts {
             let id = &self.graph.nodes[start].id;
@@ -612,7 +699,7 @@ impl<'a> Runner<'a> {
             let kind = self.graph.nodes[index].kind.clone();
             match kind {
                 NodeKind::Start { .. } => self.emit_all(index, token)?,
-                NodeKind::Activity { entry, standard_loop, .. } => {
+                NodeKind::Activity { entry, standard_loop, event, .. } => {
                     let loops = if standard_loop { self.loop_counts[index] } else { 1 };
                     self.visits[index] += loops;
                     if loops > 1 {
@@ -625,10 +712,26 @@ impl<'a> Runner<'a> {
                             });
                         }
                     }
-                    if entry.is_empty() {
-                        self.emit_all(index, token)?;
-                    } else {
+                    if !entry.is_empty() {
                         self.emit_entry(index, &entry, token)?;
+                    } else {
+                        match event {
+                            EventBehavior::MessageCatch { .. } => {
+                                if self.message_pending[index] > 0 {
+                                    self.message_pending[index] -= 1;
+                                    self.emit_all(index, token)?;
+                                } else {
+                                    self.message_waiting[index].push(token);
+                                }
+                            }
+                            EventBehavior::SignalCatch { key } => {
+                                self.signal_waiting.entry(key).or_default().push((index, token));
+                            }
+                            EventBehavior::MessageThrow { .. } => self.message_throw(index, token)?,
+                            EventBehavior::SignalThrow { .. } => self.signal_throw(index, token)?,
+                            EventBehavior::LinkThrow { .. } => self.link_throw(index, token)?,
+                            EventBehavior::LinkCatch { .. } | EventBehavior::None => self.emit_all(index, token)?,
+                        }
                     }
                 }
                 NodeKind::EventSubProcess { .. } => {
@@ -721,6 +824,29 @@ impl<'a> Runner<'a> {
                 if self.stuck_reason[index].is_none() {
                     self.stuck_reason[index] = Some("waiting at an inclusive join");
                 }
+            }
+        }
+        for (index, waiting) in self.message_waiting.iter().enumerate() {
+            if !waiting.is_empty() {
+                self.stuck[index] += waiting.len() as u64;
+                if self.stuck_reason[index].is_none() {
+                    self.stuck_reason[index] = Some("waiting for a message");
+                }
+            }
+        }
+        let signal_counts: Vec<(usize, u64)> = {
+            let mut counts: HashMap<usize, u64> = HashMap::new();
+            for list in self.signal_waiting.values() {
+                for (index, _) in list {
+                    *counts.entry(*index).or_default() += 1;
+                }
+            }
+            counts.into_iter().collect()
+        };
+        for (index, count) in signal_counts {
+            self.stuck[index] += count;
+            if self.stuck_reason[index].is_none() {
+                self.stuck_reason[index] = Some("waiting for a signal");
             }
         }
 

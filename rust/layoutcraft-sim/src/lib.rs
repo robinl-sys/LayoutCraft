@@ -18,12 +18,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 pub use distribution::{Distribution, DistributionError};
-pub use graph::{Flow, Node, NodeKind, ProcessGraph};
+pub use graph::{EventBehavior, Flow, FlowKind, Node, NodeKind, ProcessGraph};
 pub use level1::{
-    simulate_level1, ActivityResult, EndEventResult, FlowResult, Level1Options, Level1Results, Stuck, DEFAULT_MAX_STEPS, DEFAULT_MAX_TOKENS,
-    DEFAULT_SEED,
+    simulate_level1, simulate_level1_processes, ActivityResult, EndEventResult, FlowResult, Level1Options, Level1Results, Stuck, DEFAULT_MAX_STEPS,
+    DEFAULT_MAX_TOKENS, DEFAULT_SEED,
 };
-pub use level2::{simulate_level2, ActivityTimeResult, Level2Options, Level2Results, Stats, DEFAULT_MAX_TIME};
+pub use level2::{simulate_level2, simulate_level2_processes, ActivityTimeResult, Level2Options, Level2Results, Stats, DEFAULT_MAX_TIME};
 pub use rng::Rng;
 
 /// Why a simulation could not run, in words a person can act on.

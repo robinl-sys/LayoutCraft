@@ -5,7 +5,7 @@
 //! simulation error leaves `results` empty and a note that is not an error never does. Nothing here changes the drawing.
 use std::collections::{HashMap, HashSet};
 
-use layoutcraft_bpmn::model::{FlowContent, FlowItem, NodeKind as BpmnNodeKind, Process};
+use layoutcraft_bpmn::model::{FlowContent, FlowItem, MessageFlow, NodeKind as BpmnNodeKind, Process};
 use layoutcraft_sim::{Distribution, Error as SimError, Level1Options, Level2Options, Parameters};
 use serde_json::{json, Value};
 
@@ -259,7 +259,7 @@ impl Engine {
 
         let processes: Vec<&Process> =
             defs.processes().filter(|process| process.content.nodes().next().is_some() || process.content.flows().next().is_some()).collect();
-        let Some(process) = processes.first().copied() else {
+        if processes.is_empty() {
             issues.push(issue_error(
                 "no-process",
                 None,
@@ -267,13 +267,18 @@ impl Engine {
                     .to_string(),
             ));
             return Ok(SimulationRun { level: options.level, seed: options.seed, results: None, issues });
-        };
-        if processes.len() > 1 {
-            let name = process.name.clone().unwrap_or_else(|| process.id.clone());
+        }
+        let message_flows: Vec<&MessageFlow> = defs.collaborations().flat_map(|collaboration| &collaboration.message_flows).collect();
+        let simulated_processes: Vec<&Process> = processes.clone();
+        if simulated_processes.len() > 1 {
             issues.push(issue_note(
                 "process-chosen",
                 None,
-                format!("The page has {} processes; the first one (\"{name}\") was simulated.", processes.len()),
+                format!(
+                    "The page has {} processes{}; all were simulated together.",
+                    simulated_processes.len(),
+                    if message_flows.is_empty() { String::new() } else { format!(" and {} message flows", message_flows.len()) }
+                ),
             ));
         }
 
@@ -315,7 +320,9 @@ impl Engine {
 
         let mut node_ids = Vec::new();
         let mut flow_ids = Vec::new();
-        collect_elements(&process.content, &mut node_ids, &mut flow_ids);
+        for selected in &simulated_processes {
+            collect_elements(&selected.content, &mut node_ids, &mut flow_ids);
+        }
         let level2 = options.level == SimulationLevel::Time;
         let mut parameters = Parameters::new();
         let mut parse_errors: Vec<SimulationIssue> = Vec::new();
@@ -390,14 +397,16 @@ impl Engine {
         }
 
         let outcome: Result<SimulationResults, SimError> = match options.level {
-            SimulationLevel::Validation => layoutcraft_sim::simulate_level1(
-                process,
+            SimulationLevel::Validation => layoutcraft_sim::simulate_level1_processes(
+                &simulated_processes,
+                &message_flows,
                 &parameters,
                 &Level1Options { seed: options.seed, max_steps: options.max_steps, max_tokens: options.max_tokens },
             )
             .map(SimulationResults::Validation),
-            SimulationLevel::Time => layoutcraft_sim::simulate_level2(
-                process,
+            SimulationLevel::Time => layoutcraft_sim::simulate_level2_processes(
+                &simulated_processes,
+                &message_flows,
                 &parameters,
                 &Level2Options { seed: options.seed, max_steps: options.max_steps, max_tokens: options.max_tokens, max_time: options.max_time },
             )

@@ -5,12 +5,31 @@
 use std::collections::{HashMap, HashSet};
 
 use layoutcraft_bpmn::model::{
-    self as bpmn, Activity, EventDefinitionKind, EventPosition, FlowContent, FlowItem, FlowNode, GatewayKind, LoopKind,
+    self as bpmn, Activity, EventDefinitionKind, EventPosition, FlowContent, FlowItem, FlowNode, GatewayKind, LoopKind, MessageFlow,
     NodeKind as BpmnNodeKind, SequenceFlow, SubProcessKind,
 };
 
 
 use crate::{Error, Note};
+
+/// What an intermediate catch or throw event does beside being visited: message, signal and link events match by flow or key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EventBehavior {
+    None,
+    MessageThrow { key: String },
+    MessageCatch { key: String },
+    SignalThrow { key: String },
+    SignalCatch { key: String },
+    LinkThrow { key: String, target: Option<usize> },
+    LinkCatch { key: String },
+}
+
+/// Whether a flow is a sequence flow of one process or a message flow between two pools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlowKind {
+    Sequence,
+    Message,
+}
 
 /// What a node does to a token.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,8 +41,8 @@ pub enum NodeKind {
     /// A task, sub-process, call activity or intermediate event: the token is counted and leaves along every outgoing flow. `entry` holds the
     /// internal start events of an embedded sub-process with content; empty for every other activity. `kind` is the BPMN element name.
     /// `has_definition` says whether an intermediate event carries an event definition (event-based gateway targets need one);
-    /// `standard_loop` says the activity has a standard loop marker (`SIM_LoopCount` repeats it).
-    Activity { kind: &'static str, entry: Vec<usize>, has_definition: bool, standard_loop: bool },
+    /// `standard_loop` says the activity has a standard loop marker (`SIM_LoopCount` repeats it); `event` holds message/signal/link matching.
+    Activity { kind: &'static str, entry: Vec<usize>, has_definition: bool, standard_loop: bool, event: EventBehavior },
     /// A timer event sub-process at the top level: triggered after its start event's `SIM_Duration` wait from the run start; `entry` holds its
     /// internal start event. An interrupting event sub-process cancels the other active tokens of the run.
     EventSubProcess { entry: Vec<usize>, interrupting: bool },
@@ -55,16 +74,17 @@ pub struct Node {
     pub outgoing: Vec<usize>,
 }
 
-/// A sequence flow of the process graph.
+/// A sequence flow or message flow of the process graph.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flow {
     pub id: String,
     pub name: Option<String>,
     pub source: usize,
     pub target: usize,
+    pub kind: FlowKind,
 }
 
-/// The process graph of one BPMN process, ready for simulation.
+/// The process graph of one or more BPMN processes, ready for simulation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProcessGraph {
     pub process_id: String,
@@ -84,6 +104,42 @@ fn quoted(node: &FlowNode) -> String {
     }
 }
 
+fn event_key(node: &FlowNode, reference: Option<&String>) -> String {
+    reference
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .or_else(|| node.name.as_deref().map(str::trim).filter(|name| !name.is_empty()))
+        .map(str::to_string)
+        .unwrap_or_else(|| node.id.clone())
+}
+
+fn event_behavior(node: &FlowNode, event: &bpmn::Event) -> EventBehavior {
+    let catch = event.position == EventPosition::IntermediateCatch;
+    let throw = event.position == EventPosition::IntermediateThrow;
+    if !catch && !throw {
+        return EventBehavior::None;
+    }
+    for definition in &event.definitions {
+        match &definition.kind {
+            EventDefinitionKind::Message { message_ref } => {
+                let key = event_key(node, message_ref.as_ref());
+                return if catch { EventBehavior::MessageCatch { key } } else { EventBehavior::MessageThrow { key } };
+            }
+            EventDefinitionKind::Signal { signal_ref } => {
+                let key = event_key(node, signal_ref.as_ref());
+                return if catch { EventBehavior::SignalCatch { key } } else { EventBehavior::SignalThrow { key } };
+            }
+            EventDefinitionKind::Link { name } => {
+                let key = event_key(node, name.as_ref());
+                return if catch { EventBehavior::LinkCatch { key } } else { EventBehavior::LinkThrow { key, target: None } };
+            }
+            _ => {}
+        }
+    }
+    EventBehavior::None
+}
+
 #[derive(Default)]
 struct Scope {
     starts: Vec<usize>,
@@ -100,29 +156,47 @@ struct Builder {
 }
 
 impl ProcessGraph {
-    /// Builds the graph of `process`. Returns an error for a model that cannot be simulated or uses a construct this version does not simulate.
+    /// Builds the graph of `process` without message flows. Returns an error for a model that cannot be simulated or uses a construct this
+    /// version does not simulate.
     pub fn from_process(process: &bpmn::Process) -> Result<Self, Error> {
+        Self::from_processes(&[process], &[])
+    }
+
+    /// Builds the graph of one or more processes connected by `message_flows`. Every process with content needs its own start and end event;
+    /// message flows map message throw events to message catch events across processes.
+    pub fn from_processes(processes: &[&bpmn::Process], message_flows: &[&MessageFlow]) -> Result<Self, Error> {
+        let Some(first) = processes.first() else {
+            return Err(Error::InvalidModel { element: String::new(), message: "There is no process to simulate.".to_string() });
+        };
         let mut builder = Builder::default();
-        let scope = builder.add_content(&process.content, None)?;
-        if scope.starts.is_empty() {
-            return Err(Error::InvalidModel {
-                element: process.id.clone(),
-                message: format!("The process \"{}\" has no start event, so no tokens can be generated.", process.id),
-            });
+        let mut starts = Vec::new();
+        let mut ends = Vec::new();
+        for process in processes {
+            let scope = builder.add_content(&process.content, None)?;
+            if scope.starts.is_empty() {
+                return Err(Error::InvalidModel {
+                    element: process.id.clone(),
+                    message: format!("The process \"{}\" has no start event, so no tokens can be generated.", process.id),
+                });
+            }
+            if scope.ends.is_empty() {
+                return Err(Error::InvalidModel {
+                    element: process.id.clone(),
+                    message: format!("The process \"{}\" has no end event, so tokens cannot finish.", process.id),
+                });
+            }
+            starts.extend(scope.starts);
+            ends.extend(scope.ends);
         }
-        if scope.ends.is_empty() {
-            return Err(Error::InvalidModel {
-                element: process.id.clone(),
-                message: format!("The process \"{}\" has no end event, so tokens cannot finish.", process.id),
-            });
-        }
+        builder.add_message_flows(message_flows)?;
+        builder.validate_events()?;
         check_nested_inclusive_splits(&builder.nodes, &builder.flows)?;
         Ok(ProcessGraph {
-            process_id: process.id.clone(),
-            process_name: process.name.clone(),
+            process_id: first.id.clone(),
+            process_name: first.name.clone(),
             nodes: builder.nodes,
             flows: builder.flows,
-            starts: scope.starts,
+            starts,
             notes: builder.notes,
         })
     }
@@ -243,7 +317,7 @@ impl Builder {
             let kind = match &node.kind {
                 BpmnNodeKind::Task(task_kind, activity) => {
                     let standard_loop = self.check_activity(node, activity)?;
-                    NodeKind::Activity { kind: task_kind.xml_name(), entry: Vec::new(), has_definition: false, standard_loop }
+                    NodeKind::Activity { kind: task_kind.xml_name(), entry: Vec::new(), has_definition: false, standard_loop, event: EventBehavior::None }
                 }
                 BpmnNodeKind::SubProcess(sub) => {
                     if sub.triggered_by_event {
@@ -313,7 +387,7 @@ impl Builder {
                         }
                         let standard_loop = self.check_activity(node, &sub.activity)?;
                         sub_process = Some(sub);
-                        NodeKind::Activity { kind: "subProcess", entry: Vec::new(), has_definition: false, standard_loop }
+                        NodeKind::Activity { kind: "subProcess", entry: Vec::new(), has_definition: false, standard_loop, event: EventBehavior::None }
                     }
                 }
                 BpmnNodeKind::CallActivity { activity, .. } => {
@@ -322,15 +396,27 @@ impl Builder {
                         element: node.id.clone(),
                         message: format!("The call activity {} is simulated as an activity; the called process is not simulated.", quoted(node)),
                     });
-                    NodeKind::Activity { kind: "callActivity", entry: Vec::new(), has_definition: false, standard_loop }
+                    NodeKind::Activity { kind: "callActivity", entry: Vec::new(), has_definition: false, standard_loop, event: EventBehavior::None }
                 }
                 BpmnNodeKind::Event(event) => match event.position {
                     EventPosition::Start => {
                         let event_subprocess = owner.is_some_and(|owner| matches!(self.nodes[owner].kind, NodeKind::EventSubProcess { .. }));
                         NodeKind::Start { event_subprocess }
                     }
-                    EventPosition::IntermediateCatch => { NodeKind::Activity { kind: "intermediateCatchEvent", entry: Vec::new(), has_definition: !event.definitions.is_empty(), standard_loop: false } }
-                    EventPosition::IntermediateThrow => { NodeKind::Activity { kind: "intermediateThrowEvent", entry: Vec::new(), has_definition: !event.definitions.is_empty(), standard_loop: false } }
+                    EventPosition::IntermediateCatch => NodeKind::Activity {
+                        kind: "intermediateCatchEvent",
+                        entry: Vec::new(),
+                        has_definition: !event.definitions.is_empty(),
+                        standard_loop: false,
+                        event: event_behavior(node, event),
+                    },
+                    EventPosition::IntermediateThrow => NodeKind::Activity {
+                        kind: "intermediateThrowEvent",
+                        entry: Vec::new(),
+                        has_definition: !event.definitions.is_empty(),
+                        standard_loop: false,
+                        event: event_behavior(node, event),
+                    },
                     EventPosition::End => {
                         if !event.definitions.is_empty() {
                             self.notes.push(Note {
@@ -526,7 +612,7 @@ impl Builder {
                 });
             }
             let flow_index = self.flows.len();
-            self.flows.push(Flow { id: flow.id.clone(), name: flow.name.clone(), source, target });
+            self.flows.push(Flow { id: flow.id.clone(), name: flow.name.clone(), source, target, kind: FlowKind::Sequence });
             self.nodes[source].outgoing.push(flow_index);
             self.nodes[target].incoming.push(flow_index);
         }
@@ -578,5 +664,163 @@ impl Builder {
         }
 
         Ok(scope)
+    }
+}
+
+impl Builder {
+    fn add_message_flows(&mut self, message_flows: &[&MessageFlow]) -> Result<(), Error> {
+        for message_flow in message_flows {
+            if !self.flow_ids.insert(message_flow.id.clone()) {
+                return Err(Error::InvalidModel {
+                    element: message_flow.id.clone(),
+                    message: format!("Two flows have the id \"{}\"; references to it are ambiguous.", message_flow.id),
+                });
+            }
+            let source = *self.ids.get(&message_flow.source_ref).ok_or_else(|| Error::InvalidModel {
+                element: message_flow.id.clone(),
+                message: format!(
+                    "The message flow \"{}\" starts at \"{}\", which is not an element of the simulated processes.",
+                    message_flow.id, message_flow.source_ref
+                ),
+            })?;
+            let target = *self.ids.get(&message_flow.target_ref).ok_or_else(|| Error::InvalidModel {
+                element: message_flow.id.clone(),
+                message: format!(
+                    "The message flow \"{}\" ends at \"{}\", which is not an element of the simulated processes.",
+                    message_flow.id, message_flow.target_ref
+                ),
+            })?;
+            let source_ok = matches!(self.nodes[source].kind, NodeKind::Activity { event: EventBehavior::MessageThrow { .. }, .. });
+            let target_ok = matches!(self.nodes[target].kind, NodeKind::Activity { event: EventBehavior::MessageCatch { .. }, .. });
+            if !source_ok || !target_ok {
+                return Err(Error::Unsupported {
+                    element: message_flow.id.clone(),
+                    message: format!(
+                        "The message flow \"{}\" must connect a message throw event to a message catch event.",
+                        message_flow.id
+                    ),
+                });
+            }
+            self.flows.push(Flow {
+                id: message_flow.id.clone(),
+                name: message_flow.name.clone(),
+                source,
+                target,
+                kind: FlowKind::Message,
+            });
+        }
+        Ok(())
+    }
+
+    fn validate_events(&mut self) -> Result<(), Error> {
+        let mut message_throws: Vec<(usize, String)> = Vec::new();
+        let mut message_catches: Vec<(usize, String)> = Vec::new();
+        let mut signal_throws: Vec<(usize, String)> = Vec::new();
+        let mut signal_catches: Vec<(usize, String)> = Vec::new();
+        let mut link_throws: Vec<(usize, String)> = Vec::new();
+        let mut link_catches: Vec<(usize, String)> = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            if let NodeKind::Activity { event, .. } = &node.kind {
+                match event {
+                    EventBehavior::MessageThrow { key } => message_throws.push((index, key.clone())),
+                    EventBehavior::MessageCatch { key } => message_catches.push((index, key.clone())),
+                    EventBehavior::SignalThrow { key } => signal_throws.push((index, key.clone())),
+                    EventBehavior::SignalCatch { key } => signal_catches.push((index, key.clone())),
+                    EventBehavior::LinkThrow { key, .. } => link_throws.push((index, key.clone())),
+                    EventBehavior::LinkCatch { key } => link_catches.push((index, key.clone())),
+                    EventBehavior::None => {}
+                }
+            }
+        }
+
+        let message_flow_sources: HashSet<usize> = self.flows.iter().filter(|flow| flow.kind == FlowKind::Message).map(|flow| flow.source).collect();
+        let message_flow_targets: HashSet<usize> = self.flows.iter().filter(|flow| flow.kind == FlowKind::Message).map(|flow| flow.target).collect();
+        for (index, key) in &message_throws {
+            if !message_flow_sources.contains(index) && !message_catches.iter().any(|(_, other)| other == key) {
+                let id = self.nodes[*index].id.clone();
+                return Err(Error::InvalidModel {
+                    element: id.clone(),
+                    message: format!(
+                        "The message throw event \"{id}\" has no outgoing message flow or catching message event named \"{key}\"."
+                    ),
+                });
+            }
+        }
+        for (index, key) in &message_catches {
+            if !message_flow_targets.contains(index) && !message_throws.iter().any(|(_, other)| other == key) {
+                let id = self.nodes[*index].id.clone();
+                return Err(Error::InvalidModel {
+                    element: id.clone(),
+                    message: format!(
+                        "The message catch event \"{id}\" has no matching message throw event or incoming message flow for \"{key}\"."
+                    ),
+                });
+            }
+        }
+        for (index, key) in &signal_throws {
+            if !signal_catches.iter().any(|(_, other)| other == key) {
+                let id = self.nodes[*index].id.clone();
+                return Err(Error::InvalidModel {
+                    element: id.clone(),
+                    message: format!("The signal throw event \"{id}\" has no matching signal catch event named \"{key}\"."),
+                });
+            }
+        }
+        for (index, key) in &signal_catches {
+            if !signal_throws.iter().any(|(_, other)| other == key) {
+                let id = self.nodes[*index].id.clone();
+                return Err(Error::InvalidModel {
+                    element: id.clone(),
+                    message: format!("The signal catch event \"{id}\" has no matching signal throw event named \"{key}\"."),
+                });
+            }
+        }
+        let mut link_targets: Vec<(usize, usize)> = Vec::new();
+        for (index, key) in &link_throws {
+            let id = self.nodes[*index].id.clone();
+            if !self.nodes[*index].outgoing.is_empty() {
+                return Err(Error::Unsupported {
+                    element: id.clone(),
+                    message: format!("The link throw event \"{id}\" has outgoing sequence flows; a link throw event jumps to its matching link catch event."),
+                });
+            }
+            let matches: Vec<usize> = link_catches.iter().filter(|(_, other)| other == key).map(|(catch, _)| *catch).collect();
+            match matches.as_slice() {
+                [] => {
+                    return Err(Error::InvalidModel {
+                        element: id.clone(),
+                        message: format!("The link throw event \"{id}\" has no matching link catch event named \"{key}\"."),
+                    });
+                }
+                [catch] => link_targets.push((*index, *catch)),
+                _ => {
+                    return Err(Error::InvalidModel {
+                        element: id.clone(),
+                        message: format!("More than one link catch event is named \"{key}\"; the link throw event \"{id}\" cannot choose one."),
+                    });
+                }
+            }
+        }
+        for (index, key) in &link_catches {
+            let id = self.nodes[*index].id.clone();
+            if !self.nodes[*index].incoming.is_empty() {
+                return Err(Error::Unsupported {
+                    element: id.clone(),
+                    message: format!("The link catch event \"{id}\" has incoming sequence flows; a link catch event receives only the matching link throw event."),
+                });
+            }
+            if !link_throws.iter().any(|(_, other)| other == key) {
+                return Err(Error::InvalidModel {
+                    element: id.clone(),
+                    message: format!("The link catch event \"{id}\" has no matching link throw event named \"{key}\"."),
+                });
+            }
+        }
+        for (throw_index, catch_index) in link_targets {
+            if let NodeKind::Activity { event: EventBehavior::LinkThrow { target, .. }, .. } = &mut self.nodes[throw_index].kind {
+                *target = Some(catch_index);
+            }
+        }
+        Ok(())
     }
 }

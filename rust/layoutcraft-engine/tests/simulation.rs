@@ -312,7 +312,7 @@ fn event_based_gateway_and_timer_boundary_delays_are_read_from_shape_data() {
     <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
     <bpmn:eventBasedGateway id="g_event"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f_timer</bpmn:outgoing><bpmn:outgoing>f_message</bpmn:outgoing></bpmn:eventBasedGateway>
     <bpmn:intermediateCatchEvent id="catch_timer"><bpmn:incoming>f_timer</bpmn:incoming><bpmn:outgoing>f_end_t</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:intermediateCatchEvent>
-    <bpmn:intermediateCatchEvent id="catch_message"><bpmn:incoming>f_message</bpmn:incoming><bpmn:outgoing>f_end_m</bpmn:outgoing><bpmn:messageEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="catch_message"><bpmn:incoming>f_message</bpmn:incoming><bpmn:outgoing>f_end_m</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:intermediateCatchEvent>
     <bpmn:endEvent id="end_t"><bpmn:incoming>f_end_t</bpmn:incoming></bpmn:endEvent>
     <bpmn:endEvent id="end_m"><bpmn:incoming>f_end_m</bpmn:incoming></bpmn:endEvent>
     <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="g_event"/>
@@ -430,4 +430,72 @@ fn standard_loop_counts_and_event_subprocess_timers_are_read_from_shape_data() {
     assert_eq!(results.finished_tokens, 1);
     assert_eq!(results.flows.iter().find(|flow| flow.id == "f1").map(|flow| flow.tokens), Some(0));
     assert_eq!(results.flows.iter().find(|flow| flow.id == "fs").map(|flow| flow.tokens), Some(1));
+}
+
+#[test]
+fn two_pool_message_flow_and_missing_message_pairs_work_from_shape_data() {
+    let mut engine = Engine::new();
+    let bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:collaboration id="collab">
+    <bpmn:participant id="pa" name="A" processRef="p_a"/>
+    <bpmn:participant id="pb" name="B" processRef="p_b"/>
+    <bpmn:messageFlow id="mf_order" sourceRef="send_msg" targetRef="catch_msg"/>
+  </bpmn:collaboration>
+  <bpmn:process id="p_a" isExecutable="false">
+    <bpmn:startEvent id="start_a"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:intermediateThrowEvent id="send_msg" name="Order"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:messageEventDefinition/></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="end_a"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start_a" targetRef="send_msg"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="send_msg" targetRef="end_a"/>
+  </bpmn:process>
+  <bpmn:process id="p_b" isExecutable="false">
+    <bpmn:startEvent id="start_b"><bpmn:outgoing>f2</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:intermediateCatchEvent id="catch_msg" name="Order"><bpmn:incoming>f2</bpmn:incoming><bpmn:outgoing>f3</bpmn:outgoing><bpmn:messageEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:task id="task_b"><bpmn:incoming>f3</bpmn:incoming><bpmn:outgoing>f4</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end_b"><bpmn:incoming>f4</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f2" sourceRef="start_b" targetRef="catch_msg"/>
+    <bpmn:sequenceFlow id="f3" sourceRef="catch_msg" targetRef="task_b"/>
+    <bpmn:sequenceFlow id="f4" sourceRef="task_b" targetRef="end_b"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    engine.import_bpmn(bpmn, "Two pools").expect("the collaboration BPMN should import");
+    let start_a = shape_by_bpmn_id(&engine, "start_a").visio_id.clone().expect("start_a id");
+    let start_b = shape_by_bpmn_id(&engine, "start_b").visio_id.clone().expect("start_b id");
+    set_row(&mut engine, &start_a, "SIM_TriggerCount", "1");
+    set_row(&mut engine, &start_b, "SIM_TriggerCount", "1");
+    let run = engine.simulate_page(0, &SimulationOptions::validation()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Validation(results)) = &run.results else { panic!("expected Level 1 results: {:?}", run.issues) };
+    assert_eq!(results.trigger_tokens, 2);
+    assert_eq!(results.finished_tokens, 2);
+    assert!(results.all_finished);
+    assert_eq!(results.flows.iter().find(|flow| flow.id == "mf_order").map(|flow| flow.tokens), Some(1));
+    assert_eq!(results.activities.iter().find(|activity| activity.id == "send_msg").map(|activity| activity.tokens), Some(1));
+    assert_eq!(results.activities.iter().find(|activity| activity.id == "catch_msg").map(|activity| activity.tokens), Some(1));
+    assert!(run.issues.iter().any(|issue| issue.rule == "process-chosen" && issue.message.contains("all were simulated")), "{:?}", run.issues);
+
+    let mut bad = Engine::new();
+    let bad_bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:intermediateCatchEvent id="wait" name="Order"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:messageEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="wait"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="wait" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    bad.import_bpmn(bad_bpmn, "Missing message").expect("the message BPMN should import");
+    let start = shape_by_bpmn_id(&bad, "start").visio_id.clone().expect("start id");
+    let wait_shape = shape_by_bpmn_id(&bad, "wait").visio_id.clone().expect("wait id");
+    set_row(&mut bad, &start, "SIM_TriggerCount", "1");
+    let run = bad.simulate_page(0, &SimulationOptions::validation()).expect("the page should be read");
+    assert!(run.results.is_none());
+    let error = run.error().expect("a missing message pair is an error finding");
+    assert_eq!(error.rule, "invalid-model");
+    assert_eq!(error.shape.as_deref(), Some(wait_shape.as_str()), "{error:?}");
+    assert!(error.message.contains("message catch"), "{}", error.message);
 }

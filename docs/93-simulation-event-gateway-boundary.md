@@ -63,7 +63,8 @@ product definition of simulation, not BPMN execution semantics or a conformance 
 - Event sub-process (`triggeredByEvent`) semantics and a standard-loop evaluation rule remain for the next SIM-23 slice. Standard loops
   already get a specific refusal because the manual does not define the loop condition rule.
 - Timer boundary events are simulated on timed activities only; message/error/escalation/signal/conditional/compensation boundary events
-  wait for event matching (SIM-24), and boundary events on expanded sub-processes need cancellation of inner tokens and are refused.
+  wait for a later slice (message/signal/link intermediate event matching is built in [95](95-simulation-message-signal-link.md)), and
+  boundary events on expanded sub-processes need cancellation of inner tokens and are refused.
 - Parallel event-based gateways are refused; only exclusive event-based gateways are simulated.
 - Event-based gateway ties and boundary-timer ties at the same simulated time have deterministic model-order / completion-first rules
   documented above; they are our product definition, not BPMN execution semantics.

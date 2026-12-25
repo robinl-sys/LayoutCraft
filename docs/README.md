@@ -89,6 +89,7 @@ is intended to be read before changing the importer or writer.
 - [94 Simulation event sub-process and standard loop](94-simulation-event-subprocess-loop.md) - SIM-23 third and final slice: top-level timer event sub-processes, `SIM_LoopCount` standard loops, cancellation/late-timer rules, refusals, tests and limits
 - [95 Simulation message, signal and link matching](95-simulation-message-signal-link.md) - SIM-24: all page processes simulated together, message flows counted, message/signal/link intermediate event matching by flow or key, missing-pair validation, tests and limits
 - [96 Simulation resources and queueing](96-simulation-resources.md) - SIM-30 first slice (Level 3): resources from Performers, one resource per timed activity, FIFO queueing, activity waiting and per-resource busy/idle/utilisation/wait results, interruptions, app/MCP level, tests and limits
+- [97 Simulation resource counts and cost](97-simulation-resource-costs.md) - SIM-30 second slice (Level 3): configurable resource count/fixed/hourly cost, activity fixed cost, per-resource and run cost totals, UI/CSV/MCP, tests and limits
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

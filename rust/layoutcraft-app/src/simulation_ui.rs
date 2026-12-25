@@ -244,6 +244,14 @@ fn draw_resources(ui: &mut egui::Ui, results: &Level3Results) {
     draw_time(ui, &results.time);
     if !results.resources.is_empty() {
         ui.add_space(4.0);
+        ui.label(i18n::trf(
+            "simulate.cost_summary",
+            &[
+                ("fixed", &fmt_num(results.costs.total_fixed_cost)),
+                ("unit", &fmt_num(results.costs.total_unit_cost)),
+                ("total", &fmt_num(results.costs.total_cost)),
+            ],
+        ));
         ui.label(egui::RichText::new(i18n::tr("simulate.resources")).strong());
         egui::Grid::new("simulate-resources").striped(true).show(ui, |ui| {
             ui.strong(i18n::tr("simulate.col.resource"));
@@ -253,6 +261,9 @@ fn draw_resources(ui: &mut egui::Ui, results: &Level3Results) {
             ui.strong(i18n::tr("simulate.col.utilization"));
             ui.strong(i18n::tr("simulate.col.acquisitions"));
             ui.strong(i18n::tr("simulate.col.wait"));
+            ui.strong(i18n::tr("simulate.col.fixed_cost"));
+            ui.strong(i18n::tr("simulate.col.unit_cost"));
+            ui.strong(i18n::tr("simulate.col.total_cost"));
             ui.end_row();
             for resource in &results.resources {
                 resource_row(ui, resource);
@@ -269,6 +280,9 @@ fn resource_row(ui: &mut egui::Ui, resource: &ResourceResult) {
     ui.label(format!("{}%", fmt_num(resource.utilization)));
     ui.label(resource.acquisitions.to_string());
     ui.label(stat_cell(resource.wait.as_ref()));
+    ui.label(fmt_num(resource.fixed_cost));
+    ui.label(fmt_num(resource.unit_cost));
+    ui.label(fmt_num(resource.total_cost));
     ui.end_row();
 }
 
@@ -500,6 +514,10 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
                     "Wait max",
                     "Wait mean",
                     "Wait sum",
+                    "Fixed cost",
+                    "Hourly cost",
+                    "Unit cost",
+                    "Total cost",
                 ]),
             );
             for resource in &results.resources {
@@ -513,8 +531,28 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
                     resource.acquisitions.to_string(),
                 ];
                 row.extend(stat_fields(resource.wait.as_ref()));
+                row.extend([
+                    fmt_num(resource.fixed_cost),
+                    fmt_num(resource.hourly_cost),
+                    fmt_num(resource.unit_cost),
+                    fmt_num(resource.total_cost),
+                ]);
                 csv_row(&mut out, &row);
             }
+            out.push_str("\r\n");
+            csv_row(&mut out, &strings(&["Costs"]));
+            csv_row(&mut out, &strings(&["Activity fixed", "Resource fixed", "Resource unit", "Total fixed", "Total unit", "Total"]));
+            csv_row(
+                &mut out,
+                &[
+                    fmt_num(results.costs.activity_fixed_cost),
+                    fmt_num(results.costs.resource_fixed_cost),
+                    fmt_num(results.costs.resource_unit_cost),
+                    fmt_num(results.costs.total_fixed_cost),
+                    fmt_num(results.costs.total_unit_cost),
+                    fmt_num(results.costs.total_cost),
+                ],
+            );
             out.push_str("\r\n");
         }
     }

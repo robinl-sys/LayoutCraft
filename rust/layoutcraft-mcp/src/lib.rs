@@ -1355,13 +1355,21 @@ impl Server {
             }
             "define_bpmn_performer" => {
                 let mut spec = serde_json::Map::new();
-                for key in ["id", "name", "kind", "description"] {
+                for key in [
+                    "id",
+                    "name",
+                    "kind",
+                    "description",
+                    "resourceCount",
+                    "resourceFixedCost",
+                    "resourceHourlyCost",
+                ] {
                     if let Some(value) = a.get(key).filter(|value| !value.is_null()) {
                         spec.insert(key.to_string(), value.clone());
                     }
                 }
                 if spec.is_empty() {
-                    return Err("give the performer definition (name, kind and optional id or description)".into());
+                    return Err("give the performer definition (name, kind and optional id, description or resource settings)".into());
                 }
                 let stored = self.engine.define_bpmn_performer(&Value::Object(spec))?;
                 let value: Value = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
@@ -2520,9 +2528,14 @@ mod tests {
         assert_eq!(out["results"]["activities"][0]["wait"]["max"], 0.0);
 
         // level resources queues the three tokens on one defined performer/resource with a capacity of one
-        let (err, made) = call(&mut s, "define_bpmn_performer", json!({"name": "Doctor", "kind": "role"}));
+        let (err, made) = call(
+            &mut s,
+            "define_bpmn_performer",
+            json!({"name": "Doctor", "kind": "role", "resourceCount": 1, "resourceFixedCost": 10, "resourceHourlyCost": 60}),
+        );
         assert!(!err, "{made}");
         assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_Resource","value":"Doctor"})).0);
+        assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_ActivityCost","value":"2"})).0);
         let before_resource_run = revision(&mut s);
         let (err, out) = call(&mut s, "simulate_page", json!({"level":"resources","seed":7}));
         assert!(!err, "{out}");
@@ -2536,6 +2549,16 @@ mod tests {
         assert_eq!(out["results"]["resources"][0]["utilization"], 100.0);
         assert_eq!(out["results"]["resources"][0]["acquisitions"], 3);
         assert_eq!(out["results"]["resources"][0]["wait"]["max"], 10.0);
+        assert_eq!(out["results"]["resources"][0]["fixedCost"], 10.0);
+        assert_eq!(out["results"]["resources"][0]["hourlyCost"], 60.0);
+        assert_eq!(out["results"]["resources"][0]["unitCost"], 15.0);
+        assert_eq!(out["results"]["resources"][0]["totalCost"], 25.0);
+        assert_eq!(out["results"]["cost"]["activityFixed"], 6.0);
+        assert_eq!(out["results"]["cost"]["resourceFixed"], 10.0);
+        assert_eq!(out["results"]["cost"]["resourceUnit"], 15.0);
+        assert_eq!(out["results"]["cost"]["totalFixed"], 16.0);
+        assert_eq!(out["results"]["cost"]["totalUnit"], 15.0);
+        assert_eq!(out["results"]["cost"]["total"], 31.0);
         assert_eq!(revision(&mut s), before_resource_run, "resource analysis changes nothing");
 
         assert!(call(&mut s, "simulate_page", json!({"level":"speed"})).0, "an unknown level is refused");

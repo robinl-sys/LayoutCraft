@@ -114,13 +114,33 @@ pub struct ResourceResult {
     pub acquisitions: u64,
     /// Waiting time for the resource (arrival until acquisition), over acquisitions; None when never acquired.
     pub wait: Option<Stats>,
+    /// Fixed cost charged for this resource: `capacity * fixed cost per unit`.
+    pub fixed_cost: f64,
+    /// Configured cost per busy hour and busy capacity unit.
+    pub hourly_cost: f64,
+    /// Time-based cost: `busy_time / 60 * hourly_cost`.
+    pub unit_cost: f64,
+    /// `fixed_cost + unit_cost`.
+    pub total_cost: f64,
 }
 
-/// The result of a Level 3 run (resource analysis): the Level 2 time results plus per-resource rows.
+/// Level 3 cost totals: activity fixed cost, resource fixed cost, time-based resource cost and their sums.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CostSummary {
+    pub activity_fixed_cost: f64,
+    pub resource_fixed_cost: f64,
+    pub resource_unit_cost: f64,
+    pub total_fixed_cost: f64,
+    pub total_unit_cost: f64,
+    pub total_cost: f64,
+}
+
+/// The result of a Level 3 run (resource analysis): the Level 2 time results, per-resource rows and cost totals.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Level3Results {
     pub time: Level2Results,
     pub resources: Vec<ResourceResult>,
+    pub costs: CostSummary,
 }
 
 /// Runs Level 2 (time analysis) on one `process` with `parameters` and `options`.
@@ -136,10 +156,10 @@ pub fn simulate_level2_processes(
     options: &Level2Options,
 ) -> Result<Level2Results, Error> {
     let graph = ProcessGraph::from_processes(processes, message_flows)?;
-    if !parameters.resources.is_empty() || !parameters.resource_assignments.is_empty() {
+    if !parameters.resources.is_empty() || !parameters.resource_assignments.is_empty() || !parameters.activity_fixed_costs.is_empty() {
         return Err(Error::InvalidParameter {
             element: String::new(),
-            message: "Resources are used by Resource analysis (Level 3) only; run level resources.".to_string(),
+            message: "Resources and costs are used by Resource analysis (Level 3) only; run level resources.".to_string(),
         });
     }
     let weights = validate_and_compute_weights(&graph, parameters, false)?;
@@ -147,7 +167,7 @@ pub fn simulate_level2_processes(
     validate_loop_counts(&graph, parameters)?;
     validate_durations(&graph, parameters)?;
     validate_inter_arrivals(&graph, parameters)?;
-    Runner::new(&graph, &weights, parameters, *options).run().map(|(results, _resources)| results)
+    Runner::new(&graph, &weights, parameters, *options).run().map(|(results, _resources, _costs)| results)
 }
 
 /// Runs Level 3 (resource analysis) on one `process` with `parameters` and `options`.
@@ -169,8 +189,8 @@ pub fn simulate_level3_processes(
     validate_durations(&graph, parameters)?;
     validate_inter_arrivals(&graph, parameters)?;
     validate_resources(&graph, parameters)?;
-    let (time, resources) = Runner::new(&graph, &weights, parameters, *options).run()?;
-    Ok(Level3Results { time, resources })
+    let (time, resources, costs) = Runner::new(&graph, &weights, parameters, *options).run()?;
+    Ok(Level3Results { time, resources, costs })
 }
 
 fn validate_resources(graph: &ProcessGraph, parameters: &Parameters) -> Result<(), Error> {
@@ -180,6 +200,36 @@ fn validate_resources(graph: &ProcessGraph, parameters: &Parameters) -> Result<(
         }
         if resource.name.trim().is_empty() {
             return Err(Error::InvalidParameter { element: id.clone(), message: "A resource needs a name.".to_string() });
+        }
+        if !resource.fixed_cost.is_finite() || resource.fixed_cost < 0.0 {
+            return Err(Error::InvalidParameter { element: id.clone(), message: "A resource fixed cost must be a finite number 0 or more.".to_string() });
+        }
+        if !resource.hourly_cost.is_finite() || resource.hourly_cost < 0.0 {
+            return Err(Error::InvalidParameter { element: id.clone(), message: "A resource hourly cost must be a finite number 0 or more.".to_string() });
+        }
+    }
+    for (activity_id, cost) in &parameters.activity_fixed_costs {
+        let Some(node) = graph.nodes.iter().find(|node| &node.id == activity_id) else {
+            return Err(Error::InvalidParameter {
+                element: activity_id.clone(),
+                message: "An activity fixed cost was given for an element that is not in the process.".to_string(),
+            });
+        };
+        let timed_activity = matches!(
+            &node.kind,
+            NodeKind::Activity { kind, entry, event: EventBehavior::None, .. } if entry.is_empty() && !is_intermediate_event(kind)
+        );
+        if !timed_activity {
+            return Err(Error::InvalidParameter {
+                element: activity_id.clone(),
+                message: "An activity fixed cost is only used on a timed activity (task, call activity or empty sub-process).".to_string(),
+            });
+        }
+        if !cost.is_finite() || *cost < 0.0 {
+            return Err(Error::InvalidParameter {
+                element: activity_id.clone(),
+                message: "An activity fixed cost must be a finite number 0 or more.".to_string(),
+            });
         }
     }
     for (activity_id, required) in &parameters.resource_assignments {
@@ -349,6 +399,8 @@ struct ResourceRuntime {
     id: String,
     name: String,
     capacity: u64,
+    fixed_cost: f64,
+    hourly_cost: f64,
     busy: u64,
     busy_time: f64,
     acquisitions: u64,
@@ -429,6 +481,8 @@ struct Runner<'a> {
     /// Level 3 resources and the resource each node claims (one per activity in this slice).
     resources: Vec<ResourceRuntime>,
     resource_for_node: Vec<Option<usize>>,
+    activity_fixed_costs: Vec<f64>,
+    activity_fixed_total: f64,
     horizon: f64,
     loop_counts: Vec<u64>,
     generation: u64,
@@ -469,6 +523,8 @@ impl<'a> Runner<'a> {
                 id: resource.id.clone(),
                 name: resource.name.clone(),
                 capacity: resource.capacity,
+                fixed_cost: resource.fixed_cost,
+                hourly_cost: resource.hourly_cost,
                 busy: 0,
                 busy_time: 0.0,
                 acquisitions: 0,
@@ -482,6 +538,12 @@ impl<'a> Runner<'a> {
             let Some(node_index) = graph.nodes.iter().position(|node| &node.id == activity) else { continue };
             if let Some(resource_index) = required.first().and_then(|id| resource_by_id.get(id.as_str())) {
                 resource_for_node[node_index] = Some(*resource_index);
+            }
+        }
+        let mut activity_fixed_costs = vec![0.0; count];
+        for (activity, cost) in &parameters.activity_fixed_costs {
+            if let Some(node_index) = graph.nodes.iter().position(|node| &node.id == activity) {
+                activity_fixed_costs[node_index] = *cost;
             }
         }
         Self {
@@ -507,6 +569,8 @@ impl<'a> Runner<'a> {
             next_instance: 0,
             resources,
             resource_for_node,
+            activity_fixed_costs,
+            activity_fixed_total: 0.0,
             horizon: 0.0,
             loop_counts: loop_counts_for(graph, parameters),
             generation: 0,
@@ -789,6 +853,7 @@ impl<'a> Runner<'a> {
     }
 
     fn start_timed_activity(&mut self, host: usize, token: Token, start_time: f64, wait: f64, service: f64, resource: Option<usize>) -> Result<(), Error> {
+        self.activity_fixed_total += self.activity_fixed_costs[host];
         let element = self.graph.nodes[host].id.clone();
         let finish = start_time + service;
         self.check_time(&element, finish)?;
@@ -866,7 +931,7 @@ impl<'a> Runner<'a> {
         self.activity_throughput[index].add(wait + service);
     }
 
-    fn run(mut self) -> Result<(Level2Results, Vec<ResourceResult>), Error> {
+    fn run(mut self) -> Result<(Level2Results, Vec<ResourceResult>, CostSummary), Error> {
         // Arrivals: the first token of each start event arrives at time 0; each further token arrives one sampled interval after the one
         // before it. Without an inter-arrival all trigger tokens arrive at time 0.
         for &start in &self.graph.starts {
@@ -1277,6 +1342,8 @@ impl<'a> Runner<'a> {
                 let busy_time = resource.busy_time.min(available);
                 let idle_time = (available - busy_time).max(0.0);
                 let utilization = if available > 0.0 { busy_time / available * 100.0 } else { 0.0 };
+                let fixed_cost = resource.capacity as f64 * resource.fixed_cost;
+                let unit_cost = busy_time / 60.0 * resource.hourly_cost;
                 ResourceResult {
                     id: resource.id.clone(),
                     name: resource.name.clone(),
@@ -1286,9 +1353,26 @@ impl<'a> Runner<'a> {
                     utilization,
                     acquisitions: resource.acquisitions,
                     wait: resource.wait.finish(),
+                    fixed_cost,
+                    hourly_cost: resource.hourly_cost,
+                    unit_cost,
+                    total_cost: fixed_cost + unit_cost,
                 }
             })
             .collect();
+        let resource_fixed_cost: f64 = resource_results.iter().map(|resource| resource.fixed_cost).sum();
+        let resource_unit_cost: f64 = resource_results.iter().map(|resource| resource.unit_cost).sum();
+        let activity_fixed_cost = self.activity_fixed_total;
+        let total_fixed_cost = activity_fixed_cost + resource_fixed_cost;
+        let total_unit_cost = resource_unit_cost;
+        let costs = CostSummary {
+            activity_fixed_cost,
+            resource_fixed_cost,
+            resource_unit_cost,
+            total_fixed_cost,
+            total_unit_cost,
+            total_cost: total_fixed_cost + total_unit_cost,
+        };
 
         Ok((
             Level2Results {
@@ -1307,6 +1391,7 @@ impl<'a> Runner<'a> {
                 notes: self.graph.notes.clone(),
             },
             resource_results,
+            costs,
         ))
     }
 }

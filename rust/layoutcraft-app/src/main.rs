@@ -9592,6 +9592,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             name: "Buyer".to_string(),
             kind: layoutcraft_engine::bpmn_performers::PerformerKind::Role,
             description: "Places orders".to_string(),
+            resource_count: String::new(),
+            resource_fixed_cost: String::new(),
+            resource_hourly_cost: String::new(),
         });
         driver.frames(2);
         let depth = driver.app.engine.undo_depth();
@@ -9609,6 +9612,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             name: "Warehouse".to_string(),
             kind: layoutcraft_engine::bpmn_performers::PerformerKind::Entity,
             description: "Stores goods".to_string(),
+            resource_count: String::new(),
+            resource_fixed_cost: String::new(),
+            resource_hourly_cost: String::new(),
         });
         driver.frames(2);
         let save = *driver.texts("Save performer").first().expect("the Save performer button");

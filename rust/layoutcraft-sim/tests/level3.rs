@@ -152,6 +152,43 @@ fn an_interrupting_boundary_timer_releases_the_resource_for_the_next_token() {
 }
 
 #[test]
+fn resource_counts_and_costs_are_charged_by_capacity_and_busy_time() {
+    let process = parse_process(one_task());
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 2)
+        .with_duration("work", constant(10.0))
+        .with_resource_details("team", "Team", 2, 100.0, 60.0)
+        .with_resource_requirement("work", vec!["team".to_string()])
+        .with_activity_fixed_cost("work", 5.0);
+    let result = simulate_level3(&process, &parameters, &Level2Options::default()).expect("the costed resource pool should run");
+    assert_eq!(result.time.makespan, Some(10.0));
+    let team = resource(&result, "team");
+    assert_eq!((team.capacity, team.acquisitions), (2, 2));
+    assert_eq!(team.busy_time, 20.0);
+    assert_eq!(team.fixed_cost, 200.0, "two capacity units times 100 fixed per unit");
+    assert_eq!(team.hourly_cost, 60.0);
+    assert_eq!(team.unit_cost, 20.0, "20 busy minutes = 1/3 hour at 60 per hour");
+    assert_eq!(team.total_cost, 220.0);
+    assert_eq!(result.costs.activity_fixed_cost, 10.0, "two activity starts at 5 fixed each");
+    assert_eq!(result.costs.resource_fixed_cost, 200.0);
+    assert_eq!(result.costs.resource_unit_cost, 20.0);
+    assert_eq!(result.costs.total_fixed_cost, 210.0);
+    assert_eq!(result.costs.total_unit_cost, 20.0);
+    assert_eq!(result.costs.total_cost, 230.0);
+
+    let queued = Parameters::new()
+        .with_trigger_count("start", 2)
+        .with_duration("work", constant(10.0))
+        .with_resource_details("doctor", "Doctor", 1, 50.0, 120.0)
+        .with_resource_requirement("work", vec!["doctor".to_string()]);
+    let result = simulate_level3(&process, &queued, &Level2Options::default()).expect("the queued costed resource should run");
+    let doctor = resource(&result, "doctor");
+    assert_eq!(doctor.busy_time, 20.0);
+    assert_eq!((doctor.fixed_cost, doctor.unit_cost, doctor.total_cost), (50.0, 40.0, 90.0));
+    assert_eq!(result.costs.total_cost, 90.0);
+}
+
+#[test]
 fn missing_or_invalid_resource_data_is_reported_and_level_2_refuses_resources() {
     let process = parse_process(one_task());
     let base = Parameters::new().with_trigger_count("start", 1).with_duration("work", constant(5.0));
@@ -178,6 +215,19 @@ fn missing_or_invalid_resource_data_is_reported_and_level_2_refuses_resources() 
     let zero = base.clone().with_resource("doctor", "Doctor", 0);
     let error = simulate_level3(&process, &zero, &Level2Options::default()).expect_err("capacity zero is refused");
     assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "doctor"), "{error}");
+
+    let bad_fixed = base.clone().with_resource_details("doctor", "Doctor", 1, -1.0, 0.0);
+    let error = simulate_level3(&process, &bad_fixed, &Level2Options::default()).expect_err("a negative fixed cost is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "doctor"), "{error}");
+    let bad_hourly = base.clone().with_resource_details("doctor", "Doctor", 1, 0.0, f64::NAN);
+    let error = simulate_level3(&process, &bad_hourly, &Level2Options::default()).expect_err("a non-finite hourly cost is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "doctor"), "{error}");
+    let bad_activity_cost = base.clone().with_activity_fixed_cost("start", 5.0);
+    let error = simulate_level3(&process, &bad_activity_cost, &Level2Options::default()).expect_err("an activity fixed cost on a start event is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "start"), "{error}");
+    let negative_activity_cost = base.clone().with_activity_fixed_cost("work", -2.0);
+    let error = simulate_level3(&process, &negative_activity_cost, &Level2Options::default()).expect_err("a negative activity fixed cost is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "work"), "{error}");
 
     let with_resources = base.with_resource("doctor", "Doctor", 1).with_resource_requirement("work", vec!["doctor".to_string()]);
     let error = simulate_level2(&process, &with_resources, &Level2Options::default()).expect_err("Level 2 does not use resources");

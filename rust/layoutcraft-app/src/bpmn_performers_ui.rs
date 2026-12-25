@@ -15,11 +15,26 @@ pub(crate) struct PerformerForm {
     pub(crate) name: String,
     pub(crate) kind: PerformerKind,
     pub(crate) description: String,
+    pub(crate) resource_count: String,
+    pub(crate) resource_fixed_cost: String,
+    pub(crate) resource_hourly_cost: String,
+}
+
+fn opt_num(value: Option<f64>) -> String {
+    value.map(|value| if value.fract() == 0.0 { format!("{value:.0}") } else { format!("{value}") }).unwrap_or_default()
 }
 
 impl PerformerForm {
     fn from_def(def: &layoutcraft_engine::bpmn_performers::PerformerDef) -> Self {
-        Self { id: Some(def.id.clone()), name: def.name.clone(), kind: def.kind, description: def.description.clone() }
+        Self {
+            id: Some(def.id.clone()),
+            name: def.name.clone(),
+            kind: def.kind,
+            description: def.description.clone(),
+            resource_count: def.resource_count.map(|count| count.to_string()).unwrap_or_default(),
+            resource_fixed_cost: opt_num(def.resource_fixed_cost),
+            resource_hourly_cost: opt_num(def.resource_hourly_cost),
+        }
     }
 }
 
@@ -175,6 +190,15 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut BpmnPerformersWindow, engin
                 ui.label(i18n::tr("bpmnperformers.description_label"));
                 ui.add(egui::TextEdit::multiline(&mut form.description).desired_rows(2).desired_width(300.0));
                 ui.end_row();
+                ui.label(i18n::tr("bpmnperformers.resource_count"));
+                ui.add(egui::TextEdit::singleline(&mut form.resource_count).desired_width(120.0));
+                ui.end_row();
+                ui.label(i18n::tr("bpmnperformers.resource_fixed_cost"));
+                ui.add(egui::TextEdit::singleline(&mut form.resource_fixed_cost).desired_width(120.0));
+                ui.end_row();
+                ui.label(i18n::tr("bpmnperformers.resource_hourly_cost"));
+                ui.add(egui::TextEdit::singleline(&mut form.resource_hourly_cost).desired_width(120.0));
+                ui.end_row();
             });
             if ui.button(i18n::tr("bpmnperformers.save_performer")).clicked() {
                 save_performer = true;
@@ -248,7 +272,15 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut BpmnPerformersWindow, engin
     window.open = open;
     let shape = window.shape.clone();
     if new_performer {
-        window.def_form = Some(PerformerForm { id: None, name: String::new(), kind: PerformerKind::Role, description: String::new() });
+        window.def_form = Some(PerformerForm {
+            id: None,
+            name: String::new(),
+            kind: PerformerKind::Role,
+            description: String::new(),
+            resource_count: String::new(),
+            resource_fixed_cost: String::new(),
+            resource_hourly_cost: String::new(),
+        });
         window.selected_def = None;
         return outcome;
     }
@@ -287,6 +319,10 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut BpmnPerformersWindow, engin
             spec.insert("name".into(), json!(form.name));
             spec.insert("kind".into(), json!(form.kind.as_str()));
             spec.insert("description".into(), json!(form.description));
+            let optional = |text: &str| if text.trim().is_empty() { Value::Null } else { json!(text.trim()) };
+            spec.insert("resourceCount".into(), optional(&form.resource_count));
+            spec.insert("resourceFixedCost".into(), optional(&form.resource_fixed_cost));
+            spec.insert("resourceHourlyCost".into(), optional(&form.resource_hourly_cost));
             match engine.define_bpmn_performer(&Value::Object(spec)) {
                 Ok(stored) => {
                     outcome.changed = true;

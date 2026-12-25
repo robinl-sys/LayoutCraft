@@ -18,8 +18,9 @@ readiness, tests and limits of the performer/resource definitions.
   Documentation, before attribute columns) when any row has performers, in HTML, CSV, XLSX and DOCX. The column is omitted when no
   element has performers, so existing documents without performers keep their columns.
 - **Simulation readiness:** the definitions are also returned as `defaultResources` (the manual: "By default the Performers defined in
-  the process documentation are defined as resources"). Simulation Level 3 itself is SIM-30 and is not built yet; it can read these
-  definitions and the process/activity assignments.
+  the process documentation are defined as resources"). Since 2026-12-25 (SIM-30, [96](96-simulation-resources.md), [97](97-simulation-resource-costs.md))
+  the definitions carry optional `resourceCount`, `resourceFixedCost` and `resourceHourlyCost` settings edited in the Performers window and
+  through `define_bpmn_performer`; Level 3 simulation reads these definitions and the process/activity assignments.
 - **MCP:** six tools, making 134 in all: `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`,
   `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers`.
 

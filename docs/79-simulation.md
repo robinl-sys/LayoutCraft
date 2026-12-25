@@ -1,6 +1,6 @@
 # 79. Process simulation: scope and decisions
 
-Status: scope decision, Level 1 and Level 2 engine core, first Level 3 resource slice, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23; message, signal and link event matching added 2026-12-25 ([95](95-simulation-message-signal-link.md)), completing SIM-24; the first SIM-30 Level 3 resource-queueing slice added 2026-12-25 ([96](96-simulation-resources.md)). Local note for the repository;
+Status: scope decision, Level 1 and Level 2 engine core, first Level 3 resource slice, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23; message, signal and link event matching added 2026-12-25 ([95](95-simulation-message-signal-link.md)), completing SIM-24; the first SIM-30 Level 3 resource-queueing slice added 2026-12-25 ([96](96-simulation-resources.md)); the second SIM-30 slice with resource counts and costs added 2026-12-25 ([97](97-simulation-resource-costs.md)). Local note for the repository;
 the analysis that led here is in the private analysis workspace (not part of this repository). This note states what is built, what is
 decided, what is not built and how the feature is named. Suggestions about later phases are marked as later; the built sections describe code
 that exists.
@@ -29,10 +29,11 @@ Built:
   beside or cancels the main flow, and standard loops sum their iterations; inclusive joins wait for the slower selected branch and parallel
   joins for the slower branch; the result reports throughput times, per-activity waiting, service and throughput times, and the simulated
   time of the last finish.
-- **Level 3, resource analysis** (`level2.rs` shared runner): resource pools from the model's Performers definitions (capacity 1 in the
-  first slice), one resource claim per timed activity from `SIM_Resource` or its `BPMN_Performers` assignment, FIFO queueing, activity
-  waiting statistics and per-resource busy time, idle time, utilisation, acquisitions and waiting statistics; cost and configurable
-  counts are the next slice.
+- **Level 3, resource analysis** (`level2.rs` shared runner): resource pools from the model's Performers definitions with configurable
+  capacity (`resourceCount`) and fixed/hourly costs (`resourceFixedCost`, `resourceHourlyCost`), one resource claim per timed activity
+  from `SIM_Resource` or its `BPMN_Performers` assignment, activity fixed cost (`SIM_ActivityCost`), FIFO queueing, activity waiting
+  statistics, per-resource busy time, idle time, utilisation, acquisitions, waiting and cost rows, and run cost totals. Multiple
+  resources per activity, standard deviation and bottleneck ranking remain the next slice.
 - **A seeded generator** (`rng.rs`, xoshiro256** seeded with SplitMix64, owned here so no dependency is added) and **duration distributions**
   (`distribution.rs`: constant, uniform, normal clamped at zero, triangular, exponential, with a small text form and a parser).
 - **Engine glue** (`Engine::simulate_page`): reads the shown page as the BPMN model `export_bpmn` writes, reads the parameters from the `SIM_*`
@@ -47,17 +48,18 @@ Built:
   `tests/level3.rs` on hand-written BPMN processes of our own, thirteen engine tests in `layoutcraft-engine/tests/simulation.rs` on hand-drawn
   and imported pages with Shape Data, an app frame test in `layoutcraft-app` and an MCP test in `layoutcraft-mcp`.
 
-Not built yet: resource cost and configurable counts (remaining SIM-30), calendars (Level 4), named scenarios and what-if comparison with saved
-scenarios, a seed field in the window, canvas animation, BPSim import or export, and translation of the engine's simulation messages (new
-messages show in English until added to the engine tables). SIM-23 is complete in three slices: inclusive gateway and intermediate-event delays
+Not built yet: multiple resources per activity (AND/OR/quantity), standard deviation and bottleneck ranking (remaining SIM-30), calendars
+(Level 4), named scenarios and what-if comparison with saved scenarios, a seed field in the window, canvas animation, BPSim import or export,
+and translation of the engine's simulation messages (new messages show in English until added to the engine tables). SIM-23 is complete in three slices: inclusive gateway and intermediate-event delays
 ([92](92-simulation-inclusive-gateway.md)), event-based gateway and timer boundary events ([93](93-simulation-event-gateway-boundary.md)), and
 top-level timer event sub-processes and standard loops ([94](94-simulation-event-subprocess-loop.md)). SIM-24 is built
 ([95](95-simulation-message-signal-link.md)): message events and message flows across pools, signal broadcast and link throw/catch pairs by
 name, and missing-pair validation. The first SIM-30 slice is built ([96](96-simulation-resources.md)): Level 3 resource pools from performers,
-one resource per timed activity, FIFO queueing and resource busy/idle/utilisation/wait results. Parallel event-based gateways, complex
+one resource per timed activity, FIFO queueing and resource busy/idle/utilisation/wait results; the second SIM-30 slice adds configurable
+counts, resource fixed/hourly costs, activity fixed cost and run cost totals ([97](97-simulation-resource-costs.md)). Parallel event-based gateways, complex
 gateways, multi-instance markers, transaction and ad-hoc sub-processes, non-timer boundary events, boundaries on expanded sub-processes, event
 sub-processes inside embedded sub-processes and non-timer event sub-processes remain explicit refusals; the next simulation work is the rest of
-SIM-30 (cost/counts/multiple resources), then SIM-31/40/41/42/44.
+SIM-30 (multiple resources/AND-OR/quantity, standard deviation, bottleneck ranking), then SIM-31/40/41/42/44.
 
 ## Naming and wording
 
@@ -78,7 +80,7 @@ The levels follow the usual process-simulation ladder (the analysis workspace de
 | --- | --- | --- | --- | --- |
 | 1 | Process validation | Trigger count on each top-level start event; probabilities on exclusive-gateway ways out | Tokens through each sequence flow, activity and end event; paths activated (a flow with tokens above zero); tokens finished and unfinished with where they stopped | Built in `layoutcraft-sim`, `Engine::simulate_page`, the Process > Simulate window and MCP `simulate_page` |
 | 2 | Time analysis | Level 1 plus activity service times and the interval between token arrivals, constants or distributions | Throughput time per token and per activity: minimum, maximum, mean, sum; waiting and service time by activity; time of the last finish | Built in `layoutcraft-sim`, `Engine::simulate_page`, the Process > Simulate window and MCP `simulate_page` |
-| 3 | Resource analysis | Level 2 plus resources, their quantities and where they are used, fixed or unit cost | Level 2 plus busy time, idle time and utilisation per resource, waiting for a resource, cost | First slice built 2026-12-25 ([96](96-simulation-resources.md)): resources from Performers (capacity 1), one resource per activity, FIFO queue, waiting and busy/idle/utilisation; cost/counts and multiple resources next |
+| 3 | Resource analysis | Level 2 plus resources, their quantities and where they are used, fixed or unit cost | Level 2 plus busy time, idle time and utilisation per resource, waiting for a resource, cost | Two slices built 2026-12-25: resources from Performers, one resource per activity, FIFO queue, waiting and busy/idle/utilisation ([96](96-simulation-resources.md)); configurable counts, resource fixed/hourly costs, activity fixed cost and cost totals ([97](97-simulation-resource-costs.md)). Multiple resources/AND-OR/quantity, standard deviation and bottleneck ranking remain next |
 | 4 | Calendar analysis | Level 3 plus availability calendars per resource | Level 3 results under calendars; 24/7 assumed when no calendar is defined | Later |
 
 The levels are not sequential dependencies: a user can run a level when its data is present. Levels 1 and 2 exist today, in the desktop window
@@ -97,8 +99,10 @@ BPMN element id. `Engine::simulate_page` reads them from Shape Data rows on the 
 | `SIM_InterArrival` | Top-level start event (Level 2) | Distribution text in minutes, or a bare number of minutes | `Parameters::inter_arrivals` | `interTriggerTimer` |
 | `SIM_Duration` | Task, call activity, empty embedded sub-process, timer/plain intermediate event, timer boundary event or event sub-process start event (Level 2; optional on timer/plain intermediate events, required on timer boundary events and event sub-process start events; refused on message/signal/link events) | Distribution text in minutes | `Parameters::durations` | `processingTime` |
 | `SIM_LoopCount` | Activity with a standard loop marker (Levels 1 and 2; required) | Whole number, at least 1 | `Parameters::loop_counts` | (our product rule; no BPSim equivalent) |
-| `SIM_Resource` | Timed activity (Level 3) | Resource id or performer name (case-insensitive), `;` separated; more than one is refused in this slice | `Parameters::resource_requirements` | resource role / selection |
-| `SIM_ResourceCount`, `SIM_ResourceCost` | Resource definition (Level 3) | Whole number, cost | Next SIM-30 slice; capacity is 1 and cost is not computed yet | `quantity`, `unitCost` |
+| `SIM_Resource` | Timed activity (Level 3) | Resource id or performer name (case-insensitive), `;` separated; more than one is refused in this slice | `Parameters::resource_assignments` | resource role / selection |
+| `SIM_ActivityCost` | Timed activity (Level 3) | Fixed cost number 0 or more, charged once per activity service start | `Parameters::activity_fixed_costs` | `fixedCost` |
+| performer `resourceCount` | Performer definition in metadata (Level 3) | Whole number at least 1 (default 1) | `Resource::capacity` | `quantity` |
+| performer `resourceFixedCost`, `resourceHourlyCost` | Performer definition in metadata (Level 3) | Numbers 0 or more (default 0): fixed per capacity unit per run; cost per busy hour | `Resource::fixed_cost`, `Resource::hourly_cost` | `fixedCost`, `unitCost` |
 | `SIM_Calendar` (Level 4) | Resource definition | Availability text | Later | iCalendar in BPSim; our own text first |
 
 The rows are found by the BPMN element they belong to: a shape or connector with a `BPMN_Id` row, or the id `export_bpmn` gives a hand-drawn
@@ -262,10 +266,11 @@ the event queue (Level 2), so the same model, parameters and seed give identical
   plain `TimeLimitReached` error naming the element that would be reached after the limit, whether it is a late arrival or an activity that
   would finish too late. A loop that never leaves its cycle hits the step limit.
 
-## Level 3: what the run does (first resource slice)
+## Level 3: what the run does (resource queueing and cost)
 
-- **Resources.** Every model-wide Performers definition (BP-79) is a resource with its id and name; capacity is 1 in this slice. No
-  performer definitions means no resources: a Level 3 run reports a missing-resource finding. A resource with capacity 0 is refused.
+- **Resources.** Every model-wide Performers definition (BP-79) is a resource with its id, name, capacity (`resourceCount`, default 1)
+  and costs (`resourceFixedCost`, `resourceHourlyCost`, default 0). No performer definitions means no resources: a Level 3 run reports a
+  missing-resource finding. A resource with capacity 0 or a negative/non-finite cost is refused.
 - **Claims.** A timed activity (task, call activity, empty embedded sub-process, including standard loops on one) claims one resource
   from `SIM_Resource` (resource id or case-insensitive performer name; `;` names more than one is refused in this slice). When
   `SIM_Resource` is absent or empty, the activity's `BPMN_Performers` assignment is used. Activities without a claim run with unlimited
@@ -278,12 +283,20 @@ the event queue (Level 2), so the same model, parameters and seed give identical
 - **Interruptions.** An interrupting boundary timer or interrupting event sub-process releases the host's unit at that time (and for a
   boundary the next queued activity starts immediately), counting elapsed busy time; a non-interrupting boundary keeps the host holding
   the unit until it finishes.
+- **Cost.** Activity fixed cost from `SIM_ActivityCost` is charged once each time a timed activity starts service for a token (after
+  resource wait; once per token entry for a standard loop), including activities later interrupted; an activity cancelled while queued is
+  not charged. Resource fixed cost is `capacity * resourceFixedCost` for every defined resource in the run (even if never acquired);
+  resource time cost is `busy_time / 60 * resourceHourlyCost` (busy minutes / 60 * cost per hour); resource total is fixed + time.
+  `Level3Results.costs` gives `activityFixedCost`, `resourceFixedCost`, `resourceUnitCost`, `totalFixedCost`,
+  `totalUnitCost` and `totalCost`; each resource row has `fixedCost`, `hourlyCost`, `unitCost` and `totalCost`.
 - **Results.** Level 3 adds `Level3Results.resources`: per resource id, name, capacity, busy time (sum over units), idle time
-  (`horizon * capacity - busy time`, not below 0), utilisation (`busy time / (horizon * capacity) * 100`), acquisitions and wait
-  statistics (count, min, max, mean, sum over acquisitions). The horizon is the latest simulated event time. Time statistics are the
-  Level 2 results with meaningful activity wait under resource queues.
-- **Not yet in Level 3.** Resource cost (fixed/unit), configurable capacity (`SIM_ResourceCount`), cost rows and multiple resource
-  requirements (AND/OR/quantity) are the next SIM-30 slice; time units remain minutes and there is no currency.
+  (`horizon * capacity - busy time`, not below 0), utilisation (`busy time / (horizon * capacity) * 100`), acquisitions, wait
+  statistics (count, min, max, mean, sum over acquisitions) and the fixed/hourly/unit/total cost fields; `Level3Results.costs` holds the
+  run cost totals. The horizon is the latest simulated event time. Time statistics are the Level 2 results with meaningful activity wait
+  under resource queues.
+- **Not yet in Level 3.** Multiple resources per activity (AND/OR selection and quantity), standard deviation, bottleneck ranking and
+  per-resource tabs remain the next SIM-30 slice; time units remain minutes (60-minute hours) and there is no currency unit. Resource
+  settings live on the Performer definition, not in `SIM_ResourceCount`/`SIM_ResourceCost` Shape Data rows.
 
 ## Supported and unsupported BPMN constructs (first version)
 
@@ -356,9 +369,9 @@ Whether everything finished is `all_finished`, which is true only when no token 
   missing document or page, or an export or read failure other than "no BPMN stencil shapes", returns `Err`.
 - `SimulationOptions` has the level (`Validation`, `Time` or `Resources`), the seed, `max_steps`, `max_tokens` and `max_time`;
   `SimulationOptions::validation()`, `SimulationOptions::time()` and `SimulationOptions::resources()` give the defaults, and `Default` is
-  Validation. Level `resources` is Level 3: it reads durations/inter-arrivals like Time, resource definitions from the Performers metadata
-  and activity claims from `SIM_Resource` / `BPMN_Performers`, and returns `SimulationResults::Resources(Level3Results)`; JSON level is
-  `"resources"` with the Time fields plus a `resources` array.
+  Validation. Level `resources` is Level 3: it reads durations/inter-arrivals like Time, resource definitions (count, fixed and hourly cost)
+  from the Performers metadata, activity claims from `SIM_Resource` / `BPMN_Performers` and activity fixed costs from `SIM_ActivityCost`, and
+  returns `SimulationResults::Resources(Level3Results)`; JSON level is `"resources"` with the Time fields plus `resources` and `cost` objects.
 - `SimulationRun` has the level, the seed, `results` (`None` when an error finding stopped the run) and `issues`: findings with `severity`
   (`error` or `note`), a short `rule`, a `message` and the `shape` (shape or connector id on the page) when there is one. Error rules:
   `no-process`, `invalid-parameter`, `unsupported`, `invalid-model`, `limit`. Note rules: `export`, `process-chosen` (several processes),
@@ -380,8 +393,9 @@ Process Simulation window (`layoutcraft-app/src/simulation_ui.rs`), which:
 - shows the estimate line with the seed (a single seeded run; results are estimates, not a guarantee; what was not simulated is listed
   under Notes), the summary in words (Level 1: tokens generated, finished and unfinished; Level 2/3: throughput minimum,
   maximum, mean and sum and the time of the last finish), and tables of activities (Level 2/3 add waiting, service and throughput as
-  minimum / mean / maximum), activated sequence flows, end events and unfinished tokens; Level 3 adds a Resources table (capacity, busy,
-  idle, utilisation, acquisitions, wait);
+  minimum / mean / maximum), activated sequence flows, end events and unfinished tokens; Level 3 adds a cost summary, a Resources table
+  (capacity, busy, idle, utilisation, acquisitions, wait, fixed/time/total cost) and a Costs section in CSV; the Performers window edits the
+  three resource settings (`resourceCount`, `resourceFixedCost`, `resourceHourlyCost`);
 - lists errors under "Missing or invalid data" and notes under "Notes (not simulated or simplified)", each with the shape or connector id and a link that selects that
   shape on the page; an error finding leaves the results empty and the Export CSV button disabled;
 - has named controls for assistive technology (the Run and Export buttons, the level choices and the Scenario field labelled by its label) and
@@ -420,8 +434,8 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 
 ## Tests and evidence
 
-- `cargo test -p layoutcraft-sim` runs 73 tests: 12 unit tests for the generator, the distribution text form and sampling; 5 event-matching
-  tests (`tests/events.rs`), 33 for Level 1 (`tests/level1.rs`), 18 for Level 2 (`tests/level2.rs`) and 5 for Level 3 (`tests/level3.rs`) on
+- `cargo test -p layoutcraft-sim` runs 74 tests: 12 unit tests for the generator, the distribution text form and sampling; 5 event-matching
+  tests (`tests/events.rs`), 33 for Level 1 (`tests/level1.rs`), 18 for Level 2 (`tests/level2.rs`) and 6 for Level 3 (`tests/level3.rs`) on
   hand-written BPMN processes of our own.
 - Level 1 fixtures are worked out by hand where the route is deterministic (single path, parallel split and join, inclusive split and join
   taking every activated flow, inclusive join not waiting for an unselected branch, inclusive default fallback and probability refusals,
@@ -450,17 +464,21 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 - Level 3 fixtures (`tests/level3.rs`): one resource capacity 1 with two simultaneous 10-minute tokens gives a 20-minute makespan, waits
   0/10 (mean 5), resource busy 20, idle 0, utilisation 100%, acquisitions 2 and resource wait 0/10/5/10; capacity 2 starts both at 0
   (makespan 10, 100% over capacity); arrivals 0 and 5 give waits 0 and 5 and busy 20; an interrupting boundary timer at minute 3 frees the
-  resource so the next activity runs 3-13 (busy 13, wait max 3, interrupted flow untaken); undefined resource, requirement on a start event,
-  multiple resources, capacity 0 and Level 2 with resources are refused.
+  resource so the next activity runs 3-13 (busy 13, wait max 3, interrupted flow untaken); capacity 2 at fixed 100 and hourly 60 with two
+  simultaneous 10-minute tokens and activity fixed cost 5 gives resource fixed 200, time 20, resource total 220, activity fixed 10, run
+  total 230; a single-server queue at fixed 50 and hourly 120 gives resource total 90; undefined resource, requirement on a start event,
+  multiple resources, capacity 0, negative/non-finite resource costs, activity fixed cost on a start event or negative activity fixed cost
+  and Level 2 with resources/costs are refused.
 - `cargo test -p layoutcraft-engine --test simulation` runs 13 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
   levels; Level 2 reads duration and inter-arrival text from Shape Data; inclusive gateway probabilities, intermediate-event delays,
   event-based gateway catches, timer boundary waits, standard-loop `SIM_LoopCount` and event sub-process timer waits are read from Shape
   Data; a two-pool collaboration with a message flow simulates both processes together with the message flow counted, and a missing message
   pair is reported as an `invalid-model` finding with the catch shape; a Performers definition plus `SIM_Resource` (and the
   `BPMN_Performers` fallback) queues two tokens to a 20-minute makespan with resource busy 20 and wait mean 5, and an undefined resource is
-  an `invalid-parameter` finding with the activity shape; a missing row or a bad value is reported with the shape it is about; a blank page
-  gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one step; an imported BPMN drawing reads its Shape
-  Data; unknown or higher-level rows are notes, not errors.
+  an `invalid-parameter` finding with the activity shape; performer `resourceCount: 2`, fixed 100 and hourly 60 plus `SIM_ActivityCost: 5`
+  give a 10-minute two-server makespan, resource total 220 and run total 230 in typed results and JSON; a missing row or a bad value is
+  reported with the shape it is about; a blank page gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one
+  step; an imported BPMN drawing reads its Shape Data; unknown or higher-level rows are notes, not errors.
 - The app frame test `process_simulate_window_runs_the_page_from_shape_data_and_selects_a_missing_shape` (in `layoutcraft-app/src/main.rs`)
   opens the window from the action, checks the plain no-BPMN message, loads a public fixture, checks the missing trigger count in words and
   selects the start shape through the named link, checks that Run shows the Level 1 summary and table, checks the CSV text, adds a duration,
@@ -469,20 +487,22 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 - The MCP test `simulate_page_runs_from_shape_data_and_changes_nothing` imports a BPMN file, checks the error result naming the start shape when
   the trigger count is missing, sets Shape Data through the tool, checks the Level 1 and Level 2 JSON, defines a performer and sets
   `SIM_Resource` to run Level 3 (`level: "resources"`) with queued makespan 15, busy 15, utilisation 100%, acquisitions 3 and wait max 10,
-  checks the revision staying the same, and the refused arguments and pages. The existing app Process > Simulate frame test passes after the
-  Level 3 window/CSV changes; there is no dedicated Level 3 frame test yet.
+  defines resource count/fixed/hourly costs and `SIM_ActivityCost: 2`, checks resource total 25 and run cost total 31 in JSON, checks the
+  revision staying the same, and the refused arguments and pages. The full app test suite passed after the Level 3 cost window/CSV and
+  Performers window changes; there is no dedicated Level 3 frame test yet.
 - Not run: the app was not looked at by hand (no release build was opened), and the Export CSV dialog was not clicked in a test (its CSV text
   is checked directly). Nothing was compared with Bizagi Modeler or any other simulator. The distribution tests are unit tests with fixed seeds;
   no timing of the machine is asserted.
 
 ## Limits of this step
 
-- Levels 1, 2 and the first Level 3 resource-queueing slice only; resource cost, configurable resource counts, multiple resources per
-  activity (AND/OR/quantity), Level 4 calendars, named scenarios, animation and BPSim interchange are later phases and are described here
-  only as the ladder they will follow.
+- Levels 1, 2 and the first two Level 3 resource slices (queueing and cost/counts) only; multiple resources per activity
+  (AND/OR/quantity), standard deviation, bottleneck ranking, Level 4 calendars, named scenarios, animation and BPSim interchange are later
+  phases and are described here only as the ladder they will follow.
 - The window has no parameter editor, no seed field, no saved scenarios and no Level 4 yet; MCP has the one `simulate_page` tool.
-- Level 3 resources come from Performers metadata with capacity 1 and one resource per timed activity; there is no cost/currency unit and
-  no resource editor yet. See [96](96-simulation-resources.md).
+- Level 3 resources come from Performers metadata with configurable count and fixed/hourly costs; one resource per timed activity; activity
+  fixed cost via `SIM_ActivityCost`; no currency unit; `SIM_ResourceCount`/`SIM_ResourceCost` Shape Data rows are not read. See
+  [96](96-simulation-resources.md) and [97](97-simulation-resource-costs.md).
 - All page processes with content are simulated together; a page with several unrelated processes now needs a trigger count on every start
   event. Message, signal and link matching covers intermediate events and message flows between message throw and catch events; message
   start/end events, send/receive tasks, message boundary events and message/signal event sub-process starts are not matched yet. Signal

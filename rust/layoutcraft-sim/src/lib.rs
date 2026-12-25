@@ -17,12 +17,16 @@ pub mod rng;
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// A resource definition for Level 3: a shared pool of `capacity` units used by activities that claim it.
+/// A resource definition for Level 3: a shared pool of `capacity` units used by activities that claim it, with optional fixed and hourly cost.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resource {
     pub id: String,
     pub name: String,
     pub capacity: u64,
+    /// Fixed cost charged once per capacity unit per run.
+    pub fixed_cost: f64,
+    /// Cost per busy hour, per busy capacity unit.
+    pub hourly_cost: f64,
 }
 
 pub use distribution::{Distribution, DistributionError};
@@ -32,8 +36,8 @@ pub use level1::{
     DEFAULT_MAX_TOKENS, DEFAULT_SEED,
 };
 pub use level2::{
-    simulate_level2, simulate_level2_processes, simulate_level3, simulate_level3_processes, ActivityTimeResult, Level2Options, Level2Results,
-    Level3Results, ResourceResult, Stats, DEFAULT_MAX_TIME,
+    simulate_level2, simulate_level2_processes, simulate_level3, simulate_level3_processes, ActivityTimeResult, CostSummary, Level2Options,
+    Level2Results, Level3Results, ResourceResult, Stats, DEFAULT_MAX_TIME,
 };
 pub use rng::Rng;
 
@@ -91,6 +95,8 @@ pub struct Parameters {
     pub resources: BTreeMap<String, Resource>,
     /// Activity id to the resource ids it needs (one resource per activity in this slice).
     pub resource_assignments: BTreeMap<String, Vec<String>>,
+    /// Fixed cost per activity start for Level 3, by activity id.
+    pub activity_fixed_costs: BTreeMap<String, f64>,
 }
 
 impl Parameters {
@@ -155,8 +161,28 @@ impl Parameters {
     }
 
     pub fn set_resource(&mut self, id: impl Into<String>, name: impl Into<String>, capacity: u64) {
+        self.set_resource_details(id, name, capacity, 0.0, 0.0);
+    }
+
+    /// Defines a resource with capacity and fixed/hourly cost (Level 3).
+    pub fn with_resource_details(mut self, id: impl Into<String>, name: impl Into<String>, capacity: u64, fixed_cost: f64, hourly_cost: f64) -> Self {
+        self.set_resource_details(id, name, capacity, fixed_cost, hourly_cost);
+        self
+    }
+
+    pub fn set_resource_details(&mut self, id: impl Into<String>, name: impl Into<String>, capacity: u64, fixed_cost: f64, hourly_cost: f64) {
         let id = id.into();
-        self.resources.insert(id.clone(), Resource { id, name: name.into(), capacity });
+        self.resources.insert(id.clone(), Resource { id, name: name.into(), capacity, fixed_cost, hourly_cost });
+    }
+
+    /// Sets a fixed cost charged once each time an activity starts service (Level 3).
+    pub fn with_activity_fixed_cost(mut self, activity: impl Into<String>, cost: f64) -> Self {
+        self.set_activity_fixed_cost(activity, cost);
+        self
+    }
+
+    pub fn set_activity_fixed_cost(&mut self, activity: impl Into<String>, cost: f64) {
+        self.activity_fixed_costs.insert(activity.into(), cost);
     }
 
     /// Makes an activity claim the given resource ids (Level 3; one resource per activity in this slice).

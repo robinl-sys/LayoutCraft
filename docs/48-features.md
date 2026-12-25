@@ -388,8 +388,25 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Tests:** `layoutcraft-sim/tests/level3.rs` (5 queueing/capacity/interruption/refusal tests), engine `tests/simulation.rs` Performers +
   `SIM_Resource`/`BPMN_Performers` resource test, MCP Level 3 assertion; app `cargo check` passed.
 - **Limits:** resource cost, configurable counts (`SIM_ResourceCount`/`SIM_ResourceCost`), multiple resources per activity (AND/OR/quantity),
-  standard deviation, bottleneck ranking and per-resource tabs are the next SIM-30 slice; capacity is 1; no currency unit; calendars are
-  SIM-31; see [96](96-simulation-resources.md).
+  standard deviation, bottleneck ranking and per-resource tabs are the next SIM-30 slice; configured capacity and costs are in
+  [97](97-simulation-resource-costs.md); no currency unit; calendars are SIM-31; see [96](96-simulation-resources.md).
+
+## Process simulation: resource counts and cost (docs/97, SIM-30 second slice)
+
+2026-12-25. Second Level 3 slice: configurable resource capacity and costs, activity fixed cost and run cost totals.
+
+- **Engine:** Performer definitions gain optional `resourceCount` (default 1), `resourceFixedCost` and `resourceHourlyCost` (default 0);
+  `SIM_ActivityCost` on a timed activity sets its fixed cost per service start. Level 3 results add per-resource `fixedCost`, `hourlyCost`,
+  `unitCost`, `totalCost` and `Level3Results.costs` (`activityFixed`, `resourceFixed`, `resourceUnit`, `totalFixed`, `totalUnit`, `total`);
+  rules: resource fixed = `capacity * fixed`, resource time = `busy_time / 60 * hourly`, activity fixed per service start. Invalid/negative
+  costs and non-timed activity costs are refused.
+- **Hosts:** Performers window shows/edits the three resource fields (en/de/es); Process > Simulate shows a cost summary and fixed/time/total
+  resource columns plus CSV cost rows; MCP `define_bpmn_performer` accepts the three resource keys and `simulate_page` Level 3 JSON includes
+  the cost fields. No new MCP tools (135).
+- **Tests:** `layoutcraft-sim/tests/level3.rs` cost/capacity/refusal tests (74 sim tests total), engine simulation test with performer
+  count/costs and `SIM_ActivityCost` (13 engine tests), MCP Level 3 cost assertions; app `cargo check` passed.
+- **Limits:** multiple resources per activity (AND/OR/quantity), standard deviation, bottleneck ranking and per-resource tabs remain the next
+  SIM-30 slice; one run in simulated minutes with no currency unit; see [97](97-simulation-resource-costs.md).
 
 ## BPMN documentation and typed extended attributes (docs/80)
 

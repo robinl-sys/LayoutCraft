@@ -69,7 +69,15 @@ pub(crate) fn extract_performers(defs: &Definitions, meta: &mut BpmnMeta, rows: 
         }
         let Some(id) = element.attr("id").map(str::trim).filter(|id| !id.is_empty()).map(str::to_string) else { continue };
         let name = element.attr("name").map(str::trim).filter(|name| !name.is_empty()).map(str::to_string).unwrap_or_else(|| id.clone());
-        let def = PerformerDef { id: id.clone(), name, kind: resource_kind_of(element), description: documentation_text(element) };
+        let def = PerformerDef {
+            id: id.clone(),
+            name,
+            kind: resource_kind_of(element),
+            description: documentation_text(element),
+            resource_count: None,
+            resource_fixed_cost: None,
+            resource_hourly_cost: None,
+        };
         if let Err(error) = def.validate() {
             notes.push(format!("The resource \"{id}\" is not a valid performer ({error}) and was ignored."));
             continue;
@@ -462,7 +470,15 @@ mod tests {
         let reference = element.elements().next().unwrap();
         assert_eq!(reference.name.local, "resourceRef");
         assert_eq!(reference.text(), "perf_1");
-        let def = PerformerDef { id: "perf_1".into(), name: "Buyer".into(), kind: PerformerKind::Role, description: "Orders".into() };
+        let def = PerformerDef {
+            id: "perf_1".into(),
+            name: "Buyer".into(),
+            kind: PerformerKind::Role,
+            description: "Orders".into(),
+            resource_count: None,
+            resource_fixed_cost: None,
+            resource_hourly_cost: None,
+        };
         let root = resource_element(&def, None);
         assert_eq!(root.attr("name"), Some("Buyer"));
         assert!(root.elements().any(|child| child.name.local == "documentation" && child.text() == "Orders"));

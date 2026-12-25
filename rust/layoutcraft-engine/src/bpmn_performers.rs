@@ -36,8 +36,10 @@ impl PerformerKind {
     }
 }
 
-/// One performer/resource definition: a Role or an Entity with a name and a description.
+/// One performer/resource definition: a Role or an Entity with a name and a description, plus optional Level 3 simulation
+/// resource settings (capacity and costs).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PerformerDef {
     pub id: String,
     pub name: String,
@@ -45,6 +47,15 @@ pub struct PerformerDef {
     pub kind: PerformerKind,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// Level 3 resource capacity (units); None means the default 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_count: Option<u64>,
+    /// Level 3 fixed cost charged once per capacity unit per run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_fixed_cost: Option<f64>,
+    /// Level 3 cost per busy hour per busy capacity unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_hourly_cost: Option<f64>,
 }
 
 impl PerformerDef {
@@ -64,11 +75,56 @@ impl PerformerDef {
         if self.description.chars().count() > MAX_PERFORMER_DESCRIPTION || self.description.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
             return Err(format!("the performer description may have at most {MAX_PERFORMER_DESCRIPTION} characters and no control characters"));
         }
+        if self.resource_count == Some(0) {
+            return Err("the resource count must be at least 1".to_string());
+        }
+        if let Some(cost) = self.resource_fixed_cost {
+            if !cost.is_finite() || cost < 0.0 {
+                return Err("the resource fixed cost must be a finite number 0 or more".to_string());
+            }
+        }
+        if let Some(cost) = self.resource_hourly_cost {
+            if !cost.is_finite() || cost < 0.0 {
+                return Err("the resource hourly cost must be a finite number 0 or more".to_string());
+            }
+        }
         Ok(())
     }
 
     pub fn to_json(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "kind": self.kind.as_str(), "description": self.description})
+        let mut value = json!({"id": self.id, "name": self.name, "kind": self.kind.as_str(), "description": self.description});
+        if let Some(count) = self.resource_count {
+            value["resourceCount"] = json!(count);
+        }
+        if let Some(cost) = self.resource_fixed_cost {
+            value["resourceFixedCost"] = json!(cost);
+        }
+        if let Some(cost) = self.resource_hourly_cost {
+            value["resourceHourlyCost"] = json!(cost);
+        }
+        value
+    }
+
+    fn optional_u64(spec: &Value, key: &str, fallback: Option<u64>) -> Result<Option<u64>, String> {
+        match spec.get(key) {
+            None => Ok(fallback),
+            Some(Value::Null) => Ok(None),
+            Some(Value::Number(number)) => number.as_u64().map(Some).ok_or_else(|| format!("{key} must be a whole number, 1 or more")),
+            Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
+            Some(Value::String(text)) => text.trim().parse::<u64>().map(Some).map_err(|_| format!("{key} must be a whole number, 1 or more")),
+            Some(_) => Err(format!("{key} must be a whole number, 1 or more")),
+        }
+    }
+
+    fn optional_cost(spec: &Value, key: &str, fallback: Option<f64>) -> Result<Option<f64>, String> {
+        match spec.get(key) {
+            None => Ok(fallback),
+            Some(Value::Null) => Ok(None),
+            Some(Value::Number(number)) => number.as_f64().map(Some).ok_or_else(|| format!("{key} must be a number 0 or more")),
+            Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
+            Some(Value::String(text)) => text.trim().parse::<f64>().map(Some).map_err(|_| format!("{key} must be a number 0 or more")),
+            Some(_) => Err(format!("{key} must be a number 0 or more")),
+        }
     }
 
     /// A definition from JSON (`id` optional for a new one; `name`, `kind` role or entity, optional `description`).
@@ -90,7 +146,10 @@ impl PerformerDef {
             Some(description) => description.trim().to_string(),
             None => existing.map(|old| old.description.clone()).unwrap_or_default(),
         };
-        let def = PerformerDef { id, name, kind, description };
+        let resource_count = Self::optional_u64(spec, "resourceCount", existing.and_then(|old| old.resource_count))?;
+        let resource_fixed_cost = Self::optional_cost(spec, "resourceFixedCost", existing.and_then(|old| old.resource_fixed_cost))?;
+        let resource_hourly_cost = Self::optional_cost(spec, "resourceHourlyCost", existing.and_then(|old| old.resource_hourly_cost))?;
+        let def = PerformerDef { id, name, kind, description, resource_count, resource_fixed_cost, resource_hourly_cost };
         def.validate()?;
         Ok(def)
     }
@@ -173,7 +232,15 @@ mod tests {
 
     #[test]
     fn definitions_validate_and_assignments_keep_known_unique_ids_in_order() {
-        let role = PerformerDef { id: "perf_1".into(), name: "Buyer".into(), kind: PerformerKind::Role, description: "Places orders".into() };
+        let role = PerformerDef {
+            id: "perf_1".into(),
+            name: "Buyer".into(),
+            kind: PerformerKind::Role,
+            description: "Places orders".into(),
+            resource_count: None,
+            resource_fixed_cost: None,
+            resource_hourly_cost: None,
+        };
         let entity = PerformerDef::from_spec(&json!({"name":"Warehouse","kind":"entity"}), None, || "perf_2".into()).unwrap();
         assert_eq!(entity.kind, PerformerKind::Entity);
         assert!(entity.validate().is_ok());
@@ -181,7 +248,7 @@ mod tests {
         assert!(PerformerDef { id: "1 bad".into(), ..role.clone() }.validate().is_err());
         assert!(PerformerDef { id: "Res-1".into(), ..role.clone() }.validate().is_ok(), "BPMN resource ids may carry hyphens");
         assert!(PerformerDef { id: "a;b".into(), ..role.clone() }.validate().is_err(), "an id cannot break the row separator");
-        assert!(PerformerDef { id: "perf_9".into(), name: "  ".into(), kind: PerformerKind::Role, description: String::new() }.validate().is_err());
+        assert!(PerformerDef { id: "perf_9".into(), name: "  ".into(), kind: PerformerKind::Role, description: String::new(), resource_count: None, resource_fixed_cost: None, resource_hourly_cost: None }.validate().is_err());
         let defs = vec![role.clone(), entity.clone()];
         assert_eq!(parse_ids("perf_1; perf_2;perf_1;"), vec!["perf_1", "perf_2"]);
         assert_eq!(row_text(&parse_ids("perf_1;perf_2")), "perf_1;perf_2");

@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use layoutcraft_bpmn::model::{FlowContent, FlowItem, MessageFlow, NodeKind as BpmnNodeKind, Process};
-use layoutcraft_sim::{Distribution, Error as SimError, Level1Options, Level2Options, Parameters};
+use layoutcraft_sim::{CostSummary, Distribution, Error as SimError, Level1Options, Level2Options, Parameters};
 use serde_json::{json, Value};
 
 pub use layoutcraft_sim::{
@@ -15,7 +15,8 @@ pub use layoutcraft_sim::{
 
 use crate::Engine;
 
-const KNOWN_ROWS: [&str; 6] = ["SIM_TriggerCount", "SIM_Probability", "SIM_Duration", "SIM_InterArrival", "SIM_LoopCount", "SIM_Resource"];
+const KNOWN_ROWS: [&str; 7] =
+    ["SIM_TriggerCount", "SIM_Probability", "SIM_Duration", "SIM_InterArrival", "SIM_LoopCount", "SIM_Resource", "SIM_ActivityCost"];
 
 /// Which simulation level to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,10 +146,23 @@ fn resources_json(resources: &[ResourceResult]) -> Value {
                     "busyTime": resource.busy_time, "idleTime": resource.idle_time,
                     "utilization": resource.utilization, "acquisitions": resource.acquisitions,
                     "wait": stats_json(resource.wait.as_ref()),
+                    "fixedCost": resource.fixed_cost, "hourlyCost": resource.hourly_cost,
+                    "unitCost": resource.unit_cost, "totalCost": resource.total_cost,
                 })
             })
             .collect(),
     )
+}
+
+fn costs_json(costs: &CostSummary) -> Value {
+    json!({
+        "activityFixed": costs.activity_fixed_cost,
+        "resourceFixed": costs.resource_fixed_cost,
+        "resourceUnit": costs.resource_unit_cost,
+        "totalFixed": costs.total_fixed_cost,
+        "totalUnit": costs.total_unit_cost,
+        "total": costs.total_cost,
+    })
 }
 
 fn time_results_json(level: &str, results: &Level2Results) -> Value {
@@ -197,6 +211,7 @@ impl SimulationResults {
                 let mut value = time_results_json("resources", &results.time);
                 if let Some(map) = value.as_object_mut() {
                     map.insert("resources".to_string(), resources_json(&results.resources));
+                    map.insert("cost".to_string(), costs_json(&results.costs));
                 }
                 value
             }
@@ -370,7 +385,13 @@ impl Engine {
         let mut resource_by_name: HashMap<String, String> = HashMap::new();
         if resources_level {
             for definition in &self.bpmn_meta().performers {
-                parameters.set_resource(definition.id.clone(), definition.name.clone(), 1);
+                parameters.set_resource_details(
+                    definition.id.clone(),
+                    definition.name.clone(),
+                    definition.resource_count.unwrap_or(1),
+                    definition.resource_fixed_cost.unwrap_or(0.0),
+                    definition.resource_hourly_cost.unwrap_or(0.0),
+                );
                 resource_by_name.insert(definition.name.trim().to_ascii_lowercase(), definition.id.clone());
             }
         }
@@ -446,15 +467,23 @@ impl Engine {
                             parameters.set_resource_requirement(id.clone(), resolved);
                         }
                     }
+                    "SIM_ActivityCost" if resources_level => match value.trim().parse::<f64>() {
+                        Ok(cost) => parameters.set_activity_fixed_cost(id.clone(), cost),
+                        Err(_) => parse_errors.push(issue_error(
+                            "invalid-parameter",
+                            Some(shape_id.clone()),
+                            format!("The activity fixed cost \"{value}\" is not a number."),
+                        )),
+                    },
                     "SIM_Duration" | "SIM_InterArrival" => issues.push(issue_note(
                         "unused-parameter",
                         Some(shape_id.clone()),
                         format!("The row {name} is used by Time analysis (Level 2) and later only; this Validation run did not use it."),
                     )),
-                    "SIM_Resource" => issues.push(issue_note(
+                    "SIM_Resource" | "SIM_ActivityCost" => issues.push(issue_note(
                         "unused-parameter",
                         Some(shape_id.clone()),
-                        "The row SIM_Resource is used by Resource analysis (Level 3) only; this run did not use it.".to_string(),
+                        format!("The row {name} is used by Resource analysis (Level 3) only; this run did not use it."),
                     )),
                     _ => {
                         debug_assert!(!KNOWN_ROWS.contains(&name.as_str()));

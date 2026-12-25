@@ -544,6 +544,36 @@ fn resource_analysis_reads_performers_and_resource_rows_and_queues_tokens() {
     assert_eq!(results.time.makespan, Some(20.0));
     assert_eq!(results.resources.iter().find(|resource| resource.id == performer_id).map(|resource| resource.acquisitions), Some(2));
 
+    // Performer resource settings (count and costs) plus an activity fixed cost shape row give two parallel servers and costs.
+    let updated = engine
+        .define_bpmn_performer(&serde_json::json!({
+            "id": performer_id,
+            "name": "Doctor",
+            "kind": "role",
+            "resourceCount": 2,
+            "resourceFixedCost": 100,
+            "resourceHourlyCost": 60
+        }))
+        .expect("the performer resource settings should save");
+    let updated: serde_json::Value = serde_json::from_str(&updated).expect("performer JSON");
+    assert_eq!(updated["resourceCount"], 2);
+    assert_eq!(updated["resourceFixedCost"], 100.0);
+    assert_eq!(updated["resourceHourlyCost"], 60.0);
+    set_row(&mut engine, &work, "SIM_Resource", "Doctor");
+    set_row(&mut engine, &work, "SIM_ActivityCost", "5");
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Resources(results)) = &run.results else { panic!("expected Level 3 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(10.0), "two capacity units start both tokens together");
+    let doctor = results.resources.iter().find(|resource| resource.id == performer_id).expect("the Doctor resource");
+    assert_eq!((doctor.capacity, doctor.acquisitions, doctor.busy_time), (2, 2, 20.0));
+    assert_eq!((doctor.fixed_cost, doctor.hourly_cost, doctor.unit_cost, doctor.total_cost), (200.0, 60.0, 20.0, 220.0));
+    assert_eq!((results.costs.activity_fixed_cost, results.costs.resource_fixed_cost, results.costs.resource_unit_cost), (10.0, 200.0, 20.0));
+    assert_eq!((results.costs.total_fixed_cost, results.costs.total_unit_cost, results.costs.total_cost), (210.0, 20.0, 230.0));
+    let json = run.to_json();
+    assert_eq!(json["results"]["cost"]["total"], 230.0);
+    assert_eq!(json["results"]["resources"][0]["totalCost"], 220.0);
+
     let mut undefined = Engine::new();
     undefined.import_bpmn(bpmn, "Missing resource").expect("the BPMN should import");
     let start = shape_by_bpmn_id(&undefined, "start").visio_id.clone().expect("start id");

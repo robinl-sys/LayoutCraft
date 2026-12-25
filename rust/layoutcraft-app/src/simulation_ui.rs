@@ -1,12 +1,12 @@
 //! Process > Simulate (docs/79-simulation.md, SIM-20): the process simulation window.
 //!
 //! It runs `Engine::simulate_page` for the shown page and level and shows the results, or the findings with a link that selects the shape each
-//! one is about. It never changes the drawing. The level strip has the two levels built today (1 Validation and 2 Time); Levels 3 and 4 come
+//! one is about. It never changes the drawing. The level strip has the levels built today (1 Validation, 2 Time and 3 Resources); Level 4 comes
 //! later. Exporting writes the results as CSV through the same save dialog as the other lists.
 use eframe::egui;
 use layoutcraft_engine::simulation::{
-    ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, SimulationIssue, SimulationLevel, SimulationOptions, SimulationResults,
-    SimulationRun, Stats, Stuck,
+    ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, Level2Results, Level3Results, ResourceResult, SimulationIssue, SimulationLevel,
+    SimulationOptions, SimulationResults, SimulationRun, Stats, Stuck,
 };
 use layoutcraft_engine::Engine;
 
@@ -51,6 +51,7 @@ impl SimulationWindow {
         match self.level {
             SimulationLevel::Validation => SimulationOptions::validation(),
             SimulationLevel::Time => SimulationOptions::time(),
+            SimulationLevel::Resources => SimulationOptions::resources(),
         }
     }
 
@@ -239,6 +240,38 @@ fn draw_time(ui: &mut egui::Ui, results: &layoutcraft_engine::simulation::Level2
     draw_counts(ui, &results.flows, &results.end_events, &results.stuck);
 }
 
+fn draw_resources(ui: &mut egui::Ui, results: &Level3Results) {
+    draw_time(ui, &results.time);
+    if !results.resources.is_empty() {
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(i18n::tr("simulate.resources")).strong());
+        egui::Grid::new("simulate-resources").striped(true).show(ui, |ui| {
+            ui.strong(i18n::tr("simulate.col.resource"));
+            ui.strong(i18n::tr("simulate.col.capacity"));
+            ui.strong(i18n::tr("simulate.col.busy"));
+            ui.strong(i18n::tr("simulate.col.idle"));
+            ui.strong(i18n::tr("simulate.col.utilization"));
+            ui.strong(i18n::tr("simulate.col.acquisitions"));
+            ui.strong(i18n::tr("simulate.col.wait"));
+            ui.end_row();
+            for resource in &results.resources {
+                resource_row(ui, resource);
+            }
+        });
+    }
+}
+
+fn resource_row(ui: &mut egui::Ui, resource: &ResourceResult) {
+    ui.label(element_label(&Some(resource.name.clone()), &resource.id));
+    ui.label(resource.capacity.to_string());
+    ui.label(fmt_num(resource.busy_time));
+    ui.label(fmt_num(resource.idle_time));
+    ui.label(format!("{}%", fmt_num(resource.utilization)));
+    ui.label(resource.acquisitions.to_string());
+    ui.label(stat_cell(resource.wait.as_ref()));
+    ui.end_row();
+}
+
 /// Draws the window when it is open and refreshes it for a new page; returns what the app should do after the frame.
 pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &Engine, page: usize, page_name: &str) -> Outcome {
     let mut outcome = Outcome::default();
@@ -259,6 +292,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
             let before = window.level;
             ui.selectable_value(&mut window.level, SimulationLevel::Validation, i18n::tr("simulate.level_one"));
             ui.selectable_value(&mut window.level, SimulationLevel::Time, i18n::tr("simulate.level_two"));
+            ui.selectable_value(&mut window.level, SimulationLevel::Resources, i18n::tr("simulate.level_three"));
             level_changed = window.level != before;
         });
         ui.horizontal(|ui| {
@@ -295,6 +329,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
                 match results {
                     SimulationResults::Validation(results) => draw_validation(ui, results),
                     SimulationResults::Time(results) => draw_time(ui, results),
+                    SimulationResults::Resources(results) => draw_resources(ui, results),
                 }
             }
             if !notes.is_empty() {
@@ -334,6 +369,83 @@ fn stat_fields(stats: Option<&Stats>) -> [String; 5] {
 }
 
 /// The results of `run` as CSV text (CRLF lines), for the Export CSV button; None when the run has no results.
+fn time_csv_rows(out: &mut String, results: &Level2Results, page_name: &str, scenario: &str, seed: u64, level: &str) {
+    let strings = |fields: &[&str]| fields.iter().map(|field| field.to_string()).collect::<Vec<String>>();
+    let throughput = stat_fields(results.throughput.as_ref());
+    csv_row(
+        out,
+        &strings(&[
+            "Page",
+            "Scenario",
+            "Level",
+            "Seed",
+            "Trigger tokens",
+            "Finished tokens",
+            "Unfinished tokens",
+            "All finished",
+            "Throughput count",
+            "Throughput min",
+            "Throughput max",
+            "Throughput mean",
+            "Throughput sum",
+            "Makespan",
+        ]),
+    );
+    csv_row(
+        out,
+        &[
+            page_name.to_string(),
+            scenario.to_string(),
+            level.to_string(),
+            seed.to_string(),
+            results.trigger_tokens.to_string(),
+            results.finished_tokens.to_string(),
+            results.unfinished_tokens.to_string(),
+            results.all_finished.to_string(),
+            throughput[0].clone(),
+            throughput[1].clone(),
+            throughput[2].clone(),
+            throughput[3].clone(),
+            throughput[4].clone(),
+            results.makespan.map(fmt_num).unwrap_or_default(),
+        ],
+    );
+    out.push_str("\r\n");
+    csv_row(out, &strings(&["Activities"]));
+    csv_row(
+        out,
+        &strings(&[
+            "Activity",
+            "Name",
+            "Type",
+            "Tokens",
+            "Wait count",
+            "Wait min",
+            "Wait max",
+            "Wait mean",
+            "Wait sum",
+            "Service count",
+            "Service min",
+            "Service max",
+            "Service mean",
+            "Service sum",
+            "Throughput count",
+            "Throughput min",
+            "Throughput max",
+            "Throughput mean",
+            "Throughput sum",
+        ]),
+    );
+    for activity in &results.activities {
+        let mut row = vec![activity.id.clone(), activity.name.clone().unwrap_or_default(), activity.kind.to_string(), activity.tokens.to_string()];
+        row.extend(stat_fields(activity.wait.as_ref()));
+        row.extend(stat_fields(activity.service.as_ref()));
+        row.extend(stat_fields(activity.throughput.as_ref()));
+        csv_row(out, &row);
+    }
+    out.push_str("\r\n");
+}
+
 pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) -> Option<String> {
     let results = run.results.as_ref()?;
     let mut out = String::new();
@@ -368,78 +480,39 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
             }
             out.push_str("\r\n");
         }
-        SimulationResults::Time(results) => {
-            let throughput = stat_fields(results.throughput.as_ref());
+        SimulationResults::Time(results) => time_csv_rows(&mut out, results, page_name, scenario, run.seed, "time"),
+        SimulationResults::Resources(results) => {
+            time_csv_rows(&mut out, &results.time, page_name, scenario, run.seed, "resources");
+            let strings = |fields: &[&str]| fields.iter().map(|field| field.to_string()).collect::<Vec<String>>();
+            csv_row(&mut out, &strings(&["Resources"]));
             csv_row(
                 &mut out,
                 &strings(&[
-                    "Page",
-                    "Scenario",
-                    "Level",
-                    "Seed",
-                    "Trigger tokens",
-                    "Finished tokens",
-                    "Unfinished tokens",
-                    "All finished",
-                    "Throughput count",
-                    "Throughput min",
-                    "Throughput max",
-                    "Throughput mean",
-                    "Throughput sum",
-                    "Makespan",
-                ]),
-            );
-            csv_row(
-                &mut out,
-                &[
-                    page_name.to_string(),
-                    scenario.to_string(),
-                    "time".to_string(),
-                    run.seed.to_string(),
-                    results.trigger_tokens.to_string(),
-                    results.finished_tokens.to_string(),
-                    results.unfinished_tokens.to_string(),
-                    results.all_finished.to_string(),
-                    throughput[0].clone(),
-                    throughput[1].clone(),
-                    throughput[2].clone(),
-                    throughput[3].clone(),
-                    throughput[4].clone(),
-                    results.makespan.map(fmt_num).unwrap_or_default(),
-                ],
-            );
-            out.push_str("\r\n");
-            csv_row(&mut out, &strings(&["Activities"]));
-            csv_row(
-                &mut out,
-                &strings(&[
-                    "Activity",
+                    "Resource",
                     "Name",
-                    "Type",
-                    "Tokens",
+                    "Capacity",
+                    "Busy",
+                    "Idle",
+                    "Utilization",
+                    "Acquisitions",
                     "Wait count",
                     "Wait min",
                     "Wait max",
                     "Wait mean",
                     "Wait sum",
-                    "Service count",
-                    "Service min",
-                    "Service max",
-                    "Service mean",
-                    "Service sum",
-                    "Throughput count",
-                    "Throughput min",
-                    "Throughput max",
-                    "Throughput mean",
-                    "Throughput sum",
                 ]),
             );
-            for activity in &results.activities {
-                let mut row =
-                    vec![activity.id.clone(), activity.name.clone().unwrap_or_default(), activity.kind.to_string(), activity.tokens.to_string()];
-                row.extend(stat_fields(activity.wait.as_ref()));
-                row.extend(stat_fields(activity.service.as_ref()));
-                row.extend(stat_fields(activity.throughput.as_ref()));
+            for resource in &results.resources {
+                let mut row = vec![
+                    resource.id.clone(),
+                    resource.name.clone(),
+                    resource.capacity.to_string(),
+                    fmt_num(resource.busy_time),
+                    fmt_num(resource.idle_time),
+                    format!("{}%", fmt_num(resource.utilization)),
+                    resource.acquisitions.to_string(),
+                ];
+                row.extend(stat_fields(resource.wait.as_ref()));
                 csv_row(&mut out, &row);
             }
             out.push_str("\r\n");
@@ -448,6 +521,7 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
     let (flows, end_events, stuck) = match results {
         SimulationResults::Validation(results) => (&results.flows, &results.end_events, &results.stuck),
         SimulationResults::Time(results) => (&results.flows, &results.end_events, &results.stuck),
+        SimulationResults::Resources(results) => (&results.time.flows, &results.time.end_events, &results.time.stuck),
     };
     csv_row(&mut out, &strings(&["Sequence flows"]));
     csv_row(&mut out, &strings(&["Flow", "Name", "Source", "Target", "Tokens"]));

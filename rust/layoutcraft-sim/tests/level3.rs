@@ -1,0 +1,186 @@
+//! Level 3 (resource analysis) hand-written BPMN fixtures (docs/79-simulation.md, docs/96-simulation-resources.md).
+use layoutcraft_bpmn::model::Process;
+use layoutcraft_sim::{
+    simulate_level2, simulate_level3, Distribution, Error, Level2Options, Level2Results, Level3Results, Parameters, ResourceResult, Stats,
+};
+
+fn document(body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+{body}
+  </bpmn:process>
+</bpmn:definitions>
+"#
+    )
+}
+
+fn parse_process(body: &str) -> Process {
+    let text = document(body);
+    let (definitions, report) = layoutcraft_bpmn::read_str(&text).expect("the test process should be read");
+    assert!(report.is_empty(), "the test process should read as written: {:?}", report.findings);
+    let process = definitions.processes().next().expect("the test process should have a process").clone();
+    process
+}
+
+fn constant(minutes: f64) -> Distribution {
+    Distribution::Constant(minutes)
+}
+
+fn stats<'a>(value: Option<&'a Stats>, what: &str) -> &'a Stats {
+    value.unwrap_or_else(|| panic!("no {what} stats"))
+}
+
+fn resource<'a>(result: &'a Level3Results, id: &str) -> &'a ResourceResult {
+    result.resources.iter().find(|resource| resource.id == id).unwrap_or_else(|| panic!("no resource result for {id}"))
+}
+
+fn one_task() -> &'static str {
+    r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work" name="Work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="end"/>"#
+}
+
+#[test]
+fn one_resource_with_two_simultaneous_tokens_queues_the_second_for_ten_minutes() {
+    let process = parse_process(one_task());
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 2)
+        .with_duration("work", constant(10.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource_requirement("work", vec!["doctor".to_string()]);
+    let result = simulate_level3(&process, &parameters, &Level2Options::default()).expect("the resource queue should run");
+    let time: &Level2Results = &result.time;
+    assert_eq!(time.makespan, Some(20.0), "the second token starts at minute 10 and finishes at minute 20");
+    assert_eq!(time.finished_tokens, 2);
+    assert!(time.all_finished);
+    let work = time.activities.iter().find(|activity| activity.id == "work").expect("the task");
+    assert_eq!(work.tokens, 2);
+    let wait = stats(work.wait.as_ref(), "work wait");
+    assert_eq!((wait.count, wait.min, wait.max, wait.mean, wait.sum), (2, 0.0, 10.0, 5.0, 10.0));
+    let service = stats(work.service.as_ref(), "work service");
+    assert_eq!((service.count, service.min, service.max, service.mean, service.sum), (2, 10.0, 10.0, 10.0, 20.0));
+    let throughput = stats(work.throughput.as_ref(), "work throughput");
+    assert_eq!((throughput.count, throughput.min, throughput.max, throughput.mean, throughput.sum), (2, 10.0, 20.0, 15.0, 30.0));
+
+    let doctor = resource(&result, "doctor");
+    assert_eq!((doctor.capacity, doctor.acquisitions), (1, 2));
+    assert_eq!((doctor.busy_time, doctor.idle_time, doctor.utilization), (20.0, 0.0, 100.0));
+    let resource_wait = stats(doctor.wait.as_ref(), "resource wait");
+    assert_eq!((resource_wait.count, resource_wait.min, resource_wait.max, resource_wait.mean, resource_wait.sum), (2, 0.0, 10.0, 5.0, 10.0));
+}
+
+#[test]
+fn a_resource_with_capacity_two_starts_two_tokens_together_and_has_no_queue_wait() {
+    let process = parse_process(one_task());
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 2)
+        .with_duration("work", constant(10.0))
+        .with_resource("team", "Team", 2)
+        .with_resource_requirement("work", vec!["team".to_string()]);
+    let result = simulate_level3(&process, &parameters, &Level2Options::default()).expect("the resource pool should run");
+    assert_eq!(result.time.makespan, Some(10.0));
+    let work = result.time.activities.iter().find(|activity| activity.id == "work").expect("the task");
+    assert_eq!(stats(work.wait.as_ref(), "work wait").max, 0.0);
+    let team = resource(&result, "team");
+    assert_eq!((team.capacity, team.acquisitions), (2, 2));
+    assert_eq!((team.busy_time, team.idle_time, team.utilization), (20.0, 0.0, 100.0));
+    let wait = stats(team.wait.as_ref(), "team wait");
+    assert_eq!((wait.count, wait.min, wait.max, wait.mean, wait.sum), (2, 0.0, 0.0, 0.0, 0.0));
+}
+
+#[test]
+fn a_staggered_token_waits_five_minutes_for_the_resource() {
+    let process = parse_process(one_task());
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 2)
+        .with_inter_arrival("start", constant(5.0))
+        .with_duration("work", constant(10.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource_requirement("work", vec!["doctor".to_string()]);
+    let result = simulate_level3(&process, &parameters, &Level2Options::default()).expect("the staggered queue should run");
+    assert_eq!(result.time.makespan, Some(20.0), "arrivals 0 and 5; services 0-10 and 10-20");
+    let work = result.time.activities.iter().find(|activity| activity.id == "work").expect("the task");
+    let wait = stats(work.wait.as_ref(), "work wait");
+    assert_eq!((wait.min, wait.max, wait.sum), (0.0, 5.0, 5.0));
+    let doctor = resource(&result, "doctor");
+    assert_eq!((doctor.busy_time, doctor.idle_time, doctor.utilization), (20.0, 0.0, 100.0));
+    assert_eq!(stats(doctor.wait.as_ref(), "doctor wait").mean, 2.5);
+}
+
+#[test]
+fn an_interrupting_boundary_timer_releases_the_resource_for_the_next_token() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:parallelGateway id="split"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>fa</bpmn:outgoing><bpmn:outgoing>fb</bpmn:outgoing></bpmn:parallelGateway>
+    <bpmn:task id="task_a"><bpmn:incoming>fa</bpmn:incoming><bpmn:outgoing>f_an</bpmn:outgoing></bpmn:task>
+    <bpmn:task id="task_b"><bpmn:incoming>fb</bpmn:incoming><bpmn:outgoing>f_bn</bpmn:outgoing></bpmn:task>
+    <bpmn:boundaryEvent id="be" attachedToRef="task_a"><bpmn:outgoing>f_boundary</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:boundaryEvent>
+    <bpmn:endEvent id="end_a"><bpmn:incoming>f_an</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_b"><bpmn:incoming>f_bn</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_boundary"><bpmn:incoming>f_boundary</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="split"/>
+    <bpmn:sequenceFlow id="fa" sourceRef="split" targetRef="task_a"/>
+    <bpmn:sequenceFlow id="fb" sourceRef="split" targetRef="task_b"/>
+    <bpmn:sequenceFlow id="f_an" sourceRef="task_a" targetRef="end_a"/>
+    <bpmn:sequenceFlow id="f_bn" sourceRef="task_b" targetRef="end_b"/>
+    <bpmn:sequenceFlow id="f_boundary" sourceRef="be" targetRef="end_boundary"/>"#;
+    let process = parse_process(body);
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("task_a", constant(10.0))
+        .with_duration("task_b", constant(10.0))
+        .with_duration("be", constant(3.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource_requirement("task_a", vec!["doctor".to_string()])
+        .with_resource_requirement("task_b", vec!["doctor".to_string()]);
+    let result = simulate_level3(&process, &parameters, &Level2Options::default()).expect("the interrupted resource queue should run");
+    assert_eq!(result.time.makespan, Some(13.0), "task_a holds the resource 0-3; its boundary interruption frees it for task_b at 3-13");
+    assert_eq!(result.time.finished_tokens, 2);
+    assert_eq!(result.time.flows.iter().find(|flow| flow.id == "f_an").map(|flow| flow.tokens), Some(0));
+    assert_eq!(result.time.flows.iter().find(|flow| flow.id == "f_bn").map(|flow| flow.tokens), Some(1));
+    let doctor = resource(&result, "doctor");
+    assert_eq!(doctor.acquisitions, 2);
+    assert_eq!(doctor.busy_time, 13.0);
+    assert_eq!(doctor.idle_time, 0.0);
+    assert_eq!(doctor.utilization, 100.0);
+    assert_eq!(stats(doctor.wait.as_ref(), "doctor wait").max, 3.0);
+    let task_b = result.time.activities.iter().find(|activity| activity.id == "task_b").expect("task_b");
+    assert_eq!(stats(task_b.wait.as_ref(), "task_b wait").mean, 3.0);
+}
+
+#[test]
+fn missing_or_invalid_resource_data_is_reported_and_level_2_refuses_resources() {
+    let process = parse_process(one_task());
+    let base = Parameters::new().with_trigger_count("start", 1).with_duration("work", constant(5.0));
+
+    let unknown = base.clone().with_resource_requirement("work", vec!["nobody".to_string()]);
+    let error = simulate_level3(&process, &unknown, &Level2Options::default()).expect_err("an undefined resource is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "work"), "{error}");
+    assert!(error.to_string().contains("not defined"), "{error}");
+
+    let wrong_kind = base.clone().with_resource("doctor", "Doctor", 1).with_resource_requirement("start", vec!["doctor".to_string()]);
+    let error = simulate_level3(&process, &wrong_kind, &Level2Options::default()).expect_err("a requirement on a start event is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "start"), "{error}");
+    assert!(error.to_string().contains("timed activity"), "{error}");
+
+    let multiple = base
+        .clone()
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource("room", "Room", 1)
+        .with_resource_requirement("work", vec!["doctor".to_string(), "room".to_string()]);
+    let error = simulate_level3(&process, &multiple, &Level2Options::default()).expect_err("multiple requirements are refused yet");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "work"), "{error}");
+    assert!(error.to_string().contains("more than one resource"), "{error}");
+
+    let zero = base.clone().with_resource("doctor", "Doctor", 0);
+    let error = simulate_level3(&process, &zero, &Level2Options::default()).expect_err("capacity zero is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "doctor"), "{error}");
+
+    let with_resources = base.with_resource("doctor", "Doctor", 1).with_resource_requirement("work", vec!["doctor".to_string()]);
+    let error = simulate_level2(&process, &with_resources, &Level2Options::default()).expect_err("Level 2 does not use resources");
+    assert!(matches!(error, Error::InvalidParameter { .. }), "{error}");
+    assert!(error.to_string().contains("Level 3"), "{error}");
+}

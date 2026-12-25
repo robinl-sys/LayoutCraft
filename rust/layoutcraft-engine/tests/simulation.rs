@@ -499,3 +499,62 @@ fn two_pool_message_flow_and_missing_message_pairs_work_from_shape_data() {
     assert_eq!(error.shape.as_deref(), Some(wait_shape.as_str()), "{error:?}");
     assert!(error.message.contains("message catch"), "{}", error.message);
 }
+
+#[test]
+fn resource_analysis_reads_performers_and_resource_rows_and_queues_tokens() {
+    let mut engine = Engine::new();
+    let bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    engine.import_bpmn(bpmn, "Resources").expect("the BPMN should import");
+    let defined: serde_json::Value =
+        serde_json::from_str(&engine.define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role"})).expect("the performer should be defined"))
+            .expect("performer JSON");
+    let performer_id = defined["id"].as_str().expect("performer id").to_string();
+    let start = shape_by_bpmn_id(&engine, "start").visio_id.clone().expect("start id");
+    let work = shape_by_bpmn_id(&engine, "work").visio_id.clone().expect("work id");
+    set_row(&mut engine, &start, "SIM_TriggerCount", "2");
+    set_row(&mut engine, &work, "SIM_Duration", "10 min");
+    set_row(&mut engine, &work, "SIM_Resource", "Doctor");
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Resources(results)) = &run.results else { panic!("expected Level 3 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(20.0), "one 10-minute server queues the second token until minute 10");
+    assert_eq!(results.time.finished_tokens, 2);
+    let doctor = results.resources.iter().find(|resource| resource.id == performer_id).expect("the Doctor resource");
+    assert_eq!(doctor.name, "Doctor");
+    assert_eq!((doctor.capacity, doctor.acquisitions), (1, 2));
+    assert_eq!((doctor.busy_time, doctor.idle_time, doctor.utilization), (20.0, 0.0, 100.0));
+    assert_eq!(doctor.wait.as_ref().map(|stats| stats.mean), Some(5.0));
+
+    // With SIM_Resource empty, the activity's performer assignment from the Performers model is the resource claim.
+    set_row(&mut engine, &work, "SIM_Resource", "");
+    set_row(&mut engine, &work, "BPMN_Performers", &performer_id);
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Resources(results)) = &run.results else { panic!("expected Level 3 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(20.0));
+    assert_eq!(results.resources.iter().find(|resource| resource.id == performer_id).map(|resource| resource.acquisitions), Some(2));
+
+    let mut undefined = Engine::new();
+    undefined.import_bpmn(bpmn, "Missing resource").expect("the BPMN should import");
+    let start = shape_by_bpmn_id(&undefined, "start").visio_id.clone().expect("start id");
+    let work = shape_by_bpmn_id(&undefined, "work").visio_id.clone().expect("work id");
+    set_row(&mut undefined, &start, "SIM_TriggerCount", "1");
+    set_row(&mut undefined, &work, "SIM_Duration", "10 min");
+    set_row(&mut undefined, &work, "SIM_Resource", "Nobody");
+    let run = undefined.simulate_page(0, &SimulationOptions::resources()).expect("the page should be read");
+    assert!(run.results.is_none());
+    let error = run.error().expect("an undefined resource is an error finding");
+    assert_eq!(error.rule, "invalid-parameter");
+    assert_eq!(error.shape.as_deref(), Some(work.as_str()), "{error:?}");
+    assert!(error.message.contains("not defined"), "{}", error.message);
+}

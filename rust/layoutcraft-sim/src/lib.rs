@@ -17,13 +17,24 @@ pub mod rng;
 use std::collections::BTreeMap;
 use std::fmt;
 
+/// A resource definition for Level 3: a shared pool of `capacity` units used by activities that claim it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resource {
+    pub id: String,
+    pub name: String,
+    pub capacity: u64,
+}
+
 pub use distribution::{Distribution, DistributionError};
 pub use graph::{EventBehavior, Flow, FlowKind, Node, NodeKind, ProcessGraph};
 pub use level1::{
     simulate_level1, simulate_level1_processes, ActivityResult, EndEventResult, FlowResult, Level1Options, Level1Results, Stuck, DEFAULT_MAX_STEPS,
     DEFAULT_MAX_TOKENS, DEFAULT_SEED,
 };
-pub use level2::{simulate_level2, simulate_level2_processes, ActivityTimeResult, Level2Options, Level2Results, Stats, DEFAULT_MAX_TIME};
+pub use level2::{
+    simulate_level2, simulate_level2_processes, simulate_level3, simulate_level3_processes, ActivityTimeResult, Level2Options, Level2Results,
+    Level3Results, ResourceResult, Stats, DEFAULT_MAX_TIME,
+};
 pub use rng::Rng;
 
 /// Why a simulation could not run, in words a person can act on.
@@ -76,6 +87,10 @@ pub struct Parameters {
     pub inter_arrivals: BTreeMap<String, Distribution>,
     /// How many times an activity with a standard loop marker runs for each token (`SIM_LoopCount`; required for standard loops).
     pub loop_counts: BTreeMap<String, u64>,
+    /// Resource definitions for Level 3, by resource id.
+    pub resources: BTreeMap<String, Resource>,
+    /// Activity id to the resource ids it needs (one resource per activity in this slice).
+    pub resource_assignments: BTreeMap<String, Vec<String>>,
 }
 
 impl Parameters {
@@ -131,6 +146,27 @@ impl Parameters {
 
     pub fn set_loop_count(&mut self, activity: impl Into<String>, count: u64) {
         self.loop_counts.insert(activity.into(), count);
+    }
+
+    /// Defines a resource with a capacity of at least 1 (Level 3).
+    pub fn with_resource(mut self, id: impl Into<String>, name: impl Into<String>, capacity: u64) -> Self {
+        self.set_resource(id, name, capacity);
+        self
+    }
+
+    pub fn set_resource(&mut self, id: impl Into<String>, name: impl Into<String>, capacity: u64) {
+        let id = id.into();
+        self.resources.insert(id.clone(), Resource { id, name: name.into(), capacity });
+    }
+
+    /// Makes an activity claim the given resource ids (Level 3; one resource per activity in this slice).
+    pub fn with_resource_requirement(mut self, activity: impl Into<String>, resources: Vec<String>) -> Self {
+        self.set_resource_requirement(activity, resources);
+        self
+    }
+
+    pub fn set_resource_requirement(&mut self, activity: impl Into<String>, resources: Vec<String>) {
+        self.resource_assignments.insert(activity.into(), resources);
     }
 }
 

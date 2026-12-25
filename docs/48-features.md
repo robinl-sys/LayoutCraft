@@ -287,11 +287,11 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  resources and calendars (Levels 3 and 4) are not built.
-- **Window:** level strip (1 Validation, 2 Time), scenario name, Run, Export CSV..., result tables, and findings with a link that selects
+  Level 3 resource queues are built ([96](96-simulation-resources.md)); resource cost/configurable counts/multiple resources and Level 4 calendars are not built.
+- **Window:** level strip (1 Validation, 2 Time, 3 Resources), scenario name, Run, Export CSV..., result tables (resource table at Level 3), and findings with a link that selects
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
-- **MCP:** `simulate_page` takes the page, level (`validation` or `time`), seed and run limits, changes nothing and returns the run as JSON;
+- **MCP:** `simulate_page` takes the page, level (`validation`, `time` or `resources`), seed and run limits, changes nothing and returns the run as JSON;
   an error finding is an `isError` result naming its rule and shape. The server has 135 tools.
 - **Wording and limits:** this is a what-if **estimate from one seeded run, not a guarantee**, and it is **not** a BPMN execution engine:
   it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
@@ -372,6 +372,24 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Limits:** intermediate message/signal/link events only; message start/end events, send/receive tasks, message boundary events and
   message/signal event sub-process starts are not matched yet; signals are not queued when no catch is waiting; link keys need one catch;
   see [95](95-simulation-message-signal-link.md).
+
+## Process simulation: resources and queueing (docs/96, SIM-30 first slice)
+
+2026-12-25. First Level 3 resource-analysis slice: resources from the model's Performers definitions, FIFO queueing and resource results.
+
+- **Engine:** `layoutcraft-sim` adds `Level3Results`/`ResourceResult` and `simulate_level3_processes` (shared Level 2 runner): performer
+  definitions are resources with capacity 1; timed activities claim one resource via `SIM_Resource` (id or case-insensitive name) or their
+  `BPMN_Performers` assignment; FIFO queues by resource; activity wait/service/throughput start at acquisition; interrupting boundary or
+  event sub-process releases the resource; results add per-resource busy time, idle time, utilisation, acquisitions and wait statistics.
+  Missing/undefined resources, non-timed claims, multiple resources and capacity 0 are refused with findings; Level 2 refuses resources.
+- **Hosts:** `Engine::simulate_page` level `Resources` (`SimulationOptions::resources()`), JSON level `"resources"` with a `resources` array;
+  Process > Simulate offers **3 Resources**, draws the resource table and writes a Resources CSV section; MCP `simulate_page` accepts
+  `level: "resources"`. No new MCP tools (135).
+- **Tests:** `layoutcraft-sim/tests/level3.rs` (5 queueing/capacity/interruption/refusal tests), engine `tests/simulation.rs` Performers +
+  `SIM_Resource`/`BPMN_Performers` resource test, MCP Level 3 assertion; app `cargo check` passed.
+- **Limits:** resource cost, configurable counts (`SIM_ResourceCount`/`SIM_ResourceCost`), multiple resources per activity (AND/OR/quantity),
+  standard deviation, bottleneck ranking and per-resource tabs are the next SIM-30 slice; capacity is 1; no currency unit; calendars are
+  SIM-31; see [96](96-simulation-resources.md).
 
 ## BPMN documentation and typed extended attributes (docs/80)
 

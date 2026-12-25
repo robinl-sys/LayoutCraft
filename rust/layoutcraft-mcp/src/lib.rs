@@ -1240,11 +1240,13 @@ impl Server {
                     None | Some(Value::Null) => SimulationLevel::Validation,
                     Some(Value::String(text)) if text == "validation" => SimulationLevel::Validation,
                     Some(Value::String(text)) if text == "time" => SimulationLevel::Time,
-                    Some(other) => return Err(format!("level must be \"validation\" or \"time\", not {other}")),
+                    Some(Value::String(text)) if text == "resources" => SimulationLevel::Resources,
+                    Some(other) => return Err(format!("level must be \"validation\", \"time\" or \"resources\", not {other}")),
                 };
                 let mut options = match level {
                     SimulationLevel::Validation => SimulationOptions::validation(),
                     SimulationLevel::Time => SimulationOptions::time(),
+                    SimulationLevel::Resources => SimulationOptions::resources(),
                 };
                 if let Some(given) = a.get("seed").filter(|v| !v.is_null()) {
                     options.seed = given.as_u64().ok_or("seed must be a whole number, 0 or more")?;
@@ -2516,6 +2518,25 @@ mod tests {
         assert_eq!(out["results"]["throughput"]["mean"], 5.0);
         assert_eq!(out["results"]["activities"][0]["service"]["min"], 5.0);
         assert_eq!(out["results"]["activities"][0]["wait"]["max"], 0.0);
+
+        // level resources queues the three tokens on one defined performer/resource with a capacity of one
+        let (err, made) = call(&mut s, "define_bpmn_performer", json!({"name": "Doctor", "kind": "role"}));
+        assert!(!err, "{made}");
+        assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_Resource","value":"Doctor"})).0);
+        let before_resource_run = revision(&mut s);
+        let (err, out) = call(&mut s, "simulate_page", json!({"level":"resources","seed":7}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["level"], "resources");
+        assert_eq!(out["results"]["makespan"], 15.0, "three 5-minute services on one resource");
+        assert_eq!(out["results"]["activities"][0]["wait"]["max"], 10.0);
+        assert_eq!(out["results"]["resources"][0]["name"], "Doctor");
+        assert_eq!(out["results"]["resources"][0]["capacity"], 1);
+        assert_eq!(out["results"]["resources"][0]["busyTime"], 15.0);
+        assert_eq!(out["results"]["resources"][0]["utilization"], 100.0);
+        assert_eq!(out["results"]["resources"][0]["acquisitions"], 3);
+        assert_eq!(out["results"]["resources"][0]["wait"]["max"], 10.0);
+        assert_eq!(revision(&mut s), before_resource_run, "resource analysis changes nothing");
 
         assert!(call(&mut s, "simulate_page", json!({"level":"speed"})).0, "an unknown level is refused");
         assert!(call(&mut s, "simulate_page", json!({"maxSteps":0})).0, "maxSteps must be at least 1");

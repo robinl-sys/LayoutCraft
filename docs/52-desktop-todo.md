@@ -180,7 +180,7 @@ Rows where all three hosts have the feature are left out.
 | Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
-| Process simulation (Levels 1 and 2; SIM-23 and SIM-24 complete 2026-12-25: gateways, event delays/boundaries, event sub-process, standard loops, message/signal/link matching across pools) | `simulate_page` | Process > Simulate window (2026-12-24; SIM-23/SIM-24 constructs 2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` (2026-12-24; tool count stays 135) |
+| Process simulation (Levels 1, 2 and first Level 3 resource slice; SIM-23/SIM-24 complete, SIM-30 first slice 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, resource table and CSV (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources` (tool count stays 135) |
 | BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
@@ -563,6 +563,20 @@ there (over white paper) into the window, without changing the selection; Esc pu
 
 Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).
 
+## Process simulation: resources and queueing (docs/96, 2026-12-25)
+
+SIM-30 first slice: Level 3 resources come from the Performers definitions (capacity 1), timed activities claim one via `SIM_Resource` or
+`BPMN_Performers`, FIFO queueing gives activity wait/service/throughput stats, and results add per-resource busy/idle/utilisation/
+acquisitions/wait. The Process > Simulate window has a **3 Resources** choice and a resource table/CSV section; MCP `simulate_page`
+accepts `level: "resources"`. No new tools (135).
+
+- **Built:** `Level3Results`/`ResourceResult`, `simulate_level3_processes`, resource validation/refusals, resource release on boundary/event
+  sub-process interruptions, engine JSON and level parsing, app UI/CSV and en/de/es labels, `tests/level3.rs` and engine/MCP tests.
+- **Not built:** resource cost (fixed/unit), configurable capacity (`SIM_ResourceCount`/`SIM_ResourceCost`), multiple resources per
+  activity (AND/OR/quantity), standard deviation, bottleneck ranking, per-resource tabs, Levels 4.
+- **Not tried by hand** (no release build opened, not compared with another simulator); app compiled via `cargo check`, no Level 3 frame
+  test yet.
+
 ## Process simulation: message, signal and link matching (docs/95, 2026-12-25)
 
 SIM-24: all page processes (pools) are simulated together with collaboration message flows counted in `flows`; intermediate message
@@ -631,9 +645,9 @@ server has `simulate_page` (135 tools in all).
   `SIM_InterArrival`); the level strip, scenario name field, Run, Export CSV..., result tables, and findings with a link that selects the
   shape or connector they are about; the window labels are translated. Results are estimates from one seeded run, not a guarantee; what was
   not simulated or was simplified is under Notes, and unsupported constructs are errors naming the shape.
-- **Not built:** Levels 3 and 4 (resources, calendars), saved scenarios and what-if comparison, editing parameters or the seed in the window,
-  canvas animation, BPSim import/export, and translation of the engine's simulation messages. One process (the first with content) is
-  simulated per page; message flows between pools are not simulated.
+- **Not built:** Level 4 calendars, resource cost/configurable counts and multiple resources per activity (remaining Level 3), saved scenarios
+  and what-if comparison, editing parameters or the seed in the window, canvas animation, BPSim import/export, and translation of the
+  engine's simulation messages. Later slices simulate all page processes together and message flows between pools (docs/95).
 - **Not tried by hand in the app** (no release build opened) and not compared with another simulator; covered by engine, app frame and MCP
   tests. It is not a BPMN execution engine and claims neither BPMN execution conformance nor BPSim conformance.
 

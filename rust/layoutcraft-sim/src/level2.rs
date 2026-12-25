@@ -98,6 +98,31 @@ pub struct Level2Results {
     pub notes: Vec<Note>,
 }
 
+/// The result of one resource in a Level 3 run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResourceResult {
+    pub id: String,
+    pub name: String,
+    pub capacity: u64,
+    /// Time units busy over the run, in minutes (sum over all capacity units).
+    pub busy_time: f64,
+    /// Time units idle over the run, in minutes (`horizon * capacity - busy_time`, not below 0).
+    pub idle_time: f64,
+    /// Busy time as a percentage of available time (`busy_time / (horizon * capacity) * 100`).
+    pub utilization: f64,
+    /// How many times an activity acquired the resource.
+    pub acquisitions: u64,
+    /// Waiting time for the resource (arrival until acquisition), over acquisitions; None when never acquired.
+    pub wait: Option<Stats>,
+}
+
+/// The result of a Level 3 run (resource analysis): the Level 2 time results plus per-resource rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Level3Results {
+    pub time: Level2Results,
+    pub resources: Vec<ResourceResult>,
+}
+
 /// Runs Level 2 (time analysis) on one `process` with `parameters` and `options`.
 pub fn simulate_level2(process: &Process, parameters: &Parameters, options: &Level2Options) -> Result<Level2Results, Error> {
     simulate_level2_processes(&[process], &[], parameters, options)
@@ -111,12 +136,88 @@ pub fn simulate_level2_processes(
     options: &Level2Options,
 ) -> Result<Level2Results, Error> {
     let graph = ProcessGraph::from_processes(processes, message_flows)?;
+    if !parameters.resources.is_empty() || !parameters.resource_assignments.is_empty() {
+        return Err(Error::InvalidParameter {
+            element: String::new(),
+            message: "Resources are used by Resource analysis (Level 3) only; run level resources.".to_string(),
+        });
+    }
     let weights = validate_and_compute_weights(&graph, parameters, false)?;
     validate_trigger_counts(&graph, parameters)?;
     validate_loop_counts(&graph, parameters)?;
     validate_durations(&graph, parameters)?;
     validate_inter_arrivals(&graph, parameters)?;
-    Runner::new(&graph, &weights, parameters, *options).run()
+    Runner::new(&graph, &weights, parameters, *options).run().map(|(results, _resources)| results)
+}
+
+/// Runs Level 3 (resource analysis) on one `process` with `parameters` and `options`.
+pub fn simulate_level3(process: &Process, parameters: &Parameters, options: &Level2Options) -> Result<Level3Results, Error> {
+    simulate_level3_processes(&[process], &[], parameters, options)
+}
+
+/// Runs Level 3 (resource analysis) on one or more `processes` connected by `message_flows`.
+pub fn simulate_level3_processes(
+    processes: &[&Process],
+    message_flows: &[&MessageFlow],
+    parameters: &Parameters,
+    options: &Level2Options,
+) -> Result<Level3Results, Error> {
+    let graph = ProcessGraph::from_processes(processes, message_flows)?;
+    let weights = validate_and_compute_weights(&graph, parameters, false)?;
+    validate_trigger_counts(&graph, parameters)?;
+    validate_loop_counts(&graph, parameters)?;
+    validate_durations(&graph, parameters)?;
+    validate_inter_arrivals(&graph, parameters)?;
+    validate_resources(&graph, parameters)?;
+    let (time, resources) = Runner::new(&graph, &weights, parameters, *options).run()?;
+    Ok(Level3Results { time, resources })
+}
+
+fn validate_resources(graph: &ProcessGraph, parameters: &Parameters) -> Result<(), Error> {
+    for (id, resource) in &parameters.resources {
+        if resource.capacity == 0 {
+            return Err(Error::InvalidParameter { element: id.clone(), message: "A resource capacity must be at least 1.".to_string() });
+        }
+        if resource.name.trim().is_empty() {
+            return Err(Error::InvalidParameter { element: id.clone(), message: "A resource needs a name.".to_string() });
+        }
+    }
+    for (activity_id, required) in &parameters.resource_assignments {
+        if required.is_empty() {
+            continue;
+        }
+        let Some(node) = graph.nodes.iter().find(|node| &node.id == activity_id) else {
+            return Err(Error::InvalidParameter {
+                element: activity_id.clone(),
+                message: "A resource requirement was given for an element that is not in the process.".to_string(),
+            });
+        };
+        let timed_activity = matches!(
+            &node.kind,
+            NodeKind::Activity { kind, entry, event: EventBehavior::None, .. } if entry.is_empty() && !is_intermediate_event(kind)
+        );
+        if !timed_activity {
+            return Err(Error::InvalidParameter {
+                element: activity_id.clone(),
+                message: "A resource requirement is only used on a timed activity (task, call activity or empty sub-process).".to_string(),
+            });
+        }
+        for resource_id in required {
+            if !parameters.resources.contains_key(resource_id) {
+                return Err(Error::InvalidParameter {
+                    element: activity_id.clone(),
+                    message: format!("The resource \"{resource_id}\" is not defined."),
+                });
+            }
+        }
+        if required.len() > 1 {
+            return Err(Error::Unsupported {
+                element: activity_id.clone(),
+                message: "The activity requires more than one resource; multiple resource requirements are not simulated yet.".to_string(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Whether a node takes a required time of its own: a task, a call activity, an empty embedded sub-process or a timer boundary event. An
@@ -224,12 +325,35 @@ struct Event {
     purpose: Purpose,
 }
 
-/// A timed host activity that has timer boundary events scheduled.
+/// A timed host activity that has timer boundary events scheduled or is using a resource.
 #[derive(Clone, Debug)]
 struct HostInstance {
     host: usize,
     start_time: f64,
+    wait: f64,
+    resource: Option<usize>,
+}
+
+/// An activity waiting in a resource's FIFO queue.
+#[derive(Clone, Debug)]
+struct PendingActivity {
+    host: usize,
+    token: Token,
+    arrival_time: f64,
     service: f64,
+}
+
+/// A Level 3 resource: capacity, FIFO queue and accumulated busy/wait statistics.
+#[derive(Clone, Debug)]
+struct ResourceRuntime {
+    id: String,
+    name: String,
+    capacity: u64,
+    busy: u64,
+    busy_time: f64,
+    acquisitions: u64,
+    wait: StatsAcc,
+    queue: VecDeque<PendingActivity>,
 }
 
 impl PartialEq for Event {
@@ -302,6 +426,10 @@ struct Runner<'a> {
     /// Active timed host activities that have boundary timers scheduled, by instance id.
     host_instances: HashMap<u64, HostInstance>,
     next_instance: u64,
+    /// Level 3 resources and the resource each node claims (one per activity in this slice).
+    resources: Vec<ResourceRuntime>,
+    resource_for_node: Vec<Option<usize>>,
+    horizon: f64,
     loop_counts: Vec<u64>,
     generation: u64,
     live_tokens: i64,
@@ -334,6 +462,28 @@ impl<'a> Runner<'a> {
                 boundary_hosts[host].push(boundary);
             }
         }
+        let resources: Vec<ResourceRuntime> = parameters
+            .resources
+            .values()
+            .map(|resource| ResourceRuntime {
+                id: resource.id.clone(),
+                name: resource.name.clone(),
+                capacity: resource.capacity,
+                busy: 0,
+                busy_time: 0.0,
+                acquisitions: 0,
+                wait: StatsAcc::default(),
+                queue: VecDeque::new(),
+            })
+            .collect();
+        let resource_by_id: HashMap<&str, usize> = resources.iter().enumerate().map(|(index, resource)| (resource.id.as_str(), index)).collect();
+        let mut resource_for_node = vec![None; count];
+        for (activity, required) in &parameters.resource_assignments {
+            let Some(node_index) = graph.nodes.iter().position(|node| &node.id == activity) else { continue };
+            if let Some(resource_index) = required.first().and_then(|id| resource_by_id.get(id.as_str())) {
+                resource_for_node[node_index] = Some(*resource_index);
+            }
+        }
         Self {
             graph,
             weights,
@@ -355,6 +505,9 @@ impl<'a> Runner<'a> {
             boundary_hosts,
             host_instances: HashMap::new(),
             next_instance: 0,
+            resources,
+            resource_for_node,
+            horizon: 0.0,
             loop_counts: loop_counts_for(graph, parameters),
             generation: 0,
             live_tokens: 0,
@@ -635,13 +788,85 @@ impl<'a> Runner<'a> {
         self.schedule(target, next, time)
     }
 
+    fn start_timed_activity(&mut self, host: usize, token: Token, start_time: f64, wait: f64, service: f64, resource: Option<usize>) -> Result<(), Error> {
+        let element = self.graph.nodes[host].id.clone();
+        let finish = start_time + service;
+        self.check_time(&element, finish)?;
+        self.next_instance += 1;
+        let instance = self.next_instance;
+        self.host_instances.insert(instance, HostInstance { host, start_time, wait, resource });
+        self.schedule_with(host, token.clone(), finish, Purpose::ActivityFinish { instance })?;
+        for boundary in self.boundary_hosts[host].clone() {
+            let boundary_id = self.graph.nodes[boundary].id.clone();
+            let boundary_wait = self
+                .parameters
+                .durations
+                .get(&boundary_id)
+                .ok_or_else(|| Error::InvalidParameter {
+                    element: boundary_id.clone(),
+                    message: "The timer boundary event has no waiting time; set its duration.".to_string(),
+                })?
+                .sample(&mut self.rng);
+            let fire_time = start_time + boundary_wait;
+            self.check_time(&boundary_id, fire_time)?;
+            let mut fire_token = token.clone();
+            fire_token.at = boundary;
+            fire_token.via = None;
+            fire_token.preset_service = None;
+            self.schedule_with(boundary, fire_token, fire_time, Purpose::BoundaryTimer { instance, boundary })?;
+        }
+        Ok(())
+    }
+
+    fn acquire_or_queue(&mut self, resource_index: usize, host: usize, token: Token, time: f64, service: f64) -> Result<(), Error> {
+        let start_now = {
+            let resource = &mut self.resources[resource_index];
+            if resource.busy < resource.capacity {
+                resource.busy += 1;
+                resource.acquisitions += 1;
+                resource.wait.add(0.0);
+                true
+            } else {
+                resource.queue.push_back(PendingActivity { host, token: token.clone(), arrival_time: time, service });
+                false
+            }
+        };
+        if start_now {
+            self.start_timed_activity(host, token, time, 0.0, service, Some(resource_index))?;
+        }
+        Ok(())
+    }
+
+    fn release_resource(&mut self, resource_index: usize, time: f64) -> Result<(), Error> {
+        let next = {
+            let resource = &mut self.resources[resource_index];
+            resource.busy = resource.busy.saturating_sub(1);
+            if resource.busy < resource.capacity {
+                resource.queue.pop_front()
+            } else {
+                None
+            }
+        };
+        if let Some(request) = next {
+            let wait = (time - request.arrival_time).max(0.0);
+            {
+                let resource = &mut self.resources[resource_index];
+                resource.busy += 1;
+                resource.acquisitions += 1;
+                resource.wait.add(wait);
+            }
+            self.start_timed_activity(request.host, request.token, time, wait, request.service, Some(resource_index))?;
+        }
+        Ok(())
+    }
+
     fn record_activity(&mut self, index: usize, wait: f64, service: f64) {
         self.waits[index].add(wait);
         self.services[index].add(service);
         self.activity_throughput[index].add(wait + service);
     }
 
-    fn run(mut self) -> Result<Level2Results, Error> {
+    fn run(mut self) -> Result<(Level2Results, Vec<ResourceResult>), Error> {
         // Arrivals: the first token of each start event arrives at time 0; each further token arrives one sampled interval after the one
         // before it. Without an inter-arrival all trigger tokens arrive at time 0.
         for &start in &self.graph.starts {
@@ -698,6 +923,7 @@ impl<'a> Runner<'a> {
 
         while let Some(event) = self.heap.pop() {
             let time = event.time;
+            self.horizon = self.horizon.max(time);
             let mut token = event.token;
             if token.generation != self.generation {
                 continue;
@@ -705,8 +931,13 @@ impl<'a> Runner<'a> {
             match event.purpose {
                 Purpose::ActivityFinish { instance } => {
                     if let Some(state) = self.host_instances.remove(&instance) {
-                        self.record_activity(state.host, 0.0, state.service);
+                        let elapsed = (time - state.start_time).max(0.0);
+                        self.record_activity(state.host, state.wait, elapsed);
                         self.emit_all(state.host, token, time)?;
+                        if let Some(resource_index) = state.resource {
+                            self.resources[resource_index].busy_time += elapsed;
+                            self.release_resource(resource_index, time)?;
+                        }
                     }
                     continue;
                 }
@@ -725,7 +956,12 @@ impl<'a> Runner<'a> {
                     let interrupting = matches!(self.graph.nodes[boundary].kind, NodeKind::Boundary { interrupting: true, .. });
                     if interrupting {
                         self.host_instances.remove(&instance);
-                        self.record_activity(state.host, 0.0, time - state.start_time);
+                        let elapsed = (time - state.start_time).max(0.0);
+                        self.record_activity(state.host, state.wait, elapsed);
+                        if let Some(resource_index) = state.resource {
+                            self.resources[resource_index].busy_time += elapsed;
+                            self.release_resource(resource_index, time)?;
+                        }
                     } else {
                         self.created += 1;
                         self.live_tokens += 1;
@@ -752,7 +988,15 @@ impl<'a> Runner<'a> {
                         self.generation += 1;
                         let active: Vec<HostInstance> = self.host_instances.drain().map(|(_, state)| state).collect();
                         for state in active {
-                            self.record_activity(state.host, 0.0, (time - state.start_time).max(0.0));
+                            let elapsed = (time - state.start_time).max(0.0);
+                            self.record_activity(state.host, state.wait, elapsed);
+                            if let Some(resource_index) = state.resource {
+                                self.resources[resource_index].busy_time += elapsed;
+                            }
+                        }
+                        for resource in &mut self.resources {
+                            resource.busy = 0;
+                            resource.queue.clear();
                         }
                         for pending in &mut self.pending {
                             for queue in pending {
@@ -825,7 +1069,6 @@ impl<'a> Runner<'a> {
                         }
                     } else {
                         let element = self.graph.nodes[index].id.clone();
-                        let boundaries = self.boundary_hosts[index].clone();
                         let preset = token.preset_service.take();
                         let loops = if standard_loop { self.loop_counts[index] } else { 1 };
                         let service = if is_intermediate_event(kind) {
@@ -847,30 +1090,10 @@ impl<'a> Runner<'a> {
                             }
                             total
                         };
-                        let finish = time + service;
-                        self.check_time(&element, finish)?;
-                        self.next_instance += 1;
-                        let instance = self.next_instance;
-                        self.host_instances.insert(instance, HostInstance { host: index, start_time: time, service });
-                        self.schedule_with(index, token.clone(), finish, Purpose::ActivityFinish { instance })?;
-                        for boundary in boundaries {
-                            let boundary_id = self.graph.nodes[boundary].id.clone();
-                            let wait = self
-                                .parameters
-                                .durations
-                                .get(&boundary_id)
-                                .ok_or_else(|| Error::InvalidParameter {
-                                    element: boundary_id.clone(),
-                                    message: "The timer boundary event has no waiting time; set its duration.".to_string(),
-                                })?
-                                .sample(&mut self.rng);
-                            let fire_time = time + wait;
-                            self.check_time(&boundary_id, fire_time)?;
-                            let mut fire_token = token.clone();
-                            fire_token.at = boundary;
-                            fire_token.via = None;
-                            fire_token.preset_service = None;
-                            self.schedule_with(boundary, fire_token, fire_time, Purpose::BoundaryTimer { instance, boundary })?;
+                        if let Some(resource_index) = self.resource_for_node[index] {
+                            self.acquire_or_queue(resource_index, index, token, time, service)?;
+                        } else {
+                            self.start_timed_activity(index, token, time, 0.0, service, None)?;
                         }
                     }
                 }
@@ -1046,21 +1269,44 @@ impl<'a> Runner<'a> {
             })
             .collect();
         let unfinished_tokens: u64 = self.stuck.iter().sum();
+        let resource_results: Vec<ResourceResult> = self
+            .resources
+            .iter()
+            .map(|resource| {
+                let available = self.horizon * resource.capacity as f64;
+                let busy_time = resource.busy_time.min(available);
+                let idle_time = (available - busy_time).max(0.0);
+                let utilization = if available > 0.0 { busy_time / available * 100.0 } else { 0.0 };
+                ResourceResult {
+                    id: resource.id.clone(),
+                    name: resource.name.clone(),
+                    capacity: resource.capacity,
+                    busy_time,
+                    idle_time,
+                    utilization,
+                    acquisitions: resource.acquisitions,
+                    wait: resource.wait.finish(),
+                }
+            })
+            .collect();
 
-        Ok(Level2Results {
-            seed: self.options.seed,
-            trigger_tokens,
-            tokens_created: self.created,
-            finished_tokens: self.finished,
-            unfinished_tokens,
-            all_finished: unfinished_tokens == 0,
-            throughput: self.process_throughput.finish(),
-            makespan: self.last_finish,
-            flows,
-            activities,
-            end_events,
-            stuck,
-            notes: self.graph.notes.clone(),
-        })
+        Ok((
+            Level2Results {
+                seed: self.options.seed,
+                trigger_tokens,
+                tokens_created: self.created,
+                finished_tokens: self.finished,
+                unfinished_tokens,
+                all_finished: unfinished_tokens == 0,
+                throughput: self.process_throughput.finish(),
+                makespan: self.last_finish,
+                flows,
+                activities,
+                end_events,
+                stuck,
+                notes: self.graph.notes.clone(),
+            },
+            resource_results,
+        ))
     }
 }

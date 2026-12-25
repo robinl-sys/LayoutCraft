@@ -9,11 +9,13 @@ use layoutcraft_bpmn::model::{FlowContent, FlowItem, MessageFlow, NodeKind as Bp
 use layoutcraft_sim::{Distribution, Error as SimError, Level1Options, Level2Options, Parameters};
 use serde_json::{json, Value};
 
-pub use layoutcraft_sim::{ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, Level1Results, Level2Results, Stats, Stuck};
+pub use layoutcraft_sim::{
+    ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, Level1Results, Level2Results, Level3Results, ResourceResult, Stats, Stuck,
+};
 
 use crate::Engine;
 
-const KNOWN_ROWS: [&str; 5] = ["SIM_TriggerCount", "SIM_Probability", "SIM_Duration", "SIM_InterArrival", "SIM_LoopCount"];
+const KNOWN_ROWS: [&str; 6] = ["SIM_TriggerCount", "SIM_Probability", "SIM_Duration", "SIM_InterArrival", "SIM_LoopCount", "SIM_Resource"];
 
 /// Which simulation level to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub enum SimulationLevel {
     Validation,
     /// Level 2: time analysis (arrivals, service times, throughput time).
     Time,
+    /// Level 3: resource analysis (Level 2 plus FIFO resource queues, waiting, busy/idle and utilisation).
+    Resources,
 }
 
 /// Options of a simulation run.
@@ -34,7 +38,7 @@ pub struct SimulationOptions {
     pub max_steps: u64,
     /// How many tokens the run may create in all before it stops.
     pub max_tokens: u64,
-    /// The latest simulated time, in minutes (Level 2 only).
+    /// The latest simulated time, in minutes (Level 2 and 3).
     pub max_time: f64,
 }
 
@@ -60,6 +64,11 @@ impl SimulationOptions {
     pub fn time() -> Self {
         Self { level: SimulationLevel::Time, ..Self::default() }
     }
+
+    /// Options for Level 3 (resource analysis) with the default seed and limits.
+    pub fn resources() -> Self {
+        Self { level: SimulationLevel::Resources, ..Self::default() }
+    }
 }
 
 /// One finding of a simulation: an error that stopped it, or a note.
@@ -74,11 +83,12 @@ pub struct SimulationIssue {
     pub shape: Option<String>,
 }
 
-/// The results of a run: Level 1 or Level 2.
+/// The results of a run: Level 1, Level 2 or Level 3.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SimulationResults {
     Validation(Level1Results),
     Time(Level2Results),
+    Resources(Level3Results),
 }
 
 /// What a simulation run made: the results (None when an error stopped it) and the findings.
@@ -125,8 +135,46 @@ fn notes_json(notes: &[layoutcraft_sim::Note]) -> Value {
     Value::Array(notes.iter().map(|note| json!({"element": note.element, "message": note.message})).collect())
 }
 
+fn resources_json(resources: &[ResourceResult]) -> Value {
+    Value::Array(
+        resources
+            .iter()
+            .map(|resource| {
+                json!({
+                    "id": resource.id, "name": resource.name, "capacity": resource.capacity,
+                    "busyTime": resource.busy_time, "idleTime": resource.idle_time,
+                    "utilization": resource.utilization, "acquisitions": resource.acquisitions,
+                    "wait": stats_json(resource.wait.as_ref()),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn time_results_json(level: &str, results: &Level2Results) -> Value {
+    json!({
+        "level": level,
+        "triggerTokens": results.trigger_tokens,
+        "tokensCreated": results.tokens_created,
+        "finishedTokens": results.finished_tokens,
+        "unfinishedTokens": results.unfinished_tokens,
+        "allFinished": results.all_finished,
+        "throughput": stats_json(results.throughput.as_ref()),
+        "makespan": results.makespan,
+        "flows": flows_json(&results.flows),
+        "activities": results.activities.iter().map(|activity: &ActivityTimeResult| json!({
+            "id": activity.id, "name": activity.name, "kind": activity.kind, "tokens": activity.tokens,
+            "wait": stats_json(activity.wait.as_ref()), "service": stats_json(activity.service.as_ref()),
+            "throughput": stats_json(activity.throughput.as_ref())
+        })).collect::<Vec<_>>(),
+        "endEvents": end_events_json(&results.end_events),
+        "stuck": stuck_json(&results.stuck),
+        "notes": notes_json(&results.notes),
+    })
+}
+
 impl SimulationResults {
-    /// The results as JSON (camelCase keys): the fields of the Level 1 or Level 2 results, without the seed and findings that wrap them.
+    /// The results as JSON (camelCase keys): the fields of the Level 1, Level 2 or Level 3 results, without the seed and findings that wrap them.
     pub fn to_json(&self) -> Value {
         match self {
             SimulationResults::Validation(results) => json!({
@@ -144,25 +192,14 @@ impl SimulationResults {
                 "stuck": stuck_json(&results.stuck),
                 "notes": notes_json(&results.notes),
             }),
-            SimulationResults::Time(results) => json!({
-                "level": "time",
-                "triggerTokens": results.trigger_tokens,
-                "tokensCreated": results.tokens_created,
-                "finishedTokens": results.finished_tokens,
-                "unfinishedTokens": results.unfinished_tokens,
-                "allFinished": results.all_finished,
-                "throughput": stats_json(results.throughput.as_ref()),
-                "makespan": results.makespan,
-                "flows": flows_json(&results.flows),
-                "activities": results.activities.iter().map(|activity: &ActivityTimeResult| json!({
-                    "id": activity.id, "name": activity.name, "kind": activity.kind, "tokens": activity.tokens,
-                    "wait": stats_json(activity.wait.as_ref()), "service": stats_json(activity.service.as_ref()),
-                    "throughput": stats_json(activity.throughput.as_ref())
-                })).collect::<Vec<_>>(),
-                "endEvents": end_events_json(&results.end_events),
-                "stuck": stuck_json(&results.stuck),
-                "notes": notes_json(&results.notes),
-            }),
+            SimulationResults::Time(results) => time_results_json("time", results),
+            SimulationResults::Resources(results) => {
+                let mut value = time_results_json("resources", &results.time);
+                if let Some(map) = value.as_object_mut() {
+                    map.insert("resources".to_string(), resources_json(&results.resources));
+                }
+                value
+            }
         }
     }
 }
@@ -177,6 +214,7 @@ impl SimulationRun {
         match self.level {
             SimulationLevel::Validation => "validation",
             SimulationLevel::Time => "time",
+            SimulationLevel::Resources => "resources",
         }
     }
 
@@ -229,14 +267,16 @@ fn sim_error_parts(error: &SimError) -> (&'static str, String, String) {
 }
 
 impl Engine {
-    /// Simulate the BPMN process drawn on `page` (docs/79-simulation.md): Level 1 process validation or Level 2 time analysis.
+    /// Simulate the BPMN processes drawn on `page` (docs/79-simulation.md): Level 1 process validation, Level 2 time analysis or Level 3
+    /// resource analysis.
     ///
-    /// The page is read as the BPMN model `export_bpmn` writes, so a drawing made with the BPMN stencil simulates without a file on disk.
-    /// The parameters are read from the `SIM_*` Shape Data rows of the BPMN elements: `SIM_TriggerCount` on start events, `SIM_Probability`
-    /// on sequence flows out of exclusive, inclusive or event-based gateways, `SIM_LoopCount` on standard-loop activities, and for Time
-    /// analysis `SIM_Duration` on timed activities, catching events and timer boundary events, and `SIM_InterArrival` on start events. The
-    /// drawing is not changed. A reading or simulation error is returned in `issues` with the shape or connector it is about and
-    /// `results` is then None; only a missing document or page is an `Err`.
+    /// The page is read as the BPMN model `export_bpmn` writes, so a drawing made with the BPMN stencil simulates without a file on disk. All
+    /// page processes with content are simulated together. The parameters are read from the `SIM_*` Shape Data rows of the BPMN elements:
+    /// `SIM_TriggerCount` on start events, `SIM_Probability` on sequence flows out of exclusive, inclusive or event-based gateways,
+    /// `SIM_LoopCount` on standard-loop activities, for Time/Resource analysis `SIM_Duration` on timed activities, catching events and timer
+    /// boundary events and `SIM_InterArrival` on start events, and for Resource analysis `SIM_Resource` (or `BPMN_Performers`) with resource
+    /// definitions from the Performers metadata. The drawing is not changed. A reading or simulation error is returned in `issues` with the
+    /// shape or connector it is about and `results` is then None; only a missing document or page is an `Err`.
     pub fn simulate_page(&self, page: usize, options: &SimulationOptions) -> Result<SimulationRun, String> {
         let document = self.document().ok_or("no document")?;
         let page_data = document.pages.get(page).ok_or("no such page")?;
@@ -323,14 +363,24 @@ impl Engine {
         for selected in &simulated_processes {
             collect_elements(&selected.content, &mut node_ids, &mut flow_ids);
         }
-        let level2 = options.level == SimulationLevel::Time;
+        let level2 = matches!(options.level, SimulationLevel::Time | SimulationLevel::Resources);
+        let resources_level = options.level == SimulationLevel::Resources;
         let mut parameters = Parameters::new();
         let mut parse_errors: Vec<SimulationIssue> = Vec::new();
+        let mut resource_by_name: HashMap<String, String> = HashMap::new();
+        if resources_level {
+            for definition in &self.bpmn_meta().performers {
+                parameters.set_resource(definition.id.clone(), definition.name.clone(), 1);
+                resource_by_name.insert(definition.name.trim().to_ascii_lowercase(), definition.id.clone());
+            }
+        }
         for id in node_ids.iter().chain(flow_ids.iter()) {
             let Some(shape_id) = shape_of(id) else {
                 continue;
             };
-            for (name, value) in rows_of(&shape_id) {
+            let rows = rows_of(&shape_id);
+            let sim_resource_present = rows.get("SIM_Resource").is_some_and(|value| !value.trim().is_empty());
+            for (name, value) in &rows {
                 if !name.starts_with("SIM_") {
                     continue;
                 }
@@ -375,10 +425,36 @@ impl Engine {
                             format!("The loop count \"{value}\" is not a whole number."),
                         )),
                     },
+                    "SIM_Resource" if resources_level => {
+                        let mut resolved: Vec<String> = Vec::new();
+                        for part in value.split(';').map(str::trim).filter(|part| !part.is_empty()) {
+                            let found = if parameters.resources.contains_key(part) {
+                                Some(part.to_string())
+                            } else {
+                                resource_by_name.get(&part.to_ascii_lowercase()).cloned()
+                            };
+                            match found {
+                                Some(resource_id) => resolved.push(resource_id),
+                                None => parse_errors.push(issue_error(
+                                    "invalid-parameter",
+                                    Some(shape_id.clone()),
+                                    format!("The resource \"{part}\" is not defined in the Performers definitions."),
+                                )),
+                            }
+                        }
+                        if !resolved.is_empty() {
+                            parameters.set_resource_requirement(id.clone(), resolved);
+                        }
+                    }
                     "SIM_Duration" | "SIM_InterArrival" => issues.push(issue_note(
                         "unused-parameter",
                         Some(shape_id.clone()),
-                        format!("The row {name} is used by Time analysis (Level 2) only; this Validation run did not use it."),
+                        format!("The row {name} is used by Time analysis (Level 2) and later only; this Validation run did not use it."),
+                    )),
+                    "SIM_Resource" => issues.push(issue_note(
+                        "unused-parameter",
+                        Some(shape_id.clone()),
+                        "The row SIM_Resource is used by Resource analysis (Level 3) only; this run did not use it.".to_string(),
                     )),
                     _ => {
                         debug_assert!(!KNOWN_ROWS.contains(&name.as_str()));
@@ -390,6 +466,34 @@ impl Engine {
                     }
                 }
             }
+            if resources_level && !sim_resource_present {
+                if let Some(performers) = rows.get("BPMN_Performers") {
+                    let mut resolved: Vec<String> = Vec::new();
+                    for part in performers.split(';').map(str::trim).filter(|part| !part.is_empty()) {
+                        if parameters.resources.contains_key(part) {
+                            if !resolved.iter().any(|known| known == part) {
+                                resolved.push(part.to_string());
+                            }
+                        } else {
+                            parse_errors.push(issue_error(
+                                "invalid-parameter",
+                                Some(shape_id.clone()),
+                                format!("The assigned performer \"{part}\" is not a defined resource."),
+                            ));
+                        }
+                    }
+                    if !resolved.is_empty() {
+                        parameters.set_resource_requirement(id.clone(), resolved);
+                    }
+                }
+            }
+        }
+        if resources_level && parameters.resources.is_empty() {
+            parse_errors.push(issue_error(
+                "invalid-parameter",
+                None,
+                "Resource analysis (Level 3) needs at least one resource definition; define a performer (resource) first.".to_string(),
+            ));
         }
         if !parse_errors.is_empty() {
             issues.extend(parse_errors);
@@ -411,12 +515,20 @@ impl Engine {
                 &Level2Options { seed: options.seed, max_steps: options.max_steps, max_tokens: options.max_tokens, max_time: options.max_time },
             )
             .map(SimulationResults::Time),
+            SimulationLevel::Resources => layoutcraft_sim::simulate_level3_processes(
+                &simulated_processes,
+                &message_flows,
+                &parameters,
+                &Level2Options { seed: options.seed, max_steps: options.max_steps, max_tokens: options.max_tokens, max_time: options.max_time },
+            )
+            .map(SimulationResults::Resources),
         };
         match outcome {
             Ok(results) => {
                 let notes = match &results {
                     SimulationResults::Validation(results) => results.notes.clone(),
                     SimulationResults::Time(results) => results.notes.clone(),
+                    SimulationResults::Resources(results) => results.time.notes.clone(),
                 };
                 for note in notes {
                     issues.push(issue_note("simulation-note", shape_of(&note.element), note.message));

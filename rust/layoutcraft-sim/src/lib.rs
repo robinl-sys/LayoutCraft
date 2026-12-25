@@ -44,14 +44,26 @@ pub use calendar::{Calendar, SimulationStart, MINUTES_PER_DAY, MINUTES_PER_WEEK}
 pub use distribution::{Distribution, DistributionError};
 pub use graph::{EventBehavior, Flow, FlowKind, Node, NodeKind, ProcessGraph};
 pub use level1::{
-    simulate_level1, simulate_level1_processes, ActivityResult, EndEventResult, FlowResult, Level1Options, Level1Results, Stuck, DEFAULT_MAX_STEPS,
-    DEFAULT_MAX_TOKENS, DEFAULT_SEED,
+    simulate_level1, simulate_level1_processes, simulate_level1_processes_with_control, ActivityResult, EndEventResult, FlowResult,
+    Level1Options, Level1Results, Stuck, DEFAULT_MAX_STEPS, DEFAULT_MAX_TOKENS, DEFAULT_SEED,
 };
 pub use level2::{
-    simulate_level2, simulate_level2_processes, simulate_level3, simulate_level3_processes, simulate_level4, simulate_level4_processes,
+    simulate_level2, simulate_level2_processes, simulate_level2_processes_with_control, simulate_level3, simulate_level3_processes,
+    simulate_level3_processes_with_control, simulate_level4, simulate_level4_processes, simulate_level4_processes_with_control,
     ActivityTimeResult, CostSummary, Level2Options, Level2Results, Level3Results, ResourceResult, Stats, DEFAULT_MAX_TIME,
 };
 pub use rng::Rng;
+
+/// Progress of a running simulation, passed to an optional control callback; returning `false` from the callback stops the run with
+/// `Error::Cancelled`. `simulated_time` is in minutes (always 0 at Level 1); `events_processed` counts tokens processed at Level 1 and
+/// scheduled events processed at Levels 2 to 4.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimulationProgress {
+    pub simulated_time: f64,
+    pub tokens_created: u64,
+    pub tokens_finished: u64,
+    pub events_processed: u64,
+}
 
 /// Why a simulation could not run, in words a person can act on.
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +78,8 @@ pub enum Error {
     LimitReached { element: String, limit: u64, what: &'static str },
     /// The simulated clock would pass the time limit, in minutes.
     TimeLimitReached { element: String, limit: f64 },
+    /// The optional control callback returned false (or asked to stop) while the run was in progress.
+    Cancelled,
 }
 
 impl fmt::Display for Error {
@@ -84,6 +98,7 @@ impl fmt::Display for Error {
             Error::TimeLimitReached { element, limit } => {
                 write!(f, "The simulation stopped at {element}: the limit of {limit} simulated minutes was reached.")
             }
+            Error::Cancelled => f.write_str("The simulation was stopped."),
         }
     }
 }

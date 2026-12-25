@@ -252,6 +252,7 @@ and "unclear" rows.
 | Read-only, Highlight problems on the diagram, Problem (window and drawing, 2026-12-25) | same | keep (ordinary words; register searches not run) |
 | Export Excel, Pre-run check (Check Process), Run anyway (window, 2026-12-25) | same | keep (ordinary words; register searches not run) |
 | BPSim, BPSimData, BPSim 1.0, BPSim 2.0 (engine interchange and Export pane, 2026-12-25) | standard name | keep (descriptive use of the standard's name; attribution recorded in docs/108) |
+| Start live run, Stop, Running..., Live run stopped, Live run finished (Process > Simulate window, 2026-12-25) | same | keep (ordinary descriptive words; register searches not run; docs/115) |
 | Documentation, Extended attributes, BPMN Documentation and Attributes (ribbon, window, 2026-12-24) | same | keep (ordinary words; register searches not run) |
 | BPMN Properties (ribbon, window, context menu, 2026-12-24) | same | keep (ordinary words; register searches not run) |
 | Performers (ribbon, window, context menu, 2026-12-24) | same | keep (ordinary words; register searches not run) |

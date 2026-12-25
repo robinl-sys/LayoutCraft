@@ -6,7 +6,7 @@
 use eframe::egui;
 use layoutcraft_engine::simulation::{
     ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, Level2Results, Level3Results, ResourceResult, SimulationIssue, SimulationLevel,
-    SimulationOptions, SimulationResults, SimulationRun, Stats, Stuck,
+    SimulationOptions, SimulationProgress, SimulationResults, SimulationRun, Stats, Stuck,
 };
 use layoutcraft_engine::bpmn::BpmnIssue;
 use layoutcraft_engine::bpmn_scenarios::ScenarioDef;
@@ -45,6 +45,8 @@ pub(crate) struct SimulationWindow {
     pub(crate) failure: Option<String>,
     /// The last standalone BPSim import's result or error, shown in the window.
     pub(crate) import_status: String,
+    /// The last live run's status (starting, stopping, stopped, finished or failed), shown in the window.
+    pub(crate) live_status: String,
 }
 
 impl Default for SimulationWindow {
@@ -67,6 +69,7 @@ impl Default for SimulationWindow {
             run_anyway: false,
             failure: None,
             import_status: String::new(),
+            live_status: String::new(),
         }
     }
 }
@@ -79,6 +82,126 @@ pub(crate) struct Outcome {
     pub(crate) export_xlsx: bool,
     pub(crate) import_bpsim: bool,
     pub(crate) open_whatif: bool,
+}
+
+/// A live run in a worker thread (desktop): the shared progress/cancel state and the worker handle. The browser has no thread
+/// version yet; its stub returns an error when started.
+#[cfg(not(target_arch = "wasm32"))]
+struct LiveShared {
+    cancel: std::sync::atomic::AtomicBool,
+    progress: std::sync::Mutex<Option<SimulationProgress>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for LiveShared {
+    fn default() -> Self {
+        Self { cancel: std::sync::atomic::AtomicBool::new(false), progress: std::sync::Mutex::new(None) }
+    }
+}
+
+/// One live simulation run started with **Start live run**: the work runs in a worker thread on a copy of the drawing package with
+/// `simulate_page_with_control` / `simulate_page_scenario_with_control`; the window polls `progress()` and calls `cancel()` for Stop.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct LiveSimulation {
+    page: usize,
+    shared: std::sync::Arc<LiveShared>,
+    handle: Option<std::thread::JoinHandle<Result<SimulationRun, String>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl LiveSimulation {
+    /// Starts a live run of `page` with `options` (or `scenario` when given) on a copy of the drawing package exported from `engine`.
+    pub(crate) fn start(engine: &Engine, page: usize, options: &SimulationOptions, scenario: Option<String>) -> Result<Self, String> {
+        Self::start_with_delay(engine, page, options, scenario, 0)
+    }
+
+    /// The same with an optional pause on each progress update (tests use it so a small fixture stays running long enough to stop).
+    fn start_with_delay(engine: &Engine, page: usize, options: &SimulationOptions, scenario: Option<String>, delay_ms: u64) -> Result<Self, String> {
+        let bytes = engine.export().ok_or("no document")?.to_vec();
+        let shared = std::sync::Arc::new(LiveShared::default());
+        let shared_thread = std::sync::Arc::clone(&shared);
+        let options_thread = options.clone();
+        let handle = std::thread::spawn(move || {
+            let mut worker = Engine::default();
+            worker.open(bytes)?;
+            let shared_control = std::sync::Arc::clone(&shared_thread);
+            let mut control = |progress: SimulationProgress| -> bool {
+                // update the shown progress on the first events and then every 64 events; check cancel on every callback
+                if progress.events_processed <= 16 || progress.events_processed % 64 == 0 {
+                    if let Ok(mut slot) = shared_control.progress.lock() {
+                        *slot = Some(progress);
+                    }
+                    if delay_ms > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                    }
+                }
+                !shared_control.cancel.load(std::sync::atomic::Ordering::Relaxed)
+            };
+            match scenario {
+                Some(key) => worker.simulate_page_scenario_with_control(page, &key, &options_thread, &mut control),
+                None => worker.simulate_page_with_control(page, &options_thread, &mut control),
+            }
+        });
+        Ok(Self { page, shared, handle: Some(handle) })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_slow(engine: &Engine, page: usize, options: &SimulationOptions, scenario: Option<String>, delay_ms: u64) -> Result<Self, String> {
+        Self::start_with_delay(engine, page, options, scenario, delay_ms)
+    }
+
+    pub(crate) fn page(&self) -> usize {
+        self.page
+    }
+
+    pub(crate) fn progress(&self) -> Option<SimulationProgress> {
+        self.shared.progress.lock().ok().and_then(|slot| *slot)
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.shared.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn finished(&self) -> bool {
+        self.handle.as_ref().is_some_and(|handle| handle.is_finished())
+    }
+
+    pub(crate) fn join(&mut self) -> Result<SimulationRun, String> {
+        match self.handle.take() {
+            Some(handle) => handle.join().map_err(|_| "the live run ended unexpectedly".to_string())?,
+            None => Err("there is no live run".to_string()),
+        }
+    }
+}
+
+/// The browser stub of `LiveSimulation`: live runs in a worker thread are not available there yet.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(crate) struct LiveSimulation;
+
+#[cfg(target_arch = "wasm32")]
+impl LiveSimulation {
+    pub(crate) fn start(_engine: &Engine, _page: usize, _options: &SimulationOptions, _scenario: Option<String>) -> Result<Self, String> {
+        Err("Live progress with Stop needs the desktop app; use Run.".to_string())
+    }
+
+    pub(crate) fn page(&self) -> usize {
+        0
+    }
+
+    pub(crate) fn progress(&self) -> Option<SimulationProgress> {
+        None
+    }
+
+    pub(crate) fn cancel(&self) {}
+
+    pub(crate) fn finished(&self) -> bool {
+        true
+    }
+
+    pub(crate) fn join(&mut self) -> Result<SimulationRun, String> {
+        Err("there is no live run".to_string())
+    }
 }
 
 fn level_from_name(text: &str) -> Option<SimulationLevel> {
@@ -549,11 +672,44 @@ fn draw_resource_tab(ui: &mut egui::Ui, results: &Level3Results, resource: &Reso
 }
 
 /// Draws the window when it is open and refreshes it for a new page; returns what the app should do after the frame.
-pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &mut Engine, page: usize, page_name: &str) -> Outcome {
+pub(crate) fn show(
+    ctx: &egui::Context,
+    window: &mut SimulationWindow,
+    engine: &mut Engine,
+    page: usize,
+    page_name: &str,
+    live: &mut Option<LiveSimulation>,
+) -> Outcome {
     let mut outcome = Outcome::default();
     if !window.open {
         return outcome;
     }
+    // A live run belongs to one page: showing another page stops it.
+    if live.as_ref().is_some_and(|running| running.page() != page) {
+        if let Some(mut running) = live.take() {
+            running.cancel();
+            let _ = running.join();
+        }
+        window.live_status.clear();
+    }
+    if live.as_ref().is_some_and(|running| running.finished()) {
+        if let Some(mut done) = live.take() {
+            match done.join() {
+                Ok(run) if run.cancelled() => {
+                    window.live_status = i18n::tr("simulate.live_stopped").to_string();
+                }
+                Ok(run) => {
+                    window.run = Some(run);
+                    window.failure = None;
+                    window.page = Some(page);
+                    window.live_status = i18n::tr("simulate.live_done").to_string();
+                }
+                Err(error) => window.live_status = i18n::trf("simulate.live_failed", &[("error", &error)]),
+            }
+        }
+    }
+    let live_running = live.is_some();
+    let precheck_blocked = !window.precheck_errors.is_empty() && !window.run_anyway;
     // The results are about one page: showing another page runs that page.
     if window.page != Some(page) {
         window.run_anyway = false;
@@ -562,6 +718,8 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
     }
     let mut open = true;
     let mut rerun = false;
+    let mut start_live = false;
+    let mut stop_live = false;
     let mut level_changed = false;
     let mut select_scenario: Option<Option<String>> = None;
     let mut new_scenario = false;
@@ -577,69 +735,101 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
         .and_then(|id| scenarios_snapshot.iter().find(|scenario| &scenario.id == id))
         .cloned();
     egui::Window::new(i18n::tr("simulate.title")).open(&mut open).collapsible(false).default_width(820.0).default_height(620.0).show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(i18n::trf("simulate.page", &[("name", page_name)])).strong());
-            ui.separator();
-            let before = window.level;
-            ui.selectable_value(&mut window.level, SimulationLevel::Validation, i18n::tr("simulate.level_one"));
-            ui.selectable_value(&mut window.level, SimulationLevel::Time, i18n::tr("simulate.level_two"));
-            ui.selectable_value(&mut window.level, SimulationLevel::Resources, i18n::tr("simulate.level_three"));
-            ui.selectable_value(&mut window.level, SimulationLevel::Calendars, i18n::tr("simulate.level_four"));
-            level_changed = window.level != before;
+        ui.add_enabled_ui(!live_running, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(i18n::trf("simulate.page", &[("name", page_name)])).strong());
+                ui.separator();
+                let before = window.level;
+                ui.selectable_value(&mut window.level, SimulationLevel::Validation, i18n::tr("simulate.level_one"));
+                ui.selectable_value(&mut window.level, SimulationLevel::Time, i18n::tr("simulate.level_two"));
+                ui.selectable_value(&mut window.level, SimulationLevel::Resources, i18n::tr("simulate.level_three"));
+                ui.selectable_value(&mut window.level, SimulationLevel::Calendars, i18n::tr("simulate.level_four"));
+                level_changed = window.level != before;
+            });
         });
         ui.add(egui::Label::new(egui::RichText::new(i18n::tr("simulate.read_only")).small().weak()).wrap());
         if !window.import_status.is_empty() {
             ui.label(window.import_status.as_str());
         }
+        if let Some(running) = live.as_ref() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spinner();
+                // The Stop button stays before the changing progress text so its position does not move while the run advances.
+                if ui.button(i18n::tr("simulate.live_stop")).clicked() {
+                    stop_live = true;
+                }
+                let text = match running.progress() {
+                    Some(progress) => i18n::trf(
+                        "simulate.live_progress",
+                        &[
+                            ("time", &fmt_num(progress.simulated_time)),
+                            ("finished", &progress.tokens_finished.to_string()),
+                            ("created", &progress.tokens_created.to_string()),
+                            ("events", &progress.events_processed.to_string()),
+                        ],
+                    ),
+                    None => i18n::tr("simulate.live_starting").to_string(),
+                };
+                ui.label(text);
+            });
+        }
+        if !window.live_status.is_empty() {
+            ui.label(window.live_status.as_str());
+        }
         ui.horizontal_wrapped(|ui| {
             let label = ui.label(i18n::tr("simulate.scenario"));
-            ui.add(egui::TextEdit::singleline(&mut window.scenario).desired_width(220.0)).labelled_by(label.id);
-            if ui.button(i18n::tr("simulate.run")).clicked() {
+            ui.add_enabled(!live_running, egui::TextEdit::singleline(&mut window.scenario).desired_width(220.0)).labelled_by(label.id);
+            if ui.add_enabled(!live_running, egui::Button::new(i18n::tr("simulate.run"))).clicked() {
                 rerun = true;
             }
-            let can_export = window.run.as_ref().is_some_and(|run| run.results.is_some());
+            let can_export = window.run.as_ref().is_some_and(|run| run.results.is_some()) && !live_running;
             if ui.add_enabled(can_export, egui::Button::new(i18n::tr("simulate.save"))).clicked() {
                 outcome.export_csv = true;
             }
             if ui.add_enabled(can_export, egui::Button::new(i18n::tr("simulate.save_xlsx"))).clicked() {
                 outcome.export_xlsx = true;
             }
-            if ui.button(i18n::tr("simulate.import_bpsim")).clicked() {
+            if ui.add_enabled(!live_running, egui::Button::new(i18n::tr("simulate.import_bpsim"))).clicked() {
                 outcome.import_bpsim = true;
             }
+            if ui.add_enabled(!live_running && !precheck_blocked, egui::Button::new(i18n::tr("simulate.live_start"))).clicked() {
+                start_live = true;
+            }
             let has_problem_shapes = window.run.as_ref().is_some_and(|run| !run.error_shapes().is_empty());
-            ui.add_enabled(has_problem_shapes, egui::Checkbox::new(&mut window.highlight_problems, i18n::tr("simulate.highlight_problems")));
+            ui.add_enabled(has_problem_shapes && !live_running, egui::Checkbox::new(&mut window.highlight_problems, i18n::tr("simulate.highlight_problems")));
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(i18n::tr("simulate.scenario_tabs")).strong());
-            if ui.selectable_label(window.selected_scenario.is_none(), i18n::tr("simulate.scenario_base")).clicked() {
-                select_scenario = Some(None);
-            }
-            for def in &scenarios_snapshot {
-                let selected = window.selected_scenario.as_deref() == Some(def.id.as_str());
-                if ui.selectable_label(selected, def.name.clone()).clicked() {
-                    select_scenario = Some(Some(def.id.clone()));
+        ui.add_enabled_ui(!live_running, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(i18n::tr("simulate.scenario_tabs")).strong());
+                if ui.selectable_label(window.selected_scenario.is_none(), i18n::tr("simulate.scenario_base")).clicked() {
+                    select_scenario = Some(None);
                 }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button(i18n::tr("simulate.scenario_new")).clicked() {
-                new_scenario = true;
-            }
-            if ui.add_enabled(window.selected_scenario.is_some(), egui::Button::new(i18n::tr("simulate.scenario_duplicate"))).clicked() {
-                duplicate_scenario = true;
-            }
-            if ui.add_enabled(window.selected_scenario.is_some(), egui::Button::new(i18n::tr("simulate.scenario_delete"))).clicked() {
-                delete_scenario = true;
-            }
-            if ui.button(i18n::tr("simulate.compare")).clicked() {
-                outcome.open_whatif = true;
-            }
+                for def in &scenarios_snapshot {
+                    let selected = window.selected_scenario.as_deref() == Some(def.id.as_str());
+                    if ui.selectable_label(selected, def.name.clone()).clicked() {
+                        select_scenario = Some(Some(def.id.clone()));
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(i18n::tr("simulate.scenario_new")).clicked() {
+                    new_scenario = true;
+                }
+                if ui.add_enabled(window.selected_scenario.is_some(), egui::Button::new(i18n::tr("simulate.scenario_duplicate"))).clicked() {
+                    duplicate_scenario = true;
+                }
+                if ui.add_enabled(window.selected_scenario.is_some(), egui::Button::new(i18n::tr("simulate.scenario_delete"))).clicked() {
+                    delete_scenario = true;
+                }
+                if ui.button(i18n::tr("simulate.compare")).clicked() {
+                    outcome.open_whatif = true;
+                }
+            });
         });
         if !window.scenario_status.is_empty() {
             ui.label(window.scenario_status.as_str());
         }
-        if let Some(def) = selected_def.as_ref() {
+        if let Some(def) = selected_def.as_ref().filter(|_| !live_running) {
             if let Some(count) = def.replications.filter(|count| *count > 1) {
                 ui.label(i18n::trf("simulate.scenario_replications_note", &[("count", &count.to_string())]));
             }
@@ -684,7 +874,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
                 precheck_row(ui, issue, &mut outcome.select_shape);
             }
             let mut run_anyway = window.run_anyway;
-            if ui.checkbox(&mut run_anyway, i18n::tr("simulate.run_anyway")).changed() {
+            if ui.add_enabled(!live_running, egui::Checkbox::new(&mut run_anyway, i18n::tr("simulate.run_anyway"))).changed() {
                 window.run_anyway = run_anyway;
                 rerun = true;
             }
@@ -826,6 +1016,26 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
                 Err(error) => window.scenario_status = i18n::engine(&error),
             }
         }
+    }
+    if stop_live {
+        if let Some(running) = live.as_ref() {
+            running.cancel();
+            window.live_status = i18n::tr("simulate.live_stopping").to_string();
+        }
+    }
+    if start_live {
+        match LiveSimulation::start(engine, page, &window.options(), window.selected_scenario.clone()) {
+            Ok(running) => {
+                *live = Some(running);
+                window.live_status = i18n::tr("simulate.live_starting").to_string();
+            }
+            Err(error) => {
+                window.live_status = if error.contains("desktop app") { i18n::tr("simulate.live_unavailable").to_string() } else { i18n::engine(&error) };
+            }
+        }
+    }
+    if live.is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
     if level_changed || rerun {
         window.refresh(engine, page);

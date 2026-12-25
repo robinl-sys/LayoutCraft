@@ -2642,5 +2642,14 @@
   "simulate.imported": "{version}-Daten importiert: {rows} Zeile(n), {scenarios} Szenario(s) auf Seite {page}.",
   "filetype.open_bpsim": "BPSim-Datei öffnen",
   "filetype.BPSim files": "BPSim-Dateien",
-  "app.opening_a_bpsim_file": "Das Öffnen einer BPSim-Datei ist hier noch nicht verfügbar."
+  "app.opening_a_bpsim_file": "Das Öffnen einer BPSim-Datei ist hier noch nicht verfügbar.",
+  "simulate.live_start": "Live-Lauf starten",
+  "simulate.live_stop": "Stopp",
+  "simulate.live_progress": "Läuft... simulierte Zeit {time} min, {finished} von {created} Tokens beendet, {events} Ereignisse verarbeitet.",
+  "simulate.live_starting": "Live-Lauf wird gestartet...",
+  "simulate.live_stopping": "Wird gestoppt...",
+  "simulate.live_stopped": "Live-Lauf gestoppt.",
+  "simulate.live_done": "Live-Lauf abgeschlossen.",
+  "simulate.live_failed": "Der Live-Lauf wurde nicht abgeschlossen: {error}",
+  "simulate.live_unavailable": "Live-Fortschritt mit Stopp erfordert die Desktop-App; verwende Ausführen."
 }

@@ -10,7 +10,8 @@ use layoutcraft_sim::{CostSummary, Distribution, Error as SimError, Level1Option
 use serde_json::{json, Value};
 
 pub use layoutcraft_sim::{
-    ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, Level1Results, Level2Results, Level3Results, ResourceResult, Stats, Stuck,
+    ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, Level1Results, Level2Results, Level3Results, ResourceResult, SimulationProgress,
+    Stats, Stuck,
 };
 
 use crate::bpmn::{column_letters, escape_html, xml_text, zip_parts};
@@ -569,6 +570,11 @@ impl SimulationRun {
         self.issues.iter().find(|issue| issue.severity == "error")
     }
 
+    /// Whether the run was stopped by its control callback (`Error::Cancelled`): its only error finding has rule `cancelled`.
+    pub fn cancelled(&self) -> bool {
+        self.error().is_some_and(|issue| issue.rule == "cancelled")
+    }
+
     /// Shapes or connectors named by error findings (missing or invalid data), in finding order and each listed once: what a host
     /// can frame on the drawing in a read-only simulation view. Notes and errors without a shape are not included.
     pub fn error_shapes(&self) -> Vec<String> {
@@ -1100,12 +1106,13 @@ pub(crate) fn parse_resource_option(text: &str) -> Result<(String, u64), String>
 
 fn sim_error_parts(error: &SimError) -> (&'static str, String, String) {
     let (rule, element) = match error {
-        SimError::InvalidParameter { element, .. } => ("invalid-parameter", element),
-        SimError::Unsupported { element, .. } => ("unsupported", element),
-        SimError::InvalidModel { element, .. } => ("invalid-model", element),
-        SimError::LimitReached { element, .. } | SimError::TimeLimitReached { element, .. } => ("limit", element),
+        SimError::InvalidParameter { element, .. } => ("invalid-parameter", element.clone()),
+        SimError::Unsupported { element, .. } => ("unsupported", element.clone()),
+        SimError::InvalidModel { element, .. } => ("invalid-model", element.clone()),
+        SimError::LimitReached { element, .. } | SimError::TimeLimitReached { element, .. } => ("limit", element.clone()),
+        SimError::Cancelled => ("cancelled", String::new()),
     };
-    (rule, element.clone(), error.to_string())
+    (rule, element, error.to_string())
 }
 
 fn issue_error_text(error: &SimulationIssue) -> String {
@@ -1234,7 +1241,27 @@ impl Engine {
         if let Some(seed) = def.seed {
             effective.seed = seed;
         }
-        self.simulate_page_inner(page, &effective, Some(&def.overrides))
+        self.simulate_page_inner(page, &effective, Some(&def.overrides), None)
+    }
+
+    /// `simulate_page_scenario` with a progress/cancel callback: `control` is called while the run is in progress and returning false
+    /// stops it with a `cancelled` finding (no results); see `Engine::simulate_page_with_control`.
+    pub fn simulate_page_scenario_with_control(
+        &self,
+        page: usize,
+        scenario: &str,
+        options: &SimulationOptions,
+        control: &mut dyn FnMut(SimulationProgress) -> bool,
+    ) -> Result<SimulationRun, String> {
+        let def = self.bpmn_scenario(scenario)?;
+        let mut effective = options.clone();
+        if let Some(level) = def.level.as_deref().and_then(scenario_level) {
+            effective.level = level;
+        }
+        if let Some(seed) = def.seed {
+            effective.seed = seed;
+        }
+        self.simulate_page_inner(page, &effective, Some(&def.overrides), Some(control))
     }
 
     /// Simulate a named scenario with replications: effective replications are `replications` when given, else the scenario's count,
@@ -1264,7 +1291,7 @@ impl Engine {
         for index in 0..count {
             let mut opts = effective.clone();
             opts.seed = base_seed.wrapping_add(index);
-            runs.push(self.simulate_page_inner(page, &opts, Some(&def.overrides))?);
+            runs.push(self.simulate_page_inner(page, &opts, Some(&def.overrides), None)?);
         }
         let aggregate = aggregate_replications(&runs);
         Ok(SimulationReplications { level: effective.level, seed: base_seed, replications: count, scenario: Some(def.name), runs, aggregate })
@@ -1280,7 +1307,7 @@ impl Engine {
         for index in 0..replications {
             let mut opts = options.clone();
             opts.seed = base_seed.wrapping_add(index);
-            runs.push(self.simulate_page_inner(page, &opts, None)?);
+            runs.push(self.simulate_page_inner(page, &opts, None, None)?);
         }
         let aggregate = aggregate_replications(&runs);
         Ok(SimulationReplications { level: options.level, seed: base_seed, replications, scenario: None, runs, aggregate })
@@ -1357,7 +1384,19 @@ impl Engine {
     /// optional quantity written `Name x2`, `Name x 2` or `Name*2`. The drawing is not changed. A reading or simulation error is returned
     /// in `issues` with the shape or connector it is about and `results` is then None; only a missing document or page is an `Err`.
     pub fn simulate_page(&self, page: usize, options: &SimulationOptions) -> Result<SimulationRun, String> {
-        self.simulate_page_inner(page, options, None)
+        self.simulate_page_inner(page, options, None, None)
+    }
+
+    /// `simulate_page` with a progress/cancel callback: `control` is called as the run advances (tokens/events processed, simulated
+    /// time, tokens created and finished) and returning false stops the run: the result has no results and an error finding with rule
+    /// `cancelled` (`SimulationRun::cancelled`). The drawing is not changed.
+    pub fn simulate_page_with_control(
+        &self,
+        page: usize,
+        options: &SimulationOptions,
+        control: &mut dyn FnMut(SimulationProgress) -> bool,
+    ) -> Result<SimulationRun, String> {
+        self.simulate_page_inner(page, options, None, Some(control))
     }
 
     fn simulate_page_inner(
@@ -1365,6 +1404,7 @@ impl Engine {
         page: usize,
         options: &SimulationOptions,
         overrides: Option<&BTreeMap<String, BTreeMap<String, String>>>,
+        control: Option<&mut dyn FnMut(SimulationProgress) -> bool>,
     ) -> Result<SimulationRun, String> {
         let document = self.document().ok_or("no document")?;
         let page_data = document.pages.get(page).ok_or("no such page")?;
@@ -1689,33 +1729,42 @@ impl Engine {
             return Ok(SimulationRun { level: options.level, seed: options.seed, results: None, issues });
         }
 
+        let mut always = |_: SimulationProgress| true;
+        let control: &mut dyn FnMut(SimulationProgress) -> bool = match control {
+            Some(control) => control,
+            None => &mut always,
+        };
         let outcome: Result<SimulationResults, SimError> = match options.level {
-            SimulationLevel::Validation => layoutcraft_sim::simulate_level1_processes(
+            SimulationLevel::Validation => layoutcraft_sim::simulate_level1_processes_with_control(
                 &simulated_processes,
                 &message_flows,
                 &parameters,
                 &Level1Options { seed: options.seed, max_steps: options.max_steps, max_tokens: options.max_tokens },
+                &mut *control,
             )
             .map(SimulationResults::Validation),
-            SimulationLevel::Time => layoutcraft_sim::simulate_level2_processes(
+            SimulationLevel::Time => layoutcraft_sim::simulate_level2_processes_with_control(
                 &simulated_processes,
                 &message_flows,
                 &parameters,
                 &Level2Options { seed: options.seed, max_steps: options.max_steps, max_tokens: options.max_tokens, max_time: options.max_time },
+                &mut *control,
             )
             .map(SimulationResults::Time),
-            SimulationLevel::Resources => layoutcraft_sim::simulate_level3_processes(
+            SimulationLevel::Resources => layoutcraft_sim::simulate_level3_processes_with_control(
                 &simulated_processes,
                 &message_flows,
                 &parameters,
                 &Level2Options { seed: options.seed, max_steps: options.max_steps, max_tokens: options.max_tokens, max_time: options.max_time },
+                &mut *control,
             )
             .map(SimulationResults::Resources),
-            SimulationLevel::Calendars => layoutcraft_sim::simulate_level4_processes(
+            SimulationLevel::Calendars => layoutcraft_sim::simulate_level4_processes_with_control(
                 &simulated_processes,
                 &message_flows,
                 &parameters,
                 &Level2Options { seed: options.seed, max_steps: options.max_steps, max_tokens: options.max_tokens, max_time: options.max_time },
+                &mut *control,
             )
             .map(SimulationResults::Calendars),
         };

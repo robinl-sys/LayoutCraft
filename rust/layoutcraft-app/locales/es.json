@@ -2642,5 +2642,14 @@
   "simulate.imported": "Datos de {version} importados: {rows} fila(s), {scenarios} escenario(s) en la página {page}.",
   "filetype.open_bpsim": "Abrir archivo BPSim",
   "filetype.BPSim files": "Archivos BPSim",
-  "app.opening_a_bpsim_file": "Abrir un archivo BPSim aún no está disponible aquí."
+  "app.opening_a_bpsim_file": "Abrir un archivo BPSim aún no está disponible aquí.",
+  "simulate.live_start": "Iniciar ejecución en vivo",
+  "simulate.live_stop": "Detener",
+  "simulate.live_progress": "Ejecutando... tiempo simulado {time} min, {finished} de {created} tokens terminados, {events} eventos procesados.",
+  "simulate.live_starting": "Iniciando ejecución en vivo...",
+  "simulate.live_stopping": "Deteniendo...",
+  "simulate.live_stopped": "Ejecución en vivo detenida.",
+  "simulate.live_done": "Ejecución en vivo terminada.",
+  "simulate.live_failed": "La ejecución en vivo no terminó: {error}",
+  "simulate.live_unavailable": "El progreso en vivo con Detener requiere la app de escritorio; usa Ejecutar."
 }

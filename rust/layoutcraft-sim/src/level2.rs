@@ -18,7 +18,7 @@ use crate::calendar::{
     advance_open_for_holdings, calendars_overlap_within, next_open_for_calendar, open_minutes_between_for_holdings,
 };
 use crate::rng::Rng;
-use crate::{Calendar, Error, Note, Parameters, ResourceNeed, SimulationStart};
+use crate::{Calendar, Error, Note, Parameters, ResourceNeed, SimulationProgress, SimulationStart};
 
 /// The default maximum simulated time, in minutes (about two years of continuous running).
 pub const DEFAULT_MAX_TIME: f64 = 1_000_000.0;
@@ -173,6 +173,19 @@ pub fn simulate_level2_processes(
     parameters: &Parameters,
     options: &Level2Options,
 ) -> Result<Level2Results, Error> {
+    let mut always = |_: SimulationProgress| true;
+    simulate_level2_processes_with_control(processes, message_flows, parameters, options, &mut always)
+}
+
+/// Runs Level 2 like `simulate_level2_processes`, calling `control` with progress after each scheduled event; when `control` returns
+/// false the run stops with `Error::Cancelled` and no results.
+pub fn simulate_level2_processes_with_control(
+    processes: &[&Process],
+    message_flows: &[&MessageFlow],
+    parameters: &Parameters,
+    options: &Level2Options,
+    control: &mut dyn FnMut(SimulationProgress) -> bool,
+) -> Result<Level2Results, Error> {
     let graph = ProcessGraph::from_processes(processes, message_flows)?;
     if !parameters.resources.is_empty() || !parameters.resource_assignments.is_empty() || !parameters.activity_fixed_costs.is_empty() {
         return Err(Error::InvalidParameter {
@@ -185,7 +198,7 @@ pub fn simulate_level2_processes(
     validate_loop_counts(&graph, parameters)?;
     validate_durations(&graph, parameters)?;
     validate_inter_arrivals(&graph, parameters)?;
-    Runner::new(&graph, &weights, parameters, *options, false).run().map(|(results, _resources, _costs)| results)
+    Runner::new(&graph, &weights, parameters, *options, false, control).run().map(|(results, _resources, _costs)| results)
 }
 
 /// Runs Level 3 (resource analysis) on one `process` with `parameters` and `options`.
@@ -200,6 +213,18 @@ pub fn simulate_level3_processes(
     parameters: &Parameters,
     options: &Level2Options,
 ) -> Result<Level3Results, Error> {
+    let mut always = |_: SimulationProgress| true;
+    simulate_level3_processes_with_control(processes, message_flows, parameters, options, &mut always)
+}
+
+/// Runs Level 3 like `simulate_level3_processes`, with the optional progress/cancel control of `simulate_level2_processes_with_control`.
+pub fn simulate_level3_processes_with_control(
+    processes: &[&Process],
+    message_flows: &[&MessageFlow],
+    parameters: &Parameters,
+    options: &Level2Options,
+    control: &mut dyn FnMut(SimulationProgress) -> bool,
+) -> Result<Level3Results, Error> {
     let graph = ProcessGraph::from_processes(processes, message_flows)?;
     let weights = validate_and_compute_weights(&graph, parameters, false)?;
     validate_trigger_counts(&graph, parameters)?;
@@ -207,7 +232,7 @@ pub fn simulate_level3_processes(
     validate_durations(&graph, parameters)?;
     validate_inter_arrivals(&graph, parameters)?;
     validate_resources(&graph, parameters, false)?;
-    let (time, resources, costs) = Runner::new(&graph, &weights, parameters, *options, false).run()?;
+    let (time, resources, costs) = Runner::new(&graph, &weights, parameters, *options, false, control).run()?;
     Ok(Level3Results { time, resources, costs })
 }
 
@@ -224,6 +249,18 @@ pub fn simulate_level4_processes(
     parameters: &Parameters,
     options: &Level2Options,
 ) -> Result<Level3Results, Error> {
+    let mut always = |_: SimulationProgress| true;
+    simulate_level4_processes_with_control(processes, message_flows, parameters, options, &mut always)
+}
+
+/// Runs Level 4 like `simulate_level4_processes`, with the optional progress/cancel control of `simulate_level2_processes_with_control`.
+pub fn simulate_level4_processes_with_control(
+    processes: &[&Process],
+    message_flows: &[&MessageFlow],
+    parameters: &Parameters,
+    options: &Level2Options,
+    control: &mut dyn FnMut(SimulationProgress) -> bool,
+) -> Result<Level3Results, Error> {
     let graph = ProcessGraph::from_processes(processes, message_flows)?;
     let weights = validate_and_compute_weights(&graph, parameters, false)?;
     validate_trigger_counts(&graph, parameters)?;
@@ -231,7 +268,7 @@ pub fn simulate_level4_processes(
     validate_durations(&graph, parameters)?;
     validate_inter_arrivals(&graph, parameters)?;
     validate_resources(&graph, parameters, true)?;
-    let (time, resources, costs) = Runner::new(&graph, &weights, parameters, *options, true).run()?;
+    let (time, resources, costs) = Runner::new(&graph, &weights, parameters, *options, true, control).run()?;
     Ok(Level3Results { time, resources, costs })
 }
 
@@ -580,10 +617,12 @@ impl StatsAcc {
     }
 }
 
-struct Runner<'a> {
+struct Runner<'a, 'c> {
     graph: &'a ProcessGraph,
     weights: &'a GatewayWeights,
     parameters: &'a Parameters,
+    control: &'c mut dyn FnMut(SimulationProgress) -> bool,
+    events: u64,
     options: Level2Options,
     rng: Rng,
     heap: BinaryHeap<Event>,
@@ -628,8 +667,15 @@ struct Runner<'a> {
     last_finish: Option<f64>,
 }
 
-impl<'a> Runner<'a> {
-    fn new(graph: &'a ProcessGraph, weights: &'a GatewayWeights, parameters: &'a Parameters, options: Level2Options, use_calendars: bool) -> Self {
+impl<'a, 'c> Runner<'a, 'c> {
+    fn new(
+        graph: &'a ProcessGraph,
+        weights: &'a GatewayWeights,
+        parameters: &'a Parameters,
+        options: Level2Options,
+        use_calendars: bool,
+        control: &'c mut dyn FnMut(SimulationProgress) -> bool,
+    ) -> Self {
         let count = graph.nodes.len();
         let pending = graph
             .nodes
@@ -690,6 +736,8 @@ impl<'a> Runner<'a> {
             graph,
             weights,
             parameters,
+            control,
+            events: 0,
             options,
             rng: Rng::seeded(options.seed),
             heap: BinaryHeap::new(),
@@ -725,6 +773,20 @@ impl<'a> Runner<'a> {
             process_throughput: StatsAcc::default(),
             last_finish: None,
         }
+    }
+
+    fn report(&mut self, time: f64) -> Result<(), Error> {
+        self.events += 1;
+        let progress = SimulationProgress {
+            simulated_time: if time.is_finite() { time.max(0.0) } else { 0.0 },
+            tokens_created: self.created,
+            tokens_finished: self.finished,
+            events_processed: self.events,
+        };
+        if !(self.control)(progress) {
+            return Err(Error::Cancelled);
+        }
+        Ok(())
     }
 
     fn mark_stuck(&mut self, index: usize, reason: &'static str) {
@@ -1190,6 +1252,7 @@ impl<'a> Runner<'a> {
                     Token { at: start, via: None, steps: 0, start_time: arrival, activation: None, preset_service: None, generation: 0 },
                     arrival,
                 )?;
+                self.report(arrival)?;
             }
         }
         let trigger_tokens = self.created;
@@ -1221,6 +1284,7 @@ impl<'a> Runner<'a> {
                 wait,
                 Purpose::EventSubProcessTrigger { subprocess },
             )?;
+            self.report(wait)?;
         }
 
         while let Some(event) = self.heap.pop() {
@@ -1229,6 +1293,7 @@ impl<'a> Runner<'a> {
             if token.generation != self.generation {
                 continue;
             }
+            self.report(time)?;
             match event.purpose {
                 Purpose::ActivityFinish { instance } => {
                     if let Some(state) = self.host_instances.remove(&instance) {

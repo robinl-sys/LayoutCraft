@@ -2642,5 +2642,14 @@
   "simulate.imported": "Imported {version} data: {rows} row(s), {scenarios} scenario(s) on page {page}.",
   "filetype.open_bpsim": "Open BPSim file",
   "filetype.BPSim files": "BPSim files",
-  "app.opening_a_bpsim_file": "Opening a BPSim file is not available here yet."
+  "app.opening_a_bpsim_file": "Opening a BPSim file is not available here yet.",
+  "simulate.live_start": "Start live run",
+  "simulate.live_stop": "Stop",
+  "simulate.live_progress": "Running... simulated time {time} min, {finished} of {created} tokens finished, {events} events processed.",
+  "simulate.live_starting": "Starting live run...",
+  "simulate.live_stopping": "Stopping...",
+  "simulate.live_stopped": "Live run stopped.",
+  "simulate.live_done": "Live run finished.",
+  "simulate.live_failed": "The live run did not finish: {error}",
+  "simulate.live_unavailable": "Live progress with Stop needs the desktop app; use Run."
 }

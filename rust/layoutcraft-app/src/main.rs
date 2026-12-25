@@ -9585,6 +9585,93 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert_eq!(driver.app.engine.undo_depth(), depth, "the pre-run check and the simulation change nothing on the drawing");
     }
 
+    /// Process > Simulate's Start live run runs in a worker thread, shows progress with Stop, stops on request and reports a
+    /// completed live run's results back in the window.
+    #[test]
+    fn process_simulate_live_run_shows_progress_and_stops() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/minimal-no-diagram.bpmn");
+        driver.app.load(&ctx, &file);
+        driver.app.run_action(&ctx, None, Some(crate::Action::Simulate));
+        driver.frames(3);
+        assert!(!driver.texts("Start live run").is_empty(), "the live run button is drawn");
+        let level_two = *driver.texts("2 Time").first().expect("the Time level in the strip");
+        driver.click(level_two.center(), Modifiers::NONE);
+        driver.frames(2);
+        let shape_of = |driver: &Driver, bpmn: &str| -> String {
+            driver
+                .app
+                .engine
+                .document()
+                .unwrap()
+                .pages[0]
+                .shapes
+                .iter()
+                .find(|shape| shape.data.iter().any(|row| row.name == "BPMN_Id" && row.value == bpmn) && !shape.data.iter().any(|row| row.name == "BPMN_LabelOf"))
+                .unwrap()
+                .visio_id
+                .clone()
+                .unwrap()
+        };
+        let start_shape = shape_of(&driver, "s");
+        let task_shape = shape_of(&driver, "t");
+        let row = |name: &str, value: &str| serde_json::json!({"name":name,"label":name,"value":value,"type":0,"invisible":true}).to_string();
+        driver.app.engine.edit(0, 17, &format!("{start_shape}\n{}", row("SIM_TriggerCount", "200000")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 17, &format!("{task_shape}\n{}", row("SIM_Duration", "1 min")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.frames(1);
+        driver.app.simulation_live = Some(
+            crate::simulation_ui::LiveSimulation::start_slow(&driver.app.engine, 0, &driver.app.simulate.options(), None, 5).expect("the slow live run starts"),
+        );
+        driver.frames(1);
+        assert!(driver.app.simulation_live.is_some(), "the live run started: {}", driver.app.simulate.live_status);
+        let mut saw_progress = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if driver.app.simulation_live.as_ref().and_then(|running| running.progress()).is_some() {
+                saw_progress = true;
+                break;
+            }
+            if driver.app.simulation_live.is_none() {
+                break;
+            }
+            driver.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(driver.app.simulation_live.is_some(), "the large live run is still running when checked");
+        assert!(saw_progress, "live progress was reported");
+        assert!(!driver.texts("Stop").is_empty(), "the Stop button is shown while running");
+        let stop = *driver.texts("Stop").first().expect("the Stop button");
+        driver.click(stop.center(), Modifiers::NONE);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while driver.app.simulation_live.is_some() && std::time::Instant::now() < deadline {
+            driver.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(driver.app.simulation_live.is_none(), "the live run stops and is joined");
+        assert_eq!(driver.app.simulate.live_status, "Live run stopped.", "the window says the run was stopped");
+        assert!(driver.app.simulate.run.as_ref().is_some_and(|run| !run.cancelled()), "a stopped live run does not replace the shown results with a cancelled run");
+
+        // A small live run completes and puts its results into the window.
+        driver.app.engine.edit(0, 17, &format!("{start_shape}\n{}", row("SIM_TriggerCount", "3")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.frames(1);
+        let start = *driver.texts("Start live run").first().expect("the Start live run button");
+        driver.click(start.center(), Modifiers::NONE);
+        driver.frames(1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while driver.app.simulation_live.is_some() && std::time::Instant::now() < deadline {
+            driver.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(driver.app.simulation_live.is_none(), "the small live run finishes");
+        assert_eq!(driver.app.simulate.live_status, "Live run finished.", "the window says the live run finished");
+        let run = driver.app.simulate.run.as_ref().expect("the live run's result is shown");
+        match run.results.as_ref().expect("the live run has results") {
+            layoutcraft_engine::simulation::SimulationResults::Time(results) => assert_eq!((results.finished_tokens, results.makespan), (3, Some(1.0))),
+            other => panic!("expected time results, got {other:?}"),
+        }
+    }
+
     /// Process > Simulate scenario tabs, overrides, duplicate and the What-If comparison window mark the differing cells
     /// (docs/105-what-if-comparison-window.md).
     #[test]
@@ -13539,6 +13626,8 @@ struct LayoutCraftApp {
     check_bpmn_error: Option<String>,
     /// The Process > Simulate window and its last run (docs/79-simulation.md).
     simulate: simulation_ui::SimulationWindow,
+    /// The live (worker thread) simulation run started from Process > Simulate, if one is in progress.
+    simulation_live: Option<simulation_ui::LiveSimulation>,
     /// The what-if scenario comparison window (docs/105-what-if-comparison-window.md).
     whatif: whatif_ui::WhatIfWindow,
     /// The Process > Documentation window (docs/80-bpmn-documentation.md).
@@ -13881,6 +13970,7 @@ impl LayoutCraftApp {
             check_bpmn_issues: Vec::new(),
             check_bpmn_error: None,
             simulate: simulation_ui::SimulationWindow::default(),
+            simulation_live: None,
             whatif: whatif_ui::WhatIfWindow::default(),
             bpmn_docs: bpmn_docs_ui::BpmnDocsWindow::default(),
             bpmn_props: bpmn_props_ui::BpmnPropsWindow::default(),
@@ -24769,6 +24859,12 @@ impl eframe::App for LayoutCraftApp {
             }
             self.check_bpmn_open = open;
         }
+        if !self.simulate.open {
+            if let Some(mut running) = self.simulation_live.take() {
+                running.cancel();
+                let _ = running.join();
+            }
+        }
         if self.simulate.open {
             let page_name = self
                 .engine
@@ -24776,7 +24872,7 @@ impl eframe::App for LayoutCraftApp {
                 .and_then(|document| document.pages.get(self.page_index))
                 .map(|page| page.name.clone())
                 .unwrap_or_default();
-            let outcome = simulation_ui::show(&ctx, &mut self.simulate, &mut self.engine, self.page_index, &page_name);
+            let outcome = simulation_ui::show(&ctx, &mut self.simulate, &mut self.engine, self.page_index, &page_name, &mut self.simulation_live);
             if let Some(id) = outcome.select_shape {
                 self.selected = Some(id);
             }

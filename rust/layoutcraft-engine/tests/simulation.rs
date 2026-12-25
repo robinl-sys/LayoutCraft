@@ -1081,3 +1081,54 @@ fn simulation_results_export_as_csv_and_excel_workbook() {
     assert!(notes.contains("unused-parameter"), "the unused SIM_StartDate note is in the workbook: {notes}");
     assert!(layoutcraft_engine::workbook::workbook_csv(&bytes, Some("No such sheet")).is_err());
 }
+
+#[test]
+fn simulation_reports_progress_and_stops_on_request() {
+    let (mut engine, start, task, _end, _to_task, _to_end) = drawn_three_shapes();
+    set_row(&mut engine, &start, "SIM_TriggerCount", "50");
+    set_row(&mut engine, &task, "SIM_Duration", "1 min");
+
+    let mut seen: Vec<layoutcraft_engine::simulation::SimulationProgress> = Vec::new();
+    let mut calls = 0usize;
+    let run = engine
+        .simulate_page_with_control(0, &SimulationOptions::time(), &mut |progress| {
+            seen.push(progress);
+            calls += 1;
+            calls < 5
+        })
+        .expect("the page is read");
+    assert!(run.cancelled(), "the run is marked cancelled: {:?}", run.issues);
+    assert!(run.results.is_none(), "a cancelled run has no results");
+    let error = run.error().expect("a cancelled run has an error finding");
+    assert_eq!(error.rule, "cancelled");
+    assert!(error.message.contains("stopped"), "{}", error.message);
+    assert!(seen.len() >= 5, "the callback saw progress: {seen:?}");
+    assert!(seen.iter().any(|progress| progress.events_processed > 0 && progress.tokens_created > 0), "{seen:?}");
+
+    let mut progress_count = 0usize;
+    let controlled = engine
+        .simulate_page_with_control(0, &SimulationOptions::time(), &mut |_progress| {
+            progress_count += 1;
+            true
+        })
+        .expect("the page is read");
+    let plain = engine.simulate_page(0, &SimulationOptions::time()).expect("the page is read");
+    assert_eq!(controlled.to_json(), plain.to_json(), "an always-continue callback changes nothing");
+    assert!(progress_count > 5, "the callback was called through the run: {progress_count}");
+
+    let mut level1_calls = 0usize;
+    let cancelled1 = engine
+        .simulate_page_with_control(0, &SimulationOptions::validation(), &mut |progress| {
+            assert_eq!(progress.simulated_time, 0.0);
+            level1_calls += 1;
+            level1_calls < 3
+        })
+        .expect("the page is read");
+    assert!(cancelled1.cancelled() && cancelled1.results.is_none());
+
+    engine.define_bpmn_scenario(&serde_json::json!({"name": "Fast", "overrides": {"a": {"SIM_Duration": "2 min"}}})).unwrap();
+    let scenario = engine
+        .simulate_page_scenario_with_control(0, "Fast", &SimulationOptions::time(), &mut |_progress| false)
+        .expect("the scenario is read");
+    assert!(scenario.cancelled(), "a scenario control callback can cancel too: {:?}", scenario.issues);
+}

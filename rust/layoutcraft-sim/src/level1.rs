@@ -11,7 +11,7 @@ use layoutcraft_bpmn::model::{MessageFlow, Process};
 
 use crate::graph::{EventBehavior, FlowKind, NodeKind, ProcessGraph};
 use crate::rng::Rng;
-use crate::{Error, Note, Parameters};
+use crate::{Error, Note, Parameters, SimulationProgress};
 
 /// The default maximum number of nodes one token may visit before the run stops.
 pub const DEFAULT_MAX_STEPS: u64 = 10_000;
@@ -113,6 +113,19 @@ pub fn simulate_level1_processes(
     parameters: &Parameters,
     options: &Level1Options,
 ) -> Result<Level1Results, Error> {
+    let mut always = |_: SimulationProgress| true;
+    simulate_level1_processes_with_control(processes, message_flows, parameters, options, &mut always)
+}
+
+/// Runs Level 1 like `simulate_level1_processes`, calling `control` with progress after each token created or processed; when
+/// `control` returns false the run stops with `Error::Cancelled` and no results.
+pub fn simulate_level1_processes_with_control(
+    processes: &[&Process],
+    message_flows: &[&MessageFlow],
+    parameters: &Parameters,
+    options: &Level1Options,
+    control: &mut dyn FnMut(SimulationProgress) -> bool,
+) -> Result<Level1Results, Error> {
     let graph = ProcessGraph::from_processes(processes, message_flows)?;
     if let Some(node) = graph.nodes.iter().find(|node| matches!(node.kind, NodeKind::Boundary { .. })) {
         return Err(Error::Unsupported {
@@ -130,7 +143,7 @@ pub fn simulate_level1_processes(
     validate_trigger_counts(&graph, parameters)?;
     validate_loop_counts(&graph, parameters)?;
     let loop_counts = loop_counts_for(&graph, parameters);
-    Runner::new(&graph, &weights, loop_counts, *options).run(parameters)
+    Runner::new(&graph, &weights, loop_counts, *options, control).run(parameters)
 }
 
 pub(crate) fn validate_loop_counts(graph: &ProcessGraph, parameters: &Parameters) -> Result<(), Error> {
@@ -411,9 +424,11 @@ fn reaches(graph: &ProcessGraph, from: usize, to: usize) -> bool {
     false
 }
 
-struct Runner<'a> {
+struct Runner<'a, 'c> {
     graph: &'a ProcessGraph,
     weights: &'a [Option<Vec<(usize, f64)>>],
+    control: &'c mut dyn FnMut(SimulationProgress) -> bool,
+    events: u64,
     loop_counts: Vec<u64>,
     options: Level1Options,
     rng: Rng,
@@ -435,8 +450,14 @@ struct Runner<'a> {
     finished: u64,
 }
 
-impl<'a> Runner<'a> {
-    fn new(graph: &'a ProcessGraph, weights: &'a [Option<Vec<(usize, f64)>>], loop_counts: Vec<u64>, options: Level1Options) -> Self {
+impl<'a, 'c> Runner<'a, 'c> {
+    fn new(
+        graph: &'a ProcessGraph,
+        weights: &'a [Option<Vec<(usize, f64)>>],
+        loop_counts: Vec<u64>,
+        options: Level1Options,
+        control: &'c mut dyn FnMut(SimulationProgress) -> bool,
+    ) -> Self {
         let pending =
             graph
                 .nodes
@@ -452,6 +473,8 @@ impl<'a> Runner<'a> {
         Self {
             graph,
             weights,
+            control,
+            events: 0,
             loop_counts,
             options,
             rng: Rng::seeded(options.seed),
@@ -469,6 +492,15 @@ impl<'a> Runner<'a> {
             created: 0,
             finished: 0,
         }
+    }
+
+    fn report(&mut self) -> Result<(), Error> {
+        self.events += 1;
+        let progress = SimulationProgress { simulated_time: 0.0, tokens_created: self.created, tokens_finished: self.finished, events_processed: self.events };
+        if !(self.control)(progress) {
+            return Err(Error::Cancelled);
+        }
+        Ok(())
     }
 
     fn mark_stuck(&mut self, index: usize, reason: &'static str) {
@@ -682,11 +714,13 @@ impl<'a> Runner<'a> {
                 self.created += 1;
                 self.check_token_limit(id)?;
                 self.queue.push_back(Token { at: start, via: None, steps: 0, activation: None });
+                self.report()?;
             }
         }
         let trigger_tokens = self.created;
 
         while let Some(mut token) = self.queue.pop_front() {
+            self.report()?;
             token.steps += 1;
             if token.steps > self.options.max_steps {
                 return Err(Error::LimitReached {

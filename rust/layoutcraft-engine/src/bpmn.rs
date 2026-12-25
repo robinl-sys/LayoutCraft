@@ -998,6 +998,9 @@ impl Engine {
                 if !imported.resources.is_empty() {
                     crate::bpsim::apply_bpsim_resources_to_meta(&mut meta, &imported.resources, &mut notes);
                 }
+                if !imported.calendars.is_empty() {
+                    crate::bpsim::apply_bpsim_calendars_to_meta(&mut meta, &imported.calendars, &mut notes);
+                }
             }
             (defs, report, meta, extra_rows, notes)
         } else if layoutcraft_bpmn::xpdl::looks_like_xpdl(bytes) {

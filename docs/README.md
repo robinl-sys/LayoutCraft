@@ -106,6 +106,7 @@ is intended to be read before changing the importer or writer.
 - [111 Standalone BPSim import into an open drawing](111-simulation-bpsim-standalone-import.md) - SIM-42 fourth slice: `Engine::import_bpsim_xml(page, bytes)` rows/scenarios in one undo step, JSON summary, tests and limits
 - [112 Standalone BPSim import in the app and MCP](112-simulation-bpsim-import-app-mcp.md) - SIM-42 fifth slice: Process > Simulate Import BPSim... button, MCP `import_bpsim` tool (144 tools), locales, tests and limits
 - [113 BPSim performer resource settings](113-simulation-bpsim-resource-settings.md) - SIM-42 sixth slice: `BpsimResource` Quantity/FixedCost/UnitCost to performer capacity/costs, create/update performers on import, tests and limits
+- [114 BPSim Scenario calendars and SIM-42 complete](114-simulation-bpsim-calendars.md) - SIM-42 seventh slice (SIM-42 complete): named calendars as Scenario Calendar iCalendar elements with X-LAYOUTCRAFT-AVAILABILITY, parser/import create or update calendars, tests and limits
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

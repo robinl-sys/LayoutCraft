@@ -453,7 +453,7 @@ fn bpsim_round_trip_keeps_performer_resource_settings() {
     set_row(&mut source, &task, "SIM_Resource", "Doctor");
     let exported = source.export_bpsim(0, BpsimVersion::V2).expect("the page exports");
     assert!(exported.xml.contains("<ElementParameters elementRef=\"Doctor\"><ResourceParameters><Quantity><NumericParameter value=\"2\"/></Quantity></ResourceParameters><CostParameters><FixedCost><FloatingParameter value=\"10\"/></FixedCost><UnitCost><FloatingParameter value=\"60\"/></UnitCost></CostParameters></ElementParameters>"), "{}", exported.xml);
-    assert!(exported.notes.iter().any(|note| note.contains("kinds, descriptions and calendars are not represented")), "{:?}", exported.notes);
+    assert!(exported.notes.iter().any(|note| note.contains("kinds, descriptions and per-performer calendar references are not represented")), "{:?}", exported.notes);
     let parsed = parse_bpsim(exported.xml.as_bytes()).expect("the exported resources read back");
     let settings = &parsed.scenarios[0].resources["Doctor"];
     assert_eq!((settings.count, settings.fixed_cost, settings.hourly_cost), (Some(2), Some(10.0), Some(60.0)));
@@ -497,4 +497,59 @@ fn bpsim_resource_settings_create_a_performer_when_none_matches() {
     assert_eq!(performers.len(), 1);
     assert_eq!(performers[0].id, "Nurse");
     assert_eq!((performers[0].resource_count, performers[0].resource_fixed_cost, performers[0].resource_hourly_cost), (Some(3), Some(12.5), Some(20.0)));
+}
+
+
+#[test]
+fn bpsim_round_trip_keeps_calendar_definitions() {
+    let mut source = Engine::new();
+    source.import_bpmn(&inline_process(), "BPSim calendars").expect("the inline process imports");
+    let made: serde_json::Value = serde_json::from_str(
+        &source
+            .define_bpmn_calendar(&serde_json::json!({"name": "Day shift", "description": "Office hours", "availability": "Mo-Fr 08:00-17:00; Holidays 2026-12-25"}))
+            .expect("the calendar is defined"),
+    )
+    .unwrap();
+    let calendar_id = made["id"].as_str().expect("calendar id").to_string();
+    source.set_bpmn_default_calendar("Day shift").expect("the default calendar is set");
+    let exported = source.export_bpsim(0, BpsimVersion::V2).expect("the page exports");
+    assert!(exported.xml.contains(&format!("<Calendar id=\"{calendar_id}\" name=\"Day shift\">BEGIN:VCALENDAR")), "{}", exported.xml);
+    assert!(exported.xml.contains("X-LAYOUTCRAFT-AVAILABILITY:Mo-Fr 08:00-17:00\\; Holidays 2026-12-25"), "{}", exported.xml);
+    assert!(exported.notes.iter().any(|note| note.contains("Named calendar definitions are exported as Scenario Calendar entries")), "{:?}", exported.notes);
+    assert!(exported.notes.iter().any(|note| note.contains("default calendar is a LayoutCraft setting")), "{:?}", exported.notes);
+    let parsed = parse_bpsim(exported.xml.as_bytes()).expect("the calendar export reads back");
+    assert_eq!(parsed.scenarios[0].calendars.len(), 1);
+    let calendar = &parsed.scenarios[0].calendars[0];
+    assert_eq!(calendar.id.as_deref(), Some(calendar_id.as_str()));
+    assert_eq!(calendar.name, "Day shift");
+    assert_eq!(calendar.description, "Office hours");
+    assert_eq!(calendar.availability, "Mo-Fr 08:00-17:00; Holidays 2026-12-25");
+    assert!(!parsed.scenarios[0].notes.iter().any(|note| note.contains("Calendar")), "no calendar is unmapped: {:?}", parsed.scenarios[0].notes);
+
+    // Importing into a drawing that already has a calendar with that name updates it instead of duplicating.
+    let mut target = Engine::new();
+    target.import_bpmn(&inline_process(), "BPSim calendars target").expect("the inline process imports");
+    let old: serde_json::Value = serde_json::from_str(
+        &target
+            .define_bpmn_calendar(&serde_json::json!({"name": "Day shift", "description": "Old", "availability": "Daily 09:00-12:00"}))
+            .unwrap(),
+    )
+    .unwrap();
+    let old_id = old["id"].as_str().unwrap().to_string();
+    let summary: serde_json::Value = serde_json::from_str(&target.import_bpsim_xml(0, exported.xml.as_bytes()).expect("the calendars import")).unwrap();
+    assert_eq!(summary["calendars"], serde_json::json!(["Day shift"]), "{summary}");
+    let calendars = target.bpmn_calendars_page().definitions;
+    assert_eq!(calendars.len(), 1, "the existing calendar is updated, not duplicated");
+    assert_eq!((calendars[0].id.as_str(), calendars[0].description.as_str(), calendars[0].availability.as_str()), (old_id.as_str(), "Office hours", "Mo-Fr 08:00-17:00; Holidays 2026-12-25"));
+    assert!(summary["notes"].as_array().unwrap().iter().all(|note| !note.as_str().unwrap_or("").contains("Created calendar")), "{summary}");
+
+    // Into a drawing without the calendar it is created from the BPSim Calendar id, name, description and availability.
+    let mut fresh = Engine::new();
+    fresh.import_bpmn(&inline_process(), "BPSim calendars fresh").expect("the inline process imports");
+    let summary: serde_json::Value = serde_json::from_str(&fresh.import_bpsim_xml(0, exported.xml.as_bytes()).expect("the calendars import")).unwrap();
+    assert_eq!(summary["calendars"], serde_json::json!(["Day shift"]), "{summary}");
+    let calendars = fresh.bpmn_calendars_page().definitions;
+    assert_eq!(calendars.len(), 1);
+    assert_eq!((calendars[0].id.as_str(), calendars[0].name.as_str(), calendars[0].description.as_str(), calendars[0].availability.as_str()), (calendar_id.as_str(), "Day shift", "Office hours", "Mo-Fr 08:00-17:00; Holidays 2026-12-25"));
+    assert!(summary["notes"].as_array().unwrap().iter().any(|note| note.as_str().unwrap_or("").contains("Created calendar \"Day shift\" from BPSim Calendar data.")), "{summary}");
 }

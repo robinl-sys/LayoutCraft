@@ -53,7 +53,7 @@ from the CC BY 3.0 BusinessProcessSimulation/BPSim repository, no schema file co
 - Resource settings are global in LayoutCraft: with several BPSim Scenarios the first Scenario's resource settings are used and
   differences in later scenarios are noted. A resource element with only FixedCost (no Quantity/UnitCost) is indistinguishable from
   an activity fixed cost. There is no `Role` definition mapping for performers (activity Roles map to `SIM_Resource`).
-- BPSim calendars (iCalendar) remain the other open SIM-42 item; complex `SIM_Resource` requirements and `SIM_LoopCount`/`SIM_StartDate`
+- BPSim calendars (iCalendar) were added in the next SIM-42 slice ([114](114-simulation-bpsim-calendars.md)); complex `SIM_Resource` requirements and `SIM_LoopCount`/`SIM_StartDate`
   are not exported; BPSim embedded in a BPMN relationship is not read; `.bpm` writing stays out of scope. The animated live run with
   Start/Stop remains the other open SIM-41 item and still waits for design approval. Not checked against an XSD validator or Bizagi
   Modeler.

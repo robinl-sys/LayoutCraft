@@ -17,7 +17,7 @@ no BPSim conformance claim.
   that opening a BPSim file is not available there yet. `SimulationWindow::import_bpsim` keeps the logic testable without a dialog.
 - **MCP tool `import_bpsim`:** takes `path` (a `.bpsim` or `.xml` file below the root), optional `page` (default 0) and
   `expectedRevision`; reads the file, calls `Engine::import_bpsim_xml` and returns the JSON summary `{page, pageName, version, rows,
-  elements, scenarios, resources, notes}`. A wrong extension, a path outside the root, unreadable XML or a refused document is an error result
+  elements, scenarios, resources, calendars, notes}`. A wrong extension, a path outside the root, unreadable XML or a refused document is an error result
   that changes nothing. The tool is in the oracle list and the count test is updated to **144 tools**.
 - **Locales:** five new labels in English, German and Spanish (`simulate.import_bpsim`, `simulate.imported`, `filetype.open_bpsim`,
   `filetype.BPSim files`, `app.opening_a_bpsim_file`; 2644 keys each).

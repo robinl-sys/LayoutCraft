@@ -11,6 +11,7 @@ use layoutcraft_sim::Distribution;
 use serde_json::json;
 
 use crate::bpmn::escape_html;
+use crate::bpmn_calendars::{CalendarDef, MAX_CALENDAR_DESCRIPTION, MAX_CALENDAR_NAME};
 use crate::bpmn_docs::BpmnMeta;
 use crate::bpmn_performers::{PerformerDef, PerformerKind, MAX_PERFORMER_NAME};
 use crate::bpmn_scenarios::{ScenarioDef, MAX_SCENARIO_DESCRIPTION, MAX_SCENARIO_NAME};
@@ -58,6 +59,16 @@ pub struct BpsimExport {
     pub notes: Vec<String>,
 }
 
+/// One BPSim Scenario `Calendar` read from the document: its name and LayoutCraft availability text (from the iCalendar
+/// `X-LAYOUTCRAFT-AVAILABILITY` property or a valid availability `DESCRIPTION`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BpsimCalendar {
+    pub id: Option<String>,
+    pub name: String,
+    pub description: String,
+    pub availability: String,
+}
+
 /// LayoutCraft resource settings read from a BPSim resource ElementParameters: capacity (`quantity`), fixed cost and per-hour cost.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BpsimResource {
@@ -80,6 +91,8 @@ pub struct BpsimScenario {
     pub rows: BTreeMap<String, Vec<(String, String)>>,
     /// Performer/resource name or id -> resource capacity and cost settings mapped from resource ElementParameters.
     pub resources: BTreeMap<String, BpsimResource>,
+    /// Named calendar definitions read from Scenario Calendar elements (LayoutCraft availability text).
+    pub calendars: Vec<BpsimCalendar>,
     /// Scenario attributes, parameters and values that are not mapped in this slice.
     pub notes: Vec<String>,
 }
@@ -217,6 +230,128 @@ fn string_parameter(parameter: &Element) -> Result<Option<String>, String> {
 
 fn element_ref_local(reference: &str) -> String {
     reference.trim().rsplit(':').next().unwrap_or(reference.trim()).to_string()
+}
+
+fn ical_escape(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            ',' => out.push_str("\\,"),
+            ';' => out.push_str("\\;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn ical_unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') | Some('N') => out.push('\n'),
+            Some(',') => out.push(','),
+            Some(';') => out.push(';'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// The iCalendar VCALENDAR text for a named calendar definition: one VEVENT carrying the name, description and LayoutCraft
+/// availability text (`X-LAYOUTCRAFT-AVAILABILITY`), with a fixed anchor DTSTART/DTEND so it is structurally valid iCalendar.
+pub(crate) fn calendar_icalendar(def: &CalendarDef) -> String {
+    let mut out = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//LayoutCraft//BPSim calendar subset//EN\r\nBEGIN:VEVENT\r\n");
+    out.push_str(&format!("UID:{}\r\n", ical_escape(def.id.trim())));
+    out.push_str(&format!("SUMMARY:{}\r\n", ical_escape(def.name.trim())));
+    if !def.description.trim().is_empty() {
+        out.push_str(&format!("DESCRIPTION:{}\r\n", ical_escape(def.description.trim())));
+    }
+    out.push_str("DTSTART:20240101T000000\r\nDTEND:20240102T000000\r\n");
+    out.push_str(&format!("X-LAYOUTCRAFT-AVAILABILITY:{}\r\n", ical_escape(def.availability.trim())));
+    out.push_str("END:VEVENT\r\nEND:VCALENDAR");
+    out
+}
+
+/// Unfolds iCalendar lines (continuation lines start with a space or tab) and trims CR.
+fn ical_lines(text: &str) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for raw in text.split('\n') {
+        let line = raw.trim_end_matches('\r');
+        if let Some(rest) = line.strip_prefix(' ').or_else(|| line.strip_prefix('\t')) {
+            if let Some(last) = lines.last_mut() {
+                last.push_str(rest);
+                continue;
+            }
+        }
+        lines.push(line.to_string());
+    }
+    lines
+}
+
+fn parse_calendar(element: &Element, index: usize, notes: &mut Vec<String>) -> Option<BpsimCalendar> {
+    let lines = ical_lines(&element.text());
+    let mut summary: Option<String> = None;
+    let mut description: Option<String> = None;
+    let mut availability: Option<String> = None;
+    let mut saw_event = false;
+    let mut in_event = false;
+    for line in &lines {
+        let trimmed = line.trim();
+        match trimmed.to_ascii_uppercase().as_str() {
+            "BEGIN:VEVENT" => {
+                in_event = true;
+                saw_event = true;
+            }
+            "END:VEVENT" => in_event = false,
+            "END:VCALENDAR" | "BEGIN:VCALENDAR" | "END:VTIMEZONE" | "BEGIN:VTIMEZONE" => {}
+            _ if in_event => {
+                let Some((name, value)) = trimmed.split_once(':') else { continue };
+                match name.trim().to_ascii_uppercase().as_str() {
+                    "SUMMARY" => summary = Some(ical_unescape(value)),
+                    "DESCRIPTION" => description = Some(ical_unescape(value)),
+                    "X-LAYOUTCRAFT-AVAILABILITY" => availability = Some(ical_unescape(value)),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    let raw_name = element.attr("name").map(str::trim).filter(|name| !name.is_empty()).map(str::to_string);
+    let name = raw_name
+        .or_else(|| summary.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_string))
+        .unwrap_or_else(|| format!("Calendar {}", index + 1));
+    let id = element.attr("id").map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
+    let availability = match availability {
+        Some(text) => text,
+        None => {
+            note(notes, format!("Calendar \"{name}\" is not mapped: it has no LayoutCraft availability text (X-LAYOUTCRAFT-AVAILABILITY) and iCalendar VEVENT rules are not converted."));
+            return None;
+        }
+    };
+    let availability = availability.trim().to_string();
+    if let Err(error) = layoutcraft_sim::Calendar::parse(&availability) {
+        note(notes, format!("Calendar \"{name}\" availability text is not valid: {error}."));
+        return None;
+    }
+    if !saw_event {
+        note(notes, format!("Calendar \"{name}\" has no VEVENT; its LayoutCraft availability text was still read."));
+    }
+    let description = description.unwrap_or_default();
+    let description: String = description.chars().map(|c| if c.is_control() && !matches!(c, '\n' | '\r' | '\t') { ' ' } else { c }).take(MAX_CALENDAR_DESCRIPTION).collect();
+    Some(BpsimCalendar { id, name, description: description.trim().to_string(), availability })
 }
 
 fn parse_element_parameters(element: &Element, base_factor: f64, notes: &mut Vec<String>) -> (Option<(String, Vec<(String, String)>)>, Option<(String, BpsimResource)>) {
@@ -416,6 +551,7 @@ fn parse_scenario(scenario: &Element, index: usize, notes: &mut Vec<String>) -> 
     }
     let mut merged: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let mut resources: BTreeMap<String, BpsimResource> = BTreeMap::new();
+    let mut calendars: Vec<BpsimCalendar> = Vec::new();
     for element in scenario.elements() {
         match element.name.local.as_str() {
             "ElementParameters" => {
@@ -436,14 +572,19 @@ fn parse_scenario(scenario: &Element, index: usize, notes: &mut Vec<String>) -> 
                     }
                 }
             }
-            "Calendar" => note(notes, format!("Calendar \"{}\" is not mapped.", element.attr("name").or_else(|| element.attr("id")).unwrap_or("(no name)"))),
+            "Calendar" => {
+                let index = calendars.len();
+                if let Some(calendar) = parse_calendar(element, index, notes) {
+                    calendars.push(calendar);
+                }
+            }
             "VendorExtension" => note(notes, "Scenario VendorExtension is not mapped.".to_string()),
             "ScenarioParameters" => {}
             other => note(notes, format!("Scenario element {other} is not mapped.")),
         }
     }
     let rows = merged.into_iter().map(|(element, rows)| (element, rows.into_iter().collect())).collect();
-    BpsimScenario { id, name, description, seed, replications, rows, resources, notes: notes.clone() }
+    BpsimScenario { id, name, description, seed, replications, rows, resources, calendars, notes: notes.clone() }
 }
 
 /// Parses a BPSim 1.0 or 2.0 `BPSimData` XML document into scenarios and mapped `SIM_*` rows. Everything not mapped is reported in each
@@ -491,6 +632,93 @@ pub(crate) struct BpsimPartsImport {
     pub base_rows: HashMap<String, Vec<(String, String)>>,
     pub scenarios: Vec<ScenarioDef>,
     pub resources: BTreeMap<String, BpsimResource>,
+    pub calendars: Vec<BpsimCalendar>,
+}
+
+/// Applies BPSim Scenario Calendar definitions to model calendar definitions: an existing calendar matched by id or name (without
+/// case) has its availability (and a non-empty description) updated, otherwise a new calendar is created (id the same when valid and
+/// unused, else `cal_N`; unique name with ` (2)` when needed). Returns the names of the calendars touched.
+pub(crate) fn apply_bpsim_calendars_to_meta(meta: &mut BpmnMeta, calendars: &[BpsimCalendar], notes: &mut Vec<String>) -> Vec<String> {
+    fn valid_id(id: &str) -> bool {
+        let mut chars = id.chars();
+        matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            && id.len() <= 128
+    }
+    let mut touched: Vec<String> = Vec::new();
+    for calendar in calendars {
+        let availability = calendar.availability.trim().to_string();
+        if availability.is_empty() {
+            continue;
+        }
+        let raw_id = calendar.id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+        if let Some(def) = meta.calendars.iter_mut().find(|def| {
+            raw_id.is_some_and(|id| def.id == id) || def.name.eq_ignore_ascii_case(calendar.name.trim())
+        }) {
+            def.availability = availability.clone();
+            if !calendar.description.trim().is_empty() {
+                def.description = calendar.description.trim().to_string();
+            }
+            if let Err(error) = def.validate() {
+                note(notes, format!("Calendar \"{}\" was not updated: {error}.", calendar.name));
+                continue;
+            }
+            touched.push(def.name.clone());
+            continue;
+        }
+        let sanitize = |text: &str, max: usize| -> String {
+            text.chars()
+                .map(|c| if c.is_control() && !matches!(c, '\n' | '\r' | '\t') { ' ' } else { c })
+                .take(max)
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        let base_name = {
+            let raw = sanitize(&calendar.name, MAX_CALENDAR_NAME);
+            if raw.is_empty() {
+                sanitize(raw_id.unwrap_or("BPSim calendar"), MAX_CALENDAR_NAME)
+            } else {
+                raw
+            }
+        };
+        let base_name = if base_name.is_empty() { "BPSim calendar".to_string() } else { base_name };
+        let mut name = base_name.clone();
+        let mut number = 2;
+        while meta.calendars.iter().any(|def| def.name.eq_ignore_ascii_case(&name)) {
+            let suffix = format!(" ({number})");
+            let keep = MAX_CALENDAR_NAME.saturating_sub(suffix.chars().count());
+            name = format!("{}{suffix}", base_name.chars().take(keep).collect::<String>());
+            number += 1;
+        }
+        let existing_ids: Vec<String> = meta.calendars.iter().map(|def| def.id.clone()).collect();
+        let id = match raw_id {
+            Some(id) if valid_id(id) && !existing_ids.iter().any(|known| known == id) => id.to_string(),
+            _ => {
+                let mut counter = 1usize;
+                loop {
+                    let candidate = format!("cal_{counter}");
+                    if !existing_ids.iter().any(|known| known == &candidate) {
+                        break candidate;
+                    }
+                    counter += 1;
+                }
+            }
+        };
+        let description = sanitize(&calendar.description, MAX_CALENDAR_DESCRIPTION);
+        let def = CalendarDef { id, name: name.clone(), description, availability };
+        match def.validate() {
+            Ok(()) => {
+                note(notes, format!("Created calendar \"{name}\" from BPSim Calendar data."));
+                touched.push(name);
+                meta.calendars.push(def);
+            }
+            Err(error) => note(notes, format!("BPSim calendar \"{}\" was not created: {error}.", calendar.name)),
+        }
+    }
+    touched.sort();
+    touched.dedup();
+    touched
 }
 
 /// Applies BPSim resource settings (`quantity`, `fixedCost`, `unitCost`) to model performer definitions: an existing performer matched
@@ -637,7 +865,7 @@ pub(crate) fn bpsim_parts_import(
     }
     let total: usize = parsed.iter().map(|(_, document)| document.scenarios.len()).sum();
     let single = total == 1;
-    let mut imported = BpsimPartsImport { base_rows: HashMap::new(), scenarios: Vec::new(), resources: BTreeMap::new() };
+    let mut imported = BpsimPartsImport { base_rows: HashMap::new(), scenarios: Vec::new(), resources: BTreeMap::new(), calendars: Vec::new() };
     let mut names: Vec<String> = Vec::new();
     let mut index = 0usize;
     for (part_name, document) in parsed {
@@ -646,8 +874,14 @@ pub(crate) fn bpsim_parts_import(
             let mut mapped = 0usize;
             if index == 0 {
                 imported.resources = scenario.resources.clone();
-            } else if scenario.resources != imported.resources {
-                note(notes, format!("\"{part_name}\": resource settings differ between BPSim scenarios; only the first scenario's resource settings were used."));
+                imported.calendars = scenario.calendars.clone();
+            } else {
+                if scenario.resources != imported.resources {
+                    note(notes, format!("\"{part_name}\": resource settings differ between BPSim scenarios; only the first scenario's resource settings were used."));
+                }
+                if scenario.calendars != imported.calendars {
+                    note(notes, format!("\"{part_name}\": calendars differ between BPSim scenarios; only the first scenario's calendars were used."));
+                }
             }
             for (element, element_rows) in &scenario.rows {
                 if !known_ids.contains(element) {
@@ -913,7 +1147,29 @@ fn bpsim_parameters_xml(elements: &BTreeMap<String, BTreeMap<String, String>>, r
     parameters
 }
 
-fn bpsim_scenario_xml(id: &str, name: &str, description: Option<&str>, seed: Option<u64>, replications: Option<u64>, parameters: &str, notes: &mut Vec<String>) -> String {
+fn bpsim_calendars_xml(calendars: &[CalendarDef]) -> String {
+    let mut out = String::new();
+    for def in calendars {
+        out.push_str(&format!(
+            "    <Calendar id=\"{}\" name=\"{}\">{}</Calendar>\n",
+            escape_html(&def.id.trim()),
+            escape_html(&def.name.trim()),
+            escape_html(&calendar_icalendar(def))
+        ));
+    }
+    out
+}
+
+fn bpsim_scenario_xml(
+    id: &str,
+    name: &str,
+    description: Option<&str>,
+    seed: Option<u64>,
+    replications: Option<u64>,
+    parameters: &str,
+    calendars: &str,
+    notes: &mut Vec<String>,
+) -> String {
     let mut attributes = format!(" id=\"{}\" name=\"{}\"", escape_html(id), escape_html(name));
     if let Some(description) = description.filter(|text| !text.trim().is_empty()) {
         attributes.push_str(&format!(" description=\"{}\"", escape_html(description)));
@@ -928,7 +1184,7 @@ fn bpsim_scenario_xml(id: &str, name: &str, description: Option<&str>, seed: Opt
     if let Some(replications) = replications {
         attributes.push_str(&format!(" replication=\"{replications}\""));
     }
-    format!("  <Scenario{attributes}>\n    <ScenarioParameters baseTimeUnit=\"min\"/>\n{parameters}  </Scenario>\n")
+    format!("  <Scenario{attributes}>\n    <ScenarioParameters baseTimeUnit=\"min\"/>\n{parameters}{calendars}  </Scenario>\n")
 }
 
 impl Engine {
@@ -957,7 +1213,14 @@ impl Engine {
             }
         }
         if !resources.is_empty() {
-            note(&mut notes, "Performer names are used as elementRef; kinds, descriptions and calendars are not represented in BPSim. Only resource counts and costs were exported.".to_string());
+            note(&mut notes, "Performer names are used as elementRef; kinds, descriptions and per-performer calendar references are not represented in BPSim. Only resource counts and costs were exported.".to_string());
+        }
+        let calendars_xml = bpsim_calendars_xml(&meta.calendars);
+        if !meta.calendars.is_empty() {
+            note(&mut notes, "Named calendar definitions are exported as Scenario Calendar entries carrying the LayoutCraft availability text in X-LAYOUTCRAFT-AVAILABILITY (iCalendar VEVENT recurrence rules are not converted).".to_string());
+        }
+        if meta.default_calendar.is_some() {
+            note(&mut notes, "The default calendar is a LayoutCraft setting and is not represented in BPSim.".to_string());
         }
         let mut scenarios = String::new();
         if meta.scenarios.is_empty() {
@@ -965,7 +1228,7 @@ impl Engine {
             if parameters.is_empty() {
                 note(&mut notes, "The page has no simulation parameters to export.".to_string());
             }
-            scenarios.push_str(&bpsim_scenario_xml("scenario_1", &page_name, None, None, None, &parameters, &mut notes));
+            scenarios.push_str(&bpsim_scenario_xml("scenario_1", &page_name, None, None, None, &parameters, &calendars_xml, &mut notes));
         } else {
             let mut any_parameters = false;
             for def in &meta.scenarios {
@@ -985,7 +1248,7 @@ impl Engine {
                 for item in scenario_notes {
                     note(&mut notes, format!("Scenario \"{}\": {item}", def.name));
                 }
-                scenarios.push_str(&bpsim_scenario_xml(&def.id, &def.name, Some(&def.description), def.seed, def.replications, &parameters, &mut notes));
+                scenarios.push_str(&bpsim_scenario_xml(&def.id, &def.name, Some(&def.description), def.seed, def.replications, &parameters, &calendars_xml, &mut notes));
             }
             if !any_parameters {
                 note(&mut notes, "The page has no simulation parameters to export.".to_string());
@@ -1028,8 +1291,10 @@ impl Engine {
         let mut added: Vec<String> = Vec::new();
         let had_scenarios = !imported.scenarios.is_empty();
         let has_resources = !imported.resources.is_empty();
+        let has_calendars = !imported.calendars.is_empty();
         let mut resource_names: Vec<String> = Vec::new();
-        if had_scenarios || has_resources {
+        let mut calendar_names: Vec<String> = Vec::new();
+        if had_scenarios || has_resources || has_calendars {
             let mut meta = self.bpmn_meta();
             let existing_scenarios = meta.scenarios.clone();
             let mut next_id = 1usize;
@@ -1051,6 +1316,9 @@ impl Engine {
             if has_resources {
                 resource_names = apply_bpsim_resources_to_meta(&mut meta, &imported.resources, &mut notes);
             }
+            if has_calendars {
+                calendar_names = apply_bpsim_calendars_to_meta(&mut meta, &imported.calendars, &mut notes);
+            }
             self.write_bpmn_meta(&meta, true)?;
         }
         if self.undo_depth() > depth {
@@ -1067,6 +1335,7 @@ impl Engine {
             "elements": elements,
             "scenarios": added,
             "resources": resource_names,
+            "calendars": calendar_names,
             "notes": notes,
         })
         .to_string())

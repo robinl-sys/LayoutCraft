@@ -401,6 +401,12 @@ simulation defaults.
 - **Limits:** per-page export does not reflect edits on other pages of an opened file; linked import files must be beside the opened
   file; remaining partial loss notes stay; nothing was compared with Bizagi Modeler or Visio; see [85](85-bpmn-multipage.md).
 
+## On-premise collaboration design (docs/90, BP-83; design only)
+
+2026-12-25. Design note for maintainer approval before any code: a shared `.lccollab` folder bundle (`model.vsdx`, `collab.json`,
+`locks/<page>.json`, `history.jsonl`, optional conflict copies), local user profiles, engine lock/lease/sync pure logic, per-page single
+editor and three-way conflict resolution phases. Cloud stays out of scope; no `.bpmc` compatibility. See [90](90-on-prem-collaboration-design.md).
+
 ## XPDL 2.2 export (docs/89, BP-62 writer slice)
 
 2026-12-25. Writing the shown page as a plain XPDL 2.2 `Package`, the reverse of the read-only import.

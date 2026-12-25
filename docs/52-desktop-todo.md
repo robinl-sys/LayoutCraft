@@ -186,6 +186,7 @@ Rows where all three hosts have the feature are left out.
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
 | BPMN performers and resources | `bpmn_performers_page`, definition/assignment methods | Process > Performers window (2026-12-24) | same app (not tried) | `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers` (2026-12-24) |
 | BPMN multi-page export and data/collaboration drawing | `export_bpmn` per-page source merge, data I/O drawing | per-page export keeps other pages' elements in the model (2026-12-24) | same app (not tried) | through `export_bpmn`/`check_bpmn` (2026-12-24) |
+| On-premise collaboration design (only) | proposed `layoutcraft-engine/src/collab.rs` (not written yet) | design note [90](90-on-prem-collaboration-design.md) (2026-12-25) | not built | not built; approval needed before code |
 | Comment categories | `comment_categories_json`, `add/rename/delete_comment_category`, `set_comment_category`, `edit_comment_with_category` | Comments pane `Filter by`, `Categories...` editor and per-comment category (2026-12-25) | same app (not tried by hand) | `comment_categories`; `edit_comment` `category`; `list_comments` shows `category` (2026-12-25; 135 tools) |
 | XPDL 2.2 export | `layoutcraft_bpmn::xpdl::write_xpdl`, `Engine::export_xpdl`, `desktop_export` `xpdl` | File > Export lists `XPDL 2.2` (2026-12-25) | same app (not tried by hand) | `export` format `xpdl` (2026-12-25; 135 tools) |
 | Plain XPDL 2.2 import (read-only) | `layoutcraft_bpmn::xpdl::read_xpdl`, `Engine::import_xpdl`, `import_bpmn` content detection | app open/drop `.xpdl` (2026-12-25) | same app (not tried by hand) | through `import_bpmn` `.xpdl` and `--publish-doc` `.xpdl` (2026-12-25) |
@@ -655,6 +656,13 @@ counts raw kept element ids. See [85](85-bpmn-multipage.md) and the MIWG table i
 - **Not built:** a model-wide multi-diagram `.bpmn` export command; linked import files missing beside the file stay unread.
 - **Not tried by hand** (no release build opened); covered by engine tests `tests/bpmn_multipage.rs`, the strict MIWG test when
   `.cache/miwg-bpmn` exists, and existing BPMN/documentation/MCP/app suites.
+
+## On-premise collaboration design (docs/90, 2026-12-25; design only)
+
+BP-83 design note: shared `.lccollab` bundle, per-page lock/lease files, local profile, revision/hash sync and three-way conflict
+resolution in phases, with engine pure-logic surface and planned tests. **No collaboration code is built yet**; approval of
+[90](90-on-prem-collaboration-design.md) is needed before profile/locks, publish/sync, conflict resolution or real-time comments are
+implemented.
 
 ## XPDL 2.2 export (docs/89, 2026-12-25)
 

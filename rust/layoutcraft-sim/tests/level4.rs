@@ -1,7 +1,8 @@
 //! Level 4 (calendar analysis) hand-written BPMN fixtures (docs/79-simulation.md, docs/100-simulation-calendars.md).
 use layoutcraft_bpmn::model::Process;
 use layoutcraft_sim::{
-    simulate_level3, simulate_level4, Calendar, Distribution, Error, Level2Options, Level3Results, Parameters, ResourceResult, Stats,
+    simulate_level3, simulate_level4, Calendar, Distribution, Error, Level2Options, Level3Results, Parameters, ResourceResult, SimulationStart,
+    Stats,
 };
 
 fn document(body: &str) -> String {
@@ -209,4 +210,76 @@ fn a_timer_boundary_keeps_wall_clock_time_while_service_pauses_in_a_closed_perio
     assert_eq!((doctor.available_time, doctor.busy_time, doctor.idle_time, doctor.utilization), (540.0, 540.0, 0.0, 100.0));
     assert_eq!(result.time.flows.iter().find(|flow| flow.id == "f1").map(|flow| flow.tokens), Some(0));
     assert_eq!(result.time.flows.iter().find(|flow| flow.id == "f2").map(|flow| flow.tokens), Some(1));
+}
+
+#[test]
+fn a_start_date_and_time_anchor_the_weekly_calendar_to_the_real_weekday() {
+    let process = parse_process(one_task());
+    // Friday 2024-01-05 16:00 is minute 0. The calendar is open Friday 16:00-17:00, then closed for the weekend.
+    let start = SimulationStart::parse("2024-01-05 16:00").expect("the Friday start");
+    let parameters = Parameters::new()
+        .with_simulation_start(start)
+        .with_trigger_count("start", 1)
+        .with_duration("work", constant(120.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource_calendar("doctor", Calendar::parse("Mo-Fr 08:00-17:00").expect("the business-hours calendar"))
+        .with_resource_requirement("work", vec!["doctor".to_string()]);
+    let result = simulate_level4(&process, &parameters, &Level2Options::default()).expect("the anchored calendar run should pass");
+    // 60 minutes Friday 16:00-17:00, then Monday 2024-01-08 08:00 (simulated 3840) plus the remaining 60 minutes: 3900.
+    assert_eq!(result.time.makespan, Some(3900.0));
+    assert_eq!(result.time.total_wait, 0.0);
+    let doctor = resource(&result, "doctor");
+    assert_eq!((doctor.available_time, doctor.busy_time, doctor.idle_time, doctor.utilization), (120.0, 120.0, 0.0, 100.0));
+    let work = result.time.activities.iter().find(|activity| activity.id == "work").expect("the task");
+    assert_eq!(stats(work.service.as_ref(), "anchored service").mean, 3900.0, "Friday 16:00 to Monday 09:00 includes the weekend");
+}
+
+#[test]
+fn holidays_close_whole_days_and_monthly_and_yearly_rules_open_on_their_dates() {
+    let process = parse_process(one_task());
+    let holidays = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("work", constant(60.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource_calendar("doctor", Calendar::parse("Mo-Fr 08:00-17:00; Holidays 2024-01-01").expect("the holiday calendar"))
+        .with_resource_requirement("work", vec!["doctor".to_string()]);
+    let result = simulate_level4(&process, &holidays, &Level2Options::default()).expect("the holiday run should pass");
+    // Default start Monday 2024-01-01 00:00 is a holiday, so the first open minute is Tuesday 08:00 (1920) and it ends at 1980.
+    assert_eq!(result.time.makespan, Some(1980.0));
+    let work = result.time.activities.iter().find(|activity| activity.id == "work").expect("the task");
+    assert_eq!(stats(work.wait.as_ref(), "holiday wait").mean, 1920.0);
+    let doctor = resource(&result, "doctor");
+    assert_eq!((doctor.available_time, doctor.busy_time, doctor.utilization), (60.0, 60.0, 100.0));
+
+    let monthly = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("work", constant(60.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource_calendar("doctor", Calendar::parse("Monthly 15 09:00-17:00").expect("the monthly calendar"))
+        .with_resource_requirement("work", vec!["doctor".to_string()]);
+    let result = simulate_level4(&process, &monthly, &Level2Options::default()).expect("the monthly run should pass");
+    assert_eq!(result.time.makespan, Some(14.0 * 1440.0 + 600.0), "Monday 2024-01-15 09:00 (20700) plus 60 minutes");
+
+    let yearly = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("work", constant(60.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource_calendar("doctor", Calendar::parse("Yearly 01-02 09:00-12:00").expect("the yearly calendar"))
+        .with_resource_requirement("work", vec!["doctor".to_string()]);
+    let result = simulate_level4(&process, &yearly, &Level2Options::default()).expect("the yearly run should pass");
+    assert_eq!(result.time.makespan, Some(1440.0 + 600.0), "Tuesday 2024-01-02 09:00 (1980) plus 60 minutes");
+    let doctor = resource(&result, "doctor");
+    assert_eq!((doctor.available_time, doctor.busy_time), (60.0, 60.0));
+
+    let disjoint = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("work", constant(60.0))
+        .with_resource("a", "A", 1)
+        .with_resource("b", "B", 1)
+        .with_resource_calendar("a", Calendar::parse("Yearly 01-01 09:00-12:00").unwrap())
+        .with_resource_calendar("b", Calendar::parse("Yearly 12-25 09:00-12:00").unwrap())
+        .with_resource_requirement("work", vec!["a".to_string(), "b".to_string()]);
+    let error = simulate_level4(&process, &disjoint, &Level2Options::default()).expect_err("yearly dates that never meet cannot work together");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "work"), "{error}");
+    assert!(error.to_string().contains("never overlap"), "{error}");
 }

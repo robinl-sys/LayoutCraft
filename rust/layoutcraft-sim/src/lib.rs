@@ -40,7 +40,7 @@ pub struct Resource {
     pub calendar: Option<Calendar>,
 }
 
-pub use calendar::{Calendar, MINUTES_PER_DAY, MINUTES_PER_WEEK};
+pub use calendar::{Calendar, SimulationStart, MINUTES_PER_DAY, MINUTES_PER_WEEK};
 pub use distribution::{Distribution, DistributionError};
 pub use graph::{EventBehavior, Flow, FlowKind, Node, NodeKind, ProcessGraph};
 pub use level1::{
@@ -110,6 +110,8 @@ pub struct Parameters {
     pub resource_assignments: BTreeMap<String, Vec<Vec<ResourceNeed>>>,
     /// Fixed cost per activity start for Level 3, by activity id.
     pub activity_fixed_costs: BTreeMap<String, f64>,
+    /// Level 4 simulation start date and time (Monday 2024-01-01 00:00 when None), anchoring calendars to calendar dates.
+    pub simulation_start: Option<SimulationStart>,
 }
 
 impl Parameters {
@@ -206,6 +208,16 @@ impl Parameters {
         if let Some(resource) = self.resources.get_mut(id) {
             resource.calendar = None;
         }
+    }
+
+    /// Sets the Level 4 simulation start date and time (`SIM_StartDate`).
+    pub fn with_simulation_start(mut self, start: SimulationStart) -> Self {
+        self.set_simulation_start(start);
+        self
+    }
+
+    pub fn set_simulation_start(&mut self, start: SimulationStart) {
+        self.simulation_start = Some(start);
     }
 
     /// Sets a fixed cost charged once each time an activity starts service (Level 3).

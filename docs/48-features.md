@@ -287,7 +287,7 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), and the first Level 4 calendar slice adds weekly resource calendars, 24/7 default, queueing/work across closed periods and available-time results ([100](100-simulation-calendars.md)); monthly/annual recurrence, holidays and a calendar editor are not built.
+  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), and the first two Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, queueing/work across closed periods and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md)); named calendar definitions, a default calendar fallback and a calendar editor are not built.
 - **Window:** level strip (1 Validation, 2 Time, 3 Resources), scenario name, Run, Export CSV..., result tables (resource table at Level 3), and findings with a link that selects
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
@@ -479,6 +479,27 @@ available time/calendar text in results.
   calendar editor, calendars on performer definitions only (not activities/unlimited resources), no BPSim iCalendar; see
   [100](100-simulation-calendars.md).
 
+## Process simulation: calendar start date, recurrence and holidays (docs/101, SIM-31 second slice)
+
+2026-12-25. Second Level 4 slice: a simulation start date/time, daily/monthly/yearly open rules and closed holiday dates.
+
+- **Engine:** `SimulationStart` (`parse` of `YYYY-MM-DD HH:MM`, `T` separator or date-only midnight; default Monday 2024-01-01 00:00;
+  Gregorian civil date arithmetic) and `Parameters::simulation_start` (`with_simulation_start`/`set_simulation_start`). `Calendar::parse`
+  adds optional `Weekly`, `Daily`, `Monthly 1,15`/`1-5`, `Yearly 12-25`/`MM-DD` lists and `Holidays`/`Closed` whole dates
+  (`YYYY-MM-DD` once or `MM-DD` every year); `intervals_on_date` evaluates weekly/daily rules through the start date's weekday and matches
+  monthly/yearly/holiday rules by local date; `is_open_at_from`, `next_open_from_start`, `open_minutes_between_from` and
+  `advance_open_minutes_from` use the start date. Level 4 runner helpers moved to date-based common open intervals (including all held
+  resources), keeping the first slice's queueing, wake-up, wall-clock activity/timer and open-minute busy/available rules; requirement
+  calendars must share an open minute within 28 years of the start (`calendars_overlap_within`). Level 3 ignores calendars and start dates.
+- **Hosts:** `SIM_StartDate` on a top-level start event is read by engine `simulate_page` at level `calendars` (invalid/repeated differing
+  dates are `invalid-parameter` findings; Levels 1-3 give an unused-parameter note). Performers calendar text accepts the new clauses; no new
+  window controls or labels and no new MCP tools (135); MCP `simulate_page` level `calendars` and `set_shape_data` pick up the row.
+- **Tests:** calendar unit tests 4 (89 sim tests total, 7 Level 4 fixtures), engine simulation test 16 (plus 2 performer tests), MCP dated
+  calendar assertions, full app suite 444 + 1 + 5 passed (no app source change); wasm check, provenance and notices pass.
+- **Limits:** no time zone/DST, recurrence end/count, last-day/nth-weekday form, partial holidays or extra open exceptions; start date is a
+  Shape Data row and not repeated in results JSON/CSV; named calendar definitions, default calendar fallback and calendar editor remain;
+  see [101](101-simulation-calendar-recurrence.md).
+
 ## BPMN documentation and typed extended attributes (docs/80)
 
 2026-12-24. Process > Documentation (ribbon command **Documentation**, id `bpmnDocs`, Process > Verify) opens a window for the BPMN process
@@ -562,7 +583,7 @@ simulation defaults.
   `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers`), 135 tools in all.
 - **Simulation:** the definitions are returned as `defaultResources` and consumed by simulation Levels 3 and 4
   ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md),
-  [100](100-simulation-calendars.md)). Limits: not checked by eye in a release build, not compared with Bizagi Modeler or Visio; see
+  [100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md)). Limits: not checked by eye in a release build, not compared with Bizagi Modeler or Visio; see
   [84](84-bpmn-performers.md).
 
 ## BPMN multi-page export and data/collaboration drawing (docs/85)

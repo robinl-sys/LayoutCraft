@@ -2539,6 +2539,7 @@ mod tests {
         assert!(!err, "{made}");
         let made: Value = serde_json::from_str(&made).unwrap();
         assert_eq!(made["calendar"], "Mo-Fr 08:00-17:00", "the calendar is stored on the performer definition");
+        let doctor_id = made["id"].as_str().expect("performer id").to_string();
         assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_Resource","value":"Doctor"})).0);
         assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_ActivityCost","value":"2"})).0);
         let before_resource_run = revision(&mut s);
@@ -2612,6 +2613,32 @@ mod tests {
         assert_eq!(doctor["utilization"], 100.0);
         assert_eq!(out["results"]["cost"]["total"], 31.0, "calendar work keeps the same busy time and cost");
         assert_eq!(revision(&mut s), before_calendar_run, "calendar analysis changes nothing");
+
+        // SIM_StartDate anchors the week to Friday 2024-01-05 16:00; the Monday holiday pushes the remaining hour to Tuesday 09:00 (5340).
+        assert!(!call(&mut s, "set_shape_data", json!({"id":start,"name":"SIM_TriggerCount","value":"1"})).0);
+        assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_Duration","value":"2 h"})).0);
+        assert!(!call(&mut s, "set_shape_data", json!({"id":start,"name":"SIM_StartDate","value":"2024-01-05 16:00"})).0);
+        let (err, updated) = call(
+            &mut s,
+            "define_bpmn_performer",
+            json!({"id": doctor_id, "calendar": "Mo-Fr 08:00-17:00; Holidays 2024-01-08"}),
+        );
+        assert!(!err, "{updated}");
+        let before_dated_run = revision(&mut s);
+        let (err, out) = call(&mut s, "simulate_page", json!({"level":"calendars","seed":7}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["results"]["makespan"], 5340.0, "Friday 16:00-17:00 plus Tuesday 08:00-09:00");
+        assert_eq!(out["results"]["totalWait"], 0.0);
+        let doctor = &out["results"]["resources"][0];
+        assert_eq!(doctor["calendar"], "Mo-Fr 08:00-17:00; Holidays 2024-01-08");
+        assert_eq!(doctor["availableTime"], 120.0);
+        assert_eq!(doctor["busyTime"], 120.0);
+        assert_eq!(doctor["utilization"], 100.0);
+        assert_eq!(revision(&mut s), before_dated_run, "dated calendar analysis changes nothing");
+        assert!(!call(&mut s, "set_shape_data", json!({"id":start,"name":"SIM_StartDate","value":"2024-02-30 00:00"})).0);
+        let (err, text) = call(&mut s, "simulate_page", json!({"level":"calendars"}));
+        assert!(err && text.contains("not valid") && text.contains(&format!("[shape {start}]")), "a bad start date names the start shape: {text}");
 
         assert!(call(&mut s, "simulate_page", json!({"level":"speed"})).0, "an unknown level is refused");
         assert!(call(&mut s, "simulate_page", json!({"maxSteps":0})).0, "maxSteps must be at least 1");

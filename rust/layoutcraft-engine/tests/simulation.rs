@@ -734,3 +734,56 @@ fn calendar_analysis_uses_the_performer_calendar_and_level_3_ignores_it() {
     assert_eq!(json["results"]["resources"][0]["availableTime"], 600.0);
     assert_eq!(json["results"]["resources"][0]["calendar"], "Mo-Fr 08:00-17:00");
 }
+
+#[test]
+fn calendar_analysis_reads_start_date_holidays_and_rejects_a_bad_date() {
+    let mut engine = Engine::new();
+    let bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    engine.import_bpmn(bpmn, "Calendar dates").expect("the BPMN should import");
+    engine
+        .define_bpmn_performer(&serde_json::json!({
+            "name": "Doctor",
+            "kind": "role",
+            "calendar": "Mo-Fr 08:00-17:00; Holidays 2024-01-08"
+        }))
+        .expect("the performer with a holiday should be defined");
+    let start = shape_by_bpmn_id(&engine, "start").visio_id.clone().expect("start id");
+    let work = shape_by_bpmn_id(&engine, "work").visio_id.clone().expect("work id");
+    set_row(&mut engine, &start, "SIM_TriggerCount", "1");
+    set_row(&mut engine, &start, "SIM_StartDate", "2024-01-05 16:00");
+    set_row(&mut engine, &work, "SIM_Duration", "2 h");
+    set_row(&mut engine, &work, "SIM_Resource", "Doctor");
+    let run = engine.simulate_page(0, &SimulationOptions::calendars()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Calendars(results)) = &run.results else { panic!("expected Level 4 results: {:?}", run.issues) };
+    // Friday 2024-01-05 16:00 is minute 0; Monday 2024-01-08 is a holiday, so work resumes Tuesday 09:00 at minute 5340.
+    assert_eq!(results.time.makespan, Some(5340.0));
+    assert_eq!(results.time.total_wait, 0.0);
+    let doctor = results.resources.iter().find(|resource| resource.name == "Doctor").expect("the Doctor resource");
+    assert_eq!((doctor.available_time, doctor.busy_time, doctor.idle_time, doctor.utilization), (120.0, 120.0, 0.0, 100.0));
+    assert_eq!(doctor.calendar.as_deref(), Some("Mo-Fr 08:00-17:00; Holidays 2024-01-08"));
+
+    // Level 3 ignores the start date and reports it as an unused row.
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    assert!(run.issues.iter().any(|issue| issue.rule == "unused-parameter" && issue.message.contains("SIM_StartDate")), "{:?}", run.issues);
+    assert_eq!(run.issues.iter().find(|issue| issue.message.contains("SIM_StartDate")).and_then(|issue| issue.shape.as_deref()), Some(start.as_str()));
+
+    set_row(&mut engine, &start, "SIM_StartDate", "2024-02-30 00:00");
+    let run = engine.simulate_page(0, &SimulationOptions::calendars()).expect("the page should be read");
+    assert!(run.results.is_none());
+    let error = run.error().expect("a bad start date is an error finding");
+    assert_eq!(error.rule, "invalid-parameter");
+    assert_eq!(error.shape.as_deref(), Some(start.as_str()), "{error:?}");
+    assert!(error.message.contains("not valid"), "{}", error.message);
+}

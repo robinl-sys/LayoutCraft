@@ -93,6 +93,7 @@ is intended to be read before changing the importer or writer.
 - [98 Simulation multiple resource requirements](98-simulation-resource-requirements.md) - SIM-30 third slice (Level 3): multiple resources per activity, AND/OR requirement groups with backtracking, quantities, all-or-nothing shared FIFO queueing, `SIM_Resource` `;`/`|`/`xN` syntax, tests and limits
 - [99 Simulation statistics, total waiting, bottleneck ranking and resource tabs](99-simulation-statistics-bottlenecks.md) - SIM-30 fourth slice (SIM-30 complete): population standard deviation, run total waiting, bottleneck ranking, served activities, per-resource result tabs, CSV/JSON/UI, tests and limits
 - [100 Simulation resource calendars](100-simulation-calendars.md) - SIM-31 first slice (Level 4): weekly availability calendar text on performer definitions, 24/7 default, queueing/work across closed periods, available time/calendar results, engine/app/MCP level `calendars`, tests and limits
+- [101 Simulation calendar start date, recurrence and holidays](101-simulation-calendar-recurrence.md) - SIM-31 second slice (Level 4): `SIM_StartDate`, Daily/Monthly/Yearly calendar clauses, whole-day holidays, date-anchored Level 4 schedule arithmetic, tests and limits
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

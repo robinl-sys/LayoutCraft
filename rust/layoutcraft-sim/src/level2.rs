@@ -14,9 +14,11 @@ use crate::level1::{
     expected_arrivals, loop_counts_for, pick_flow, pick_inclusive_flows, validate_and_compute_weights, validate_loop_counts, validate_trigger_counts,
     Activation, EndEventResult, FlowResult, GatewayWeights, Stuck, DEFAULT_MAX_STEPS, DEFAULT_MAX_TOKENS, DEFAULT_SEED,
 };
-use crate::calendar::{advance_open_minutes_in, intersect_intervals, is_open_in, next_open_in, open_minutes_between_in, FULL_WEEK};
+use crate::calendar::{
+    advance_open_for_holdings, calendars_overlap_within, next_open_for_calendar, open_minutes_between_for_holdings,
+};
 use crate::rng::Rng;
-use crate::{Calendar, Error, Note, Parameters, ResourceNeed};
+use crate::{Calendar, Error, Note, Parameters, ResourceNeed, SimulationStart};
 
 /// The default maximum simulated time, in minutes (about two years of continuous running).
 pub const DEFAULT_MAX_TIME: f64 = 1_000_000.0;
@@ -344,14 +346,17 @@ fn groups_fit(parameters: &Parameters, groups: &[Vec<ResourceNeed>], use_calenda
     fn search(parameters: &Parameters, groups: &[Vec<ResourceNeed>], index: usize, chosen: &mut Vec<(String, u64)>, use_calendars: bool) -> bool {
         if index == groups.len() {
             if use_calendars {
-                let mut common: Vec<(u32, u32)> = FULL_WEEK.to_vec();
+                let mut calendars: Vec<&Calendar> = Vec::new();
                 for (id, _) in chosen.iter() {
                     if let Some(calendar) = parameters.resources.get(id).and_then(|resource| resource.calendar.as_ref()) {
-                        common = intersect_intervals(&common, calendar.intervals());
-                        if common.is_empty() {
-                            return false;
+                        if !calendars.iter().any(|known| std::ptr::eq(*known, calendar)) {
+                            calendars.push(calendar);
                         }
                     }
+                }
+                let start = parameters.simulation_start.unwrap_or_default();
+                if !calendars_overlap_within(&calendars, start, 28 * 366) {
+                    return false;
                 }
             }
             return true;
@@ -602,6 +607,8 @@ struct Runner<'a> {
     next_instance: u64,
     /// Level 3 resources and the requirement groups each node claims.
     resources: Vec<ResourceRuntime>,
+    /// Level 4 simulation start date and time, anchoring calendars to local dates.
+    start: SimulationStart,
     /// For each node with a resource requirement: groups that are all needed, each listing alternative `(resource index, units)`.
     requirements_for_node: Vec<Option<Vec<Vec<(usize, u64)>>>>,
     /// Activities waiting for their requirements; served strictly in arrival order (FIFO), all-or-nothing.
@@ -701,6 +708,7 @@ impl<'a> Runner<'a> {
             host_instances: HashMap::new(),
             next_instance: 0,
             resources,
+            start: if use_calendars { parameters.simulation_start.unwrap_or_default() } else { SimulationStart::default() },
             requirements_for_node,
             pending_activities: VecDeque::new(),
             activity_fixed_costs,
@@ -1017,42 +1025,29 @@ impl<'a> Runner<'a> {
         Ok(())
     }
 
-    /// The weekly open intervals common to every held resource: the whole week when none of them has a calendar, otherwise the
-    /// intersection of their calendars.
-    fn common_schedule(&self, holdings: &[(usize, u64)]) -> Vec<(u32, u32)> {
-        let mut common: Vec<(u32, u32)> = FULL_WEEK.to_vec();
-        for &(resource_index, _) in holdings {
-            if let Some(calendar) = &self.resources[resource_index].calendar {
-                common = intersect_intervals(&common, calendar.intervals());
-                if common.is_empty() {
-                    break;
-                }
-            }
-        }
-        common
-    }
-
     /// Whether every held resource is open at `time` (a resource without a calendar is always open).
     fn holdings_open_at(&self, holdings: &[(usize, u64)], time: f64) -> bool {
         holdings.iter().all(|&(resource_index, _)| {
-            self.resources[resource_index].calendar.as_ref().map_or(true, |calendar| is_open_in(calendar.intervals(), time))
+            self.resources[resource_index].calendar.as_ref().map_or(true, |calendar| calendar.is_open_at_from(self.start, time))
         })
     }
 
-    /// Minutes of work possible for `holdings` between `start` and `end` (all held resources open together).
-    fn work_minutes(&self, holdings: &[(usize, u64)], start: f64, end: f64) -> f64 {
+    /// Minutes of work possible for `holdings` between `begin` and `end` (all held resources open together).
+    fn work_minutes(&self, holdings: &[(usize, u64)], begin: f64, end: f64) -> f64 {
         if holdings.is_empty() {
-            return (end - start).max(0.0);
+            return (end - begin).max(0.0);
         }
-        let common = self.common_schedule(holdings);
-        open_minutes_between_in(&common, start, end)
+        let calendars: Vec<Option<&Calendar>> =
+            holdings.iter().map(|&(resource_index, _)| self.resources[resource_index].calendar.as_ref()).collect();
+        open_minutes_between_for_holdings(&calendars, self.start, begin, end)
     }
 
     /// The simulated time at which `service` work minutes after `start_time` are done for `holdings`, skipping periods in which
     /// any held resource is closed.
     fn finish_time(&self, host: usize, holdings: &[(usize, u64)], start_time: f64, service: f64) -> Result<f64, Error> {
-        let common = self.common_schedule(holdings);
-        advance_open_minutes_in(&common, start_time, service).ok_or_else(|| Error::InvalidParameter {
+        let calendars: Vec<Option<&Calendar>> =
+            holdings.iter().map(|&(resource_index, _)| self.resources[resource_index].calendar.as_ref()).collect();
+        advance_open_for_holdings(&calendars, self.start, start_time, service).ok_or_else(|| Error::InvalidParameter {
             element: self.graph.nodes[host].id.clone(),
             message: "The calendars of the resources held by the activity never overlap, so it cannot work.".to_string(),
         })
@@ -1062,16 +1057,16 @@ impl<'a> Runner<'a> {
     /// Level 4, every chosen resource is open at `time`. Options are tried in their listed order; a later group's choice can make an
     /// earlier choice backtrack to its next alternative. Returns the merged distinct `(resource index, units)` holdings.
     fn plan_requirement(&self, groups: &[Vec<(usize, u64)>], time: f64) -> Option<Vec<(usize, u64)>> {
-        fn search(resources: &[ResourceRuntime], groups: &[Vec<(usize, u64)>], index: usize, chosen: &mut Vec<(usize, u64)>, time: f64) -> bool {
+        fn search(resources: &[ResourceRuntime], start: SimulationStart, groups: &[Vec<(usize, u64)>], index: usize, chosen: &mut Vec<(usize, u64)>, time: f64) -> bool {
             if index == groups.len() {
                 return true;
             }
             for &(resource, quantity) in &groups[index] {
-                let open = resources[resource].calendar.as_ref().map_or(true, |calendar| is_open_in(calendar.intervals(), time));
+                let open = resources[resource].calendar.as_ref().map_or(true, |calendar| calendar.is_open_at_from(start, time));
                 let already: u64 = chosen.iter().filter(|(held, _)| *held == resource).map(|(_, units)| *units).sum();
                 if open && resources[resource].busy + already + quantity <= resources[resource].capacity {
                     chosen.push((resource, quantity));
-                    if search(resources, groups, index + 1, chosen, time) {
+                    if search(resources, start, groups, index + 1, chosen, time) {
                         return true;
                     }
                     chosen.pop();
@@ -1080,7 +1075,7 @@ impl<'a> Runner<'a> {
             false
         }
         let mut chosen = Vec::new();
-        if !search(&self.resources, groups, 0, &mut chosen, time) {
+        if !search(&self.resources, self.start, groups, 0, &mut chosen, time) {
             return None;
         }
         let mut holdings: Vec<(usize, u64)> = Vec::new();
@@ -1137,8 +1132,8 @@ impl<'a> Runner<'a> {
                 }
                 seen.push(resource_index);
                 if let Some(calendar) = &self.resources[resource_index].calendar {
-                    if !calendar.is_open_at(time) {
-                        if let Some(next) = next_open_in(calendar.intervals(), time) {
+                    if !calendar.is_open_at_from(self.start, time) {
+                        if let Some(next) = next_open_for_calendar(calendar, self.start, time) {
                             if next > time && wake.map_or(true, |current| next < current) {
                                 wake = Some(next);
                             }
@@ -1590,7 +1585,7 @@ impl<'a> Runner<'a> {
             .iter()
             .map(|resource| {
                 let open_minutes = match &resource.calendar {
-                    Some(calendar) => calendar.open_minutes_between(0.0, self.horizon),
+                    Some(calendar) => calendar.open_minutes_between_from(self.start, 0.0, self.horizon),
                     None => self.horizon,
                 };
                 let available = open_minutes * resource.capacity as f64;

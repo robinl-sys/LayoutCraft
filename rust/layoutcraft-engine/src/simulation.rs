@@ -15,8 +15,16 @@ pub use layoutcraft_sim::{
 
 use crate::Engine;
 
-const KNOWN_ROWS: [&str; 7] =
-    ["SIM_TriggerCount", "SIM_Probability", "SIM_Duration", "SIM_InterArrival", "SIM_LoopCount", "SIM_Resource", "SIM_ActivityCost"];
+const KNOWN_ROWS: [&str; 8] = [
+    "SIM_TriggerCount",
+    "SIM_Probability",
+    "SIM_Duration",
+    "SIM_InterArrival",
+    "SIM_LoopCount",
+    "SIM_Resource",
+    "SIM_ActivityCost",
+    "SIM_StartDate",
+];
 
 /// Which simulation level to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -575,6 +583,26 @@ impl Engine {
                             format!("The activity fixed cost \"{value}\" is not a number."),
                         )),
                     },
+                    "SIM_StartDate" if calendars_level => match layoutcraft_sim::SimulationStart::parse(value.trim()) {
+                        Ok(start) => match parameters.simulation_start {
+                            Some(existing) if existing != start => parse_errors.push(issue_error(
+                                "invalid-parameter",
+                                Some(shape_id.clone()),
+                                "The start date is given more than once with different values.".to_string(),
+                            )),
+                            _ => parameters.set_simulation_start(start),
+                        },
+                        Err(error) => parse_errors.push(issue_error(
+                            "invalid-parameter",
+                            Some(shape_id.clone()),
+                            format!("The start date \"{value}\" is not valid: {error}."),
+                        )),
+                    },
+                    "SIM_StartDate" => issues.push(issue_note(
+                        "unused-parameter",
+                        Some(shape_id.clone()),
+                        "The row SIM_StartDate is used by Calendar analysis (Level 4) only; this run did not use it.".to_string(),
+                    )),
                     "SIM_Duration" | "SIM_InterArrival" => issues.push(issue_note(
                         "unused-parameter",
                         Some(shape_id.clone()),

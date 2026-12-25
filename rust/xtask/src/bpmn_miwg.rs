@@ -112,7 +112,7 @@ fn measure(name: &str, bytes: &[u8]) -> Row {
     row.shapes = made.shapes;
     row.connectors = made.connectors;
     let kept: Vec<&String> = made.losses.iter().filter(|line| line.contains("kept as written")).collect();
-    let others: Vec<&String> = made.losses.iter().filter(|line| !line.contains("routed again") && !line.contains("kept as written")).collect();
+    let others: Vec<&String> = made.losses.iter().filter(|line| !line.contains("routed again") && !line.contains("kept as written") && !line.contains("each was drawn on its own page")).collect();
     row.kept_notes = kept.len();
     row.loss_notes = others.len();
     let png = match engine.png(0, 1.0) {

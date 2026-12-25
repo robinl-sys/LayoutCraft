@@ -349,6 +349,18 @@
       },
       {
        "id": "simulateProcess"
+      },
+      {
+       "id": "bpmnDocs"
+      },
+      {
+       "id": "bpmnProps"
+      },
+      {
+       "id": "bpmnPerformers"
+      },
+      {
+       "id": "bpmnCalendars"
       }
      ]
     }
@@ -642,6 +654,10 @@
   "insertTable": "table",
   "addCallout": "new-comment",
   "makeList": "bullets",
-  "autoLayout": "auto-layout"
+  "autoLayout": "auto-layout",
+  "bpmnDocs": "check",
+  "bpmnProps": "check",
+  "bpmnPerformers": "check",
+  "bpmnCalendars": "check"
  }
 }

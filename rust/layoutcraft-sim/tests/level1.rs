@@ -386,9 +386,281 @@ fn invalid_probabilities_are_plain_errors() {
     assert!(matches!(all_zero, Error::InvalidParameter { ref element, .. } if element == "g"), "{all_zero}");
 }
 
+fn inclusive_split_join() -> &'static str {
+    r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:inclusiveGateway id="split" name="Split"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>fa</bpmn:outgoing><bpmn:outgoing>fb</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:task id="task_a" name="A"><bpmn:incoming>fa</bpmn:incoming><bpmn:outgoing>f_aj</bpmn:outgoing></bpmn:task>
+    <bpmn:task id="task_b" name="B"><bpmn:incoming>fb</bpmn:incoming><bpmn:outgoing>f_bj</bpmn:outgoing></bpmn:task>
+    <bpmn:inclusiveGateway id="join" name="Join"><bpmn:incoming>f_aj</bpmn:incoming><bpmn:incoming>f_bj</bpmn:incoming><bpmn:outgoing>f_out</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:endEvent id="end"><bpmn:incoming>f_out</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="split"/>
+    <bpmn:sequenceFlow id="fa" sourceRef="split" targetRef="task_a"/>
+    <bpmn:sequenceFlow id="fb" sourceRef="split" targetRef="task_b"/>
+    <bpmn:sequenceFlow id="f_aj" sourceRef="task_a" targetRef="join"/>
+    <bpmn:sequenceFlow id="f_bj" sourceRef="task_b" targetRef="join"/>
+    <bpmn:sequenceFlow id="f_out" sourceRef="join" targetRef="end"/>"#
+}
+
+#[test]
+fn an_inclusive_split_takes_every_activated_flow_and_its_join_waits_for_them() {
+    let process = parse_process(inclusive_split_join());
+    let parameters = Parameters::new().with_trigger_count("start", 3).with_probability("fa", 100.0).with_probability("fb", 100.0);
+    let result = simulate_level1(&process, &parameters, &Level1Options::default()).expect("both inclusive branches should run");
+
+    assert_eq!(result.trigger_tokens, 3);
+    assert_eq!(result.tokens_created, 6, "each trigger forks one token for the second activated branch");
+    assert_eq!(result.finished_tokens, 3);
+    assert_eq!(result.unfinished_tokens, 0);
+    assert!(result.all_finished);
+    for id in ["f0", "fa", "fb", "f_aj", "f_bj", "f_out"] {
+        assert_eq!(flow(&result, id).tokens, 3, "{id}");
+    }
+    assert_eq!(activity(&result, "task_a").tokens, 3);
+    assert_eq!(activity(&result, "task_b").tokens, 3);
+    assert_eq!(end_event(&result, "end").tokens, 3);
+    assert!(result.stuck.is_empty());
+}
+
+#[test]
+fn an_inclusive_join_does_not_wait_for_an_unselected_branch() {
+    let process = parse_process(inclusive_split_join());
+    let parameters = Parameters::new().with_trigger_count("start", 2).with_probability("fa", 100.0).with_probability("fb", 0.0);
+    let result = simulate_level1(&process, &parameters, &Level1Options::default()).expect("one inclusive branch should run");
+
+    assert_eq!(result.trigger_tokens, 2);
+    assert_eq!(result.tokens_created, 2);
+    assert_eq!(result.finished_tokens, 2);
+    assert!(result.all_finished);
+    assert_eq!(flow(&result, "fa").tokens, 2);
+    assert_eq!(flow(&result, "fb").tokens, 0);
+    assert_eq!(flow(&result, "f_aj").tokens, 2);
+    assert_eq!(flow(&result, "f_bj").tokens, 0);
+    assert_eq!(flow(&result, "f_out").tokens, 2);
+    assert_eq!(activity(&result, "task_b").tokens, 0);
+    assert!(result.stuck.is_empty());
+}
+
+#[test]
+fn inclusive_activation_probabilities_are_independent_and_equal_split_when_unset() {
+    let process = parse_process(inclusive_split_join());
+    let parameters = Parameters::new().with_trigger_count("start", 1_000);
+    let result = simulate_level1(&process, &parameters, &Level1Options::default()).expect("the inclusive split should run");
+
+    let a = flow(&result, "fa").tokens;
+    let b = flow(&result, "fb").tokens;
+    assert!(a > 0 && b > 0, "both branches should be activated at least once: {a} and {b}");
+    assert!(a < 1_000 && b < 1_000, "independent activation should leave some tokens on one branch only: {a} and {b}");
+    assert_eq!(a + b, result.tokens_created, "every selected branch carries one token");
+    assert_eq!(flow(&result, "f_out").tokens, 1_000);
+    assert_eq!(result.finished_tokens, 1_000);
+    assert!(result.all_finished);
+    assert!(result.stuck.is_empty());
+}
+
+#[test]
+fn an_inclusive_default_flow_takes_the_rest_and_cannot_have_a_probability() {
+    let process = parse_process(inclusive_split_join());
+    let parameters = Parameters::new().with_trigger_count("start", 500).with_probability("fa", 40.0);
+    let result = simulate_level1(&process, &parameters, &Level1Options::default()).expect("the inclusive split should run");
+    let a = flow(&result, "fa").tokens;
+    let b = flow(&result, "fb").tokens;
+    assert!(a > 0 && b > 0, "both branches should activate: {a} and {b}");
+    assert_eq!(result.finished_tokens, 500);
+    assert!(result.all_finished);
+
+    let body = inclusive_split_join().replace(r#"id="split" name="Split""#, r#"id="split" name="Split" default="fb""#);
+    let default_process = parse_process(&body);
+    let refused = simulate_level1(
+        &default_process,
+        &Parameters::new().with_trigger_count("start", 1).with_probability("fb", 50.0),
+        &Level1Options::default(),
+    )
+    .expect_err("the default flow cannot also have an activation probability");
+    assert!(matches!(refused, Error::InvalidParameter { ref element, .. } if element == "fb"), "{refused}");
+
+    let all_zero = simulate_level1(
+        &process,
+        &Parameters::new().with_trigger_count("start", 1).with_probability("fa", 0.0).with_probability("fb", 0.0),
+        &Level1Options::default(),
+    )
+    .expect_err("no positive activation probability is refused");
+    assert!(matches!(all_zero, Error::InvalidParameter { ref element, .. } if element == "split"), "{all_zero}");
+}
+
+#[test]
+fn nested_inclusive_splits_are_refused_explicitly() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:inclusiveGateway id="outer"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f_a</bpmn:outgoing><bpmn:outgoing>f_b</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:inclusiveGateway id="inner"><bpmn:incoming>f_a</bpmn:incoming><bpmn:outgoing>f_c</bpmn:outgoing><bpmn:outgoing>f_d</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:endEvent id="end_a"><bpmn:incoming>f_c</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_b"><bpmn:incoming>f_d</bpmn:incoming><bpmn:incoming>f_b</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="outer"/>
+    <bpmn:sequenceFlow id="f_a" sourceRef="outer" targetRef="inner"/>
+    <bpmn:sequenceFlow id="f_b" sourceRef="outer" targetRef="end_b"/>
+    <bpmn:sequenceFlow id="f_c" sourceRef="inner" targetRef="end_a"/>
+    <bpmn:sequenceFlow id="f_d" sourceRef="inner" targetRef="end_b"/>"#;
+    let error = simulate_level1(&parse_process(body), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a nested inclusive split is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "inner"), "{error}");
+}
+
+fn event_based_gateway() -> &'static str {
+    r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:eventBasedGateway id="g_event" name="Wait for one"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f_timer</bpmn:outgoing><bpmn:outgoing>f_message</bpmn:outgoing></bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="catch_timer" name="Timer"><bpmn:incoming>f_timer</bpmn:incoming><bpmn:outgoing>f_end_t</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="catch_message" name="Message"><bpmn:incoming>f_message</bpmn:incoming><bpmn:outgoing>f_end_m</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="end_t"><bpmn:incoming>f_end_t</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_m"><bpmn:incoming>f_end_m</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="g_event"/>
+    <bpmn:sequenceFlow id="f_timer" sourceRef="g_event" targetRef="catch_timer"/>
+    <bpmn:sequenceFlow id="f_message" sourceRef="g_event" targetRef="catch_message"/>
+    <bpmn:sequenceFlow id="f_end_t" sourceRef="catch_timer" targetRef="end_t"/>
+    <bpmn:sequenceFlow id="f_end_m" sourceRef="catch_message" targetRef="end_m"/>"#
+}
+
+#[test]
+fn an_event_based_gateway_routes_one_catching_event_way_at_validation() {
+    let process = parse_process(event_based_gateway());
+    let equal = simulate_level1(&process, &Parameters::new().with_trigger_count("start", 1_000), &Level1Options::default())
+        .expect("the event-based gateway should validate");
+    let timer = flow(&equal, "f_timer").tokens;
+    let message = flow(&equal, "f_message").tokens;
+    assert!(timer > 0 && message > 0, "both catching event routes should be used: {timer} and {message}");
+    assert_eq!(timer + message, 1_000);
+    assert_eq!(equal.finished_tokens, 1_000);
+    assert!(equal.all_finished);
+
+    let forced = simulate_level1(&process, &Parameters::new().with_trigger_count("start", 3).with_probability("f_timer", 100.0), &Level1Options::default())
+        .expect("the event-based gateway should validate");
+    assert_eq!(flow(&forced, "f_timer").tokens, 3);
+    assert_eq!(flow(&forced, "f_message").tokens, 0);
+    assert_eq!(activity(&forced, "catch_timer").tokens, 3);
+    assert_eq!(activity(&forced, "catch_message").tokens, 0);
+}
+
+#[test]
+fn an_event_based_gateway_requires_catching_event_targets_and_refuses_parallel() {
+    let task_case = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:eventBasedGateway id="g_event"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:eventBasedGateway>
+    <bpmn:task id="middle"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="g_event"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="g_event" targetRef="middle"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="middle" targetRef="end"/>"#;
+    let error = simulate_level1(&parse_process(task_case), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a task after an event-based gateway is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "g_event"), "{error}");
+    assert!(error.to_string().contains("catching events"), "{error}");
+
+    let none_case = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:eventBasedGateway id="g_event"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="middle"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="end"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="g_event"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="g_event" targetRef="middle"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="middle" targetRef="end"/>"#;
+    let error = simulate_level1(&parse_process(none_case), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a none intermediate event after an event-based gateway is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "g_event"), "{error}");
+
+    let parallel = event_based_gateway().replace(
+        r#"<bpmn:eventBasedGateway id="g_event" name="Wait for one">"#,
+        r#"<bpmn:eventBasedGateway id="g_event" name="Wait for one" eventGatewayType="Parallel">"#,
+    );
+    let error = simulate_level1(&parse_process(&parallel), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a parallel event-based gateway is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "g_event"), "{error}");
+    assert!(error.to_string().contains("parallel event-based"), "{error}");
+}
+
+fn standard_loop_body() -> &'static str {
+    r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="looped" name="Repeat"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:standardLoopCharacteristics/></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="looped"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="looped" targetRef="end"/>"#
+}
+
+#[test]
+fn a_standard_loop_repeats_an_activity_for_its_sim_loop_count() {
+    let process = parse_process(standard_loop_body());
+    let parameters = Parameters::new().with_trigger_count("start", 2).with_loop_count("looped", 3);
+    let result = simulate_level1(&process, &parameters, &Level1Options::default()).expect("a standard loop with a loop count should run");
+    assert_eq!(result.trigger_tokens, 2);
+    assert_eq!(result.tokens_created, 2);
+    assert_eq!(result.finished_tokens, 2);
+    assert!(result.all_finished);
+    assert_eq!(activity(&result, "looped").tokens, 6, "two tokens repeat the task three times each");
+    assert_eq!(flow(&result, "f0").tokens, 2);
+    assert_eq!(flow(&result, "f1").tokens, 2);
+    assert_eq!(end_event(&result, "end").tokens, 2);
+
+    let missing = simulate_level1(&process, &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a standard loop needs a loop count");
+    assert!(matches!(missing, Error::InvalidParameter { ref element, .. } if element == "looped"), "{missing}");
+    assert!(missing.to_string().contains("SIM_LoopCount"), "{missing}");
+
+    let zero = simulate_level1(&process, &Parameters::new().with_trigger_count("start", 1).with_loop_count("looped", 0), &Level1Options::default())
+        .expect_err("a loop count of zero is refused");
+    assert!(matches!(zero, Error::InvalidParameter { ref element, .. } if element == "looped"), "{zero}");
+
+    let misplaced = simulate_level1(&parse_process(one_task()), &Parameters::new().with_trigger_count("start", 1).with_loop_count("work", 2), &Level1Options::default())
+        .expect_err("a loop count on a task without a loop marker is refused");
+    assert!(matches!(misplaced, Error::InvalidParameter { ref element, .. } if element == "work"), "{misplaced}");
+
+    let sub_loop = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:subProcess id="sub" name="Looping sub"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:standardLoopCharacteristics/>
+      <bpmn:startEvent id="s2"><bpmn:outgoing>fs</bpmn:outgoing></bpmn:startEvent>
+      <bpmn:task id="inner"><bpmn:incoming>fs</bpmn:incoming><bpmn:outgoing>fe</bpmn:outgoing></bpmn:task>
+      <bpmn:endEvent id="e2"><bpmn:incoming>fe</bpmn:incoming></bpmn:endEvent>
+      <bpmn:sequenceFlow id="fs" sourceRef="s2" targetRef="inner"/>
+      <bpmn:sequenceFlow id="fe" sourceRef="inner" targetRef="e2"/>
+    </bpmn:subProcess>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="sub"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="sub" targetRef="end"/>"#;
+    let error = simulate_level1(&parse_process(sub_loop), &Parameters::new().with_trigger_count("start", 1).with_loop_count("sub", 2), &Level1Options::default())
+        .expect_err("a standard loop on an expanded sub-process is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "sub"), "{error}");
+}
+
+#[test]
+fn a_timer_event_sub_process_is_refused_at_validation() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:subProcess id="es" triggeredByEvent="true">
+      <bpmn:startEvent id="es_start"><bpmn:outgoing>fs</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:startEvent>
+      <bpmn:task id="es_task"><bpmn:incoming>fs</bpmn:incoming><bpmn:outgoing>fe</bpmn:outgoing></bpmn:task>
+      <bpmn:endEvent id="es_end"><bpmn:incoming>fe</bpmn:incoming></bpmn:endEvent>
+      <bpmn:sequenceFlow id="fs" sourceRef="es_start" targetRef="es_task"/>
+      <bpmn:sequenceFlow id="fe" sourceRef="es_task" targetRef="es_end"/>
+    </bpmn:subProcess>
+    <bpmn:endEvent id="end"><bpmn:incoming>f0</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="end"/>"#;
+    let error = simulate_level1(&parse_process(body), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("an event sub-process needs time analysis");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "es"), "{error}");
+    assert!(error.to_string().contains("Level 2"), "{error}");
+}
+
+#[test]
+fn a_timer_boundary_event_is_refused_at_validation() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:boundaryEvent id="be" attachedToRef="work"><bpmn:outgoing>f_b</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:boundaryEvent>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_b"><bpmn:incoming>f_b</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="end"/>
+    <bpmn:sequenceFlow id="f_b" sourceRef="be" targetRef="end_b"/>"#;
+    let error = simulate_level1(&parse_process(body), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a timer boundary event needs time analysis");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "be"), "{error}");
+    assert!(error.to_string().contains("Level 2"), "{error}");
+}
+
 #[test]
 fn unsupported_gateways_are_refused_with_the_element_id() {
-    for (tag, id) in [("inclusiveGateway", "g_inc"), ("eventBasedGateway", "g_event"), ("complexGateway", "g_complex")] {
+    for (tag, id) in [("complexGateway", "g_complex")] {
         let body = format!(
             r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
     <bpmn:{tag} id="{id}"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:{tag}>
@@ -432,14 +704,6 @@ fn unsupported_constructs_are_refused_with_the_element_id() {
     <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="end"/>"#;
     let error = run(ad_hoc).expect_err("an ad-hoc sub-process is not simulated");
     assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "adhoc"), "{error}");
-
-    let loop_task = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
-    <bpmn:task id="looped"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:standardLoopCharacteristics/></bpmn:task>
-    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
-    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="looped"/>
-    <bpmn:sequenceFlow id="f1" sourceRef="looped" targetRef="end"/>"#;
-    let error = run(loop_task).expect_err("a loop marker is not simulated");
-    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "looped"), "{error}");
 
     let multi_instance = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
     <bpmn:task id="many"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:multiInstanceLoopCharacteristics/></bpmn:task>

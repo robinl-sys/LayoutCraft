@@ -69,10 +69,9 @@ uses no clock and no `Instant`, so it also builds for WebAssembly.
 
 ## What is not done yet
 
-The file layer and Phase 1 are built (below). Not built yet: Save as `.bpmn` as the normal save, a picker for the
-reference details (the root elements are not listed on the page), the details of elements beyond the Shape Data rows named below, the compensation
+The file layer and Phase 1 are built (below). Documentation authoring and typed extended attributes are built since 2026-12-24 ([80](80-bpmn-documentation.md)): the `BPMN_Documentation` row, process documentation and attribute definitions in the document metadata part, typed values in Shape Data rows, the Process > Documentation window, eight MCP tools and attribute columns in the documentation exports. Dedicated element properties, transform commands and flow markers are built since 2026-12-24 ([82](82-bpmn-properties.md)): the Process > BPMN Properties window and context menu entry, reference and reusable-target pickers, task/event/sub-process/loop/gateway transforms and the default/conditional line ends. Performers and resources are built since 2026-12-24 ([84](84-bpmn-performers.md)): model-wide Role/Entity definitions in the metadata part, process and activity assignments (the `BPMN_Performers` Shape Data row on activities), `.bpmn` `<resource>` roots and `<performer><resourceRef>` elements, the Process > Performers window, six MCP tools and a Performers column in the documentation exports; the definitions are also the `defaultResources` for a later simulation Level 3. Multi-page export, data input/output drawing and event data associations are built since 2026-12-24 ([85](85-bpmn-multipage.md)): exporting one page of a multi-page file keeps the other pages' elements in the written model, process and activity data inputs/outputs are drawn from their ioSpecification, event data associations are drawn and kept, and the reader's dangling check knows raw kept element ids; per-page behaviour is documented (a model-wide multi-diagram export command is not built). Model-wide BPMN documentation is built as a first slice since 2026-12-24 ([86](86-bpmn-model-docs.md)): `Engine::bpmn_model_documentation` and `bpmn_model_documentation_docx` publish selected pages in order as one interactive HTML document (process list, search, element anchors and deep links), one Word document (a section and diagram per page) and one CSV/Excel elements table with a Page column; app File > Export and MCP `export` formats expose them. Not built yet: Save as `.bpmn` as the normal save, editing root definitions (messages, signals, errors, escalations, processes, global tasks), the compensation
 sign together with a repetition sign or on an open sub-process (activities without either have it since 2026-12-23; the ad-hoc
-marker belongs to ad-hoc sub-processes only, which have it), and data associations of events (shape names are German and Spanish since 2026-12-23,
+marker belongs to ad-hoc sub-processes only, which have it) (shape names are German and Spanish since 2026-12-23,
 not reviewed by a native speaker; XSD validation runs weekly in CI since 2026-12-23). A message, signal, error or escalation
 name typed in the `BPMN_Ref` row is written as a reference to the root element of that name, added if there is none. The coverage table
 lists, per element of the vocabulary, whether it is read, written, kept as written, drawn, validated and tested.
@@ -127,16 +126,21 @@ lists, per element of the vocabulary, whether it is read, written, kept as writt
   `.bpmn` as the normal save.
   The BPMN diagram starter is described under Template below.
 - **Checks.** `layoutcraft-bpmn/src/check.rs` states the rules by element name, in our own words: start and end events present and used as such,
-  nothing leading to or from a flow node without reason, boundary events with a host and a trigger, gateway ways out with a condition or a default,
-  event-based gateway targets, sequence flows that stay inside their process, message flows between pools, default flows, unique ids. `Engine::check_bpmn`
-  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (107 tools), and the desktop app's Process > Check Process
-  window shows them for the shown page (each with its severity and rule in words, a link that selects the shape, and a CSV list to save). Passing the
-  checks does not make a model complete or executable, and the checks are not a conformance claim.
+  nothing leading to or from a flow node without reason, boundary events with a host and a trigger (same scope; error, cancel and compensation always
+  interrupting; cancel only on a transaction sub-process), gateway ways out with a condition or a default, event-based gateway targets and
+  process-starting event-based gateways without incoming flows, sequence flows that stay inside their process, message flows between pools with
+  valid endpoint types (pools, activities, events) and a pool at each end, default flows, unique ids. `Engine::check_bpmn`
+  checks what a page shows and names the shape of each finding; MCP `check_bpmn` returns them (135 tools), and the desktop app's Process > Check Process
+  window shows them for the shown page (each with its severity and rule in words, a link that selects the shape, and a CSV list to save). While a
+  connector is pulled from a BPMN shape, the drawing advice from the same rules outlines legal targets in green and refuses an illegal one with the
+  reason in words ([83](83-bpmn-connections.md)). Passing the checks does not make a model complete or executable, and the checks are not a conformance claim.
 - **Details as Shape Data.** A drawn element carries rows a person can read and edit: `BPMN_Condition` (a sequence flow, or a conditional event),
   `BPMN_Default` ("true" on the flow that is the default of its source), `BPMN_Timer` and `BPMN_TimerKind` (timeDate, timeCycle, timeDuration),
   `BPMN_Ref` (the message, error, escalation or signal an event refers to, by id) and `BPMN_Calls` (the element a call activity calls). An export
-  writes what the rows say, over what the opened file said; a page drawn by hand gets its conditions and default flows this way. Not built: a
-  picker for the references (the root elements are not listed on the page), and the details of elements other than these.
+  writes what the rows say, over what the opened file said; a page drawn by hand gets its conditions and default flows this way. Process >
+  BPMN Properties ([82](82-bpmn-properties.md)) shows these rows with dedicated fields and pickers for references and reusable targets, transforms
+  an element to another BPMN master, and draws the slash on the default flow and the hollow diamond on a conditional flow as line ends. Not built:
+  editing the root definitions themselves (a reference can name an existing root or type a new name).
 - **Sub-processes without a diagram.** The automatic layout draws a sub-process that holds elements open, as big as what it holds (the columns of
   its content inside it, nested sub-processes the same way), and the export writes the content back inside it. Not done yet: compensation and
   ad-hoc markers on every activity, data associations as such (a data association is drawn as a dotted link; since 2026-12-23 one between data and a task, sub-process or call activity is
@@ -150,4 +154,26 @@ BPMN model and diagram interchange, read-only: no `.bpm` is ever written. Detect
 sub-processes, data, conditions, custom extended attributes, plain descriptions and attachments (name only, reported) are mapped, each diagram
 page becomes its own LayoutCraft page, and every skipped part or malformed reference is reported. The desktop app and MCP `import_bpmn` accept
 `.bpm`, and the resulting drawing exports as `.bpmn`. Details, mapping table and limits: [docs/74-bizagi-bpm.md](74-bizagi-bpm.md).
+
+## Plain XPDL 2.2 import, read-only (2026-12-25)
+
+`layoutcraft-bpmn/src/xpdl.rs` reads a plain `.xpdl` file (one XML `Package` in `http://www.wfmc.org/2009/XPDL2.2`) into the same BPMN
+model and diagram interchange, read-only: no `.xpdl` is ever written and no XPDL conformance is claimed. Detection is by the XML root and
+namespace; `Engine::import_xpdl` is the explicit call and `Engine::import_bpmn` routes XPDL content to it as well. It uses the same XPDL
+mapping as the `.bpm` reader (pools, lanes, tasks, events, gateways, sub-processes, data, conditions, graphics); inline
+`ExtendedAttributes` become Shape Data, attachment paths are reduced to their file name (the source path is never stored or shown), and
+XPDL-only workflow parts (performers, deadlines, simulation information, applications, type declarations, external packages,
+participants, `RuntimeProperties`) are reported as not imported. The app open filters, MCP `import_bpmn` and `--publish-doc` accept
+`.xpdl`. Details and limits: [docs/87-xpdl.md](87-xpdl.md). Exporting a page as XPDL 2.2 is the writer slice:
+[docs/89-xpdl-export.md](89-xpdl-export.md).
+
+## Visio BPMN-stencil mapping (2026-12-25)
+
+Opening a `.vsdx` made with the Visio BPMN stencil maps its shapes to LayoutCraft BPMN stencil masters and `BPMN_*` Shape Data rows:
+`Engine::map_visio_bpmn(page)` and `Engine::map_visio_bpmn_all()` read the measured `BpmnElementType`, activity/task/loop/sub-process,
+event type/trigger, artifact/collection and connector/condition rows, replace each page root shape with the matching BPMN master
+(keeping text, geometry and glued connectors) in one undo step, and list unmeasured or invalid combinations in `unmapped` without
+touching them. Expanded sub-process group roots map once; their decorative children are dropped. The desktop app maps a `.vsdx`
+automatically when it opens and shows the counts in the status line; MCP `open` does the same. The BPMN export also writes
+`isCollection="true"` on a data object collection. Details, mapping table and limits: [docs/91-visio-bpmn-mapping.md](91-visio-bpmn-mapping.md).
 

@@ -124,6 +124,8 @@ pub(super) mod mark {
     pub const REVIEW_ADDED: Color32 = Color32::from_rgb(0, 110, 60);
     /// The outline and tag of a shape or connector changed since a review began, readable on white paper.
     pub const REVIEW_CHANGED: Color32 = Color32::from_rgb(150, 84, 0);
+    /// The outline and tag of a shape or connector named by a simulation error finding (missing or invalid data), readable on white paper.
+    pub const SIMULATION_PROBLEM: Color32 = Color32::from_rgb(190, 40, 50);
     /// The hint on an empty page, dark enough to read on the white paper in both palettes.
     pub const HINT_TITLE: Color32 = Color32::from_rgb(60, 72, 88);
     pub const HINT_TEXT: Color32 = Color32::from_rgb(84, 96, 112);

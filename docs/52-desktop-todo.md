@@ -180,13 +180,24 @@ Rows where all three hosts have the feature are left out.
 | Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
-| Process simulation (Levels 1 and 2) | `simulate_page` | Process > Simulate window (2026-12-24) | same app (not tried; Export CSV downloads) | `simulate_page` (2026-12-24) |
+| Process simulation (Levels 1 to 4, four Level 3 resource slices, four Level 4 calendar slices and both SIM-40 slices 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs, AND/OR quantities, std dev/total wait/bottlenecks/resource tabs, weekly/dated/named calendars, default fallback, holidays, Calendars window, named scenarios/overrides/replications via engine and MCP, Simulate scenario tabs/override editor and What-If Comparison window, read-only Simulate view highlighting missing-data shapes with red frames and Problem tags, Excel results export and pre-run Check Process gate, BPSim 1.0/2.0 XML subset, `.bpm` BPSimData import, BPSim scenario properties/named scenario mapping, Export pane/MCP BPSim 1.0/2.0 `.bpsim` export, engine standalone BPSim import, the Simulate Import BPSim... button, MCP `import_bpsim`, BPSim performer resource settings, BPSim Scenario calendars and Start live run with progress and Stop; SIM-41 and SIM-42 complete) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, 4 Calendars; Process > Calendars window (definitions, default, performer matrix); Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`, `calendars`; `define_bpmn_performer` resource settings; four calendar tools, four scenario tools and `import_bpsim` (tool count 144) |
+| BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
+| BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
+| BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
+| BPMN performers and resources | `bpmn_performers_page`, definition/assignment methods | Process > Performers window (2026-12-24) | same app (not tried) | `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers` (2026-12-24) |
+| BPMN multi-page export and data/collaboration drawing | `export_bpmn` per-page source merge, data I/O drawing | per-page export keeps other pages' elements in the model (2026-12-24) | same app (not tried) | through `export_bpmn`/`check_bpmn` (2026-12-24) |
+| On-premise collaboration design (only) | proposed `layoutcraft-engine/src/collab.rs` (not written yet) | design note [90](90-on-prem-collaboration-design.md) (2026-12-25) | not built | not built; approval needed before code |
+| Comment categories | `comment_categories_json`, `add/rename/delete_comment_category`, `set_comment_category`, `edit_comment_with_category` | Comments pane `Filter by`, `Categories...` editor and per-comment category (2026-12-25) | same app (not tried by hand) | `comment_categories`; `edit_comment` `category`; `list_comments` shows `category` (2026-12-25; 135 tools) |
+| XPDL 2.2 export | `layoutcraft_bpmn::xpdl::write_xpdl`, `Engine::export_xpdl`, `desktop_export` `xpdl` | File > Export lists `XPDL 2.2` (2026-12-25) | same app (not tried by hand) | `export` format `xpdl` (2026-12-25; 135 tools) |
+| Plain XPDL 2.2 import (read-only) | `layoutcraft_bpmn::xpdl::read_xpdl`, `Engine::import_xpdl`, `import_bpmn` content detection | app open/drop `.xpdl` (2026-12-25) | same app (not tried by hand) | through `import_bpmn` `.xpdl` and `--publish-doc` `.xpdl` (2026-12-25) |
+| Visio BPMN-stencil mapping | `map_visio_bpmn`, `map_visio_bpmn_all` | automatic after opening or dropping a `.vsdx`; status line shows mapped/unmapped counts (2026-12-25) | same app (not tried by hand) | automatic in `open`; tool count stays 135 (2026-12-25) |
+| Model-wide BPMN documentation (six slices) | `bpmn_model_documentation`, `bpmn_model_documentation_docx`, `bpmn_model_documentation_pdf`, `*_with_style`, `*_with_options`, `bpmn_model_documentation_elements`, `bpmn_model_documentation_export`, `BpmnModelDocStyle::parse_json` | File > Export: model documentation HTML/Word/PDF and model elements CSV/Excel, `Pages and title...` wizard (title, built-in or loaded style file, ordered pages, per-page element checklist), and `--publish-doc` batch CLI (`--style-file`) (2026-12-24) | same app (not tried by hand; style file chooser not tried) | through `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx`, `bpmn-model-pdf` with `pages`, `title`, `style` (name or object), `styleFile`, `elements` (2026-12-24) |
 
 Two notes for the people who change the hosts:
 
 - The browser's differences from the desktop are the host shims in `layoutcraft-app/src/host.rs` and
   `file_dialog`'s wasm stub, listed in [71](71-browser-host.md) and `docs/48` ("Browser version"), not a separate shell.
-- The MCP server has 117 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
+- The MCP server has 144 tools and covers much of the app, but some desktop commands have no tool (AutoRecover,
   version history, review window controls and the desktop-only windows). Adding one is a change to the tool list
   (`layoutcraft-mcp/tests/oracle/tools-list.json`) and to the maintainers' MCP check ([35](35-mcp-native.md)).
 
@@ -552,18 +563,518 @@ there (over white paper) into the window, without changing the selection; Esc pu
 
 Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).
 
+## Process simulation: live progress with Stop/cancel (docs/115, SIM-41 second slice, 2026-12-25)
+
+SIM-41 second slice (maintainer-approved smaller slice): sim crate `SimulationProgress` and `Error::Cancelled` with
+`simulate_level*_processes_with_control`; engine `simulate_page_with_control`/`simulate_page_scenario_with_control` (cancelled finding);
+Process > Simulate **Start live run** worker thread with spinner, progress line and **Stop**, statuses, controls disabled while live,
+page change/window close cancel; synchronous Run remains the fast path. Nine new en/de/es keys (2653 each); new engine test and app frame
+test; docs 115. No token movement or animation.
+
+- **Built:** control callbacks in `layoutcraft-sim`; engine control API and `SimulationRun::cancelled`; `LiveSimulation` worker in
+  `simulation_ui.rs` (browser stub), main field/cancel handling, UI row and statuses, locale keys, tests.
+- **Not built:** optional canvas token-movement animation (SIM-41 complete by maintainer decision 2026-12-25; animation not queued), browser live worker,
+  MCP progress/Stop.
+- **Not tried by hand** (no release build opened; not compared with another simulator).
+
+## Process simulation: BPSim Scenario calendars (docs/114, SIM-42 seventh slice, SIM-42 complete, 2026-12-25)
+
+SIM-42 seventh slice: named calendar definitions export as Scenario Calendar iCalendar elements with `X-LAYOUTCRAFT-AVAILABILITY`; the
+parser reads them back into `BpsimCalendar` (reporting calendars without the property); `.bpm` and standalone imports update or create
+calendar definitions by id/name, standalone summary adds `calendars`. MCP `import_bpsim` description updated, 144 tools. No app locale
+change. One new BPSim test (10 total); docs 114. **SIM-42 complete**; all loopable queue items are done.
+
+- **Built:** `BpsimCalendar`, icalendar writer/unfolder/parser, `apply_bpsim_calendars_to_meta`, export calendars in every Scenario,
+  import wiring and summary field; tests; docs.
+- **Not built:** iCalendar RRULE/FREQ/BYDAY conversion, default calendar and per-performer calendar links in BPSim, BPSim embedded in a
+  BPMN relationship, browser BPSim file chooser; animated live run (remaining SIM-41) waits for design approval.
+- **Not tried by hand** (no release build opened; not checked against the XSD validator or Bizagi Modeler).
+
+## Process simulation: BPSim performer resource settings (docs/113, SIM-42 sixth slice, 2026-12-25)
+
+SIM-42 sixth slice: `BpsimResource { count, fixed_cost, hourly_cost }` parsed from resource ElementParameters (Quantity/FixedCost/
+UnitCost with no Role); `export_bpsim` writes performers with settings as ElementParameters elementRef = name with Quantity/FixedCost/
+UnitCost (kind/description/calendar noted not represented); `.bpm` and standalone imports update a matching performer by id/name or
+create a Role performer named after the reference; standalone JSON summary adds `resources`. Tests: 2 new engine tests (round trip with
+identical Level 3 results, created performer), `.bpm` test extended; BPSim tests 9; docs 113. No app locale or MCP tool count change
+(oracle description updated).
+
+- **Built:** `BpsimResource` parsing/export/apply helper; `.bpm` and standalone import integration; tests; docs 79/81/113.
+- **Not built:** BPSim calendars, performer kind/description/calendar representation, UnitCost baseTimeUnit conversion, browser BPSim
+  file chooser; animated live run (remaining SIM-41).
+- **Not tried by hand** (no release build opened; not checked against the XSD validator or Bizagi Modeler).
+
+## Process simulation: standalone BPSim import in the app and MCP (docs/112, SIM-42 fifth slice, 2026-12-25)
+
+SIM-42 fifth slice: Process > Simulate adds **Import BPSim...** (file dialog `.bpsim`; on Linux/macOS also `.xml`), calling
+`SimulationWindow::import_bpsim` / `Engine::import_bpsim_xml`, showing `Imported {version} data: {rows} row(s), {scenarios}
+scenario(s) on page {page}.` or the engine error and refreshing; one undo step. MCP adds tool `import_bpsim` (path, page,
+expectedRevision) returning the JSON summary; oracle and count test now 144 tools. Five new en/de/es keys (2644 each); new MCP test and
+extended simulation frame test; docs 112.
+
+- **Built:** Simulate Import BPSim... button/status and `import_bpsim` method; `file_dialog::open_bpsim` in three hosts; main outcome
+  handling; MCP tool/oracle; locale keys; tests; docs 32/79/112.
+- **Not built:** BPSim resource definitions/calendars, embedded BPSim, browser file chooser for BPSim; animated live run (remaining
+  SIM-41).
+- **Not tried by hand** (no release build opened; not checked against the XSD validator or Bizagi Modeler).
+
+## Process simulation: standalone BPSim import (docs/111, SIM-42 fourth slice, 2026-12-25)
+
+SIM-42 fourth slice: engine `Engine::import_bpsim_xml(page, bytes)` applies a standalone BPSim 1.0/2.0 document to an open page's `SIM_*`
+Shape Data rows and/or named scenarios in one undo step (with undo/redo tests), returning a JSON summary; unreadable XML is refused
+without changes; unique scenario ids/names avoid clashes with existing scenarios. Engine API only; no app/MCP entry or locale change.
+
+- **Built:** `import_bpsim_xml` and helpers in `bpsim.rs`; 2 standalone import tests; docs 111.
+- **Not built:** app/MCP import entry, resource definitions/calendars, embedded BPSim; animated live run (remaining SIM-41).
+- **Not tried by hand** (no release build opened; not checked against the XSD validator or Bizagi Modeler).
+
+## Process simulation: BPSim export in the app and MCP (docs/110, SIM-42 third slice, 2026-12-25)
+
+SIM-42 third slice: File > Export lists **BPSim 1.0** and **BPSim 2.0** (`bpsim1`/`bpsim2`) saving `.bpsim` with version/notes in the status
+line; MCP `export` accepts `bpsim1`/`bpsim2` returning XML or writing below the root; oracle updated; five new en/de/es keys (2639 each);
+new app frame test and MCP assertions; docs 110.
+
+- **Built:** app `desktop_export` `bpsim1`/`bpsim2` branch, FORMATS entries, save extension mapping, locale keys; MCP export match arms,
+  error message, oracle enum/description; tests.
+- **Not built:** BPSim resource definitions and calendars, standalone import into an open drawing, MCP export notes, embedded BPSim;
+  animated live run (remaining SIM-41).
+- **Not tried by hand** (no release build opened; not checked against the XSD validator or Bizagi Modeler).
+
+## Process simulation: BPSim scenario properties and named scenarios (docs/109, SIM-42 second slice, 2026-12-25)
+
+SIM-42 second slice: `BpsimScenario` carries `seed` and `replications`; `Engine::export_bpsim` writes one Scenario per named
+`ScenarioDef` (description, seed, replication and effective rows); `.bpm` import keeps a single BPSim Scenario's properties as a named
+scenario `scn_1` (base rows still applied) and maps several BPSim Scenarios to named scenarios `scn_N` with complete overrides and no
+base rows, with name/description limits and per-scenario notes. Engine tests in `layoutcraft-engine/tests/bpsim.rs` (5); docs 109. No
+app/MCP UI change yet.
+
+- **Built:** `parse_bpsim` seed/replication; `export_bpsim` per-scenario export; `bpsim_parts_import` single and multi-scenario mapping,
+  name uniqueness and ScenarioDef validation; new tests; docs 108/109.
+- **Not built:** app/MCP BPSim export, standalone import into an open drawing, resource definitions and calendars, scenario Start/Duration/
+  author/version, complex requirements; animated live run (remaining SIM-41).
+- **Not tried by hand** (no release build opened, not checked against the XSD validator or Bizagi Modeler).
+
+## Process simulation: BPSim 1.0/2.0 XML and .bpm BPSimData import (docs/108, SIM-42 first slice, 2026-12-25)
+
+SIM-42 first slice: engine `bpsim.rs` reads/writes a documented subset of BPSim 1.0/2.0 `BPSimData` (`Engine::export_bpsim`, `parse_bpsim`)
+with mapped `SIM_*` rows and notes for unmapped items; `.bpm` import reads non-empty `BPSim*.xml` parts, applies the first Scenario's rows to
+Shape Data and reports mapped/unmapped/extra scenarios; empty scaffolds still ignored. Schemas referenced CC BY 3.0 from
+BusinessProcessSimulation/BPSim, no schema committed. Engine and bpmn-bizagi tests; docs 108. No app/MCP UI change this slice.
+
+- **Built:** `bpsim.rs` parser/writer and `Engine::export_bpsim`; `bizagi::read_bpm_with_parts`; `.bpm` import BPSim rows/notes;
+  `layoutcraft-engine/tests/bpsim.rs` 4 tests; updated `.bpm` read-only note; docs 108.
+- **Not built:** app/MCP BPSim export, standalone import into an open drawing, scenario properties/named scenarios, resource definitions and
+  calendars, complex `SIM_Resource`, `SIM_LoopCount`/`SIM_StartDate` export, BPSim embedded in BPMN relationships; animated live run
+  (remaining SIM-41).
+- **Not tried by hand** (no release build opened, not checked against the XSD validator or Bizagi Modeler).
+
+## Process simulation: results Excel export and pre-run check (docs/107, SIM-44, 2026-12-25)
+
+SIM-44: simulation results export to `.xlsx` (engine `SimulationRun::to_xlsx`, one sheet per result table with the CSV columns; CSV moved to
+engine `to_csv` unchanged) and the Process > Simulate **Export Excel...** button; before a run Check Process is run and its error findings are
+listed under **Pre-run check (Check Process)** and block the simulation until **Run anyway** is ticked. Five new en/de/es keys (2634 each);
+engine export test, new pre-run frame test and extended simulation frame test; docs 107. **SIM-44 is complete.**
+
+- **Built:** engine `to_csv`/`to_xlsx`, multi-sheet xlsx writer using the existing helpers; app Export Excel... and pre-run check UI;
+  `fixtures/public/bpmn/check-problems.bpmn` frame test `process_simulate_precheck_blocks_invalid_diagram_until_run_anyway`; locales.
+- **Not built:** typed numeric cells/formulas or chosen sheet subsets in the workbook; a setting for the pre-run gate; the animated live run
+  with Start/Stop (remaining SIM-41); SIM-42 BPSim.
+- **Not tried by hand** (no release build opened; the workbook was not opened in Microsoft Excel; not compared with another simulator).
+
+## Process simulation: read-only view and missing-data highlights (docs/106, SIM-41 first slice, 2026-12-25)
+
+SIM-41 first slice: Process > Simulate shows a read-only line and a **Highlight problems on the diagram** checkbox (default on); while the window is
+open and the box is checked, shapes and connectors named by error findings are framed in red `SIMULATION_PROBLEM` with a `Problem` tag.
+Engine `SimulationRun::error_shapes()` lists those shapes once in order; three new en/de/es keys (2629 each); engine unit/integration and app
+frame test extensions; docs 106.
+
+- **Built:** `error_shapes()` with unit test `error_shapes_lists_each_error_shape_once_and_skips_notes_and_global_errors`; overlay drawing in
+  `main.rs`; checkbox/read-only line in `simulation_ui.rs`; extended `process_simulate_window_runs_the_page_from_shape_data_and_selects_a_missing_shape`;
+  locales.
+- **Not built:** animated live run with Start/Stop, live progress and token movement (remaining SIM-41); locked read-only editing mode; SIM-42/44.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
+## Process simulation: what-if comparison window (docs/105, SIM-40 second slice, 2026-12-25)
+
+SIM-40 second slice: Process > Simulate scenario tabs (Drawing base + named scenarios), New scenario / Duplicate / Delete scenario and a
+Shape Data override editor (element, row, value; one undo step per edit); engine `compare_scenarios` returning Summary/Activity/Resource cells
+with `changed` flags; the What-If Comparison window (level strip, Left/Right scenario choices or Base drawing, Seed, Compare, sides line,
+Changed cells count, red `changed` rows in the Element/Metric/Left/Right/Changed table); 54 new en/de/es keys (2626 each); engine and app
+frame test. **SIM-40 is complete.**
+
+- **Built:** engine `ScenarioComparison`/`ComparisonCell`/`ComparisonSide` and comparison test assertions; app scenario tabs/override editor in
+  `simulation_ui.rs`; `whatif_ui.rs` window; frame test `process_simulate_scenarios_and_what_if_comparison_mark_changed_cells`; docs 105.
+- **Not built:** scenario description/level/seed/replications editing and persisted window/scenario selection; comparing more than two
+  sides or individual run distributions; SIM-41/42/44.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
+## Process simulation: named scenarios, overrides and replications (docs/104, SIM-40 first slice, 2026-12-25)
+
+SIM-40 first slice: model-wide named scenarios with Shape Data overrides, level/seed/replications, duplicate/delete, scenario and replicated
+runs with aggregate statistics; engine CRUD and four MCP tools (`get_bpmn_scenarios`, `define_bpmn_scenario`,
+`duplicate_bpmn_scenario`, `delete_bpmn_scenario`), tool count 143; `simulate_page` accepts `scenario`/`replications` and returns the
+replication envelope. The app scenario tabs and comparison window followed in [105](105-what-if-comparison-window.md).
+
+- **Built:** `bpmn_scenarios` module and `BpmnMeta.scenarios` validation, engine override merge and replication aggregates, CRUD/duplicate/
+  delete engine methods, MCP handlers/oracle/count, engine simulation test 18, MCP 53 tests including scenario/replication test, docs 104.
+- **Not built:** author/version/unit/duration scenario properties; BPSim scenario storage; app scenario tabs and what-if comparison window
+  followed in [105](105-what-if-comparison-window.md); SIM-41/42/44.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
+## Process simulation: calendar editor window (docs/103, SIM-31 fourth slice, 2026-12-25)
+
+SIM-31 fourth and final slice: Process > **Calendars** window (`bpmnCalendars`, `bpmn_calendars_ui`) with definitions list/form, default
+checkbox, delete/new, resource availability matrix and one-step Save assignments; engine `set_bpmn_performer_calendar(s)` batch methods.
+En/de/es labels (2572 keys). No new MCP tools (139). **SIM-31 is complete.**
+
+- **Built:** `bpmn_calendars_ui` window, ribbon command in native/web ribbon, engine single/batch performer calendar assignment methods,
+  locale keys, app frame test `process_calendars_window_defines_defaults_assigns_and_removes_calendars_in_one_undo_step`, engine test
+  `calendar_definitions_and_performer_assignments_are_one_undo_step_each`, full app suite 445 + 1 + 5, docs 103.
+- **Not built:** time zones/DST, recurrence end/count and partial holidays; `SIM_StartDate` in the windows; what-if scenarios/replications,
+  Excel export, BPSim, animation.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
+## Process simulation: named calendar definitions and default calendar (docs/102, SIM-31 third slice, 2026-12-25)
+
+SIM-31 third slice: model-wide named calendar definitions (`id`, unique `name`, `description`, `availability`) and a default calendar in
+metadata (model JSON/`.vsdx`); performer `calendar` resolves by definition id/name, otherwise inline text, blank uses default, else 24/7.
+Engine CRUD and four MCP tools (`get_bpmn_calendars`, `define_bpmn_calendar`, `delete_bpmn_calendar`, `set_bpmn_default_calendar`); tool
+count 139. No app source, window or locale change (the editor window was added in [103](103-calendar-editor-window.md)).
+
+- **Built:** `bpmn_calendars` module and `BpmnMeta` fields/validation, Level 4 resolution in engine, CRUD engine methods (one undo step,
+  rename updates old name references, delete clears default/references), MCP handlers and oracle list/count, engine simulation test 17,
+  MCP suite 52 tests including `bpmn_calendars_work_over_mcp`, docs 102.
+- **Not built:** time zones/DST, recurrence end/count, partial holidays; scenarios/replications were added in [104](104-simulation-scenarios-replications.md); Excel export, BPSim, animation.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
+## Process simulation: calendar start date, recurrence and holidays (docs/101, SIM-31 second slice, 2026-12-25)
+
+SIM-31 second slice: `SIM_StartDate` on a top-level start event (default Monday 2024-01-01 00:00), `Daily`/`Monthly`/`Yearly` and
+`Holidays`/`Closed` clauses in the performer calendar text, date-anchored weekly/daily rules, date-based schedule arithmetic through
+Level 4 and 28-year overlap validation. No new window controls, labels or MCP tools (135).
+
+- **Built:** `SimulationStart` and start-date parsing in engine, extended `Calendar::parse`/date queries, date-based runner helpers, 4
+  calendar unit tests and 2 new Level 4 fixtures (89 sim tests total), engine simulation test 16 (plus 2 performer), MCP dated calendar
+  assertions, full app suite 444 + 1 + 5, docs 101.
+- **Not built:** named calendar definitions/default fallback were added in [102](102-simulation-calendar-definitions.md) and the calendar
+  editor window in [103](103-calendar-editor-window.md); time zones/DST, recurrence end/count, partial holidays/open exceptions; what-if
+  scenarios/replications, Excel export, BPSim, animation.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
+## Process simulation: resource calendars (docs/100, SIM-31 first slice, 2026-12-25)
+
+SIM-31 first slice: **Level 4 Calendar analysis** adds per-resource weekly availability calendars (24/7 default). `Calendar::parse` reads
+text like `Mo-Fr 08:00-17:00` (clauses `;`, day lists/ranges, `HH:MM-HH:MM`, Monday 00:00 weekly origin); performer definitions gain optional
+`calendar` (metadata, Performers window field with localized hint, MCP `define_bpmn_performer`); Level 4 waits for openings, works across
+common open periods, keeps activity/timer times wall-clock and counts busy/available time in open minutes; results/JSON/CSV add
+`availableTime` and `calendar`; engine/app/MCP level `calendars` (**4 Calendars**). No new MCP tools (135).
+
+- **Built:** calendar parser/arithmetic and unit tests, `simulate_level4` APIs, runner calendar wake/work/busy/available logic, performer
+  calendar validation/to_json/from_spec, 5 Level 4 sim tests (86 sim tests total), engine test 15 + performer 2, MCP calendar assertions,
+  extended app frame test and full app suite 444 + 1 + 5, docs 100.
+- **Not built:** calendar editor window, default calendar fallback/named definitions, time zones/DST, recurrence end/count limits
+  (start date, recurrence and holidays were added in [101](101-simulation-calendar-recurrence.md)), BPSim iCalendar;
+  what-if scenarios/replications, Excel export, BPSim, animation.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
+## Process simulation: statistics, total waiting, bottleneck ranking and resource tabs (docs/99, 2026-12-25)
+
+SIM-30 fourth and final slice: population standard deviation in every statistic, run total waiting, bottleneck ranking, served activities
+per resource and Level 3 per-resource result tabs. **SIM-30 is complete.** JSON adds `stdDev`, `totalWait`, `bottleneckRank` and
+`activities`; the window adds total waiting, `min / mean ± std / max` cells, the bottleneck summary and Summary/resource tabs; CSV adds
+std-dev, total-wait, rank and activities columns; new labels in en/de/es. No new MCP tools (135).
+
+- **Built:** `Stats.std_dev`, `Level2Results.total_wait`, `ResourceResult.bottleneck_rank`/`activities`, 10 Level 3 sim tests (78 sim
+  tests total), engine/MCP assertions, extended Process > Simulate frame test, docs 99.
+- **Not built:** calendars (SIM-31; first weekly slice in [100](100-simulation-calendars.md)), what-if scenarios/replications, parameter
+  editor, Excel export, BPSim, animation.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
+## Process simulation: multiple resource requirements (docs/98, 2026-12-25)
+
+SIM-30 third slice: activities can require several resources with AND/OR groups and quantities. `Parameters::resource_assignments` holds
+`Vec<Vec<ResourceNeed>>` groups; the shared Level 3 runner acquires a first-feasible option per group with backtracking, all-or-nothing,
+through one strict FIFO queue, and scales busy time/time cost by units. `SIM_Resource` accepts `;` required groups, `|` alternatives and
+`Name x2`/`Name x 2`/`Name *2`/`Name*2` quantities. Result JSON, window, CSV, locales and MCP tool list are unchanged. No new MCP tools (135).
+
+- **Built:** `ResourceNeed`/`resource_groups` builders, requirement validation (empty group, undefined resource/alternative, quantity 0,
+  quantity above capacity, impossible combination), multi-resource planner and queue release, quantity busy/wait/acquisition accounting,
+  engine `SIM_Resource` parser, 9 Level 3 sim tests (77 sim tests total), 14 engine simulation tests, MCP `Doctor | Nurse x2` assertions.
+- **Not built:** parameter editor in the window, Levels 4; standard deviation, total waiting, bottleneck ranking and per-resource tabs were added in
+  [99](99-simulation-statistics-bottlenecks.md).
+- **Not tried by hand** (no release build opened, not compared with another simulator); no app source or locale change this slice.
+
+## Process simulation: resource counts and cost (docs/97, 2026-12-25)
+
+SIM-30 second slice: performer definitions gain optional `resourceCount`/`resourceFixedCost`/`resourceHourlyCost` (metadata, Performers
+window fields and MCP `define_bpmn_performer`); `SIM_ActivityCost` sets activity fixed cost; Level 3 results add per-resource fixed/hourly/
+unit/total costs and run cost totals, shown in the Process > Simulate cost summary/resource table/CSV. No new MCP tools (135).
+
+- **Built:** `PerformerDef` resource settings with validation and JSON camelCase, engine resource/cost parsing, cost summary and per-resource
+  cost rows, Performers window fields and en/de/es labels, simulation UI cost columns/summary and CSV Costs section, 6 Level 3 sim tests,
+  engine/MCP cost assertions, full app test suite passed.
+- **Not built:** multiple resources per activity, standard deviation, bottleneck ranking and per-resource tabs were added in
+  [98](98-simulation-resource-requirements.md) and [99](99-simulation-statistics-bottlenecks.md), completing SIM-30; no currency unit;
+  Levels 4.
+- **Not tried by hand** (no release build opened, not compared with another simulator); full app test suite passed, no dedicated cost frame test.
+
+## Process simulation: resources and queueing (docs/96, 2026-12-25)
+
+SIM-30 first slice: Level 3 resources come from the Performers definitions (capacity 1), timed activities claim one via `SIM_Resource` or
+`BPMN_Performers`, FIFO queueing gives activity wait/service/throughput stats, and results add per-resource busy/idle/utilisation/
+acquisitions/wait. The Process > Simulate window has a **3 Resources** choice and a resource table/CSV section; MCP `simulate_page`
+accepts `level: "resources"`. No new tools (135).
+
+- **Built:** `Level3Results`/`ResourceResult`, `simulate_level3_processes`, resource validation/refusals, resource release on boundary/event
+  sub-process interruptions, engine JSON and level parsing, app UI/CSV and en/de/es labels, `tests/level3.rs` and engine/MCP tests.
+- **Not built:** resource cost, configurable capacity, multiple resources, standard deviation, bottleneck ranking and per-resource tabs
+  were added in [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md) and
+  [99](99-simulation-statistics-bottlenecks.md), completing SIM-30; Levels 4.
+- **Not tried by hand** (no release build opened, not compared with another simulator); app compiled via `cargo check`, no Level 3 frame
+  test yet.
+
+## Process simulation: message, signal and link matching (docs/95, 2026-12-25)
+
+SIM-24: all page processes (pools) are simulated together with collaboration message flows counted in `flows`; intermediate message
+throw/catch events match by message flow or key, signal throws broadcast to currently waiting catches by name, link throws jump to the
+same-named link catch, and missing/ambiguous pairs are refused clearly. No new rows or MCP tools; tool count stays 135.
+
+- **Built:** multi-process APIs and engine glue (all processes with content simulated together), message flow counting, message
+  throw/catch queues and waits, signal broadcast, link jumps, missing-pair validation, `SIM_Duration` refusal on matching events, 5 new
+  `layoutcraft-sim/tests/events.rs` tests and engine two-pool/missing-pair test.
+- **Not built:** message start/end events, send/receive tasks, message boundary events, message/signal event sub-process starts; signal
+  queueing when no catch waits; link key multiplicity beyond one catch; Levels 3-4.
+- **Not tried by hand** (no release build opened, not compared with another simulator); covered by `tests/events.rs`,
+  `tests/level1.rs`, `tests/level2.rs` and `layoutcraft-engine/tests/simulation.rs`.
+
+## Process simulation: event sub-process and standard loop (docs/94, 2026-12-25)
+
+SIM-23 third and final slice: `layoutcraft-sim` supports top-level timer event sub-processes at Level 2 (one timer start event with
+`SIM_Duration` wait; interrupting cancels other active tokens and records elapsed active activity time, non-interrupting spawns a token,
+late timers after main flow do not fire; nested/non-timer/multi-start/flow-touching/Validation refused) and standard loops by required
+`SIM_LoopCount` at Levels 1 and 2 (Level 1 counts executions, Level 2 sums independently sampled durations; expanded sub-process loops
+refused; multi-instance still refused). Engine glue adds `SIM_LoopCount` to the known rows; tool count stays 135.
+
+- **Built:** graph/node rules, Level 1/2 semantics, deferred timed-activity completion/cancellation bookkeeping, hand-computed tests,
+  engine Shape Data tests, updated supported/unsupported table and docs; SIM-23 complete.
+- **Not built:** event sub-process non-timer triggers and nested event sub-processes (message/error/signal matching in SIM-24); standard
+  loop condition/`loopMaximum` evaluation; Levels 3-4; scenarios/export/BPSim.
+- **Not tried by hand** (no release build opened, not compared with another simulator); covered by `tests/level1.rs`, `tests/level2.rs`
+  and `layoutcraft-engine/tests/simulation.rs`.
+
+## Process simulation: event-based gateway and timer boundary events (docs/93, 2026-12-25)
+
+SIM-23 second slice: `layoutcraft-sim` supports exclusive event-based gateways (catching-event targets with definitions; Validation
+probability/equal route; Time analysis shortest sampled `SIM_Duration` wait, missing 0, ties model order, probabilities refused) and
+timer boundary events on timed activities at Level 2 (interrupting cancels host completion and records elapsed host time, non-interrupting
+spawns a token, late timers ignored, boundary `SIM_Duration` required). Parallel event-based gateways, non-timer boundary definitions,
+boundary on expanded sub-processes and Validation boundary timers are refused. No new rows or tools; tool count stays 135.
+
+- **Built:** graph/node rules, Level 1/2 semantics, hand-computed tests, engine Shape Data tests, updated supported/unsupported table and
+  docs.
+- **Not built:** event sub-process semantics and a standard-loop evaluation rule (remaining SIM-23 slice); timer boundaries on expanded
+  sub-processes; message/error/signal/etc. boundary events (until SIM-24); Levels 3-4.
+- **Not tried by hand** (no release build opened, not compared with another simulator); covered by `tests/level1.rs`, `tests/level2.rs`
+  and `layoutcraft-engine/tests/simulation.rs`.
+
+## Process simulation: inclusive gateway and event delays (docs/92, 2026-12-25)
+
+SIM-23 first slice: `layoutcraft-sim` supports inclusive gateways (independent activation probabilities and default fallback, activation
+groups, inclusive joins waiting for selected branches that can reach them, nested inclusive split refusal) and optional `SIM_Duration`
+delays on intermediate catch/throw events at Level 2. Engine glue, the app window and MCP `simulate_page` need no new rows or tools;
+tool count stays 135.
+
+- **Built:** inclusive split/join semantics and tests at Levels 1 and 2, intermediate-event delay tests, engine simulation tests for Shape
+  Data probabilities and durations, a specific standard-loop refusal, updated supported/unsupported table and docs.
+- **Not built:** event-based gateway, boundary events, event sub-process semantics and a standard-loop evaluation rule (remaining SIM-23
+  slice); nested inclusive splits; Levels 3-4; message flows between pools.
+- **Not tried by hand** (no release build opened, not compared with another simulator); covered by `tests/level1.rs`, `tests/level2.rs` and
+  `layoutcraft-engine/tests/simulation.rs`.
+
 ## Process simulation (docs/79, 2026-12-24)
 
 Process > Simulate (ribbon command **Simulate**, id `simulateProcess`, Process > Verify) opens the Process Simulation window for the shown
 page; the engine call is `Engine::simulate_page` (`layoutcraft-engine/src/simulation.rs`) over the crate `rust/layoutcraft-sim`, and the MCP
-server has `simulate_page` (117 tools in all).
+server has `simulate_page` (135 tools in all).
 
 - **Built:** Level 1 Validation and Level 2 Time from the `SIM_*` Shape Data rows (`SIM_TriggerCount`, `SIM_Probability`, `SIM_Duration`,
   `SIM_InterArrival`); the level strip, scenario name field, Run, Export CSV..., result tables, and findings with a link that selects the
   shape or connector they are about; the window labels are translated. Results are estimates from one seeded run, not a guarantee; what was
   not simulated or was simplified is under Notes, and unsupported constructs are errors naming the shape.
-- **Not built:** Levels 3 and 4 (resources, calendars), saved scenarios and what-if comparison, editing parameters or the seed in the window,
-  canvas animation, BPSim import/export, and translation of the engine's simulation messages. One process (the first with content) is
-  simulated per page; message flows between pools are not simulated.
+- **Not built:** Level 4 calendars, resource cost/configurable counts and multiple resources per activity (remaining Level 3), saved scenarios
+  and what-if comparison, editing parameters or the seed in the window, canvas animation, BPSim import/export, and translation of the
+  engine's simulation messages. Later slices simulate all page processes together and message flows between pools (docs/95).
 - **Not tried by hand in the app** (no release build opened) and not compared with another simulator; covered by engine, app frame and MCP
   tests. It is not a BPMN execution engine and claims neither BPMN execution conformance nor BPSim conformance.
+
+## BPMN documentation and extended attributes (docs/80, 2026-12-24)
+
+Process > Documentation (ribbon command **Documentation**, id `bpmnDocs`, Process > Verify) opens a window with two tabs for the shown page.
+The engine calls are in `layoutcraft-engine/src/bpmn_docs.rs` (rules) and `bpmn_docs_engine.rs` (glue), the window in
+`layoutcraft-app/src/bpmn_docs_ui.rs`; eight MCP tools were added (134 tools in all).
+
+- **Built:** process and element documentation with a rich-text subset (B/I/U, link, bullet/numbered list), a process selector, a
+  selected-element editor, Save documentation (all edited documentation in one undo step); attribute definitions list and form (name,
+  description, type, options, range, columns, appliesTo groups and concrete types), New/Remove/Move up/Move down, Export/Import XML,
+  typed value editors for the selected element (text, rich long text, number, date, choice combo, multiple check boxes, URL/file, table
+  rows) and Save values (one undo step). The window labels are translated.
+- **Not built:** Image attributes, embedded file bytes, relative-path switch, per-type attribute order, required/default values; no
+  drag-and-drop ordering; the rich editor has no keyboard shortcut table and does not paste rich HTML (pasted HTML is text; use the link
+  field). Import attributes is desktop only (browser says it is not available yet); attribute export downloads in the browser.
+- **Not tried by hand** (no release build opened); covered by the app frame test
+  `process_documentation_window_saves_docs_attributes_and_values_in_one_undo_step`, rich editor unit tests, engine and MCP tests. Office
+  exports with attribute columns were not opened in Word or Excel; nothing was compared with Bizagi Modeler.
+
+## BPMN properties, transforms and flow markers (docs/82, 2026-12-24)
+
+Process > BPMN Properties (ribbon command **BPMN Properties**, id `bpmnProps`, Process > Verify; also the shape or connection context menu) opens
+a window over the selected BPMN element or sequence flow. The engine calls live in `layoutcraft-engine/src/bpmn_props_engine.rs` and the window in
+`layoutcraft-app/src/bpmn_props_ui.rs`; three MCP tools were added (134 tools in all).
+
+- **Built:** dedicated form per element kind (task type, sub-process type, call activity reusable target, event position/trigger/interrupting,
+  timer kind and value, conditional text, reference picker, gateway type, default flow picker, sequence-flow condition and default checkbox);
+  transform buttons (to task, to sub-process, to call activity); Apply saves every changed field and any master transform in one undo step and
+  selects the new shape id; Transform buttons apply one transform in one undo step. Labels in English, German and Spanish (machine translations).
+  `rust/layoutcraft-vsdx/src/replace.rs` keeps own Shape Data sections that sit after the child shapes of a group shape, so a BPMN master
+  replacement no longer loses `BPMN_Id`, documentation or attribute rows.
+- **Not built:** editing root definitions (messages, signals, errors, escalations, processes, global tasks) in the window; transforming an
+  expanded sub-process to a call activity or task while it holds shapes; a repeat marker on an expanded sub-process (the stencil has none).
+- **Not tried by hand** (no release build opened); covered by app frame test `process_bpmn_properties_window_saves_and_transforms_in_one_undo_step`,
+  the engine test `tests/bpmn_properties.rs`, notation unit tests and MCP tests; nothing was compared with Bizagi Modeler or Visio.
+
+## BPMN connection rules and message-flow checks (docs/83, 2026-12-24)
+
+While a connector is pulled from a BPMN shape or an end of an existing BPMN connector is moved, the app asks
+`Engine::bpmn_connection_guide` (`layoutcraft-engine/src/bpmn_connections_engine.rs`) and outlines legal targets in green, the refused
+target in red, with the reason in the status bar; releasing on a refused target draws nothing. The rules live in
+`layoutcraft-bpmn/src/connections.rs` and are shared with Check Process (`layoutcraft-bpmn/src/check.rs`).
+
+- **Built:** sequence/message/data-association/association legality with pool membership (smallest containing pool shape); existing
+  connector `BPMN_Type` kept while an end moves; Check Process findings `message-flow-endpoint`, `message-flow-same-pool` (pool or
+  process), `message-flow-no-pool`, `event-gateway-incoming`, `boundary-event-interrupting`, `boundary-event-cancel-host` and same-scope
+  `boundary-event-host`; status wording in English, German and Spanish.
+- **Not built:** filtering the quick-connect shape picker; changing export inference for connectors without `BPMN_Type`.
+- **Not tried by hand** (no release build opened); covered by app frame test
+  `pulling_a_bpmn_connector_guides_to_legal_targets_and_refuses_an_illegal_one`, engine test `tests/bpmn_connections.rs` and bpmn crate tests.
+
+## BPMN performers and resources (docs/84, 2026-12-24)
+
+Process > Performers (ribbon command **Performers**, id `bpmnPerformers`, Process > Verify) opens
+a window for Role/Entity definitions, process and activity assignments and the default simulation resources. Engine methods live in
+`layoutcraft-engine/src/bpmn_performers.rs` and `bpmn_performers_engine.rs`, the window in `layoutcraft-app/src/bpmn_performers_ui.rs`;
+six MCP tools were added (134 tools in all).
+
+- **Built:** definitions list and form (name, kind, description), New/Remove/Move up/Move down, process selector and check boxes,
+  activity performer check boxes for the selected activity, Save performer and Save assignments (one undo step for process and
+  activity together), default simulation resources line; performers in process documentation and an elements-table column when
+  present; `.bpmn` resource roots and performer references; labels in English, German and Spanish.
+- **Not built:** `.bpm` performer/resource import; later SIM-31/40/41/42/44 simulation slices (Level 3 resource analysis is built in slices, docs 96-99, SIM-30 complete); performer engine error messages are
+  not in the German/Spanish engine tables yet.
+- **Not tried by hand** (no release build opened); covered by app frame test
+  `process_performers_window_defines_and_assigns_performers_in_one_undo_step`, engine test `tests/bpmn_performers.rs` and MCP tests.
+
+## BPMN multi-page export and data/collaboration drawing (docs/85, 2026-12-24)
+
+Per-page export of a multi-page `.bpmn` now keeps the other pages' elements in the written model (only the exported page's diagram is
+written); process and activity data inputs/outputs and event data associations are drawn and kept; the reader's dangling check
+counts raw kept element ids. See [85](85-bpmn-multipage.md) and the MIWG table in [77](77-bpmn-miwg.md).
+
+- **Built:** per-page drawn sets in `BpmnSource`; process-scoped hidden-element notes; data input/output indexing and drawing from
+  `ioSpecification`; event `dataInputAssociation`/`dataOutputAssociation` links; no duplicate flow items for data inputs/outputs;
+  raw id reference checking; MIWG runner no longer counts the multi-page split note as a loss.
+- **Not built:** a model-wide multi-diagram `.bpmn` export command; linked import files missing beside the file stay unread.
+- **Not tried by hand** (no release build opened); covered by engine tests `tests/bpmn_multipage.rs`, the strict MIWG test when
+  `.cache/miwg-bpmn` exists, and existing BPMN/documentation/MCP/app suites.
+
+## On-premise collaboration design (docs/90, 2026-12-25; design only)
+
+BP-83 design note: shared `.lccollab` bundle, per-page lock/lease files, local profile, revision/hash sync and three-way conflict
+resolution in phases, with engine pure-logic surface and planned tests. **No collaboration code is built yet**; approval of
+[90](90-on-prem-collaboration-design.md) is needed before profile/locks, publish/sync, conflict resolution or real-time comments are
+implemented.
+
+## Visio BPMN-stencil mapping (docs/91, 2026-12-25)
+
+BP-61 slice: `Engine::map_visio_bpmn(page)` and `map_visio_bpmn_all()` read measured Visio BPMN-stencil Shape Data and replace page
+root shapes with LayoutCraft BPMN stencil masters and `BPMN_*` rows in one undo step, keeping text, geometry and glued connectors;
+expanded sub-process group roots map once (decorative children dropped); unknown or invalid combinations stay untouched in
+`unmapped`. A `.vsdx` opened or dropped in the app maps automatically and appends the counts to the status line (en/de/es); MCP
+`open` does the same; tool count stays 135. BPMN export now writes `isCollection="true"` for data object collections.
+
+- **Built:** measured Shape Data mapping (task/activity/loop/sub-process, events/triggers, artifacts/collection, connectors/default
+  and conditional notes), one-undo-step mapping and rollback, unmapped reporting, group-root mapping, app/MCP auto-map, collection
+  flag export fix, self-authored public tests and private-corpus fixture test.
+- **Not built:** rows not in the measured fixture for gateways/pools/lanes/associations beyond row/master-name rules, conditional
+  flow condition text, `BpmnDirection`/`BpmnName`/`BpmnState`/`BpmnText`/`BpmnCategoryRef`/`BpmnEventDetailType`, connectors glued
+  to dropped group children, a manual "map page" command/dialog.
+- **Not tried by hand** (no release build opened, no Visio/Orbus/Trisotech check); covered by `tests/visio_bpmn.rs`, the app frame
+  test and the MCP test.
+
+## XPDL 2.2 export (docs/89, 2026-12-25)
+
+BP-62 writer slice: `layoutcraft_bpmn::xpdl::write_xpdl` and `Engine::export_xpdl(page)` write pools, lanes, workflow processes,
+ActivitySets, tasks, events, gateways, transitions with conditions/defaults, message flows, data objects/store references, artifacts,
+associations, descriptions, inline extended attributes and graphics; notes list what the mapping cannot carry. App Export pane adds
+`XPDL 2.2` and MCP `export` adds format `xpdl`; tool count stays 135.
+
+- **Built:** writer with notes, engine page export (shared page model with `export_bpmn`), round-trip tests in `tests/xpdl.rs` and
+  `tests/xpdl_export.rs`, app frame test and MCP test.
+- **Not built:** XSD validation, third-party XPDL tool check, activity data I/O/associations, data object references, loop conditions/counts,
+  event interrupting flags, BPMN extension elements, multi-diagram `Pages`.
+- **Not tried by hand** (no release build opened, not opened in Bizagi/Cameo); covered by engine/BPMN/app/MCP tests.
+
+## Comment categories (docs/88, 2026-12-25)
+
+BP-83 standalone slice: categories stored in `visio/comments.xml` (`LayoutCraftCategories` root JSON array, `LayoutCraftCategory` on a
+`CommentEntry`); engine `comment_categories_json`, `add_comment_category`, `rename_comment_category` (retags comments),
+`delete_comment_category` (clears tags), `set_comment_category`, `edit_comment_with_category`; Comments pane `Filter by`, `Categories...`
+editor (add/rename/delete) and per-comment category choice; MCP `comment_categories` tool (135 tools in all) and `edit_comment`
+`category`; `list_comments` shows `category` on tagged comments; labels in en/de/es and engine messages in the de/es tables.
+
+- **Built:** storage with save/reopen and special-character escaping, one undo step per change, refusals write nothing, category names
+  trimmed/unique without case/1-64 chars, tag cleared on category delete, tag kept on comment delete, filter showing whole threads, app
+  frame test, engine tests and MCP test.
+- **Not built:** lock/unlock, sync, conflict resolution, user profiles, per-user categories, cloud, bulk tagging, category on
+  `add_comment` in one click.
+- **Not tried by hand** (no release build opened, not measured in Visio); covered by `comment_categories.rs`, `comments_resolve_author.rs`,
+  the app frame test and MCP tests.
+
+## Plain XPDL 2.2 import, read-only (docs/87, 2026-12-25)
+
+BP-62 slice: `layoutcraft-bpmn/src/xpdl.rs` reads plain `.xpdl` XPDL 2.2 `Package` files into the BPMN model with the shared XPDL
+mapping; `Engine::import_xpdl` and `Engine::import_bpmn` (content detection) draw them with the BPMN stencil. Inline extended
+attributes become Shape Data, attachment paths become file name only (never stored or shown), unsupported XPDL workflow parts are
+reported. App open/drop filters, MCP `import_bpmn` and `--publish-doc` accept `.xpdl`; the result exports as `.bpmn`.
+
+- **Built:** content-based reader and refusals (BPMN 2.0, `.bpm` ZIP, older XPDL namespaces, other XML, DTD/non-XML/truncated),
+  inline attributes, attachment privacy, unsupported-part notes, app/MCP/CLI entry points, self-authored public fixture.
+- **Not built:** `.xpdl` writer, XPDL 1.0/2.0/2.1, XPDL `Pages` multi-diagram mapping, XSD validation, workflow runtime semantics.
+- **Not tried by hand** (no release build opened, no file opened in Bizagi/Cameo); covered by `tests/xpdl.rs`, `tests/xpdl_import.rs`,
+  app/MCP/CLI tests and existing `.bpm` tests.
+
+## Model-wide BPMN documentation (docs/86, 2026-12-24)
+
+First to sixth slices of BP-60/BP-80: File > Export offers Model documentation (HTML: process list, search, element anchors, deep
+links), Word (a section and picture per page) and PDF (cover, per-page sections, diagram pictures, elements table, glossary and
+page numbers), and Model elements CSV/Excel with a Page column; a `Pages and title...` wizard chooses title, `default`/`classic`
+style, page order and per-page elements; `layoutcraft-app --publish-doc <file>... --out <folder>` publishes batch documents on the
+command line. Engine calls in `layoutcraft-engine/src/bpmn_model_docs.rs` and `bpmn_model_pdf.rs` (including `*_with_style`,
+`*_with_options`, `bpmn_model_documentation_elements`, `bpmn_model_documentation_export` and `BpmnModelDocStyle`); MCP `export`
+gains `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx` and `bpmn-model-pdf` with optional `pages`, `title`,
+`style` (built-in name or style object), `styleFile` and `elements`.
+
+- **Built:** interactive single-file HTML with process list, search, element anchors/deep links, print CSS and the classic CSS
+  overrides; Word document with one section, picture and table per selected page and classic heading styles; PDF with cover,
+  per-page sections, embedded 2x diagram pictures, table wrapping/pagination with repeated header, glossary, footer page numbers
+  and classic Times/deep-blue look; CSV/XLSX Page column; page selection/order, title, style and per-page element selection in
+  engine/MCP; refusals for bad selections/styles/element ids and drawings without a BPMN page; app wizard keeping choices out of the
+  drawing with per-page element checklists; `--publish-doc` batch CLI (`.bpmn`, `.bpm`, `.vsdx`, `.layoutcraft.json`, five formats,
+  `publish.log`, continue on error, exit codes 0/1/2).
+- **Built (sixth slice):** user style JSON files (`BpmnModelDocStyle`, `custom_style`) through the wizard `Load style file...` /
+  `Use a built-in style`, MCP `style` object / `styleFile` and CLI `--publish-doc --style-file`; HTML CSS, Word heading styles and
+  PDF theme follow the custom palette and serif choice; bad files show the reason.
+- **Not built:** Word `.dot`/`.docx` template files, logos or watermarks; element selection filters tables only, not the diagram or
+  process list; the batch CLI has no saved preferences, per-file options or web site tree; PDF has no bookmarks, links or tagged
+  structure and only standard fonts (text outside WinAnsi prints `?`).
+- **Not tried by hand** (no release build opened, wizard and HTML not checked by eye, PDF not opened in a viewer, Word not opened);
+  covered by engine test `tests/bpmn_model_docs.rs`, PDF unit tests, MCP and app tests.

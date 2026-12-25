@@ -25,6 +25,7 @@ pub mod callouts;
 pub mod containers;
 pub mod routeedit;
 pub mod comments;
+pub mod bpmnmeta;
 pub mod docprops;
 pub mod emf;
 pub mod formula;

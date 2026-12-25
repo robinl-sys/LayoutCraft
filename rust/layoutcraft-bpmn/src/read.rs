@@ -177,6 +177,17 @@ fn from_element(root: &Element, declarations: Vec<(String, String)>) -> Result<(
         }
     }
     note_extensions(root, &mut ctx);
+    // every id written in the file counts as present for the reference check, including raw kept elements such as a process or
+    // activity ioSpecification's data inputs/outputs, data associations and vendor content
+    fn remember_ids(element: &Element, ids: &mut HashSet<String>) {
+        if let Some(id) = element.attr("id").filter(|id| !id.is_empty()) {
+            ids.insert(id.to_string());
+        }
+        for child in element.elements() {
+            remember_ids(child, ids);
+        }
+    }
+    remember_ids(root, &mut ctx.ids);
     check_references(&defs, &mut ctx);
     Ok((defs, ctx.report))
 }

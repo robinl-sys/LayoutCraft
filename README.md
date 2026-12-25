@@ -48,7 +48,7 @@ saves Visio-compatible `.vsdx`, and works with draw.io, Excalidraw and SVG.
 | Older Visio files (`.vsd`, `.vdx`) | `████████████░░░░░░░░` | 60 % |
 | Export (PDF, SVG, DXF, draw.io, Excalidraw, web page) | `█████████████████░░░` | 85 % |
 
-<sub>Progress estimates from 20 December 2026; this is version 0.3.2. The two command rows are counted from the
+<sub>Progress estimates from 25 December 2026; this is version 0.3.5. The two command rows are counted from the
 [comparison table](docs/43-ui-parity.md) (a command that is only partly there counts half); the other rows are the maintainers'
 estimates. What is still missing is listed under [known gaps](docs/07-known-gaps.md).</sub>
 
@@ -67,9 +67,23 @@ estimates. What is still missing is listed under [known gaps](docs/07-known-gaps
   files, and from My Shapes — the wider your stencil library, the more of it you can use.
 - **Work beyond Visio:** open and save draw.io and Excalidraw files (draw.io labels, containers and annotation stencils come in as
   themselves), and bring SVG in as a picture or as editable shapes.
-- **BPMN and Bizagi:** open and export `.bpmn` process diagrams, open Bizagi `.bpm` files read-only, check process diagrams
-  for common mistakes with Process > Check Process, and run a Level 1 validation or Level 2 time analysis of a BPMN process with
-  Process > Simulate (results are estimates, not a guarantee; [docs/79](docs/79-simulation.md)).
+- **BPMN and Bizagi:** open and export `.bpmn` process diagrams, save XPDL 2.2 `.xpdl` packages and open plain XPDL 2.2 and
+  Bizagi `.bpm` files read-only, map Visio BPMN-stencil drawings to BPMN shapes when they open, and check process diagrams for
+  common mistakes with Process > Check Process. Process > Documentation edits process and element documentation and typed
+  attributes; Process > BPMN Properties edits element details, transforms shapes and shows conditional/default flow markers;
+  Process > Performers defines Role and Entity performers for processes and activities; comment categories tag and filter the
+  comments; model-wide documentation publishes to one interactive HTML file, Word, PDF, CSV or Excel with styles, page order,
+  element selection and a batch publisher.
+- **Process simulation:** Process > Simulate runs four levels of what-if analysis on a BPMN diagram — 1 Validation, 2 Time,
+  3 Resources (capacity, costs, AND/OR requirements, statistics, bottlenecks, per-resource tabs) and 4 Calendars (weekly, daily,
+  monthly and yearly availability, holidays, a start date, named calendars with a default and the Process > Calendars editor).
+  It supports inclusive and event-based gateways, intermediate-event delays, timer boundary events, timer event sub-processes,
+  standard loops and message/signal/link matching across pools; named scenarios with Shape Data overrides, replications and a
+  What-If Comparison window that marks differing cells; a read-only view that frames shapes with missing data; Excel export of
+  results; a pre-run Check Process gate; and a live run with progress and Stop. BPSim 1.0/2.0 XML export and import cover the
+  documented parameter, scenario, resource-setting and calendar subset, including `.bpm` `BPSimData.xml` on import and
+  `.bpsim` files in the app and MCP. Results are estimates from a seeded run, not a guarantee; see
+  [docs/79](docs/79-simulation.md) and [docs/48](docs/48-features.md).
 - **Check your work:** find loose connectors and overlapping shapes, compare two files, list the data on your shapes.
 - **Share the result:** save as `.vsdx`, or export to PDF, PNG, SVG, DXF, draw.io, Excalidraw, a presentation (`.pptx`, one slide per page), a web page, or one read-only HTML file with page tabs and comments.
 - **Bring data in:** a diagram from a CSV table, Mermaid flowcharts and Graphviz DOT and GraphML graphs (File > Open or an AI assistant), AutoCAD drawings, and your table's columns as shape data. Start from a built-in template of our own (flowchart, org chart, timeline, network, floor plan, cross-functional flowchart or basic electrical).
@@ -119,13 +133,13 @@ The downloads are not code-signed yet, so your system will warn you:
 | Stencils: `.vssx`, and older `.vss` / `.vsx` (converted) | In the Shapes pane | `.vssx` |
 | draw.io (`.drawio`), Excalidraw (`.excalidraw`) | Yes | Yes |
 | SVG (`.svg`) | As a picture or as editable shapes | Yes |
-| BPMN 2.0 process diagrams (`.bpmn`, `.bpm`) | Yes (`.bpm` read-only) | `.bpmn` |
+| BPMN 2.0 process diagrams (`.bpmn`, `.bpm`, `.xpdl`) | Yes (`.bpm` read-only; `.xpdl` import and export) | `.bpmn`, `.xpdl` |
 | Mermaid (`.mmd`, `.mermaid`), Graphviz DOT (`.dot`, `.gv`) and GraphML (`.graphml`) | Yes (as a new drawing) | |
 | PDF, DXF, web page (`.html`), presentation (`.pptx`, one slide per page, pictures) | | Yes |
 
 Converting an older file leaves some things behind, and the app tells you what to check. Visio 4 and earlier files cannot be
 opened; Visio 5 files are read with limits (for example no formulas or shape data). [Details](docs/47-legacy-formats.md). BPMN support is in progress: not every element of a file is drawn or written back,
-and `.bpm` files are read-only. [Details](docs/72-bpmn.md).
+and `.bpm` files are read-only; plain XPDL 2.2 `.xpdl` files are imported and exported; drawings made with the Visio BPMN stencil map to BPMN shapes when opened ([docs/91](docs/91-visio-bpmn-mapping.md)). [Details](docs/72-bpmn.md).
 
 ## Frequently asked questions
 
@@ -160,7 +174,7 @@ compatible with. Microsoft and Visio are trademarks of Microsoft Corporation.
 
 ## Use it with an AI assistant (MCP)
 
-LayoutCraft includes a local server (the same program, started with `--mcp`, 117 tools) that lets an AI assistant (for example Claude) work with your drawings. In the app,
+LayoutCraft includes a local server (the same program, started with `--mcp`, 144 tools) that lets an AI assistant (for example Claude) work with your drawings. In the app,
 open **Help > AI assistant (MCP)** to get the settings to paste into your assistant. The assistant can only read and write files
 in the folder you choose, so choose it with care. What the assistant reads
 from your drawings is handled by that assistant's provider. [Setup guide](docs/32-mcp.md).

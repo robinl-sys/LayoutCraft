@@ -23,7 +23,7 @@ A file is read as `.bpm` when it starts with a ZIP local header and opens as a Z
 ## Container and model
 
 - Outer ZIP: `ModelInfo.xml` (version fields), `Documentation/<id>.xml` (custom attribute definitions), and one or more `*.diag` entries.
-  `Users/`, `Preferences.bpp`, `Participants.xml`, `Actions.xml`, `BPSim*.xml` are ignored and reported once.
+  `Users/`, `Preferences.bpp`, `Participants.xml`, `Actions.xml` are ignored and reported once. Empty `BPSim*.xml` simulation scaffold parts are ignored and reported; non-empty BPSim parts are read as BPSim 1.0/2.0 and mapped to `SIM_*` Shape Data rows on the drawn elements and named scenarios, with unmapped items reported ([108](108-simulation-bpsim.md), [109](109-simulation-bpsim-scenarios.md)).
 - Each `.diag` is a nested ZIP: `Diagram.xml` is XPDL 2.2 (`http://www.wfmc.org/2009/XPDL2.2`) with a small Bizagi dialect; optional
   `ExtendedAttributeValues.xml` and `Files/…` attachment entries are read for names/values only.
 - ZIP entries are read in memory with size/entry limits; archive names are never extracted to disk. XML parsing uses the same bounded,
@@ -50,7 +50,7 @@ A file is read as `.bpm` when it starts with a ZIP local header and opens as a Z
 | `DataInput`/`DataOutput` + `InputSets`/`OutputSets` | activity `ioSpecification` (inputs, outputs, sets) and `dataInputAssociation`/`dataOutputAssociation` on the owning activity; inputs/outputs without a diagram shape are not drawn |
 | `Artifact` annotation/group, `Association`, `DataAssociation` | text annotation, group, associations; data associations become activity input/output associations (no separate connector drawn) |
 | `NodeGraphicsInfos`, `ConnectorGraphicsInfos` | `BPMNShape` bounds/labels, `BPMNEdge` waypoints (coordinates used as BPMN pixels) |
-| `ExtendedAttributeValues` LongText | Shape Data row named after the attribute, value as plain text (HTML stripped/entities decoded) |
+| `ExtendedAttributeValues` LongText | Shape Data row named after the attribute, value as plain text (HTML stripped/entities decoded); since 2026-12-24 the `Documentation/*.xml` definitions also become typed extended attribute definitions in the document metadata part and the values are shown there ([80](80-bpmn-documentation.md)) |
 | `Description` / `Documentation` | plain-text `Description` Shape Data row (and model documentation); HTML tags/entities decoded |
 | FileEmbedded attachment value | Shape Data row with its display name only; bytes and source path are not imported or shown; reported by name and size |
 
@@ -66,7 +66,7 @@ participants, so exporting one page does not import the other page's processes i
 `Report` findings are returned in `losses` (app status line, MCP JSON):
 
 - version written (`CreationVersion`/`FilePersistenceVersion`) and a note when it is outside the versions seen;
-- ignored user profiles/preferences/simulation parts;
+- ignored user profiles/preferences and empty simulation scaffold parts; BPSim parts mapped/unmapped and their notes (see [108](108-simulation-bpsim.md));
 - hidden default pool skipped;
 - unknown activity kinds or event trigger children, repairs;
 - malformed references (missing boundary host, missing flow source/target, call activity without target, data association
@@ -74,7 +74,7 @@ participants, so exporting one page does not import the other page's processes i
 - empty `CONDITION` transitions treated as unconditional;
 - attachments (display name and bytes, never the stored absolute path);
 - elements/data inputs/outputs not drawn, collapsed sub-process content not shown, routes re-routed;
-- custom/description rows are Shape Data on the imported page; they are not written into `.bpmn` extensions.
+- legacy custom/description Shape Data rows stay on the imported page; since 2026-12-24 the mapped extended attribute definitions and values are written into our own `lcd` extension in `.bpmn` ([80](80-bpmn-documentation.md)), while the old raw rows are not.
 
 ## Evidence and tests
 
@@ -85,5 +85,7 @@ participants, so exporting one page does not import the other page's processes i
   attachment notes without paths, multi-page example, and content-based refusal.
 - `rust/layoutcraft-engine/tests/bizagi_import.rs`: draws every corpus `.bpm`, exports each page, and checks that all elements, data
   associations and their types survive; checks the external example's two pages and the public fixture.
+- Plain `.xpdl` files use the same XPDL mapping through a new front end: [docs/87-xpdl.md](87-xpdl.md) (`layoutcraft-bpmn/src/xpdl.rs`,
+  `layoutcraft-engine/tests/xpdl_import.rs`). The `.bpm` container reader here is unchanged.
 - `fixtures/public/bpm/minimal.bpm` is our own hand-written fixture (`README.md` there records provenance), used by public tests of the
   reader, engine, MCP and app.

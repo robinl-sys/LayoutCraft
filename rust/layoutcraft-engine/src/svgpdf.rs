@@ -214,6 +214,22 @@ fn cp1252(c: u32) -> Option<u32> {
     })
 }
 
+/// WinAnsi (Windows-1252) bytes for `text` as code points; characters outside it become `?`.
+pub(crate) fn text_codes_lossy(text: &str) -> Vec<u32> {
+    text.chars()
+        .map(|ch| {
+            let c = ch as u32;
+            if (32..127).contains(&c) || (160..256).contains(&c) {
+                c
+            } else if let Some(m) = cp1252(c) {
+                m
+            } else {
+                b'?' as u32
+            }
+        })
+        .collect()
+}
+
 fn win_ansi(text: &str) -> Result<Vec<u32>, Unsupported> {
     let mut codes = Vec::new();
     for ch in text.replace('\u{a0}', " ").chars() {
@@ -279,6 +295,14 @@ const UNSUPPORTED_TAGS: [&str; 12] = ["pattern", "filter", "mask", "clipPath", "
 
 type Style = HashMap<String, String>;
 
+/// A picture embedded on a vector page as an XObject: 8 bit RGB rows, Flate (zlib) compressed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfImage {
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub rgb_flate: Vec<u8>,
+}
+
 /// One converted page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdfPage {
@@ -289,6 +313,8 @@ pub struct PdfPage {
     pub gstates: Vec<(String, String, String)>,
     /// (resource name, dictionary)
     pub patterns: Vec<(String, String)>,
+    /// (resource name, image), drawn from the content stream with `w 0 0 h x y cm /Name Do`
+    pub images: Vec<(String, PdfImage)>,
     /// font key (as in `fonts`) -> index of an embedded font in the `PdfFonts` the page was made with
     pub embedded: Vec<(String, usize)>,
     pub width_pt: f64,
@@ -731,7 +757,7 @@ pub fn svg_to_pdf_page_with(svg_text: &str, paper: Option<&str>, fonts: Option<&
     conv.out.push_str(&format!("q {} cm\n", nums(&base)));
     conv.draw(&root, &Style::new(), &base)?;
     conv.out.push_str("Q\n");
-    Ok(PdfPage { content: conv.out, fonts: conv.fonts, gstates: conv.gstates, patterns: conv.patterns, embedded: conv.embedded, width_pt, height_pt })
+    Ok(PdfPage { content: conv.out, fonts: conv.fonts, gstates: conv.gstates, patterns: conv.patterns, images: Vec::new(), embedded: conv.embedded, width_pt, height_pt })
 }
 
 #[cfg(test)]

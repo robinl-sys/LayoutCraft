@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
+use layoutcraft_engine::bpmn_model_docs::{BpmnModelDocFormat, BpmnModelDocOptions};
 use layoutcraft_engine::Engine;
 use layoutcraft_model::{DataRow, Document, Shape};
 use layoutcraft_render::{first_font_name, font_substitution, installed_font_families, render_region_rgba, render_rgba, scene_font_substitutions, scene_from_document_with_media, FontSubstitution, Scene, SceneItem, SceneShape};
@@ -22,6 +23,8 @@ mod versions;
 mod connectors;
 mod connpoints;
 mod enginetext;
+#[cfg(not(target_arch = "wasm32"))]
+mod cli_publish;
 mod filepage;
 mod filewatch;
 mod i18n;
@@ -41,7 +44,13 @@ mod options;
 mod ribbon;
 mod settings;
 mod shortcuts;
+mod bpmn_docs_ui;
+mod bpmn_props_ui;
+mod bpmn_performers_ui;
+mod bpmn_calendars_ui;
+mod model_docs_ui;
 mod simulation_ui;
+mod whatif_ui;
 mod staging;
 mod templates;
 mod textlook;
@@ -6039,6 +6048,41 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.app.comments_open);
     }
 
+    /// Comment categories can be defined, assigned to a comment and used to filter the comments pane.
+    #[test]
+    fn comment_categories_are_defined_assigned_and_filtered_in_the_pane() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.comments_open = true;
+        driver.app.engine.add_comment_category("Urgent").unwrap();
+        driver.app.engine.add_comment_category("Review").unwrap();
+        driver.frames(3);
+        let press = |driver: &mut Driver, label: &str| {
+            let button = *driver.texts(label).first().unwrap_or_else(|| panic!("no {label:?} button"));
+            driver.click(button.center(), Modifiers::NONE);
+            driver.frames(3);
+        };
+        driver.app.comment_text = "Tagged".to_string();
+        driver.frames(2);
+        press(&mut driver, "Add comment");
+        let id = serde_json::from_str::<serde_json::Value>(&driver.app.engine.comments_json().unwrap()).unwrap()[0]["id"].as_str().unwrap().to_string();
+        driver.app.engine.set_comment_category(&id, Some("Urgent")).unwrap();
+        driver.app.comment_text = "Untagged".to_string();
+        driver.frames(2);
+        press(&mut driver, "Add comment");
+        assert!(!driver.texts("Filter by").is_empty() && !driver.texts("All categories").is_empty(), "the filter is in the comments pane");
+        assert!(!driver.texts("Categories...").is_empty(), "the category editor button is in the comments pane");
+        press(&mut driver, "Categories...");
+        assert!(!driver.texts("Add category").is_empty(), "the category editor opens");
+        assert!(!driver.texts("Urgent").is_empty() && !driver.texts("Review").is_empty(), "the defined categories are listed");
+        driver.app.comment_category_filter = Some("Urgent".to_string());
+        driver.frames(3);
+        assert!(!driver.texts("Tagged").is_empty(), "the tagged comment stays under its category");
+        assert!(driver.texts("Untagged").is_empty(), "the untagged comment is filtered out");
+        driver.app.comment_category_filter = None;
+        driver.frames(3);
+        assert!(!driver.texts("Untagged").is_empty(), "clearing the filter shows every comment again");
+    }
+
     /// A comment thread can be resolved and reopened and its author changed; a new comment takes the author typed in Your name.
     #[test]
     fn a_comment_thread_can_be_resolved_reopened_and_its_author_changed() {
@@ -8084,6 +8128,106 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(what.contains("process documentation"), "the status line says what was made: {what}");
     }
 
+    /// File > Export offers XPDL 2.2 for the current page, and the desktop export path writes the XPDL package.
+    #[test]
+    fn the_export_pane_offers_xpdl_2_2() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.engine.new_from_builtin("bpmn", false).expect("the BPMN starter template");
+        driver.app.build_page(&driver.ctx.clone(), true);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(3);
+        assert!(!driver.texts("XPDL 2.2 (the current page as an XPDL process file, from the shapes of the BPMN stencil)").is_empty(), "the Export pane lists XPDL 2.2");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "xpdl", false, 2.0, false, None).expect("XPDL export");
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.starts_with("<?xml version=\"1.0\"") && text.contains("http://www.wfmc.org/2009/XPDL2.2") && text.contains("<WorkflowProcess "), "{what}: {:.300}", &text[..text.len().min(300)]);
+        assert!(what.contains("XPDL 2.2"), "the status line says what was made: {what}");
+    }
+
+    /// File > Export offers BPSim 1.0 and 2.0 XML for the current page's simulation parameters.
+    #[test]
+    fn the_export_pane_offers_bpsim_xml() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.engine.new_from_builtin("bpmn", false).expect("the BPMN starter template");
+        driver.app.build_page(&driver.ctx.clone(), true);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(3);
+        assert!(!driver.texts("BPSim 1.0 (the current page's simulation parameters as a BPSim 1.0 XML file)").is_empty(), "the Export pane lists BPSim 1.0");
+        assert!(!driver.texts("BPSim 2.0 (the current page's simulation parameters as a BPSim 2.0 XML file)").is_empty(), "the Export pane lists BPSim 2.0");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "bpsim1", false, 2.0, false, None).expect("BPSim 1.0 export");
+        let xml = String::from_utf8(bytes).unwrap();
+        assert!(xml.starts_with("<?xml version=\"1.0\"") && xml.contains("http://www.bpsim.org/schemas/1.0") && xml.contains("<BPSimData") && xml.contains("<Scenario id=\"scenario_1\""), "{what}: {xml}");
+        assert!(what.contains("BPSim 1.0") && what.contains("no simulation parameters"), "the status line names the version and notes: {what}");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "bpsim2", false, 2.0, false, None).expect("BPSim 2.0 export");
+        let xml = String::from_utf8(bytes).unwrap();
+        assert!(xml.contains("http://www.bpsim.org/schemas/2.0") && what.contains("BPSim 2.0"), "{what}: {xml}");
+    }
+
+    /// File > Export offers model-wide BPMN documentation, and the desktop export path writes the interactive HTML page and
+    /// the all-pages CSV, Excel and Word documents.
+    #[test]
+    fn the_export_pane_offers_model_wide_bpmn_documentation() {
+        let (mut driver, _ids) = Driver::new();
+        driver.app.engine.new_from_builtin("bpmn", false).expect("the BPMN starter template");
+        driver.app.build_page(&driver.ctx.clone(), true);
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Export));
+        driver.frames(3);
+        assert!(!driver.texts("Model documentation (HTML: all pages, process list, search, deep links and element tables)").is_empty(), "the Export pane lists model-wide HTML");
+        assert!(!driver.texts("Model documentation (Word .docx: one section and diagram per page)").is_empty(), "the Export pane lists model-wide Word");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "html-model-doc", false, 2.0, false, None).expect("model documentation export");
+        let html = String::from_utf8(bytes).unwrap();
+        assert!(html.starts_with("<!doctype html>") && html.contains("id=\"doc-search\"") && html.contains("id=\"page-1\"") && html.contains("Pack goods"), "{what}: {html:.200}");
+        assert!(what.contains("model-wide"), "the status line says what was made: {what}");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "csv-model-doc", false, 2.0, false, None).expect("model elements export");
+        let csv = String::from_utf8(bytes).unwrap();
+        assert!(csv.starts_with("Page,Name,Type,Pool / lane,Documentation\r\n") && csv.contains("Pack goods,"), "{what}: {csv}");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "xlsx-model-doc", false, 2.0, false, None).expect("model elements workbook");
+        assert!(bytes.starts_with(b"PK"), "{what}");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "docx-model-doc", false, 2.0, false, None).expect("model Word document");
+        assert!(bytes.starts_with(b"PK"), "{what}");
+        // The wizard's choices reach the export path: selected pages in the chosen order, title and built-in style.
+        let model_options = |title: Option<&str>, pages: Option<&[usize]>, style: &str| layoutcraft_engine::bpmn_model_docs::BpmnModelDocOptions {
+            title: title.map(str::to_string),
+            pages: pages.map(|list| list.to_vec()),
+            style: style.to_string(),
+            ..Default::default()
+        };
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", &model_options(Some("Orders Classic"), Some(&[0]), "classic")).expect("styled model documentation");
+        let html = String::from_utf8(bytes).unwrap();
+        assert!(html.contains("<h1>Orders Classic</h1>") && html.contains("font-family:Georgia") && html.contains("id=\"page-1\"") && html.contains("id=\"doc-search\""), "{what}: {html:.300}");
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "docx-model-doc", &model_options(Some("Orders Classic"), Some(&[0]), "classic")).expect("styled model Word document");
+        assert!(bytes.starts_with(b"PK"), "{what}");
+        assert!(!driver.texts("Model documentation (PDF: cover, one section and diagram per page)").is_empty(), "the Export pane lists model-wide PDF");
+        let (bytes, what) = crate::desktop_export(&mut driver.app.engine, 0, "pdf-model-doc", false, 2.0, false, None).expect("model PDF document");
+        assert!(bytes.starts_with(b"%PDF-1.4") && String::from_utf8_lossy(&bytes).contains("(Processes) Tj"), "{what}");
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "pdf-model-doc", &model_options(Some("Orders Classic"), Some(&[0]), "classic")).expect("styled model PDF document");
+        let pdf = String::from_utf8_lossy(&bytes).to_string();
+        assert!(bytes.starts_with(b"%PDF-1.4") && pdf.contains("(Orders Classic) Tj") && pdf.contains("/BaseFont /Times-Roman"), "{what}: {pdf:.300}");
+        // An element filter reaches the export path: no selected element means a header-only CSV.
+        let mut filtered = model_options(None, Some(&[0]), "default");
+        filtered.elements = vec![(0, Vec::new())];
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "csv-model-doc", &filtered).expect("filtered model elements");
+        let csv = String::from_utf8(bytes).unwrap();
+        assert_eq!(csv.lines().count(), 1, "{what}: {csv}");
+        let mut branded = model_options(Some("Branded"), Some(&[0]), "default");
+        branded.custom_style = Some(layoutcraft_engine::bpmn_model_docs::BpmnModelDocStyle::parse_json(r##"{"name":"Brand","heading":"#0B57A4","serif":false}"##).unwrap());
+        let (bytes, what) = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", &branded).expect("custom style model documentation");
+        let html = String::from_utf8(bytes).unwrap();
+        assert!(html.contains("color:#0b57a4") && html.contains("font-family:system-ui,sans-serif") && !html.contains("font-family:Georgia"), "{what}: {html:.300}");
+        let why = crate::desktop_export_model(&mut driver.app.engine, "html-model-doc", &model_options(None, None, "neon")).expect_err("an unknown style is refused");
+        assert!(why.contains("unknown documentation style"), "{why}");
+        // Opening the wizard shows its title, style and page controls and changes nothing in the drawing.
+        driver.app.model_docs.title = "Orders Classic".to_string();
+        driver.app.model_docs.template = "classic".to_string();
+        driver.app.model_docs.open = true;
+        driver.frames(3);
+        assert!(!driver.texts("Model documentation pages and style").is_empty(), "the wizard window is shown");
+        assert!(!driver.texts("Classic (serif)").is_empty(), "the wizard offers the classic style");
+        assert!(!driver.texts("Load style file...").is_empty(), "the wizard can load a user style file");
+    }
+
     /// The Export window offers a presentation (.pptx), and the desktop export path writes a presentation package, not the SVG fallback.
     #[test]
     fn the_export_window_offers_a_presentation() {
@@ -9182,6 +9326,18 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
 
         // the missing trigger count is shown in words and offers to select the start shape by a named link
         assert!(!driver.texts("The start event has no trigger count; set how many tokens it generates. (s)").is_empty(), "the missing data is explained");
+        assert!(!driver.texts("Read-only results: nothing in this window changes the drawing.").is_empty(), "the window says the results are read-only");
+        let framed = |driver: &Driver, colour: egui::Color32| driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == colour && rect.stroke.width >= 2.0));
+        assert!(framed(&driver, crate::appearance::mark::SIMULATION_PROBLEM), "the shape named by the missing-data error is framed on the drawing");
+        assert!(!driver.texts("Problem").is_empty(), "the framed shape has a Problem tag");
+        let highlight = *driver.texts("Highlight problems on the diagram").first().expect("the highlight checkbox label");
+        driver.click(highlight.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.simulate.highlight_problems, "the highlight checkbox is off");
+        assert!(
+            !framed(&driver, crate::appearance::mark::SIMULATION_PROBLEM) && driver.texts("Problem").is_empty(),
+            "unchecking removes the frames and tags"
+        );
         let link = driver.named(&format!("Select shape {start_shape}"));
         assert_eq!(link.len(), 1, "the finding offers a named link for its shape");
         driver.click(link[0].0.center(), Modifiers::NONE);
@@ -9206,6 +9362,9 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(csv.contains("Page-1,Scenario 1,validation,1,4,4,0,true"), "{csv}");
         assert!(csv.contains("Do it,task,4"), "{csv}");
         assert!(csv.contains("f1,,") || csv.contains("Sequence flows"), "{csv}");
+        assert!(!driver.texts("Export Excel...").is_empty(), "the Excel export button is drawn");
+        let xlsx = driver.app.simulate.xlsx("Page-1").expect("the results as an Excel workbook");
+        assert!(xlsx.starts_with(b"PK"), "the Excel export is an Office package");
 
         // Level 2 reads the task's duration from Shape Data and switching the level runs it
         driver.app.engine.edit(0, 17, &format!("{task_shape}\n{}", row("SIM_Duration", "5 min")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
@@ -9218,6 +9377,759 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         let csv = driver.app.simulate.csv("Page-1").expect("the Level 2 results as CSV");
         assert!(csv.contains("Page-1,Scenario 1,time,1,4,4,0,true,4,5,5,5,20,5"), "{csv}");
         assert!(csv.contains("Service count,Service min"), "{csv}");
+        assert!(csv.contains("Throughput std dev,Total wait"), "{csv}");
+
+        // Level 3: one Doctor resource queues the four tokens, shows standard deviation, total waiting, bottleneck and a resource tab
+        let performer: serde_json::Value = serde_json::from_str(
+            &driver.app.engine.define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role"})).expect("the performer is defined"),
+        )
+        .expect("performer JSON");
+        let doctor_id = performer["id"].as_str().expect("performer id").to_string();
+        driver
+            .app
+            .engine
+            .edit(0, 17, &format!("{task_shape}\n{}", row("SIM_Resource", "Doctor")), 0.0, 0.0, 0.0, 0.0, 0)
+            .unwrap();
+        let resources_level = *driver.texts("3 Resources").first().expect("the Resources level in the strip");
+        driver.click(resources_level.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.texts("Total waiting time (min): 30.").is_empty(), "waits 0, 5, 10 and 15 add up to 30");
+        assert!(
+            !driver.texts(&format!("Bottleneck: Doctor ({doctor_id}) (utilization 100%).")).is_empty(),
+            "the busy resource is named as the bottleneck"
+        );
+        let doctor_tab = *driver.texts("Doctor").first().expect("the Doctor resource tab");
+        let tab_center = doctor_tab.center();
+        driver.click(tab_center, Modifiers::NONE);
+        driver.frames(2);
+        assert_eq!(driver.app.simulate.resource_tab.as_deref(), Some(doctor_id.as_str()), "the resource tab is selected");
+        // The resource details sit below the time tables in the scrolling results area.
+        driver.run(vec![egui::Event::PointerMoved(tab_center)]);
+        driver.run(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -300.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        }]);
+        driver.frames(2);
+        assert!(!driver.texts("Bottleneck rank: 1.").is_empty(), "the resource tab shows the rank");
+        driver.run(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -300.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        }]);
+        driver.frames(2);
+        assert!(!driver.texts("Waiting for the resource (min)").is_empty(), "the resource tab shows its waiting statistics");
+        assert!(!driver.texts("Activities served").is_empty(), "the resource tab lists the activities it served");
+        let csv = driver.app.simulate.csv("Page-1").expect("the Level 3 results as CSV");
+        assert!(
+            csv.contains("Page-1,Scenario 1,resources,1,4,4,0,true,4,5,20,12.5,50,20,5.59,30"),
+            "throughput std dev 5.59 and total wait 30 follow makespan 20: {csv}"
+        );
+        assert!(csv.contains("Wait std dev"), "{csv}");
+        assert!(csv.contains("Bottleneck rank,Activities"), "{csv}");
+
+        // Level 4: the Doctor calendar opens Monday 08:00 (480), so the four 5-minute services finish at minute 500
+        let updated = driver
+            .app
+            .engine
+            .define_bpmn_performer(&serde_json::json!({"id": doctor_id, "name": "Doctor", "kind": "role", "calendar": "Mo-Fr 08:00-17:00"}))
+            .expect("the calendar is saved on the performer");
+        let updated: serde_json::Value = serde_json::from_str(&updated).expect("performer JSON");
+        assert_eq!(updated["calendar"], "Mo-Fr 08:00-17:00");
+        let calendars_level = *driver.texts("4 Calendars").first().expect("the Calendars level in the strip");
+        driver.click(calendars_level.center(), Modifiers::NONE);
+        driver.frames(3);
+        // The results area kept the earlier scroll position: bring the summary at the top back into view.
+        driver.run(vec![egui::Event::PointerMoved(tab_center)]);
+        for _ in 0..4 {
+            driver.run(vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 600.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            }]);
+            driver.frames(2);
+        }
+        assert!(!driver.texts("Total waiting time (min): 1950.").is_empty(), "480 + 485 + 490 + 495 minutes waiting for the open calendar");
+        let csv = driver.app.simulate.csv("Page-1").expect("the Level 4 results as CSV");
+        assert!(
+            csv.contains("Page-1,Scenario 1,calendars,1,4,4,0,true,4,485,500,492.5,1970,500,5.59,1950"),
+            "the calendar summary row: {csv}"
+        );
+        assert!(csv.contains("Capacity,Available,Busy,Idle,Utilization"), "{csv}");
+        assert!(csv.contains("Calendar"), "{csv}");
+        assert!(csv.contains("Mo-Fr 08:00-17:00"), "{csv}");
+
+        // Standalone BPSim import into the open page: one undo step, rows applied and reported in the window.
+        assert!(!driver.texts("Import BPSim...").is_empty(), "the Import BPSim... button is drawn");
+        let bpsim = r#"<?xml version="1.0" encoding="UTF-8"?>
+<BPSimData xmlns="http://www.bpsim.org/schemas/1.0">
+  <Scenario id="sc" name="Imported" seed="3">
+    <ScenarioParameters baseTimeUnit="min"/>
+    <ElementParameters elementRef="s"><ControlParameters><TriggerCount><NumericParameter value="5"/></TriggerCount></ControlParameters></ElementParameters>
+    <ElementParameters elementRef="t"><TimeParameters><ProcessingTime><FloatingParameter value="7" timeUnit="min"/></ProcessingTime></TimeParameters></ElementParameters>
+  </Scenario>
+</BPSimData>"#;
+        let depth = driver.app.engine.undo_depth();
+        let summary = driver.app.simulate.import_bpsim(&mut driver.app.engine, 0, bpsim.as_bytes()).expect("the BPSim document imports");
+        assert!(summary.contains("\"rows\":2") && summary.contains("\"version\":\"BPSim 1.0\""), "{summary}");
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "the standalone BPSim import is one undo step");
+        assert!(
+            !driver.texts("Imported BPSim 1.0 data: 2 row(s), 1 scenario(s) on page minimal-no-diagram.").is_empty(),
+            "the window reports the import: {}",
+            driver.app.simulate.import_status
+        );
+        assert_eq!(driver.app.simulate.import_status, "Imported BPSim 1.0 data: 2 row(s), 1 scenario(s) on page minimal-no-diagram.");
+    }
+
+    /// Process > Calendars defines named simulation calendars, sets the default, assigns calendars to performers and deletes one,
+    /// each accepted edit in one undo step (docs/103-calendar-editor-window.md).
+    #[test]
+    fn process_calendars_window_defines_defaults_assigns_and_removes_calendars_in_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::BpmnCalendars));
+        driver.frames(3);
+        assert!(driver.app.bpmn_calendars.open, "the window is shown");
+        assert!(!driver.texts("BPMN Calendars").is_empty(), "the window has its title");
+        assert!(!driver.texts("No calendar definitions yet.").is_empty(), "an empty model is explained");
+        assert!(!driver.texts("Default: none (blank calendars are 24/7)").is_empty(), "the default line names 24/7 when none is set");
+
+        let doctor: serde_json::Value = serde_json::from_str(
+            &driver.app.engine.define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role"})).expect("the performer is defined"),
+        )
+        .expect("performer JSON");
+        let doctor_id = doctor["id"].as_str().expect("performer id").to_string();
+        driver.frames(3);
+        assert!(!driver.texts("Doctor").is_empty(), "the performer matrix lists the Doctor");
+
+        driver.app.bpmn_calendars.calendar_form = Some(crate::bpmn_calendars_ui::CalendarForm {
+            id: None,
+            name: "Day shift".to_string(),
+            description: "Office hours".to_string(),
+            availability: "Mo-Fr 08:00-17:00".to_string(),
+        });
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let save = *driver.texts("Save calendar").first().expect("the Save calendar button");
+        driver.click(save.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving a calendar definition is one undo step");
+        let page = driver.app.engine.bpmn_calendars_page();
+        assert_eq!(page.definitions.len(), 1);
+        assert_eq!(page.definitions[0].name, "Day shift");
+        let day_id = page.definitions[0].id.clone();
+        assert!(!driver.texts("Calendar \"Day shift\" saved.").is_empty(), "the window confirms the save");
+
+        let default_label = *driver.texts("Default calendar").first().expect("the default checkbox label");
+        driver.click(default_label.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 2, "making the calendar default is one undo step");
+        assert_eq!(driver.app.engine.bpmn_calendars_page().default_calendar.as_deref(), Some(day_id.as_str()));
+        assert!(!driver.texts("Default calendar: Day shift").is_empty(), "the default line names the chosen calendar");
+
+        let draft = driver.app.bpmn_calendars.performer_drafts.iter_mut().find(|(id, _)| id == &doctor_id).expect("the Doctor row");
+        draft.1 = day_id.clone();
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let save_assignments = *driver.texts("Save assignments").first().expect("the Save assignments button");
+        driver.click(save_assignments.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving the performer matrix is one undo step");
+        let performers = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert_eq!(performers.definitions.iter().find(|def| def.id == doctor_id).unwrap().calendar.as_deref(), Some(day_id.as_str()));
+
+        let delete = *driver.texts("Delete calendar").first().expect("the Delete calendar button");
+        driver.click(delete.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 2, "deleting a calendar is one undo step");
+        assert!(driver.app.engine.bpmn_calendars_page().definitions.is_empty());
+        assert_eq!(driver.app.engine.bpmn_calendars_page().default_calendar, None);
+        let performers = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert!(performers.definitions.iter().find(|def| def.id == doctor_id).unwrap().calendar.is_none());
+        assert!(!driver.texts("No calendar definitions yet.").is_empty(), "the empty list is shown again");
+    }
+
+    /// Process > Simulate runs Check Process first: errors block the simulation until Run anyway is chosen, without
+    /// changing the drawing.
+    #[test]
+    fn process_simulate_precheck_blocks_invalid_diagram_until_run_anyway() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/check-problems.bpmn");
+        driver.app.load(&ctx, &file);
+        let depth = driver.app.engine.undo_depth();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Simulate));
+        driver.frames(4);
+        assert!(driver.app.simulate.open, "the window is shown");
+        assert!(driver.app.simulate.run.is_none(), "the simulation did not run while Check Process reports errors");
+        let errors = driver.app.simulate.precheck_errors.len();
+        assert!(errors > 0, "the fixture has Check Process errors");
+        assert!(!driver.texts("Pre-run check (Check Process)").is_empty(), "the pre-run check heading is shown");
+        let blocked = format!("The process check found {errors} error(s); the simulation did not run.");
+        assert!(!driver.texts(&blocked).is_empty(), "the pre-run check explains why no run happened: {blocked}");
+        let first = driver.app.simulate.precheck_errors.iter().find(|issue| issue.shape.is_some()).expect("a pre-run finding names its shape");
+        assert!(!driver.texts(&format!("{} ({})", first.severity, first.rule)).is_empty(), "the pre-run finding lists its severity and rule");
+        assert!(driver.app.simulate.xlsx("Page-1").is_err(), "there is no Excel export without a run");
+        let run_anyway = *driver.texts("Run anyway").first().expect("the Run anyway checkbox label");
+        driver.click(run_anyway.center(), Modifiers::NONE);
+        driver.frames(4);
+        assert!(driver.app.simulate.run_anyway, "Run anyway is checked");
+        assert!(driver.app.simulate.run.is_some(), "Run anyway runs the simulation");
+        assert_eq!(driver.app.engine.undo_depth(), depth, "the pre-run check and the simulation change nothing on the drawing");
+    }
+
+    /// Process > Simulate's Start live run runs in a worker thread, shows progress with Stop, stops on request and reports a
+    /// completed live run's results back in the window.
+    #[test]
+    fn process_simulate_live_run_shows_progress_and_stops() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/minimal-no-diagram.bpmn");
+        driver.app.load(&ctx, &file);
+        driver.app.run_action(&ctx, None, Some(crate::Action::Simulate));
+        driver.frames(3);
+        assert!(!driver.texts("Start live run").is_empty(), "the live run button is drawn");
+        let level_two = *driver.texts("2 Time").first().expect("the Time level in the strip");
+        driver.click(level_two.center(), Modifiers::NONE);
+        driver.frames(2);
+        let shape_of = |driver: &Driver, bpmn: &str| -> String {
+            driver
+                .app
+                .engine
+                .document()
+                .unwrap()
+                .pages[0]
+                .shapes
+                .iter()
+                .find(|shape| shape.data.iter().any(|row| row.name == "BPMN_Id" && row.value == bpmn) && !shape.data.iter().any(|row| row.name == "BPMN_LabelOf"))
+                .unwrap()
+                .visio_id
+                .clone()
+                .unwrap()
+        };
+        let start_shape = shape_of(&driver, "s");
+        let task_shape = shape_of(&driver, "t");
+        let row = |name: &str, value: &str| serde_json::json!({"name":name,"label":name,"value":value,"type":0,"invisible":true}).to_string();
+        driver.app.engine.edit(0, 17, &format!("{start_shape}\n{}", row("SIM_TriggerCount", "200000")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 17, &format!("{task_shape}\n{}", row("SIM_Duration", "1 min")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.frames(1);
+        driver.app.simulation_live = Some(
+            crate::simulation_ui::LiveSimulation::start_slow(&driver.app.engine, 0, &driver.app.simulate.options(), None, 5).expect("the slow live run starts"),
+        );
+        driver.frames(1);
+        assert!(driver.app.simulation_live.is_some(), "the live run started: {}", driver.app.simulate.live_status);
+        let mut saw_progress = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if driver.app.simulation_live.as_ref().and_then(|running| running.progress()).is_some() {
+                saw_progress = true;
+                break;
+            }
+            if driver.app.simulation_live.is_none() {
+                break;
+            }
+            driver.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(driver.app.simulation_live.is_some(), "the large live run is still running when checked");
+        assert!(saw_progress, "live progress was reported");
+        assert!(!driver.texts("Stop").is_empty(), "the Stop button is shown while running");
+        let stop = *driver.texts("Stop").first().expect("the Stop button");
+        driver.click(stop.center(), Modifiers::NONE);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while driver.app.simulation_live.is_some() && std::time::Instant::now() < deadline {
+            driver.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(driver.app.simulation_live.is_none(), "the live run stops and is joined");
+        assert_eq!(driver.app.simulate.live_status, "Live run stopped.", "the window says the run was stopped");
+        assert!(driver.app.simulate.run.as_ref().is_some_and(|run| !run.cancelled()), "a stopped live run does not replace the shown results with a cancelled run");
+
+        // A small live run completes and puts its results into the window.
+        driver.app.engine.edit(0, 17, &format!("{start_shape}\n{}", row("SIM_TriggerCount", "3")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.frames(1);
+        let start = *driver.texts("Start live run").first().expect("the Start live run button");
+        driver.click(start.center(), Modifiers::NONE);
+        driver.frames(1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while driver.app.simulation_live.is_some() && std::time::Instant::now() < deadline {
+            driver.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(driver.app.simulation_live.is_none(), "the small live run finishes");
+        assert_eq!(driver.app.simulate.live_status, "Live run finished.", "the window says the live run finished");
+        let run = driver.app.simulate.run.as_ref().expect("the live run's result is shown");
+        match run.results.as_ref().expect("the live run has results") {
+            layoutcraft_engine::simulation::SimulationResults::Time(results) => assert_eq!((results.finished_tokens, results.makespan), (3, Some(1.0))),
+            other => panic!("expected time results, got {other:?}"),
+        }
+    }
+
+    /// Process > Simulate scenario tabs, overrides, duplicate and the What-If comparison window mark the differing cells
+    /// (docs/105-what-if-comparison-window.md).
+    #[test]
+    fn process_simulate_scenarios_and_what_if_comparison_mark_changed_cells() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/minimal-no-diagram.bpmn");
+        driver.app.load(&ctx, &file);
+        let shape_by_bpmn = |engine: &layoutcraft_engine::Engine, bpmn: &str| -> String {
+            engine
+                .document()
+                .unwrap()
+                .pages[0]
+                .shapes
+                .iter()
+                .find(|shape| shape.data.iter().any(|row| row.name == "BPMN_Id" && row.value == bpmn) && !shape.data.iter().any(|row| row.name == "BPMN_LabelOf"))
+                .unwrap_or_else(|| panic!("no shape for {bpmn}"))
+                .visio_id
+                .clone()
+                .unwrap()
+        };
+        let start_shape = shape_by_bpmn(&driver.app.engine, "s");
+        let task_shape = shape_by_bpmn(&driver.app.engine, "t");
+        let row = |name: &str, value: &str| serde_json::json!({"name":name,"label":name,"value":value,"type":0,"invisible":true}).to_string();
+        driver.app.engine.edit(0, 17, &format!("{start_shape}\n{}", row("SIM_TriggerCount", "1")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 17, &format!("{task_shape}\n{}", row("SIM_Duration", "10 min")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Simulate));
+        driver.frames(3);
+        driver.app.simulate.scenario = "Fast".to_string();
+        driver.frames(2);
+        let new_scenario = *driver.texts("New scenario").first().expect("the New scenario button");
+        driver.click(new_scenario.center(), Modifiers::NONE);
+        driver.frames(3);
+        let scenarios = driver.app.engine.bpmn_scenarios_page().definitions;
+        assert_eq!(scenarios.len(), 1);
+        assert_eq!(scenarios[0].name, "Fast");
+        let fast_id = scenarios[0].id.clone();
+        assert_eq!(driver.app.simulate.selected_scenario.as_deref(), Some(fast_id.as_str()), "the new scenario is selected");
+
+        driver.app.simulate.override_element = "t".to_string();
+        driver.app.simulate.override_row = "SIM_Duration".to_string();
+        driver.app.simulate.override_value = "5 min".to_string();
+        driver.frames(2);
+        let add_override = *driver.texts("Add override").first().expect("the Add override button");
+        driver.click(add_override.center(), Modifiers::NONE);
+        driver.frames(3);
+        let scenarios = driver.app.engine.bpmn_scenarios_page().definitions;
+        assert_eq!(scenarios[0].overrides["t"]["SIM_Duration"], "5 min");
+        let time_level = *driver.texts("2 Time").first().expect("the Time level in the strip");
+        driver.click(time_level.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.texts("Throughput time (min): min 5, max 5, mean 5, sum 5; last finish 5 min.").is_empty(), "the selected scenario runs with its override");
+        let csv = driver.app.simulate.csv("Page-1").expect("the scenario results as CSV");
+        assert!(csv.contains("Page-1,Fast,time,1,1,1,0,true,1,5,5,5,5,5,0,0"), "the scenario name is exported: {csv}");
+
+        let duplicate = *driver.texts("Duplicate").first().expect("the Duplicate button");
+        driver.click(duplicate.center(), Modifiers::NONE);
+        driver.frames(3);
+        let scenarios = driver.app.engine.bpmn_scenarios_page().definitions;
+        assert_eq!(scenarios.len(), 2);
+        let copy = scenarios.iter().find(|scenario| scenario.name == "Fast copy").expect("the copy");
+        let copy_id = copy.id.clone();
+        assert_eq!(driver.app.simulate.selected_scenario.as_deref(), Some(copy_id.as_str()), "the copy is selected");
+        driver.app.simulate.override_element = "t".to_string();
+        driver.app.simulate.override_row = "SIM_Duration".to_string();
+        driver.app.simulate.override_value = "8 min".to_string();
+        driver.frames(2);
+        let add_override = *driver.texts("Add override").first().expect("the Add override button");
+        driver.click(add_override.center(), Modifiers::NONE);
+        driver.frames(3);
+        let scenarios = driver.app.engine.bpmn_scenarios_page().definitions;
+        assert_eq!(scenarios.iter().find(|scenario| scenario.id == copy_id).unwrap().overrides["t"]["SIM_Duration"], "8 min");
+        let fast_tab = *driver.texts("Fast").first().expect("the Fast scenario tab");
+        driver.click(fast_tab.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.simulate.selected_scenario.as_deref(), Some(fast_id.as_str()), "the Fast tab selects Fast again");
+
+        let depth = driver.app.engine.undo_depth();
+        let compare = *driver.texts("What-If...").first().expect("the What-If button");
+        driver.click(compare.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.whatif.open, "the comparison window opens");
+        assert!(!driver.texts("What-If Comparison").is_empty(), "the comparison window has its title");
+        driver.app.whatif.left = Some(fast_id.clone());
+        driver.app.whatif.right = Some(copy_id.clone());
+        driver.app.whatif.level = layoutcraft_engine::simulation::SimulationLevel::Time;
+        driver.app.whatif.seed = "1".to_string();
+        driver.frames(2);
+        let compare_button = *driver.texts("Compare").first().expect("the Compare button");
+        driver.click(compare_button.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(
+            !driver
+                .texts("Left: Fast (2 Time, seed 1, 1 run(s)) — Right: Fast copy (2 Time, seed 1, 1 run(s))")
+                .is_empty(),
+            "both sides are named with their level, seed and replications"
+        );
+        assert!(!driver.texts("Changed cells: 4").is_empty(), "makespan, throughput, service and activity throughput differ");
+        assert_eq!(driver.texts("changed").len(), 4, "the four differing cells carry the changed marker");
+        assert!(!driver.texts("Makespan (mean)").is_empty(), "the metric names are readable text");
+        assert_eq!(driver.app.whatif.scenarios.len(), 2, "both scenarios are available to choose");
+        assert_eq!(driver.app.engine.undo_depth(), depth, "comparing scenarios changes no undo history");
+    }
+
+    /// Process > Documentation edits process and element documentation and typed extended attributes, saves all edited
+    /// documentation in one undo step, saves definitions and values, and shows the attributes in the window.
+    #[test]
+    fn process_documentation_window_saves_docs_attributes_and_values_in_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::BpmnDocs));
+        driver.frames(3);
+        assert!(driver.app.bpmn_docs.open, "the window is shown");
+        assert!(!driver.texts("BPMN Documentation and Attributes").is_empty(), "the window has its title");
+        assert!(!driver.texts("This page has no BPMN process.").is_empty(), "a page without BPMN shapes is explained");
+
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/order-process.bpmn");
+        driver.app.load(&ctx, &file);
+        let task = driver
+            .app
+            .engine
+            .bpmn_docs_page(0)
+            .unwrap()
+            .elements
+            .iter()
+            .find(|element| element.id == "Task_Check")
+            .and_then(|element| element.shape.clone())
+            .expect("the task is drawn");
+        driver.app.selected = Some(task.clone());
+        driver.app.bpmn_docs.open = true;
+        driver.app.bpmn_docs.process = 1;
+        driver.frames(3);
+        assert!(!driver.texts("Shop").is_empty(), "the process selector shows the second process");
+        assert!(!driver.texts("Element description").is_empty(), "the selected element's documentation field is labelled");
+        assert!(!driver.texts("Check order (userTask)").is_empty(), "the selected element is named with its type");
+
+        // both documentation drafts are saved in one undo step
+        driver.app.bpmn_docs.process_drafts.insert("Process_Shop".to_string(), (crate::bpmn_docs_ui::RichEditor::load("<p>Shop <strong>scope</strong>.</p>"), true));
+        driver.app.bpmn_docs.element_draft = Some(crate::bpmn_docs_ui::ElementDraft {
+            shape: task.clone(),
+            editor: crate::bpmn_docs_ui::RichEditor::load("Check the order."),
+            dirty: true,
+        });
+        let depth = driver.app.engine.undo_depth();
+        let save = *driver.texts("Save documentation").first().expect("the Save documentation button");
+        driver.click(save.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving process and element documentation is one undo step");
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        assert!(page.processes.iter().find(|process| process.id == "Process_Shop").unwrap().documentation.contains("<strong>scope</strong>"));
+        assert_eq!(page.elements.iter().find(|element| element.id == "Task_Check").unwrap().documentation, "Check the order.");
+        driver.app.engine.undo().unwrap();
+        let back = driver.app.engine.bpmn_docs_page(0).unwrap();
+        assert!(back.processes.iter().find(|process| process.id == "Process_Shop").unwrap().documentation.contains("Handles one order"));
+        assert!(back.elements.iter().find(|element| element.id == "Task_Check").unwrap().documentation.is_empty());
+        driver.frames(2);
+
+        // the Attributes tab defines a typed attribute and saves a value for the selected element
+        let attributes_tab = *driver.texts("Attributes").first().expect("the Attributes tab");
+        driver.click(attributes_tab.center(), Modifiers::NONE);
+        driver.frames(2);
+        assert!(!driver.texts("Extended attributes").is_empty(), "the attributes section is shown");
+        assert!(!driver.texts("Values of the selected element").is_empty(), "the values section is shown");
+        driver.app.bpmn_docs.def_form = Some(crate::bpmn_docs_ui::DefForm {
+            id: None,
+            name: "Cost centre".to_string(),
+            description: "Booked to".to_string(),
+            kind: layoutcraft_engine::bpmn_docs::AttrType::Choice,
+            options: "A\nB".to_string(),
+            min: String::new(),
+            max: String::new(),
+            applies: vec!["anyTask".to_string()],
+            columns: Vec::new(),
+        });
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let save_def = *driver.texts("Save attribute").first().expect("the Save attribute button");
+        driver.click(save_def.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving a definition is one undo step");
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        let cost = page.attributes.iter().find(|def| def.name == "Cost centre").expect("the definition is stored").id.clone();
+        assert!(!page.elements.iter().find(|element| element.id == "Task_Check").unwrap().attributes.contains_key(&cost));
+        assert!(!driver.texts("Cost centre").is_empty(), "the new attribute is listed and its value editor is shown");
+        // a value saved from the window is written and shown; one undo takes it back
+        driver.app.bpmn_docs.value_drafts.insert((task.clone(), cost.clone()), crate::bpmn_docs_ui::ValueDraft::Choice("B".to_string()));
+        driver.app.bpmn_docs.value_dirty = true;
+        let depth = driver.app.engine.undo_depth();
+        let save_values = *driver.texts("Save values").first().expect("the Save values button");
+        driver.click(save_values.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving values is one undo step");
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        assert_eq!(page.elements.iter().find(|element| element.id == "Task_Check").unwrap().attributes.get(&cost).map(String::as_str), Some("B"));
+        driver.app.engine.undo().unwrap();
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        assert!(!page.elements.iter().find(|element| element.id == "Task_Check").unwrap().attributes.contains_key(&cost));
+    }
+
+    /// Process > BPMN Properties shows the dedicated fields of the selected BPMN element, saves a change in one undo step
+    /// (with the new shape id selected after a master transform), and runs a transform button.
+    #[test]
+    fn process_bpmn_properties_window_saves_and_transforms_in_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::BpmnProps));
+        driver.frames(3);
+        assert!(driver.app.bpmn_props.open, "the window is shown");
+        assert!(!driver.texts("BPMN Properties").is_empty(), "the window has its title");
+        assert!(!driver.texts("Select a BPMN shape or connection on the page.").is_empty(), "nothing selected is explained");
+
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/order-process.bpmn");
+        driver.app.load(&ctx, &file);
+        let task = driver
+            .app
+            .engine
+            .bpmn_docs_page(0)
+            .unwrap()
+            .elements
+            .iter()
+            .find(|element| element.id == "Task_Check")
+            .and_then(|element| element.shape.clone())
+            .expect("the task is drawn");
+        driver.app.selected = Some(task.clone());
+        driver.frames(3);
+        assert!(!driver.texts("Task type").is_empty(), "the task type field is shown");
+        assert!(!driver.texts("Loop").is_empty(), "the loop field is shown");
+
+        if let Some(draft) = driver.app.bpmn_props.draft.as_mut() {
+            draft.task_kind = "serviceTask".to_string();
+            draft.loop_kind = "standard".to_string();
+        }
+        let depth = driver.app.engine.undo_depth();
+        let apply = *driver.texts("Apply").first().expect("the Apply button");
+        driver.click(apply.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving the properties is one undo step");
+        let selected = driver.app.selected.clone().expect("a shape stays selected");
+        assert_ne!(selected, task, "the new master instance has a new shape id and is selected");
+        let changed = driver.app.engine.get_bpmn_properties(0, &selected).unwrap();
+        assert_eq!(changed["id"], "Task_Check");
+        assert_eq!(changed["values"]["taskKind"], "serviceTask");
+        assert_eq!(changed["values"]["loop"], "standard");
+
+        // the transform button turns the task into a collapsed sub-process; one undo step, and the selected shape follows
+        let transform = *driver.texts("Transform to sub-process").first().expect("the transform button");
+        driver.click(transform.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 2, "the transform button is one undo step");
+        let sub_selected = driver.app.selected.clone().expect("the transformed shape is selected");
+        let sub = driver.app.engine.get_bpmn_properties(0, &sub_selected).unwrap();
+        assert_eq!(sub["category"], "subProcess");
+        assert_eq!(sub["id"], "Task_Check");
+        assert_eq!(sub["values"]["loop"], "standard");
+        driver.app.engine.undo().unwrap();
+        driver.frames(2);
+        let back = driver.app.engine.get_bpmn_properties(0, &selected).unwrap();
+        assert_eq!(back["category"], "task");
+        assert_eq!(back["values"]["taskKind"], "serviceTask");
+
+        // an event shows its position, trigger and reference picker
+        let start = driver
+            .app
+            .engine
+            .bpmn_docs_page(0)
+            .unwrap()
+            .elements
+            .iter()
+            .find(|element| element.id == "Start_Order")
+            .and_then(|element| element.shape.clone())
+            .expect("the start event is drawn");
+        driver.app.selected = Some(start);
+        driver.frames(3);
+        assert!(!driver.texts("Event kind").is_empty(), "the event position field is shown");
+        assert!(!driver.texts("Trigger").is_empty(), "the trigger field is shown");
+        assert!(!driver.texts("Reference").is_empty(), "the reference picker is shown");
+    }
+
+    /// While a connector is pulled from a BPMN shape, the legal targets are outlined, an illegal BPMN target under the pointer is
+    /// marked and named in words, and releasing on it draws nothing; legal targets (a message flow across pools, a sequence flow
+    /// inside one) are still drawn.
+    #[test]
+    fn pulling_a_bpmn_connector_guides_to_legal_targets_and_refuses_an_illegal_one() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/order-process.bpmn");
+        driver.app.load(&ctx, &file);
+        driver.frames(3);
+        driver.wait_for_the_page();
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        let shape = |id: &str| page.elements.iter().find(|element| element.id == id).and_then(|element| element.shape.clone()).unwrap_or_else(|| panic!("{id} is drawn"));
+        let place = shape("Task_Place");
+        let check = shape("Task_Check");
+        let receive = shape("Task_Receive");
+        let gateway = shape("Gateway_Stock");
+        let customer_pool = shape("Participant_Customer");
+        let connector_count = |driver: &Driver| driver.app.engine.document().unwrap().pages[0].connectors.len();
+        let button = |at, pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let pull = |driver: &mut Driver, from: egui::Pos2, to: egui::Pos2| {
+            driver.run(vec![Event::PointerMoved(from)]);
+            driver.run(vec![button(from, true)]);
+            for step in 1..=6 {
+                driver.run(vec![Event::PointerMoved(from + (to - from) * (step as f32 / 6.0))]);
+            }
+        };
+        let source = driver.middle_of(&place);
+        let gateway_at = driver.middle_of(&gateway);
+        let check_at = driver.middle_of(&check);
+        let receive_at = driver.middle_of(&receive);
+        let customer_at = driver.middle_of(&customer_pool);
+
+        // a gateway in the other pool is refused before the release: no target marker, a red outline, the reason in the status
+        driver.key(Key::Num3, CTRL);
+        pull(&mut driver, source, gateway_at);
+        let preview = driver.app.connector_preview.clone().expect("a preview while pulling a connector");
+        assert_eq!(preview.target, None, "an illegal BPMN target is not marked as a landing");
+        assert_eq!(preview.blocked.as_deref(), Some(gateway.as_str()), "the refused target is named");
+        assert!(driver.app.status.contains("Not a legal BPMN connection") && driver.app.status.contains("gateway"), "the status says why: {}", driver.app.status);
+        assert!(
+            driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == super::appearance::mark::BREAK)),
+            "the refused target is outlined in red"
+        );
+        assert!(
+            driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == super::appearance::mark::CONTAINER)),
+            "the legal targets are outlined in green"
+        );
+        let before = connector_count(&driver);
+        driver.run(vec![button(gateway_at, false)]);
+        driver.frames(3);
+        assert_eq!(connector_count(&driver), before, "releasing on the illegal target draws no connector");
+        assert!(driver.app.status.contains("Not a legal BPMN connection"), "{}", driver.app.status);
+
+        // the same pool's pool shape is not a sequence-flow end either
+        driver.key(Key::Num3, CTRL);
+        pull(&mut driver, source, customer_at);
+        let preview = driver.app.connector_preview.clone().expect("a preview");
+        assert_eq!(preview.blocked.as_deref(), Some(customer_pool.as_str()));
+        assert!(driver.app.status.contains("same pool"), "{}", driver.app.status);
+        driver.run(vec![button(customer_at, false)]);
+        driver.frames(2);
+        assert_eq!(connector_count(&driver), before);
+
+        // a task in the other pool is a legal message flow and the connector is drawn
+        driver.key(Key::Num3, CTRL);
+        pull(&mut driver, source, check_at);
+        let preview = driver.app.connector_preview.clone().expect("a preview");
+        assert_eq!(preview.target.as_deref(), Some(check.as_str()), "a legal target is marked: {}", driver.app.status);
+        assert!(preview.blocked.is_none());
+        driver.run(vec![button(check_at, false)]);
+        driver.frames(3);
+        driver.wait_for_the_page();
+        assert_eq!(connector_count(&driver), before + 1, "a task across pools gets a message flow: {}", driver.app.status);
+        let all: serde_json::Value = serde_json::from_str(&driver.app.engine.connectors_json(0).unwrap()).unwrap();
+        let made = all.as_array().unwrap().iter().find(|connector| connector["begin"]["glue"]["sheet"] == place.as_str() && connector["end"]["glue"]["sheet"] == check.as_str()).expect("the message flow connector");
+        assert!(made["id"].as_str().is_some());
+
+        // a task in the same pool is a legal sequence flow
+        let before = connector_count(&driver);
+        driver.key(Key::Num3, CTRL);
+        pull(&mut driver, source, receive_at);
+        let preview = driver.app.connector_preview.clone().expect("a preview");
+        assert_eq!(preview.target.as_deref(), Some(receive.as_str()), "a same-pool task is a legal target: {}", driver.app.status);
+        driver.run(vec![button(receive_at, false)]);
+        driver.frames(3);
+        driver.wait_for_the_page();
+        assert_eq!(connector_count(&driver), before + 1, "a same-pool task gets a sequence flow: {}", driver.app.status);
+    }
+
+    /// Process > Performers defines a role and an entity, assigns them to a process and to the selected activity in one undo step,
+    /// shows the definitions as default simulation resources, and explains a non-activity selection.
+    #[test]
+    fn process_performers_window_defines_and_assigns_performers_in_one_undo_step() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        driver.app.run_action(&ctx, None, Some(crate::Action::BpmnPerformers));
+        driver.frames(3);
+        assert!(driver.app.bpmn_performers.open, "the window is shown");
+        assert!(!driver.texts("BPMN Performers").is_empty(), "the window has its title");
+        assert!(!driver.texts("Select a BPMN activity on the page to assign its performers.").is_empty(), "nothing selected is explained");
+
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/order-process.bpmn");
+        driver.app.load(&ctx, &file);
+        let page = driver.app.engine.bpmn_docs_page(0).unwrap();
+        let task = page.elements.iter().find(|element| element.id == "Task_Check").and_then(|element| element.shape.clone()).expect("the task is drawn");
+        let gateway = page.elements.iter().find(|element| element.id == "Gateway_Stock").and_then(|element| element.shape.clone()).expect("the gateway is drawn");
+        driver.app.selected = Some(task.clone());
+        driver.frames(3);
+        assert!(!driver.texts("Performers and resources").is_empty(), "the definitions section is shown");
+        assert!(!driver.texts("Performers of the selected activity").is_empty(), "the activity performers section is shown");
+
+        // define a role and an entity from the form, one undo step each
+        driver.app.bpmn_performers.def_form = Some(crate::bpmn_performers_ui::PerformerForm {
+            id: None,
+            name: "Buyer".to_string(),
+            kind: layoutcraft_engine::bpmn_performers::PerformerKind::Role,
+            description: "Places orders".to_string(),
+            resource_count: String::new(),
+            resource_fixed_cost: String::new(),
+            resource_hourly_cost: String::new(),
+            calendar: String::new(),
+        });
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let save = *driver.texts("Save performer").first().expect("the Save performer button");
+        driver.click(save.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "saving a performer definition is one undo step");
+        let snapshot = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert_eq!(snapshot.definitions.len(), 1);
+        assert_eq!(snapshot.definitions[0].name, "Buyer");
+        assert_eq!(snapshot.default_resources.len(), 1, "the definition is the default simulation resource");
+        let buyer = snapshot.definitions[0].id.clone();
+        driver.app.bpmn_performers.def_form = Some(crate::bpmn_performers_ui::PerformerForm {
+            id: None,
+            name: "Warehouse".to_string(),
+            kind: layoutcraft_engine::bpmn_performers::PerformerKind::Entity,
+            description: "Stores goods".to_string(),
+            resource_count: String::new(),
+            resource_fixed_cost: String::new(),
+            resource_hourly_cost: String::new(),
+            calendar: String::new(),
+        });
+        driver.frames(2);
+        let save = *driver.texts("Save performer").first().expect("the Save performer button");
+        driver.click(save.center(), Modifiers::NONE);
+        driver.frames(3);
+        let snapshot = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert_eq!(snapshot.definitions.len(), 2);
+        let warehouse = snapshot.definitions.iter().find(|def| def.name == "Warehouse").unwrap().id.clone();
+        assert!(!driver.texts("Buyer (Role)").is_empty() && !driver.texts("Warehouse (Entity)").is_empty(), "the definitions are listed with their kind");
+
+        // assign both to Process_Shop and the Buyer to Task_Check in one undo step
+        let shop = snapshot.processes.iter().position(|process| process.id == "Process_Shop").expect("the shop process");
+        driver.app.bpmn_performers.process = shop;
+        driver.app.bpmn_performers.process_draft = vec![buyer.clone(), warehouse.clone()];
+        driver.app.bpmn_performers.element_draft = vec![buyer.clone()];
+        driver.frames(2);
+        let depth = driver.app.engine.undo_depth();
+        let apply = *driver.texts("Save assignments").first().expect("the Save assignments button");
+        driver.click(apply.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.engine.undo_depth(), depth + 1, "process and activity assignments are one undo step");
+        let snapshot = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert_eq!(snapshot.processes.iter().find(|process| process.id == "Process_Shop").unwrap().performers, [buyer.clone(), warehouse.clone()]);
+        assert_eq!(snapshot.elements.iter().find(|element| element.id == "Task_Check").unwrap().performers, [buyer.clone()]);
+        assert!(!driver.texts("Default simulation resources: Buyer (Role), Warehouse (Entity)").is_empty(), "the default simulation resources are shown");
+
+        // undo takes both assignments back
+        driver.app.engine.undo().unwrap();
+        driver.frames(2);
+        let back = driver.app.engine.bpmn_performers_page(0).unwrap();
+        assert!(back.processes.iter().find(|process| process.id == "Process_Shop").unwrap().performers.is_empty());
+        assert!(back.elements.iter().find(|element| element.id == "Task_Check").unwrap().performers.is_empty());
+
+        // a gateway shows why performers cannot be assigned to it
+        driver.app.selected = Some(gateway);
+        driver.frames(3);
+        assert!(!driver.texts("Performers can be assigned to activities (tasks, sub-processes and call activities); the selected element (exclusiveGateway) is not an activity.").is_empty(), "a non-activity is explained");
     }
 
     #[test]
@@ -9233,9 +10145,45 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
     }
 
     #[test]
+    fn opening_a_plain_xpdl_file_draws_it_and_does_not_make_it_the_save_target() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/xpdl/minimal.xpdl");
+        driver.app.load(&ctx, &file);
+        assert!(driver.app.status.contains("XPDL"), "{}", driver.app.status);
+        assert!(driver.app.loaded_path.is_none(), "Ctrl+S must not write a drawing over the .xpdl file");
+        assert!(driver.app.engine.document().is_some_and(|d| d.pages[0].shapes.len() >= 5), "the process is drawn");
+        assert!(driver.app.engine.export_bpmn(0).is_ok(), "the drawing can be exported as .bpmn");
+    }
+
+    #[test]
+    fn opening_a_visio_bpmn_stencil_drawing_maps_it_to_the_bpmn_stencil() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let mut source = layoutcraft_engine::Engine::new();
+        source.new_blank(11.0, 8.5, false, "Visio BPMN").unwrap();
+        let task = source.draw(0, 1, 2.0, 2.0, 4.0, 3.0).unwrap();
+        let row = |name: &str, value: &str| serde_json::json!({"name": name, "label": name, "value": value, "type": 0}).to_string();
+        for (name, value) in [("BpmnElementType", "Sub-Process"), ("BpmnActivityType", "Task"), ("BpmnTaskType", "User")] {
+            source.edit(0, 17, &format!("{task}\n{}", row(name, value)), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        }
+        source.edit(0, 8, &format!("{task}\nCheck order"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        let folder = std::env::temp_dir().join(format!("layoutcraft-visio-bpmn-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("visio.vsdx");
+        std::fs::write(&file, source.export().unwrap()).unwrap();
+        driver.app.load(&ctx, &file);
+        assert!(driver.app.status.contains("Mapped 1 Visio BPMN shape"), "{}", driver.app.status);
+        assert!(!driver.app.dirty, "mapping on open is part of what was opened");
+        let exported = driver.app.engine.export_bpmn(0).expect("the mapped page exports as BPMN");
+        assert!(exported.text.contains("userTask"), "{}", exported.text);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn ctrl_s_saves_over_the_opened_drawing_and_only_over_a_package() {
         assert!(super::saves_in_place(std::path::Path::new("plan.VSDX")) && super::saves_in_place(std::path::Path::new("plan.vstm")));
-        for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.bpmn", "plan.bpm", "plan.dxf", "plan"] {
+        for other in ["plan.vsd", "plan.vdx", "plan.drawio", "plan.excalidraw", "plan.bpmn", "plan.bpm", "plan.xpdl", "plan.dxf", "plan"] {
             assert!(!super::saves_in_place(std::path::Path::new(other)), "{other}");
         }
         let (mut driver, ids) = Driver::new();
@@ -10979,8 +11927,12 @@ fn preferred_backends(windows: bool, chosen_by_user: bool) -> Option<eframe::egu
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
-    // `--mcp [--root <folder>]`: the MCP server on stdin and stdout, no window (the same server as `layoutcraft-mcp`, docs/32-mcp.md)
+    // `--publish-doc <file>... --out <folder>`: batch documentation publish without a window (docs/86-bpmn-model-docs.md)
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().skip(1).any(|arg| arg == cli_publish::PUBLISH_DOC_FLAG) {
+        std::process::exit(cli_publish::run_from_args(&args));
+    }
+    // `--mcp [--root <folder>]`: the MCP server on stdin and stdout, no window (the same server as `layoutcraft-mcp`, docs/32-mcp.md)
     if args.iter().skip(1).any(|arg| arg == "--mcp") {
         layoutcraft_mcp::serve_stdio(layoutcraft_mcp::root_from_args(&args));
         return Ok(());
@@ -11100,7 +12052,7 @@ mod file_dialog {
 
     fn run(save: bool, title: &str, default_name: Option<&str>) -> Option<PathBuf> {
         let filter: Vec<u16> =
-            format!("{} (*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml)\0*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml\0{} (*.*)\0*.*\0\0", crate::i18n::tr("filetype.drawings"), crate::i18n::tr("app.all_files"))
+            format!("{} (*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.xpdl;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml)\0*.vsdx;*.vstx;*.vsdm;*.vstm;*.vsd;*.vss;*.vst;*.vdx;*.vsx;*.vtx;*.excalidraw;*.drawio;*.bpmn;*.bpm;*.xpdl;*.dxf;*.mmd;*.mermaid;*.dot;*.gv;*.graphml\0{} (*.*)\0*.*\0\0", crate::i18n::tr("filetype.drawings"), crate::i18n::tr("app.all_files"))
                 .encode_utf16()
                 .collect();
         let title = wide(title);
@@ -11289,6 +12241,34 @@ mod file_dialog {
         }
         run_ext(false, &crate::i18n::tr("filetype.open_model_json"), None, "LayoutCraft model files", "json")
     }
+
+    pub fn save_attributes(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        run_ext(true, &crate::i18n::tr("filetype.export_as"), Some(default_name), &crate::i18n::tr("filetype.attributes_xml"), "xml")
+    }
+
+    pub fn open_attributes() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        run_ext(false, &crate::i18n::tr("filetype.open_attributes"), None, &crate::i18n::tr("filetype.attributes_xml"), "xml")
+    }
+
+    pub fn open_bpsim() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        run_ext(false, &crate::i18n::tr("filetype.open_bpsim"), None, &crate::i18n::tr("filetype.BPSim files"), "bpsim")
+    }
+
+    pub fn open_style() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        run_ext(false, &crate::i18n::tr("filetype.open_doc_style"), None, &crate::i18n::tr("filetype.doc_style_json"), "json")
+    }
 }
 
 /// In the browser there are no dialogs. A save answers with the suggested name, and the write that follows (`host::write_file`) becomes a
@@ -11308,6 +12288,10 @@ mod file_dialog {
     pub fn open_svg_files() -> Vec<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.adding_svg_files")); Vec::new() }
     pub fn open_picture() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.inserting_a_picture")); None }
     pub fn open_csv() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.choosing_a_table_file")); None }
+    pub fn save_attributes(default_name: &str) -> Option<PathBuf> { Some(PathBuf::from(default_name)) }
+    pub fn open_attributes() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.opening_an_attributes_file")); None }
+    pub fn open_bpsim() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.opening_a_bpsim_file")); None }
+    pub fn open_style() -> Option<PathBuf> { crate::host::unavailable(&crate::i18n::tr("app.choosing_a_doc_style_file_here")); None }
 }
 
 #[cfg(not(any(windows, target_arch = "wasm32")))]
@@ -11316,7 +12300,7 @@ mod file_dialog {
     use rfd::FileDialog;
     use std::path::PathBuf;
 
-    const DRAWINGS: &[&str] = &["vsdx", "vstx", "vsdm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx", "excalidraw", "drawio", "bpmn", "bpm", "dxf", "json"];
+    const DRAWINGS: &[&str] = &["vsdx", "vstx", "vsdm", "vstm", "vsd", "vss", "vst", "vdx", "vsx", "vtx", "excalidraw", "drawio", "bpmn", "bpm", "xpdl", "dxf", "json"];
 
     pub fn open() -> Option<PathBuf> {
         if cfg!(test) {
@@ -11380,6 +12364,30 @@ mod file_dialog {
     }
     pub fn open_picture() -> Option<PathBuf> {
         FileDialog::new().set_title(&crate::i18n::tr("filetype.insert_picture")).add_filter(&crate::i18n::tr("filetype.pictures"), &["png", "jpg", "jpeg", "gif", "bmp", "svg"]).pick_file()
+    }
+    pub fn save_attributes(default_name: &str) -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        FileDialog::new().set_title(&crate::i18n::tr("filetype.export_as")).set_file_name(default_name).add_filter(&crate::i18n::tr("filetype.attributes_xml"), &["xml"]).save_file()
+    }
+    pub fn open_attributes() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        FileDialog::new().set_title(&crate::i18n::tr("filetype.open_attributes")).add_filter(&crate::i18n::tr("filetype.attributes_xml"), &["xml"]).pick_file()
+    }
+    pub fn open_bpsim() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        FileDialog::new().set_title(&crate::i18n::tr("filetype.open_bpsim")).add_filter(&crate::i18n::tr("filetype.BPSim files"), &["bpsim", "xml"]).pick_file()
+    }
+    pub fn open_style() -> Option<PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
+        FileDialog::new().set_title(&crate::i18n::tr("filetype.open_doc_style")).add_filter(&crate::i18n::tr("filetype.doc_style_json"), &["json"]).pick_file()
     }
 }
 
@@ -11532,14 +12540,27 @@ struct ConnEndState {
 /// point is marked, and the preview route from the fixed end to it.
 #[derive(Clone, Debug, PartialEq)]
 struct ConnectorPreview {
-    /// The shape the dragged end would glue to (None when it would stay loose).
+    /// The shape the dragged end would glue to (None when it would stay loose or the target is not legal).
     target: Option<String>,
+    /// The BPMN shape under the dragged end that the BPMN connection rules refuse (its outline is marked red).
+    blocked: Option<String>,
     /// Where the dragged end would land.
     end: egui::Pos2,
     /// The connection point number of `target` at `end`, when known.
     site: Option<usize>,
     /// The preview route in scene px, first = fixed end, last = `end`.
     route: Vec<egui::Pos2>,
+}
+
+/// The BPMN connection advice of the connector being drawn: its source shape, the existing connector being rerouted, the
+/// engine revision and the engine's guide JSON. Cleared when the drag ends.
+#[derive(Clone)]
+struct BpmnGuide {
+    page: usize,
+    from: String,
+    connector: Option<String>,
+    revision: Option<String>,
+    data: serde_json::Value,
 }
 
 /// The rotation in progress: the shape, the pointer angle at the press (screen, y down), the shape's angle then (`Shape::rot` is in degrees, clockwise; here radians)
@@ -12024,7 +13045,24 @@ fn open_diagram_text(kind: &str, text: &str, name: &str) -> Result<(Engine, Stri
     Ok((engine, notice))
 }
 
+fn desktop_export_model(engine: &mut Engine, ext: &str, options: &BpmnModelDocOptions) -> Result<(Vec<u8>, String), String> {
+    let (format, message) = match ext {
+        "html-model-doc" => (BpmnModelDocFormat::Html, "app.the_model_as_bpmn_process_documentation"),
+        "csv-model-doc" => (BpmnModelDocFormat::Csv, "app.the_model_s_bpmn_elements_as_csv"),
+        "xlsx-model-doc" => (BpmnModelDocFormat::Xlsx, "app.the_model_s_bpmn_elements_as_xlsx"),
+        "docx-model-doc" => (BpmnModelDocFormat::Docx, "app.the_model_as_bpmn_process_documentation_word"),
+        "pdf-model-doc" => (BpmnModelDocFormat::Pdf, "app.the_model_as_bpmn_process_documentation_pdf"),
+        _ => return Err("not a model-wide documentation format".to_string()),
+    };
+    let made = engine.bpmn_model_documentation_export(format, options)?;
+    let count = made.pages.to_string();
+    Ok((made.bytes, i18n::trf(message, &[("pages", &count)])))
+}
+
 fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool, png_scale: f64, png_transparent: bool, marks: Option<&layoutcraft_engine::pdf::PageMarks>) -> Result<(Vec<u8>, String), String> {
+    if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc" | "pdf-model-doc") {
+        return desktop_export_model(engine, ext, &BpmnModelDocOptions::default());
+    }
     if ext == "pdf" {
         engine.export_pdf(2.0).map(|p| {
             let what = i18n::trf("app.page_s_as_vector_pages", &[("pages", &p.pages.to_string()), ("vector_pages", &p.vector_pages.to_string()), ("join", &(if p.fallbacks.is_empty() { String::new() } else { format!(" ({})", p.fallbacks.join("; ")) }).to_string())]);
@@ -12046,6 +13084,17 @@ fn desktop_export(engine: &mut Engine, page: usize, ext: &str, share_file: bool,
         engine.export_bpmn(page).map(|made| {
             let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
             (made.text.into_bytes(), i18n::trf("app.the_page_as_a_bpmn_2", &[("notes", &notes.to_string())]))
+        })
+    } else if ext == "xpdl" {
+        engine.export_xpdl(page).map(|made| {
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
+            (made.text.into_bytes(), i18n::trf("app.the_page_as_an_xpdl_2", &[("notes", &notes.to_string())]))
+        })
+    } else if ext == "bpsim1" || ext == "bpsim2" {
+        let version = if ext == "bpsim1" { layoutcraft_engine::bpsim::BpsimVersion::V1 } else { layoutcraft_engine::bpsim::BpsimVersion::V2 };
+        engine.export_bpsim(page, version).map(|made| {
+            let notes = if made.notes.is_empty() { String::new() } else { format!(" ({})", i18n::engine(&made.notes.join(" "))) };
+            (made.xml.into_bytes(), i18n::trf("app.the_page_as_bpsim", &[("version", &version.label().to_string()), ("notes", &notes.to_string())]))
         })
     } else if ext == "pptx" {
         engine.export_pptx().map(|bytes| {
@@ -12496,6 +13545,8 @@ struct LayoutCraftApp {
     conn_end: Option<ConnEndState>,
     /// While a connector is pulled: where its dragged end would land (target shape, connection point, route).
     connector_preview: Option<ConnectorPreview>,
+    /// The BPMN connection advice while a connector is pulled from or to a BPMN shape.
+    bpmn_guide: Option<BpmnGuide>,
     live_routes: Vec<(String, Vec<egui::Pos2>)>,
     /// While shapes are dragged: the containers that releasing here would add to, with their boxes (scene pixels).
     joining: Vec<(String, egui::Rect)>,
@@ -12575,6 +13626,20 @@ struct LayoutCraftApp {
     check_bpmn_error: Option<String>,
     /// The Process > Simulate window and its last run (docs/79-simulation.md).
     simulate: simulation_ui::SimulationWindow,
+    /// The live (worker thread) simulation run started from Process > Simulate, if one is in progress.
+    simulation_live: Option<simulation_ui::LiveSimulation>,
+    /// The what-if scenario comparison window (docs/105-what-if-comparison-window.md).
+    whatif: whatif_ui::WhatIfWindow,
+    /// The Process > Documentation window (docs/80-bpmn-documentation.md).
+    bpmn_docs: bpmn_docs_ui::BpmnDocsWindow,
+    /// The Process > BPMN Properties window (docs/82-bpmn-properties.md).
+    bpmn_props: bpmn_props_ui::BpmnPropsWindow,
+    /// The Process > Performers window (docs/84-bpmn-performers.md).
+    bpmn_performers: bpmn_performers_ui::BpmnPerformersWindow,
+    /// The Process > Calendars window (docs/103-calendar-editor-window.md).
+    bpmn_calendars: bpmn_calendars_ui::BpmnCalendarsWindow,
+    /// The model documentation wizard (pages, order, title, style; docs/86-bpmn-model-docs.md).
+    model_docs: model_docs_ui::ModelDocsWindow,
     page_setup_size: (f64, f64),
     /// The page, and its size then, that the Page setup fields were last filled from.
     page_setup_read: Option<(usize, (f64, f64))>,
@@ -12617,6 +13682,14 @@ struct LayoutCraftApp {
     comment_author_edit: Option<(String, String, String)>,
     /// The comment whose text is being changed: its ID and the text in the field.
     comment_edit: Option<(String, String)>,
+    /// Whether the comment categories editor is open in the Comments pane.
+    comment_categories_open: bool,
+    /// The comment category the Comments pane filters by, or None for every comment.
+    comment_category_filter: Option<String>,
+    /// The name typed for a new comment category.
+    comment_new_category: String,
+    /// A comment category being renamed: the old name and the new name in the field.
+    comment_category_rename: Option<(String, String)>,
     help_about_open: bool,
     /// Help > What's New is shown: the notes of this build from the changelog.
     whats_new_open: bool,
@@ -12844,6 +13917,7 @@ impl LayoutCraftApp {
             snap_guide: (None, None),
             conn_end: None,
             connector_preview: None,
+            bpmn_guide: None,
             live_routes: Vec::new(),
             joining: Vec::new(),
             last_live_delta: egui::Vec2::ZERO,
@@ -12896,6 +13970,13 @@ impl LayoutCraftApp {
             check_bpmn_issues: Vec::new(),
             check_bpmn_error: None,
             simulate: simulation_ui::SimulationWindow::default(),
+            simulation_live: None,
+            whatif: whatif_ui::WhatIfWindow::default(),
+            bpmn_docs: bpmn_docs_ui::BpmnDocsWindow::default(),
+            bpmn_props: bpmn_props_ui::BpmnPropsWindow::default(),
+            bpmn_performers: bpmn_performers_ui::BpmnPerformersWindow::default(),
+            bpmn_calendars: bpmn_calendars_ui::BpmnCalendarsWindow::default(),
+            model_docs: model_docs_ui::ModelDocsWindow::default(),
             page_setup_size: (11.0, 8.5),
             page_setup_read: None,
             page_setup_jump: Default::default(),
@@ -12923,6 +14004,10 @@ impl LayoutCraftApp {
             comment_author: settings::read_text("comment-author.txt").map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).unwrap_or_else(|| i18n::tr("app.me")),
             comment_author_edit: None,
             comment_edit: None,
+            comment_categories_open: false,
+            comment_category_filter: None,
+            comment_new_category: String::new(),
+            comment_category_rename: None,
             help_about_open: false,
             whats_new_open: false,
             welcome_open: initial.is_none() && settings::read_text("welcome-seen.txt").is_none(),
@@ -13047,7 +14132,8 @@ impl LayoutCraftApp {
         if !self.export_open {
             return;
         }
-        const FORMATS: [(&str, &str, &str); 19] = [("export.format_dxf", "dxf", "DXF files"), ("export.format_svg", "svg", "SVG files"), ("export.format_html", "html", "HTML files"), ("export.format_excalidraw", "excalidraw", "Excalidraw files"), ("export.format_drawio", "drawio", "draw.io files"), ("export.format_pdf", "pdf", "PDF files"), ("export.format_png", "png", "PNG files"), ("export.format_share", "html", "HTML files"), ("export.format_bpmn", "bpmn", "BPMN files"), ("export.format_pptx", "pptx", "PPTX files"), ("export.format_mmd", "mmd", "Mermaid files"), ("export.format_dot", "dot", "DOT files"), ("export.format_graphml", "graphml", "GraphML files"), ("export.format_html_doc", "html-doc", "HTML files"), ("export.format_csv_doc", "csv-doc", "CSV files"), ("export.format_xlsx_doc", "xlsx-doc", "Excel workbooks"), ("export.format_docx_doc", "docx-doc", "Word documents"), ("export.format_mmd_seq", "mmd-seq", "Mermaid files"), ("export.format_mmd_class", "mmd-class", "Mermaid files")];
+        self.model_docs.ensure(&self.engine);
+        const FORMATS: [(&str, &str, &str); 27] = [("export.format_dxf", "dxf", "DXF files"), ("export.format_svg", "svg", "SVG files"), ("export.format_html", "html", "HTML files"), ("export.format_excalidraw", "excalidraw", "Excalidraw files"), ("export.format_drawio", "drawio", "draw.io files"), ("export.format_pdf", "pdf", "PDF files"), ("export.format_png", "png", "PNG files"), ("export.format_share", "html", "HTML files"), ("export.format_bpmn", "bpmn", "BPMN files"), ("export.format_xpdl", "xpdl", "XPDL files"), ("export.format_pptx", "pptx", "PPTX files"), ("export.format_mmd", "mmd", "Mermaid files"), ("export.format_dot", "dot", "DOT files"), ("export.format_graphml", "graphml", "GraphML files"), ("export.format_html_doc", "html-doc", "HTML files"), ("export.format_csv_doc", "csv-doc", "CSV files"), ("export.format_xlsx_doc", "xlsx-doc", "Excel workbooks"), ("export.format_docx_doc", "docx-doc", "Word documents"), ("export.format_html_model_doc", "html-model-doc", "HTML files"), ("export.format_csv_model_doc", "csv-model-doc", "CSV files"), ("export.format_xlsx_model_doc", "xlsx-model-doc", "Excel workbooks"), ("export.format_docx_model_doc", "docx-model-doc", "Word documents"), ("export.format_pdf_model_doc", "pdf-model-doc", "PDF files"), ("export.format_mmd_seq", "mmd-seq", "Mermaid files"), ("export.format_mmd_class", "mmd-class", "Mermaid files"), ("export.format_bpsim1", "bpsim1", "BPSim 1.0 files"), ("export.format_bpsim2", "bpsim2", "BPSim 2.0 files")];
         let (mut go, mut cancel) = (false, false);
         ui.heading(i18n::tr("export.title"));
         ui.label(i18n::tr("export.current_as"));
@@ -13055,6 +14141,24 @@ impl LayoutCraftApp {
             ui.set_max_width(760.0);
             for (i, (text, _, _)) in FORMATS.iter().enumerate() {
                 ui.radio_value(&mut self.export_format, i, i18n::tr(text));
+            }
+            if FORMATS[self.export_format].1.ends_with("-model-doc") {
+                ui.separator();
+                if ui.button(i18n::tr("modeldocs.options")).clicked() {
+                    self.model_docs.open = true;
+                }
+                let pages = if self.model_docs.loaded {
+                    self.model_docs.order.iter().map(|page| (page + 1).to_string()).collect::<Vec<_>>().join(", ")
+                } else {
+                    String::new()
+                };
+                let default_title = i18n::tr("modeldocs.default_title");
+                let title = self.model_docs.title_option().unwrap_or(&default_title).to_string();
+                let style = self.model_docs.style_text();
+                ui.label(i18n::trf("modeldocs.current", &[("pages", &pages), ("title", &title), ("style", &style)]));
+                if self.model_docs.filters_elements() {
+                    ui.label(i18n::tr("modeldocs.filtered"));
+                }
             }
             if FORMATS[self.export_format].1 == "png" {
                 ui.horizontal(|ui| {
@@ -13091,13 +14195,20 @@ impl LayoutCraftApp {
             let stem = self.loaded_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "drawing".to_string());
             let png_scale = (self.export_png_dpi / 96.0).clamp(0.5, 6.25);
             let marks = (self.export_marks && matches!(ext, "svg" | "png") && !self.print_marks.is_empty()).then(|| self.dated_marks());
-            let made: Result<(Vec<u8>, String), String> = desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent, marks.as_ref());
+            let made: Result<(Vec<u8>, String), String> = if matches!(ext, "html-model-doc" | "csv-model-doc" | "xlsx-model-doc" | "docx-model-doc" | "pdf-model-doc") {
+                let options = self.model_docs.options();
+                desktop_export_model(&mut self.engine, ext, &options)
+            } else {
+                desktop_export(&mut self.engine, page, ext, self.export_format == 7, png_scale, self.export_png_transparent, marks.as_ref())
+            };
             let save_ext = match ext {
-                "html-doc" => "html",
-                "csv-doc" => "csv",
-                "xlsx-doc" => "xlsx",
-                "docx-doc" => "docx",
+                "html-doc" | "html-model-doc" => "html",
+                "csv-doc" | "csv-model-doc" => "csv",
+                "xlsx-doc" | "xlsx-model-doc" => "xlsx",
+                "docx-doc" | "docx-model-doc" => "docx",
+                "pdf-model-doc" => "pdf",
                 "mmd-seq" | "mmd-class" => "mmd",
+                "bpsim1" | "bpsim2" => "bpsim",
                 other => other,
             };
             let message = match made {
@@ -13514,15 +14625,21 @@ impl LayoutCraftApp {
         let is_excalidraw = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("excalidraw"));
         let is_dxf = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dxf"));
         let is_bpmn = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("bpmn") || extension.eq_ignore_ascii_case("bpm"));
+        let is_xpdl = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("xpdl"));
         let is_mermaid = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mmd") || extension.eq_ignore_ascii_case("mermaid"));
         let is_dot = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dot") || extension.eq_ignore_ascii_case("gv"));
         let is_graphml = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("graphml"));
         let is_model = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
-        let is_scene = is_drawio || is_excalidraw || is_dxf || is_model || is_bpmn || is_mermaid || is_dot || is_graphml;
+        let is_scene = is_drawio || is_excalidraw || is_dxf || is_model || is_bpmn || is_xpdl || is_mermaid || is_dot || is_graphml;
         // what an import made or left out, for the status line
         let mut import_notice = None;
+        // what mapping a Visio BPMN-stencil drawing changed, for the status line
+        let mut visio_notice = None;
         let opened: Result<(), String> = if is_drawio {
             self.engine.import_drawio(&bytes).map(|summary| import_notice = summary.losses())
+        } else if is_xpdl {
+            let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "XPDL".to_string());
+            self.engine.import_xpdl(&bytes, &name).map(|made| import_notice = Some(i18n::trf("app.drew_shapes_and_connections_from_the", &[("shapes", &made.shapes.to_string()), ("connectors", &made.connectors.to_string()), ("join", &made.losses.join(" ").to_string())])))
         } else if is_bpmn {
             let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "BPMN".to_string());
             let made = if host::has_file_paths() {
@@ -13549,7 +14666,16 @@ impl LayoutCraftApp {
         } else if is_model {
             self.engine.open_model_json(&bytes).map(|notice| import_notice = Some(notice))
         } else {
-            self.engine.open(bytes)
+            self.engine.open(bytes).map(|()| {
+                if let Ok(mapped) = self.engine.map_visio_bpmn_all() {
+                    let shapes = mapped["shapes"].as_u64().unwrap_or(0);
+                    let connectors = mapped["connectors"].as_u64().unwrap_or(0);
+                    let unmapped = mapped["unmapped"].as_array().map_or(0, Vec::len) as u64;
+                    if shapes + connectors + unmapped > 0 {
+                        visio_notice = Some(i18n::trf("app.mapped_visio_bpmn_shapes", &[("shapes", &shapes.to_string()), ("connectors", &connectors.to_string()), ("unmapped", &unmapped.to_string())]));
+                    }
+                }
+            })
         };
         if let Err(error) = opened {
             self.status = i18n::trf("app.could_not_open", &[("path", &path.display().to_string()), ("error", &error.to_string())]);
@@ -13581,7 +14707,7 @@ impl LayoutCraftApp {
             .document
             .as_ref()
             .map_or(0, |document| document.pages.len());
-        self.status = if let Some(notice) = import_notice {
+        let mut status = if let Some(notice) = import_notice {
             i18n::trf("app.imported_as_a_new_drawing_use_2", &[("path", &path.display().to_string()), ("notice", &notice.to_string())])
         } else if is_scene {
             i18n::trf("app.imported_as_a_new_drawing_use", &[("path", &path.display().to_string())])
@@ -13590,6 +14716,11 @@ impl LayoutCraftApp {
         } else {
             i18n::trf("app.pages_of_file", &[("path", &path.display().to_string()), ("pages", &pages.to_string())])
         };
+        if let Some(notice) = visio_notice {
+            status.push(' ');
+            status.push_str(&notice);
+        }
+        self.status = status;
         self.resume_kept_review();
     }
 
@@ -13736,6 +14867,10 @@ impl LayoutCraftApp {
         }
         self.comment_edit = None;
         self.comment_text.clear();
+        self.comment_categories_open = false;
+        self.comment_category_filter = None;
+        self.comment_new_category.clear();
+        self.comment_category_rename = None;
         self.layer_rename = None;
         self.layer_colour = None;
         self.chosen_point = None;
@@ -15307,32 +16442,49 @@ impl LayoutCraftApp {
     fn update_connector_preview(&mut self) {
         let Some((mode, visio_id, start_pointer, end_pointer)) = self.drag.as_ref().map(|drag| (drag.mode, drag.visio_id.clone(), drag.start_pointer, drag.end_pointer)) else {
             self.connector_preview = None;
+            self.bpmn_guide = None;
             return;
         };
         if !matches!(mode, DragMode::Connect | DragMode::ConnEnd) {
             self.connector_preview = None;
+            self.bpmn_guide = None;
             return;
         }
-        let (start, from, begin) = match mode {
+        let (start, from, begin, guide_from, guide_connector) = match mode {
             DragMode::Connect => {
-                let from = if visio_id.is_empty() {
+                let (from, source) = if visio_id.is_empty() {
                     let (x, y) = self.scene_to_page(start_pointer);
-                    layoutcraft_engine::EndTarget::Free(x, y)
+                    (layoutcraft_engine::EndTarget::Free(x, y), None)
                 } else {
-                    layoutcraft_engine::EndTarget::Glue(visio_id.clone(), self.connect_from_site)
+                    (layoutcraft_engine::EndTarget::Glue(visio_id.clone(), self.connect_from_site), Some(visio_id.clone()))
                 };
-                (start_pointer, from, None)
+                (start_pointer, from, None, source, None)
             }
             DragMode::ConnEnd => {
                 let Some(state) = self.conn_end.as_ref() else {
                     self.connector_preview = None;
+                    self.bpmn_guide = None;
                     return;
                 };
-                (state.fixed, state.fixed_target.clone(), Some(state.begin))
+                let source = match &state.fixed_target {
+                    layoutcraft_engine::EndTarget::Glue(sheet, _) => Some(sheet.clone()),
+                    layoutcraft_engine::EndTarget::Free(..) => None,
+                };
+                (state.fixed, state.fixed_target.clone(), Some(state.begin), source, Some(visio_id.clone()))
             }
             _ => unreachable!(),
         };
-        let target = self.connect_target(end_pointer);
+        let guide = self.ensure_bpmn_guide(guide_from.as_deref(), guide_connector.as_deref());
+        let mut target = self.connect_target(end_pointer);
+        let mut blocked_target: Option<String> = None;
+        let mut blocked_reason: Option<String> = None;
+        if let (Some((id, _, _)), Some(guide)) = (&target, &guide) {
+            if let Some(reason) = connectors::bpmn_block_reason(guide, id) {
+                blocked_target = Some(id.clone());
+                blocked_reason = Some(reason);
+                target = None;
+            }
+        }
         // a new connector's loose end goes where the release snaps this point; a pulled connector end stays where it is released
         let loose_end = if mode == DragMode::Connect { self.snapped_point(end_pointer) } else { end_pointer };
         let (to, target_id) = match &target {
@@ -15342,7 +16494,7 @@ impl LayoutCraftApp {
                 (layoutcraft_engine::EndTarget::Free(x, y), None)
             }
         };
-        let mut preview = ConnectorPreview { target: None, end: loose_end, site: None, route: vec![start, loose_end] };
+        let mut preview = ConnectorPreview { target: None, blocked: blocked_target, end: loose_end, site: None, route: vec![start, loose_end] };
         // With the dragged end loose there is no target to show; a loose end of a new connector still snaps its start to
         // the source shape's nearest point, which the engine plans, while a dragged end of a connector keeps its other
         // end where it already sits (Engine::move_connector_end).
@@ -15357,13 +16509,20 @@ impl LayoutCraftApp {
                             .as_array()
                             .map(|points| points.iter().filter_map(|point| Some(self.page_to_scene((point.get(0)?.as_f64()?, point.get(1)?.as_f64()?)))).collect())
                             .unwrap_or_default();
-                        preview = ConnectorPreview { target: target_id.clone(), end, site, route: if route.len() >= 2 { route } else { vec![start, end] } };
+                        preview.target = target_id.clone();
+                        preview.end = end;
+                        preview.site = site;
+                        preview.route = if route.len() >= 2 { route } else { vec![start, end] };
                     }
                 }
             }
         }
-        // colour is not the only signal: the status bar says the shape and connection point the end would glue to
-        if let Some(id) = &preview.target {
+        // colour is not the only signal: the status bar says the shape and connection point the end would glue to, or why the
+        // BPMN target under the pointer is refused
+        if let Some(reason) = blocked_reason {
+            let reason = i18n::engine(&reason);
+            self.status = i18n::trf("connectors.bpmn_not_allowed", &[("reason", &reason)]);
+        } else if let Some(id) = &preview.target {
             let where_to = preview.site.map_or_else(|| i18n::tr("app.its_nearest_connection_point"), |n| i18n::trf("app.connection_point", &[("n", &n.to_string())]));
             self.status = match mode {
                 DragMode::Connect => i18n::trf("app.release_on_shape_to_glue_the", &[("id", &id.to_string()), ("where_to", &where_to.to_string())]),
@@ -15499,6 +16658,7 @@ impl LayoutCraftApp {
     fn finish_drag(&mut self, ctx: &egui::Context) {
         self.panning = false;
         self.connector_preview = None;
+        self.bpmn_guide = None;
         self.live_routes.clear();
         self.joining.clear();
         self.last_live_delta = egui::Vec2::ZERO;
@@ -15679,6 +16839,17 @@ impl LayoutCraftApp {
     fn commit_connector_end(&mut self, ctx: &egui::Context, connector: &str, begin: bool, end: egui::Pos2) {
         let page = self.page_index;
         let target = self.connect_target(end);
+        if let (Some((to_id, _, _)), Some(layoutcraft_engine::EndTarget::Glue(source, _))) = (&target, self.connector_end_target(connector, !begin)) {
+            if let Ok(guide) = self.engine.bpmn_connection_guide(page, &source, Some(connector)) {
+                if guide["bpmn"].as_bool() == Some(true) {
+                    if let Some(reason) = connectors::bpmn_block_reason(&guide, to_id) {
+                        let reason = i18n::engine(&reason);
+                        self.status = i18n::trf("connectors.bpmn_not_allowed", &[("reason", &reason)]);
+                        return;
+                    }
+                }
+            }
+        }
         let result = match &target {
             Some((shape, _, site)) => self.engine.move_connector_end(page, connector, begin, Some((shape.as_str(), *site)), (0.0, 0.0)),
             None => self.engine.move_connector_end(page, connector, begin, None, (f64::from(end.x) / self.ppi(), self.page_height_in - f64::from(end.y) / self.ppi())),
@@ -17958,6 +19129,10 @@ impl LayoutCraftApp {
             N::CheckDiagram => Action::CheckDiagram,
             N::CheckProcess => Action::CheckProcess,
             N::Simulate => Action::Simulate,
+            N::BpmnDocs => Action::BpmnDocs,
+            N::BpmnProps => Action::BpmnProps,
+            N::BpmnPerformers => Action::BpmnPerformers,
+            N::BpmnCalendars => Action::BpmnCalendars,
             N::Spelling => Action::SpellCheck,
             N::Compare => Action::Compare,
             N::Reports => Action::Reports,
@@ -18561,7 +19736,42 @@ impl LayoutCraftApp {
             if self.comment_author_edit.as_ref().is_some_and(|(id, _, _)| list.iter().all(|comment| &id_of(comment) != id)) {
                 self.comment_author_edit = None;
             }
-            let threads = comment_threads(&list);
+            let categories: Vec<String> = self.engine.comment_categories_json().ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+            if self.comment_category_filter.as_ref().is_some_and(|filter| !categories.contains(filter)) {
+                self.comment_category_filter = None;
+            }
+            let filtered: Vec<serde_json::Value> = match &self.comment_category_filter {
+                None => list.clone(),
+                Some(filter) => {
+                    let mut keep: std::collections::HashSet<String> = list.iter().filter(|comment| comment["category"].as_str() == Some(filter.as_str())).map(id_of).collect();
+                    if !keep.is_empty() {
+                        loop {
+                            let before = keep.len();
+                            for comment in &list {
+                                let id = id_of(comment);
+                                if let Some(parent) = comment["parent"].as_str() {
+                                    if keep.contains(&id) {
+                                        keep.insert(parent.to_string());
+                                    } else if keep.contains(parent) {
+                                        keep.insert(id);
+                                    }
+                                }
+                            }
+                            if keep.len() == before {
+                                break;
+                            }
+                        }
+                    }
+                    list.iter().filter(|comment| keep.contains(&id_of(comment))).cloned().collect()
+                }
+            };
+            let threads = comment_threads(&filtered);
+            let mut category_add = false;
+            let mut category_edit_start: Option<String> = None;
+            let mut category_edit_cancel = false;
+            let mut category_rename_action: Option<(String, String)> = None;
+            let mut category_delete_action: Option<String> = None;
+            let mut category_change: Option<(String, Option<String>)> = None;
             let (mut reply_to, mut send_reply, mut cancel_reply): (Option<String>, bool, bool) = (None, false, false);
             let mut change: Option<(String, String)> = None;
             let mut delete: Option<String> = None;
@@ -18584,9 +19794,71 @@ impl LayoutCraftApp {
                         });
                     });
                     ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(i18n::tr("comments.filter_by"));
+                        let current = self.comment_category_filter.clone().unwrap_or_else(|| i18n::tr("comments.all_categories"));
+                        egui::ComboBox::from_id_salt("comments-filter").selected_text(current).show_ui(ui, |ui| {
+                            if ui.selectable_label(self.comment_category_filter.is_none(), i18n::tr("comments.all_categories")).clicked() {
+                                self.comment_category_filter = None;
+                            }
+                            for category in &categories {
+                                let selected = self.comment_category_filter.as_deref() == Some(category.as_str());
+                                if ui.selectable_label(selected, category).clicked() {
+                                    self.comment_category_filter = Some(category.clone());
+                                }
+                            }
+                        });
+                        if ui.small_button(i18n::tr("comments.categories")).clicked() {
+                            self.comment_categories_open = !self.comment_categories_open;
+                        }
+                    });
+                    if self.comment_categories_open {
+                        ui.group(|ui| {
+                            ui.label(egui::RichText::new(i18n::tr("comments.categories_title")).strong());
+                            if categories.is_empty() {
+                                ui.label(i18n::tr("comments.no_categories"));
+                            }
+                            for category in &categories {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(category);
+                                    if ui.small_button(i18n::tr("comments.rename_category")).clicked() {
+                                        category_edit_start = Some(category.clone());
+                                    }
+                                    if ui.small_button(i18n::tr("comments.delete_category")).clicked() {
+                                        category_delete_action = Some(category.clone());
+                                    }
+                                });
+                                if let Some((old, draft)) = self.comment_category_rename.as_mut() {
+                                    if old == category {
+                                        ui.horizontal_wrapped(|ui| {
+                                            let label = ui.label(i18n::tr("comments.new_name"));
+                                            let width = ui.available_width().clamp(60.0, 180.0);
+                                            ui.add(egui::TextEdit::singleline(draft).desired_width(width)).labelled_by(label.id);
+                                            if ui.add_enabled(!draft.trim().is_empty() && draft.trim() != category.as_str(), egui::Button::new(i18n::tr("comments.save_category"))).clicked() {
+                                                category_rename_action = Some((old.clone(), draft.trim().to_string()));
+                                            }
+                                            if ui.button(i18n::tr("comments.cancel_category")).clicked() {
+                                                category_edit_cancel = true;
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                            ui.horizontal_wrapped(|ui| {
+                                let label = ui.label(i18n::tr("comments.new_category"));
+                                let width = ui.available_width().clamp(60.0, 180.0);
+                                ui.add(egui::TextEdit::singleline(&mut self.comment_new_category).desired_width(width)).labelled_by(label.id);
+                                if ui.add_enabled(!self.comment_new_category.trim().is_empty(), egui::Button::new(i18n::tr("comments.add_category"))).clicked() {
+                                    category_add = true;
+                                }
+                            });
+                        });
+                    }
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                if list.is_empty() {
+                if threads.is_empty() && categories.is_empty() {
                     ui.label(i18n::tr("comments.none"));
+                } else if threads.is_empty() {
+                    ui.label(if self.comment_category_filter.is_some() { i18n::tr("comments.none_in_category") } else { i18n::tr("comments.none") });
                 }
                 for (depth, comment) in &threads {
                     ui.horizontal_top(|ui| {
@@ -18603,6 +19875,19 @@ impl LayoutCraftApp {
                                 }
                             });
                             ui.add(egui::Label::new(comment["text"].as_str().unwrap_or("")).wrap());
+                            ui.horizontal_wrapped(|ui| {
+                                let current = comment["category"].as_str().unwrap_or("");
+                                egui::ComboBox::from_id_salt(("comment-category", id_of(comment))).selected_text(if current.is_empty() { i18n::tr("comments.no_category") } else { current.to_string() }).show_ui(ui, |ui| {
+                                    if ui.selectable_label(current.is_empty(), i18n::tr("comments.no_category")).clicked() {
+                                        category_change = Some((id_of(comment), None));
+                                    }
+                                    for category in &categories {
+                                        if ui.selectable_label(current == category.as_str(), category).clicked() {
+                                            category_change = Some((id_of(comment), Some(category.clone())));
+                                        }
+                                    }
+                                });
+                            });
                             ui.horizontal_wrapped(|ui| {
                                 if ui.small_button(i18n::tr("comments.reply")).on_hover_text(i18n::trf("comments.reply_hint", &[("author", author)])).clicked() {
                                     reply_to = Some(id_of(comment));
@@ -18698,7 +19983,42 @@ impl LayoutCraftApp {
                     let _ = settings::write_text("comment-author.txt", trimmed);
                 }
             }
-            if add {
+            if category_edit_cancel {
+                self.comment_category_rename = None;
+            }
+            if let Some(name) = category_edit_start {
+                self.comment_category_rename = Some((name.clone(), name));
+            }
+            if category_add {
+                let result = self.engine.add_comment_category(self.comment_new_category.trim()).map(|_| ());
+                if result.is_ok() {
+                    self.comment_new_category.clear();
+                }
+                self.finish_edit(&ctx, result, &i18n::tr("comments.category_added"), selected);
+            } else if let Some((old, new)) = category_rename_action {
+                let result = self.engine.rename_comment_category(&old, &new);
+                if result.is_ok() {
+                    self.comment_category_rename = None;
+                    if self.comment_category_filter.as_deref() == Some(old.as_str()) {
+                        self.comment_category_filter = Some(new);
+                    }
+                }
+                self.finish_edit(&ctx, result, &i18n::tr("comments.category_renamed"), selected);
+            } else if let Some(name) = category_delete_action {
+                let result = self.engine.delete_comment_category(&name);
+                if result.is_ok() {
+                    if self.comment_category_filter.as_deref() == Some(name.as_str()) {
+                        self.comment_category_filter = None;
+                    }
+                    if self.comment_category_rename.as_ref().is_some_and(|(old, _)| old == &name) {
+                        self.comment_category_rename = None;
+                    }
+                }
+                self.finish_edit(&ctx, result, &i18n::tr("comments.category_deleted"), selected);
+            } else if let Some((cid, category)) = category_change {
+                let result = self.engine.set_comment_category(&cid, category.as_deref());
+                self.finish_edit(&ctx, result, &i18n::tr("comments.category_changed"), selected);
+            } else if add {
                 let shape = self.selected.clone().unwrap_or_default();
                 // the text comes last, so it may contain the separator
                 let text = format!("{shape}|{author_name}|{author_initials}|{}|{}", iso_now(), self.comment_text.trim());
@@ -21091,6 +22411,9 @@ impl eframe::App for LayoutCraftApp {
         if self.file_page_open() {
             let chosen = self.file_page(ui);
             self.run_action(&ctx, None, chosen);
+            if self.model_docs.open {
+                model_docs_ui::show(&ctx, &mut self.model_docs, &self.engine);
+            }
             self.file_page_command = false;
             return;
         }
@@ -22272,6 +23595,7 @@ impl eframe::App for LayoutCraftApp {
                                 self.begin_master();
                                 ui.close();
                             }
+                            pick(ui, &i18n::tr("menu.bpmn_properties"), true, Action::BpmnProps);
                             pick(ui, &i18n::tr("menu.style_settings"), true, Action::StyleSettings);
                             if connector_selected {
                                 ui.menu_button(i18n::tr("menu.insert_shape_on_connector"), |ui| {
@@ -22733,6 +24057,27 @@ impl eframe::App for LayoutCraftApp {
                         }
                     }
                 }
+                // BPMN connection advice: legal targets of the pulled connector are outlined in green, the refused target under the
+                // pointer in red (the status bar names the reason in words)
+                if let Some(guide) = self.bpmn_guide.as_ref() {
+                    if let Some(targets) = guide.data["targets"].as_object() {
+                        for (id, verdict) in targets {
+                            if verdict["allowed"].as_bool() != Some(true) {
+                                continue;
+                            }
+                            if let Some(rect) = self.selection_rect(id) {
+                                let rect = self.scene_rect_to_screen(rect, image_rect);
+                                painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.8, appearance::mark::CONTAINER), egui::StrokeKind::Outside);
+                            }
+                        }
+                    }
+                }
+                if let Some(blocked) = self.connector_preview.as_ref().and_then(|preview| preview.blocked.clone()) {
+                    if let Some(rect) = self.selection_rect(&blocked) {
+                        let rect = self.scene_rect_to_screen(rect, image_rect);
+                        painter.rect_stroke(rect, 4.0, egui::Stroke::new(2.0, appearance::mark::BREAK), egui::StrokeKind::Outside);
+                    }
+                }
                 // connection points: of the selected shape, and with the connector tool of the shape under the pointer and the shapes of the drag
                 {
                     let preview = self.connector_preview.clone();
@@ -22878,6 +24223,52 @@ impl eframe::App for LayoutCraftApp {
                             painter.rect_stroke(screen.expand(3.0), 3.0, stroke, egui::StrokeKind::Outside);
                             let at = egui::pos2(screen.min.x, (screen.min.y - 20.0).max(image_rect.min.y));
                             tag(&painter, at, colour, &text);
+                        }
+                    }
+                }
+                // while the Simulate window is open with highlighting on, frames mark the shapes and connectors named by error
+                // findings (missing or invalid data) in the read-only simulation view
+                if self.simulate.open && self.simulate.highlight_problems && self.simulate.page == Some(self.page_index) {
+                    let shapes = self.simulate.problem_shapes();
+                    if !shapes.is_empty() {
+                        let colour = appearance::mark::SIMULATION_PROBLEM;
+                        let stroke = egui::Stroke::new(2.2, colour);
+                        let text = i18n::tr("simulate.diagram_problem");
+                        let tag = |painter: &egui::Painter, at: egui::Pos2| {
+                            let width = 7.0 * text.chars().count() as f32 + 10.0;
+                            let box_rect = egui::Rect::from_min_size(at, egui::vec2(width, 16.0));
+                            painter.rect_filled(box_rect, 2.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 235));
+                            painter.text(box_rect.min + egui::vec2(5.0, 8.0), egui::Align2::LEFT_CENTER, &text, egui::FontId::proportional(11.0), colour);
+                        };
+                        for id in &shapes {
+                            if let Some(scene) = self.scene_shape(id) {
+                                let screen = self.scene_rect_to_screen(Self::shape_scene_rect(scene), image_rect);
+                                painter.rect_stroke(screen, 3.0, stroke, egui::StrokeKind::Outside);
+                                let at = egui::pos2(screen.min.x, (screen.min.y - 18.0).max(image_rect.min.y));
+                                tag(&painter, at);
+                            } else if let Some(connector) = self.scene.as_ref().and_then(|scene| {
+                                scene.items.iter().find_map(|item| match item {
+                                    SceneItem::Connector(conn) if conn.visio_id.as_deref() == Some(id.as_str()) => Some(conn),
+                                    _ => None,
+                                })
+                            }) {
+                                let (mut min_x, mut max_x) = (connector.from.x.min(connector.to.x), connector.from.x.max(connector.to.x));
+                                let (mut min_y, mut max_y) = (connector.from.y.min(connector.to.y), connector.from.y.max(connector.to.y));
+                                for point in &connector.waypoints {
+                                    min_x = min_x.min(point.x);
+                                    max_x = max_x.max(point.x);
+                                    min_y = min_y.min(point.y);
+                                    max_y = max_y.max(point.y);
+                                }
+                                let rect = egui::Rect::from_min_max(
+                                    egui::pos2(min_x as f32, min_y as f32),
+                                    egui::pos2(max_x.max(min_x + 1.0) as f32, max_y.max(min_y + 1.0) as f32),
+                                );
+                                let screen = self.scene_rect_to_screen(rect, image_rect);
+                                painter.rect_stroke(screen.expand(3.0), 3.0, stroke, egui::StrokeKind::Outside);
+                                let at = egui::pos2(screen.min.x, (screen.min.y - 20.0).max(image_rect.min.y));
+                                tag(&painter, at);
+                            }
                         }
                     }
                 }
@@ -23468,6 +24859,12 @@ impl eframe::App for LayoutCraftApp {
             }
             self.check_bpmn_open = open;
         }
+        if !self.simulate.open {
+            if let Some(mut running) = self.simulation_live.take() {
+                running.cancel();
+                let _ = running.join();
+            }
+        }
         if self.simulate.open {
             let page_name = self
                 .engine
@@ -23475,7 +24872,7 @@ impl eframe::App for LayoutCraftApp {
                 .and_then(|document| document.pages.get(self.page_index))
                 .map(|page| page.name.clone())
                 .unwrap_or_default();
-            let outcome = simulation_ui::show(&ctx, &mut self.simulate, &self.engine, self.page_index, &page_name);
+            let outcome = simulation_ui::show(&ctx, &mut self.simulate, &mut self.engine, self.page_index, &page_name, &mut self.simulation_live);
             if let Some(id) = outcome.select_shape {
                 self.selected = Some(id);
             }
@@ -23490,6 +24887,78 @@ impl eframe::App for LayoutCraftApp {
                     }
                 }
             }
+            if outcome.export_xlsx {
+                match self.simulate.xlsx(&page_name) {
+                    Ok(bytes) => match file_dialog::save_ext("simulation.xlsx", &i18n::tr("filetype.Excel workbooks"), "xlsx") {
+                        Some(path) => match host::write_file(&path, &bytes) {
+                            Ok(()) => self.status = i18n::trf("app.saved_the_list_to", &[("path", &path.display().to_string())]),
+                            Err(error) => {
+                                self.status = i18n::trf("app.could_not_save", &[("path", &path.display().to_string()), ("error", &error.to_string())])
+                            }
+                        },
+                        None => {}
+                    },
+                    Err(error) => self.status = i18n::engine(&error),
+                }
+            }
+            if outcome.import_bpsim {
+                if let Some(path) = file_dialog::open_bpsim() {
+                    match std::fs::read(&path) {
+                        Ok(bytes) => {
+                            let page = self.page_index;
+                            let _ = self.simulate.import_bpsim(&mut self.engine, page, &bytes);
+                        }
+                        Err(error) => self.simulate.import_status = i18n::engine(&error.to_string()),
+                    }
+                }
+            }
+            if outcome.open_whatif {
+                self.whatif.open = true;
+            }
+        }
+        if self.whatif.open {
+            whatif_ui::show(&ctx, &mut self.whatif, &self.engine, self.page_index);
+        }
+
+        if self.bpmn_docs.open {
+            let page_name = self
+                .engine
+                .document()
+                .and_then(|document| document.pages.get(self.page_index))
+                .map(|page| page.name.clone())
+                .unwrap_or_default();
+            let selected = self.selected.clone();
+            let outcome = bpmn_docs_ui::show(&ctx, &mut self.bpmn_docs, &mut self.engine, self.page_index, &page_name, selected.as_deref());
+            if outcome.changed {
+                self.status = i18n::tr("bpmndocs.saved");
+            }
+        }
+        if self.bpmn_props.open {
+            let selected = self.selected.clone();
+            let outcome = bpmn_props_ui::show(&ctx, &mut self.bpmn_props, &mut self.engine, self.page_index, selected.as_deref());
+            if let Some(id) = outcome.select {
+                self.selected = Some(id);
+                self.extra_selected.clear();
+            }
+            if outcome.changed {
+                self.status = i18n::tr("bpmnprops.saved");
+            }
+        }
+        if self.bpmn_performers.open {
+            let selected = self.selected.clone();
+            let outcome = bpmn_performers_ui::show(&ctx, &mut self.bpmn_performers, &mut self.engine, self.page_index, selected.as_deref());
+            if outcome.changed {
+                self.status = i18n::tr("bpmnperformers.saved");
+            }
+        }
+        if self.bpmn_calendars.open {
+            let outcome = bpmn_calendars_ui::show(&ctx, &mut self.bpmn_calendars, &mut self.engine, self.page_index);
+            if outcome.changed {
+                self.status = i18n::tr("bpmncalendars.saved");
+            }
+        }
+        if self.model_docs.open {
+            model_docs_ui::show(&ctx, &mut self.model_docs, &self.engine);
         }
         if self.page_setup_open {
             let mut open = true;
@@ -25069,6 +26538,18 @@ impl LayoutCraftApp {
                 self.simulate.open = true;
                 self.simulate.refresh(&self.engine, self.page_index);
             }
+            Some(Action::BpmnDocs) => {
+                self.bpmn_docs.open = true;
+            }
+            Some(Action::BpmnProps) => {
+                self.bpmn_props.open = true;
+            }
+            Some(Action::BpmnPerformers) => {
+                self.bpmn_performers.open = true;
+            }
+            Some(Action::BpmnCalendars) => {
+                self.bpmn_calendars.open = true;
+            }
             Some(Action::ZoomIn) => {
                 self.zoom = (self.zoom * 1.25).min(16.0);
                 self.fit_pending = false;
@@ -25352,6 +26833,14 @@ enum Action {
     CheckProcess,
     /// Process > Simulate: the process simulation of the shown page (docs/79-simulation.md).
     Simulate,
+    /// Show the BPMN documentation and extended attribute window.
+    BpmnDocs,
+    /// Show the dedicated BPMN element properties and transform window.
+    BpmnProps,
+    /// Show the BPMN performers and resources window.
+    BpmnPerformers,
+    /// Show the BPMN simulation calendars window.
+    BpmnCalendars,
     Compare,
     Reports,
     Borders,

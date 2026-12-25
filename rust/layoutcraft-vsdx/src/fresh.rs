@@ -104,13 +104,19 @@ pub fn write_fresh_document_with_media(
         "visio/_rels/document.xml.rels".to_string(),
         "<?xml version='1.0' encoding='utf-8' standalone='yes'?><Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='rId1' Type='http://schemas.microsoft.com/visio/2010/relationships/masters' Target='masters/masters.xml'/><Relationship Id='rId2' Type='http://schemas.microsoft.com/visio/2010/relationships/pages' Target='pages/pages.xml'/><Relationship Id='rId3' Type='http://schemas.microsoft.com/visio/2010/relationships/windows' Target='windows.xml'/><Relationship Id='rId4' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme' Target='theme/theme1.xml'/></Relationships>".as_bytes().to_vec(),
     );
-    entries.insert(
-        "_rels/.rels".to_string(),
-        "<?xml version='1.0' encoding='utf-8' standalone='yes'?><Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='rId1' Type='http://schemas.microsoft.com/visio/2010/relationships/document' Target='visio/document.xml'/><Relationship Id='rId2' Type='http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties' Target='docProps/core.xml'/><Relationship Id='rId3' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties' Target='docProps/app.xml'/></Relationships>".as_bytes().to_vec(),
-    );
+    let mut root_rels = String::from("<?xml version='1.0' encoding='utf-8' standalone='yes'?><Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='rId1' Type='http://schemas.microsoft.com/visio/2010/relationships/document' Target='visio/document.xml'/><Relationship Id='rId2' Type='http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties' Target='docProps/core.xml'/><Relationship Id='rId3' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties' Target='docProps/app.xml'/>");
     let mut content_types = String::from(
         "<?xml version='1.0' encoding='utf-8' standalone='yes'?><Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'><Default Extension='rels' ContentType='application/vnd.openxmlformats-package.relationships+xml'/><Default Extension='xml' ContentType='application/xml'/><Override PartName='/visio/document.xml' ContentType='application/vnd.ms-visio.drawing.main+xml'/><Override PartName='/visio/masters/masters.xml' ContentType='application/vnd.ms-visio.masters+xml'/><Override PartName='/visio/pages/pages.xml' ContentType='application/vnd.ms-visio.pages+xml'/><Override PartName='/visio/windows.xml' ContentType='application/vnd.ms-visio.windows+xml'/><Override PartName='/visio/theme/theme1.xml' ContentType='application/vnd.openxmlformats-officedocument.theme+xml'/><Override PartName='/docProps/core.xml' ContentType='application/vnd.openxmlformats-package.core-properties+xml'/><Override PartName='/docProps/app.xml' ContentType='application/vnd.openxmlformats-officedocument.extended-properties+xml'/>",
     );
+    if let Some(metadata) = document.extra.get(crate::bpmnmeta::EXTRA_KEY) {
+        if let Ok(bytes) = serde_json::to_vec(metadata) {
+            entries.insert(crate::bpmnmeta::PART.to_string(), bytes);
+            content_types.push_str(&format!("<Override PartName='/{0}' ContentType='{1}'/>", crate::bpmnmeta::PART, crate::bpmnmeta::CONTENT_TYPE));
+            root_rels.push_str(&format!("<Relationship Id='rId4' Type='{0}' Target='{1}'/>", crate::bpmnmeta::REL_TYPE, crate::bpmnmeta::PART));
+        }
+    }
+    root_rels.push_str("</Relationships>");
+    entries.insert("_rels/.rels".to_string(), root_rels.into_bytes());
     for (extension, media_type) in &media_defaults {
         content_types.push_str(&format!(
             "<Default Extension='{}' ContentType='{}'/>",

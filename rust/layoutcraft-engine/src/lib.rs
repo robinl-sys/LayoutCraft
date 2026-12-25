@@ -27,7 +27,21 @@ pub mod pdf;
 pub mod review;
 pub mod sharefile;
 pub mod bpmn;
+pub mod bpmn_calendars;
+pub mod bpmn_docs;
+pub mod bpmn_model_docs;
+pub mod bpmn_performers;
+pub mod bpmn_scenarios;
+mod bpmn_model_pdf;
+mod bpmn_calendars_engine;
+mod bpmn_performers_engine;
+mod bpmn_scenarios_engine;
+mod bpmn_docs_engine;
+mod bpmn_props_engine;
+mod bpmn_visio_engine;
+mod bpmn_connections_engine;
 pub mod simulation;
+pub mod bpsim;
 pub mod mermaid;
 pub mod mermaid_export;
 pub mod graph_export;
@@ -3903,6 +3917,9 @@ impl Engine {
                         if c.resolved {
                             entry["resolved"] = serde_json::json!(true);
                         }
+                        if let Some(category) = &c.category {
+                            entry["category"] = serde_json::json!(category);
+                        }
                         entry
                     })
                     .collect(),
@@ -3916,6 +3933,52 @@ impl Engine {
     pub fn edit_comment(&mut self, id: &str, text: Option<&str>, author: Option<(&str, &str)>, resolved: Option<bool>, now: &str) -> Result<(), String> {
         let package = self.package_ref()?;
         let bytes = layoutcraft_vsdx::comments::edit_comment(package, id, text, author, resolved, now).map_err(|e| e.to_string())?;
+        self.commit(bytes)
+    }
+
+    /// The user-defined comment categories of the drawing as a JSON array of names. Read-only.
+    pub fn comment_categories_json(&self) -> Result<String, String> {
+        let package = self.package.as_ref().ok_or("no document")?;
+        let list = layoutcraft_vsdx::comments::list_comment_categories(package).map_err(|e| e.to_string())?;
+        Ok(serde_json::to_string(&list).map_err(|e| e.to_string())?)
+    }
+
+    /// Add a comment category in ONE undo step; returns its trimmed name. A duplicate name (without case), an empty name or one
+    /// over 64 characters is refused and changes nothing.
+    pub fn add_comment_category(&mut self, name: &str) -> Result<String, String> {
+        let package = self.package_ref()?;
+        let (bytes, name) = layoutcraft_vsdx::comments::add_comment_category(package, name).map_err(|e| e.to_string())?;
+        self.commit(bytes)?;
+        Ok(name)
+    }
+
+    /// Rename comment category `from` to `to`, retagging its comments in ONE undo step.
+    pub fn rename_comment_category(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let package = self.package_ref()?;
+        let bytes = layoutcraft_vsdx::comments::rename_comment_category(package, from, to).map_err(|e| e.to_string())?;
+        self.commit(bytes)
+    }
+
+    /// Delete comment category `name` and clear its tag from its comments in ONE undo step.
+    pub fn delete_comment_category(&mut self, name: &str) -> Result<(), String> {
+        let package = self.package_ref()?;
+        let bytes = layoutcraft_vsdx::comments::delete_comment_category(package, name).map_err(|e| e.to_string())?;
+        self.commit(bytes)
+    }
+
+    /// Tag comment `id` with category `category` (a defined category) or clear its tag with None, in ONE undo step. Its edit date
+    /// does not change. A refused call changes nothing.
+    pub fn set_comment_category(&mut self, id: &str, category: Option<&str>) -> Result<(), String> {
+        let package = self.package_ref()?;
+        let bytes = layoutcraft_vsdx::comments::set_comment_category(package, id, category).map_err(|e| e.to_string())?;
+        self.commit(bytes)
+    }
+
+    /// Change what is given of comment `id` in ONE undo step: text, author and initials, resolved state and category (`Some(None)`
+    /// clears the tag; None leaves it). The edit date changes only when the text or author changes. A refused call writes nothing.
+    pub fn edit_comment_with_category(&mut self, id: &str, text: Option<&str>, author: Option<(&str, &str)>, resolved: Option<bool>, category: Option<Option<&str>>, now: &str) -> Result<(), String> {
+        let package = self.package_ref()?;
+        let bytes = layoutcraft_vsdx::comments::edit_comment_with_category(package, id, text, author, resolved, category, now).map_err(|e| e.to_string())?;
         self.commit(bytes)
     }
 

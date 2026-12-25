@@ -51,6 +51,24 @@ Each entry has:
   `layoutcraft-app`.
 - **Cross-repository sync points.** None.
 
+## 2026-12-24: changing the shape of a BPMN element lost its BPMN id and Shape Data
+
+- **Symptom.** After a BPMN-aware transform (for example a user task to a service task) the element exported as `Shape_<new shape id>` instead of its BPMN id, and its shape data (id, type, documentation, attributes) disappeared.
+- **Cause.** BPMN stencil instances are group shapes: `writer::apply_data_edit` inserts a new `Property` section before the closing `</Shape>`, which is after the child `<Shapes>` block. `replace::scan_own` only scanned the part of the shape before `<Shapes>`, so the old Shape Data section was not carried to the new master instance. Shape Data on plain shapes (the probe case) sat before `<Shapes>` and hid the bug.
+- **Fix or current state.** `replace.rs` scans both the part before `<Shapes>` and the outer shape's own tail after `</Shapes>`, so own `Property`, `User` and other kept sections there survive a master replacement.
+- **Check that would catch it.** `task_subprocess_call_activity_and_loop_transforms_keep_data_and_are_one_undo_step` and the other tests in `layoutcraft-engine/tests/bpmn_properties.rs` check that the BPMN id, exported model element and outgoing flow stay after a transform; `layoutcraft-vsdx`'s replace tests cover plain shapes.
+- **Cross-repository sync points.** None.
+- **Links.** [82 BPMN properties](82-bpmn-properties.md).
+
+## 2026-12-25: a BPMN data object collection lost its isCollection flag on export
+
+- **Symptom.** A data object mapped from Visio BPMN `BpmnCollection=1` (or selected as a collection master) exported as `<bpmn:dataObject>` without `isCollection="true"`, so re-importing showed a plain data object.
+- **Cause.** The page model kept `Spec::Data { collection: true }`, and the import read `object.common.attr("isCollection")`, but the BPMN export built the `DataObject`/`DataObjectReference` pair with an empty `Common` and never wrote the attribute.
+- **Fix or current state.** `export_bpmn` sets `isCollection="true"` on the `dataObject` when the page spec is a collection; XPDL export uses the same model and keeps it.
+- **Check that would catch it.** `visio_bpmn_shape_data_is_mapped_to_bpmn_shapes_and_connectors_in_one_undo_step` in `layoutcraft-engine/tests/visio_bpmn.rs` maps a collection data object, exports and reads it back; `xpdl_export` covers the XPDL model.
+- **Cross-repository sync points.** None.
+- **Links.** [91 Visio BPMN-stencil mapping](91-visio-bpmn-mapping.md).
+
 ## 2026-12-24: the Comments pane snapped back when dragged narrower
 
 - **Symptom.** Dragging the left edge of the Comments pane to make it narrower snaps back to a width set by the action buttons and

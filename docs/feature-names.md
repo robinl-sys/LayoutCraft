@@ -191,6 +191,36 @@ Simulate (Process tab command), Process Simulation (window title) and Scenario (
 the process on the page; command id `simulateProcess`. No distinctive name was found by reading; no register or common-use search was run
 for them (added 2026-12-24, section 5), so this is provisional and the labels are kept by the reading check only.
 "AI assistant (MCP)": MCP names a protocol we support (rule 3).
+Documentation (Process tab command, id `bpmnDocs`), Extended attributes and "BPMN Documentation and Attributes" (window title): ordinary
+descriptive words for authoring process and element documentation and typed attributes; no register or common-use search was run (added
+2026-12-24), so they are kept by the reading check only.
+Model documentation, Model elements (File page Export pane, 2026-12-24): ordinary descriptive words for the model-wide documentation HTML/Word/PDF and CSV/Excel exports; no register or common-use search was run, so they are kept by the reading check only.
+Model documentation pages and style, Pages and title..., Classic (serif) (Export pane wizard, 2026-12-24): ordinary descriptive words for choosing pages, title and style of the model-wide documentation; no register or common-use search was run, so they are kept by the reading check only.
+Model documentation (PDF) (Export pane, 2026-12-24): ordinary descriptive words for the model-wide PDF export; no register or common-use search was run, so it is kept by the reading check only.
+Elements (chosen of total), Elements on page, All elements, No elements, Hide elements (Export pane wizard, 2026-12-24): ordinary descriptive words for choosing per-page elements of the model-wide documentation; no register or common-use search was run, so they are kept by the reading check only.
+--publish-doc, publish.log (command line, 2026-12-24): ordinary descriptive words for batch documentation publishing; no register or common-use search was run, so they are kept by the reading check only.
+Load style file..., Use a built-in style (Export pane wizard, 2026-12-24): ordinary descriptive words for loading and clearing a user documentation style; no register or common-use search was run, so they are kept by the reading check only.
+XPDL (file format, 2026-12-25): the Workflow Management Coalition format name; the app says "reads XPDL 2.2 files" and makes no conformance claim (docs/87).
+Filter by, Categories..., Comment categories, No category, New category, All categories, Add category, Rename, Delete (Comments pane, 2026-12-25): ordinary descriptive words for comment categories and filtering; no register or common-use search was run, so they are kept by the reading check only.
+XPDL 2.2 (Export pane, 2026-12-25): the Workflow Management Coalition format name; the app says "XPDL 2.2" and makes no conformance claim (docs/89).
+Visio BPMN-stencil mapping, "Mapped ... Visio BPMN shape(s) and ... connector(s) to the BPMN stencil", "left as they are" (status line, 2026-12-25): ordinary descriptive words; Visio stays only in factual compatibility text, and no vendor stencil is shipped (docs/91).
+inclusive join, "waiting at an inclusive join" (simulation finding wording, 2026-12-25): ordinary descriptive words for an inclusive gateway join and the unfinished-token reason; no register or common-use search was run, so they are kept by the reading check only (docs/92).
+3 Resources, Resources, Capacity, Busy (min), Idle (min), Utilization, Acquisitions, Resource (Process > Simulate window and CSV, 2026-12-25): ordinary descriptive words for Level 3 resource analysis; no register or common-use search was run, so they are kept by the reading check only (docs/96).
+Resource count (Level 3), Fixed cost per resource, Hourly cost per resource, Fixed cost, Time cost, Total cost (Performers/Simulate windows and CSV, 2026-12-25): ordinary descriptive words for Level 3 resource settings and cost results; no register or common-use search was run, so they are kept by the reading check only (docs/97).
+Requirement group, alternative, quantity (`SIM_Resource` Shape Data syntax and simulation findings, 2026-12-25): ordinary descriptive words for Level 3 multiple resource requirements; no register or common-use search was run, so they are kept by the reading check only (docs/98).
+Std dev, Total (min), Total waiting time, Bottleneck, Bottleneck rank, Summary, Resource {name} ({id}), Waiting for the resource, Activities served, Hourly cost (Process > Simulate window, CSV and simulation findings, 2026-12-25): ordinary descriptive words for Level 3 statistics, bottleneck ranking and per-resource tabs; no register or common-use search was run, so they are kept by the reading check only (docs/99).
+4 Calendars, Available (min), Calendar, 24/7 (no calendar), Calendar (weekly availability) (Process > Simulate and Performers windows, CSV and simulation findings, 2026-12-25): ordinary descriptive words for Level 4 weekly resource calendars; no register or common-use search was run, so they are kept by the reading check only (docs/100).
+SIM_StartDate, Daily, Monthly, Yearly, Holidays, Closed (calendar start date and recurrence text, 2026-12-25): descriptive parameter and schema words for Level 4 dated calendars and holidays; no register or common-use search was run, so they are kept by the reading check only (docs/101).
+Calendar definition, default calendar, availability; `get_bpmn_calendars`, `define_bpmn_calendar`, `delete_bpmn_calendar`, `set_bpmn_default_calendar` (calendar metadata fields and MCP tools, 2026-12-25): descriptive words for named simulation calendars and their tool names; no register or common-use search was run, so they are kept by the reading check only (docs/102).
+Calendars, BPMN Calendars, Calendar definitions, New calendar, Delete calendar, Default calendar, Save calendar, Resource availability, Use default, Custom, Save assignments, No changes to save (Process > Calendars window, 2026-12-25): ordinary descriptive words for the calendar editor; no register or common-use search was run, so they are kept by the reading check only (docs/103).
+Scenario definition, override, replication, aggregate; `get_bpmn_scenarios`, `define_bpmn_scenario`, `duplicate_bpmn_scenario`, `delete_bpmn_scenario` (scenario metadata fields and MCP tools, 2026-12-25): descriptive words for named simulation scenarios and their tool names; no register or common-use search was run, so they are kept by the reading check only (docs/104).
+What-If, What-If Comparison, Base drawing, Left, Right, Changed, Changed cells, Sides, Compare, New scenario, Duplicate, Delete scenario (scenario tabs and comparison window, 2026-12-25): ordinary descriptive words for comparing two simulation scenarios side by side; no register or common-use search was run, so they are kept by the reading check only (docs/105).
+Read-only, Highlight problems on the diagram, Problem, error_shapes (read-only simulation view and missing-data highlights, 2026-12-25): ordinary descriptive words for a read-only result view and diagram markers; no register or common-use search was run, so they are kept by the reading check only (docs/106).
+Export Excel, Pre-run check (Check Process), Run anyway, to_csv, to_xlsx (results Excel export and pre-run check, 2026-12-25): ordinary descriptive words for a workbook export and a check before running; no register or common-use search was run, so they are kept by the reading check only (docs/107).
+BPSim, BPSimData, BpsimResource, BpsimCalendar, export_bpsim, import_bpsim_xml, import_bpsim, parse_bpsim, BPSim 1.0, BPSim 2.0, Import BPSim (BPSim XML read/write, `.bpm` BPSimData import, standalone import, resource settings, Scenario calendars and Export pane/MCP formats, 2026-12-25): standard interchange standard name and our API/format names; no register or common-use search was run; the BPSim name belongs to its standard body and is used descriptively with the CC BY 3.0 source recorded in docs/108; kept by the reading check only (docs/108, docs/110).
+BPMN Properties (Process tab command, id `bpmnProps`, and window title): ordinary descriptive words for the selected BPMN element's properties
+and transforms; no register or common-use search was run (added 2026-12-24), so it is kept by the reading check only.
+Performers (Process tab command, id `bpmnPerformers`, and window title "BPMN Performers"): ordinary descriptive words for the BPMN performer and resource definitions and assignments; no register or common-use search was run (added 2026-12-24), so they are kept by the reading check only.
 Stencil / master: `.vssx` stencil is a file-type word and stays in file-type contexts (rule 3). Where "stencil" or "master" names
 our own feature in a label (Shapes panel tooltips, "Shape source" lists), prefer `shape library` and `library shape`; evidence for
 the plain words was not collected, so this is **unclear: do not ship the Visio-specific wording until a Craft owner decides**.
@@ -218,6 +248,24 @@ and "unclear" rows.
 | Define Styles, Edit Points, Change Shape, Connection Point, Fit Curve | same | keep (ordinary words) |
 | Layers, Find, Group, Align, Distribute, Themes, Variants, Process, Verify, Reports and the rest of 3.15 | same | keep |
 | Simulate, Process Simulation, Scenario (ribbon, window, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| What-If, What-If Comparison, Base drawing, Left, Right, Changed, Changed cells, Sides, Compare (window, 2026-12-25) | same | keep (ordinary words; register searches not run) |
+| Read-only, Highlight problems on the diagram, Problem (window and drawing, 2026-12-25) | same | keep (ordinary words; register searches not run) |
+| Export Excel, Pre-run check (Check Process), Run anyway (window, 2026-12-25) | same | keep (ordinary words; register searches not run) |
+| BPSim, BPSimData, BPSim 1.0, BPSim 2.0 (engine interchange and Export pane, 2026-12-25) | standard name | keep (descriptive use of the standard's name; attribution recorded in docs/108) |
+| Start live run, Stop, Running..., Live run stopped, Live run finished (Process > Simulate window, 2026-12-25) | same | keep (ordinary descriptive words; register searches not run; docs/115) |
+| Documentation, Extended attributes, BPMN Documentation and Attributes (ribbon, window, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| BPMN Properties (ribbon, window, context menu, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| Performers (ribbon, window, context menu, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| Model documentation, Model elements (Export pane, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| Model documentation pages and style, Pages and title..., Classic (serif) (Export pane wizard, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| Model documentation (PDF) (Export pane, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| Elements (chosen of total), Elements on page, All elements, No elements, Hide elements (Export pane wizard, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| --publish-doc, publish.log (command line, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| Load style file..., Use a built-in style (Export pane wizard, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| XPDL (file format, 2026-12-25) | same | keep (format name; no conformance claim) |
+| Filter by, Categories..., Comment categories, No category, New category, All categories, Add category, Rename, Delete (Comments pane, 2026-12-25) | same | keep (ordinary words; register searches not run) |
+| XPDL 2.2 (Export pane, 2026-12-25) | same | keep (format name; no conformance claim) |
+| Visio BPMN-stencil mapping (status line, 2026-12-25) | same | keep (ordinary words; no register or common-use search run) |
 | Not in UI yet: Quick Shapes, Dynamic Grid, Data Graphics, SmartShapes, Key Tips, Tell me, Mini toolbar, Snap & Glue, Re-Layout Page, Auto Align & Space | Frequent Shapes, Live Alignment Guides, Data Visuals, (none), Key hints, Command Search, Floating Toolbar, Snap and Attach, Rearrange Page, Tidy Alignment and Spacing | do not use the Microsoft name |
 
 ## 5. Searches not run

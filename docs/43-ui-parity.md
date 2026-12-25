@@ -3,6 +3,9 @@
 > **Status:** planning document, written 2026-11-25, with rows and totals last recounted on 2026-12-18. All hour figures are **estimates**
 > (one developer, including a manual check in the app), not measurements. The Visio side was not re-checked after 2026-11-25.
 >
+> **Status refresh 2026-12-25 (v0.3.5 preparation):** the BPMN modelling, documentation and process simulation work in this
+> release adds no Visio command rows; the command totals stay the 2026-12-18 count (74 present, 25 partial, 27 missing).
+>
 > **Status refresh 2026-12-21 (against `main` at `518fd28`, v0.3.2):** since 0.3.0 the browser is the same egui app compiled to
 > WebAssembly; the JavaScript shell (`web/`) and the `layoutcraft-wasm` crate are gone ([71](71-browser-host.md)). The
 > **Browser column and the browser totals below describe that removed shell and are kept as history**: a command the app has

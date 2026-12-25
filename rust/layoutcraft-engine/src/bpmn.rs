@@ -4,7 +4,7 @@
 //!
 //! Without a diagram in the file the elements are laid out in layers, left to right; with one, the bounds of the diagram shapes are used. The routes
 //! of connectors are not taken from the file: a connector is glued to its two shapes and routed like any other connector of the editor.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use layoutcraft_bpmn::model::*;
 use layoutcraft_bpmn::notation::{self, DataKind, Spec};
@@ -12,6 +12,8 @@ use layoutcraft_bpmn::xml::{Attr, Element, Name};
 use layoutcraft_bpmn::{FindingKind, Report};
 use serde_json::{json, Value};
 
+use crate::bpmn_docs::{attribute_html, attribute_plain_text, documentation_plain, render_documentation_html, AttributeDef};
+use crate::bpmn_performers::{PerformerDef, PerformerKind};
 use crate::Engine;
 
 const PX: f64 = 96.0;
@@ -41,7 +43,9 @@ impl BpmnImport {
 /// page stays deleted.
 pub(crate) struct BpmnSource {
     defs: Definitions,
-    drawn: HashSet<String>,
+    /// The elements drawn on each page the file was imported onto; an export of one page treats the other pages' elements as
+    /// not drawn on that page, so the source model keeps them (docs/85-bpmn-multipage.md).
+    pages: Vec<HashSet<String>>,
 }
 
 /// One thing to draw: a shape in pixels, y down, absolute on the page.
@@ -419,7 +423,7 @@ fn apply_details(defs: &mut Definitions, rows: &HashMap<String, HashMap<String, 
     }
 }
 
-fn node_type(node: &FlowNode) -> String {
+pub(crate) fn node_type(node: &FlowNode) -> String {
     match &node.kind {
         NodeKind::Task(kind, _) => kind.xml_name().to_string(),
         NodeKind::SubProcess(sub) => match sub.kind {
@@ -442,16 +446,50 @@ struct Index<'a> {
     lanes: HashMap<&'a str, &'a Lane>,
     data: HashMap<&'a str, (&'a str, Option<&'a str>, DataKind, bool)>,
     stores: HashMap<&'a str, Option<&'a str>>,
+    /// Process, activity and event data inputs/outputs (their names, kind and isCollection), by id.
+    io_data: HashMap<&'a str, (String, DataKind, bool)>,
     artifacts: HashMap<&'a str, &'a Artifact>,
     flows: Vec<(&'a str, &'a SequenceFlow)>,
 }
 
+fn collect_io<'a>(element: &'a Element, index: &mut Index<'a>) {
+    match element.name.local.as_str() {
+        "ioSpecification" => {
+            for child in element.elements() {
+                collect_io(child, index);
+            }
+        }
+        "dataInput" | "dataOutput" => {
+            if let Some(id) = element.attr("id") {
+                let kind = if element.name.local == "dataInput" { DataKind::Input } else { DataKind::Output };
+                let collection = element.attr("isCollection") == Some("true");
+                let name = element.attr("name").map(str::to_string).unwrap_or_else(|| id.to_string());
+                index.io_data.insert(id, (name, kind, collection));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn collect_content<'a>(content: &'a FlowContent, index: &mut Index<'a>, process_of: &mut HashMap<&'a str, &'a str>, owner: &'a str) {
+    for head in &content.head {
+        collect_io(head, index);
+    }
     for item in &content.items {
         match item {
             FlowItem::Node(node) => {
                 index.nodes.insert(&node.id, node);
                 process_of.insert(&node.id, owner);
+                if let Some(activity) = node.kind.activity() {
+                    for element in &activity.io {
+                        collect_io(element, index);
+                    }
+                }
+                if let NodeKind::Event(event) = &node.kind {
+                    for element in &event.io {
+                        collect_io(element, index);
+                    }
+                }
                 if let NodeKind::SubProcess(sub) = &node.kind {
                     collect_content(&sub.content, index, process_of, owner);
                 }
@@ -519,6 +557,9 @@ fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&st
             Some((Spec::Data { kind: *kind, collection: *collection }, name.unwrap_or_default().to_string(), "dataObject".to_string()))
         } else if let Some(name) = index.stores.get(target) {
             Some((Spec::DataStore, name.unwrap_or_default().to_string(), "dataStoreReference".to_string()))
+        } else if let Some((name, kind, collection)) = index.io_data.get(target) {
+            let type_name = if *kind == DataKind::Input { "dataInput" } else { "dataOutput" };
+            Some((Spec::Data { kind: *kind, collection: *collection }, name.clone(), type_name.to_string()))
         } else if let Some(artifact) = index.artifacts.get(target) {
             match artifact {
                 Artifact::TextAnnotation { text, .. } => Some((Spec::TextAnnotation, text.clone(), "textAnnotation".to_string())),
@@ -534,13 +575,26 @@ fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&st
             plan.items.push(Item { id: target.to_string(), type_name, spec, rect, name, label_rect });
         }
     }
-    // what the diagram does not show is not drawn: say which (only the processes of this diagram's collaboration)
-    let diagram_processes: HashSet<&str> = defs
-        .collaborations()
-        .filter(|collaboration| diagram.plane.bpmn_element.as_deref() == Some(collaboration.id.as_str()))
-        .flat_map(|collaboration| collaboration.participants.iter())
-        .filter_map(|participant| participant.process_ref.as_deref())
-        .collect();
+    // what the diagram does not show is not drawn: say which (only the processes of this diagram: a collaboration's participants,
+    // or the process the diagram plane names; a single-process diagram must not report another process's elements as hidden)
+    let shown = diagram.plane.bpmn_element.as_deref();
+    let mut diagram_processes: HashSet<&str> = HashSet::new();
+    if let Some(shown) = shown {
+        if defs.collaborations().any(|collaboration| collaboration.id == shown) {
+            for collaboration in defs.collaborations().filter(|collaboration| collaboration.id == shown) {
+                for participant in &collaboration.participants {
+                    if let Some(process_ref) = participant.process_ref.as_deref() {
+                        diagram_processes.insert(process_ref);
+                    }
+                }
+            }
+        } else if defs.processes().any(|process| process.id == shown) {
+            diagram_processes.insert(shown);
+        } else if let Some(owner) = process_of.get(shown) {
+            // a diagram of a sub-process belongs to its process; the hidden nodes listed are those of that process
+            diagram_processes.insert(owner);
+        }
+    }
     let mut hidden: Vec<&str> = index
         .nodes
         .keys()
@@ -561,17 +615,48 @@ fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&st
         .filter_map(|item| if let DiItem::Shape(shape) = item { shape.bpmn_element.as_deref().map(|element| (shape.id.as_str(), element)) } else { None })
         .collect();
     // a data association's ends are declared on its activity; the diagram edge usually does not repeat them
-    let mut data_ends: HashMap<&str, (&str, &str)> = HashMap::new();
-    for (&activity_id, node) in &index.nodes {
-        let Some(activity) = node.kind.activity() else { continue };
-        for input in &activity.data_inputs {
-            if let (Some(id), Some(source)) = (input.id.as_deref(), input.sources.first()) {
-                data_ends.insert(id, (source.as_str(), activity_id));
+    let mut data_ends: HashMap<&str, (String, String)> = HashMap::new();
+    for (&node_id, node) in &index.nodes {
+        if let Some(activity) = node.kind.activity() {
+            for input in &activity.data_inputs {
+                if let (Some(id), Some(source)) = (input.id.as_deref(), input.sources.first()) {
+                    data_ends.insert(id, (source.to_string(), node_id.to_string()));
+                }
+            }
+            for output in &activity.data_outputs {
+                if let (Some(id), Some(target)) = (output.id.as_deref(), output.target.as_deref()) {
+                    data_ends.insert(id, (node_id.to_string(), target.to_string()));
+                }
             }
         }
-        for output in &activity.data_outputs {
-            if let (Some(id), Some(target)) = (output.id.as_deref(), output.target.as_deref()) {
-                data_ends.insert(id, (activity_id, target));
+        // data associations of events are raw io elements: a data input comes from the data element and enters the event, an
+        // output leaves the event and goes to the data element
+        if let NodeKind::Event(event) = &node.kind {
+            for element in &event.io {
+                let is_input = element.name.local == "dataInputAssociation";
+                let is_output = element.name.local == "dataOutputAssociation";
+                if !is_input && !is_output {
+                    continue;
+                }
+                let Some(id) = element.attr("id") else { continue };
+                let mut sources = Vec::new();
+                let mut targets = Vec::new();
+                for child in element.elements() {
+                    match child.name.local.as_str() {
+                        "sourceRef" => sources.push(child.text().trim().to_string()),
+                        "targetRef" => targets.push(child.text().trim().to_string()),
+                        _ => {}
+                    }
+                }
+                if is_input {
+                    for source in sources.iter().filter(|source| !source.is_empty()) {
+                        data_ends.insert(id, (source.clone(), node_id.to_string()));
+                    }
+                } else {
+                    for target in targets.iter().filter(|target| !target.is_empty()) {
+                        data_ends.insert(id, (node_id.to_string(), target.clone()));
+                    }
+                }
             }
         }
     }
@@ -586,7 +671,7 @@ fn plan_from_diagram(defs: &Definitions, index: &Index, process_of: &HashMap<&st
             Some((LinkKind::Message, ends(&flow.source_ref, &flow.target_ref), flow.name.clone().unwrap_or_default()))
         } else if let Some(Artifact::Association { source_ref, target_ref, .. }) = index.artifacts.get(target) {
             Some((LinkKind::Association, ends(source_ref, target_ref), String::new()))
-        } else if let Some(&(from, to)) = data_ends.get(target) {
+        } else if let Some((from, to)) = data_ends.get(target) {
             Some((LinkKind::DataAssociation, ends(from, to), String::new()))
         } else {
             // a data association of an event (or a conversation or choreography link): its ends are the diagram shapes the edge names
@@ -870,6 +955,13 @@ fn layers(count: usize, edges: &[(usize, usize)]) -> Vec<usize> {
     layer
 }
 
+fn read_xpdl_import(bytes: &[u8]) -> Result<(Definitions, Report, crate::bpmn_docs::BpmnMeta, HashMap<String, Vec<(String, String)>>, Vec<String>), String> {
+    let (mut defs, report) = layoutcraft_bpmn::xpdl::read_xpdl(bytes).map_err(|error| error.to_string())?;
+    let mut notes = Vec::new();
+    let imported = crate::bpmn_docs_engine::extract_from_defs(&mut defs, &mut notes);
+    Ok((defs, report, imported.meta, imported.rows, notes))
+}
+
 impl Engine {
     /// Draw the BPMN 2.0 file `bytes` as a NEW drawing (a page called `name`) and say what was repaired, not understood or not drawn.
     /// A Bizagi `.bpm` file is recognised by its content (a ZIP with ModelInfo.xml and a `.diag` archive) and read with the read-only
@@ -891,15 +983,61 @@ impl Engine {
     }
 
     fn import_bpmn_with(&mut self, bytes: &[u8], name: &str, template_page: Option<(f64, f64)>, load: Option<&mut dyn FnMut(&str) -> Result<Vec<u8>, String>>) -> Result<BpmnImport, String> {
-        let (mut defs, report) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
-            layoutcraft_bpmn::bizagi::read_bpm(bytes).map_err(|e| e.to_string())?
+        let (mut defs, report, docs_meta, extra_rows, docs_notes) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
+            let (defs, report, raw, bpsim_parts) = layoutcraft_bpmn::bizagi::read_bpm_with_parts(bytes).map_err(|e| e.to_string())?;
+            let mut notes = Vec::new();
+            let mut meta = crate::bpmn_docs_engine::meta_from_bpm(&defs, raw, &mut notes);
+            let mut extra_rows: HashMap<String, Vec<(String, String)>> = HashMap::new();
+            if !bpsim_parts.is_empty() {
+                let known = crate::bpsim::definitions_element_ids(&defs);
+                let imported = crate::bpsim::bpsim_parts_import(&bpsim_parts, &known, &mut notes);
+                for (element, rows) in imported.base_rows {
+                    extra_rows.entry(element).or_default().extend(rows);
+                }
+                meta.scenarios.extend(imported.scenarios);
+                if !imported.resources.is_empty() {
+                    crate::bpsim::apply_bpsim_resources_to_meta(&mut meta, &imported.resources, &mut notes);
+                }
+                if !imported.calendars.is_empty() {
+                    crate::bpsim::apply_bpsim_calendars_to_meta(&mut meta, &imported.calendars, &mut notes);
+                }
+            }
+            (defs, report, meta, extra_rows, notes)
+        } else if layoutcraft_bpmn::xpdl::looks_like_xpdl(bytes) {
+            read_xpdl_import(bytes)?
         } else {
-            layoutcraft_bpmn::read(bytes).map_err(|e| e.to_string())?
+            let (mut defs, report) = layoutcraft_bpmn::read(bytes).map_err(|e| e.to_string())?;
+            let mut notes = Vec::new();
+            let imported = crate::bpmn_docs_engine::extract_from_defs(&mut defs, &mut notes);
+            (defs, report, imported.meta, imported.rows, notes)
         };
         let mut import_notes = match load {
             Some(load) => layoutcraft_bpmn::imports::resolve(&mut defs, load),
             None => defs.imports.iter().map(|import| format!("The imported file \"{}\" was not read.", import.location)).collect(),
         };
+        self.import_parsed_bpmn(defs, report, docs_meta, extra_rows, docs_notes, name, template_page, import_notes)
+    }
+
+    /// Draw a plain XPDL 2.2 file as a NEW drawing (a page called `name`) with the BPMN stencil and report what was repaired, not
+    /// understood or not imported. Read-only: the model is read in memory and can be saved in LayoutCraft's own formats or as `.bpmn`;
+    /// nothing writes XPDL. Files that are not XPDL 2.2 (BPMN 2.0 XML, a `.bpm` ZIP, older XPDL namespaces, other XML) are refused.
+    pub fn import_xpdl(&mut self, bytes: &[u8], name: &str) -> Result<BpmnImport, String> {
+        let (defs, report, docs_meta, extra_rows, docs_notes) = read_xpdl_import(bytes)?;
+        let import_notes = defs.imports.iter().map(|import| format!("The imported file \"{}\" was not read.", import.location)).collect();
+        self.import_parsed_bpmn(defs, report, docs_meta, extra_rows, docs_notes, name, None, import_notes)
+    }
+
+    fn import_parsed_bpmn(
+        &mut self,
+        mut defs: Definitions,
+        report: Report,
+        docs_meta: crate::bpmn_docs::BpmnMeta,
+        extra_rows: HashMap<String, Vec<(String, String)>>,
+        mut docs_notes: Vec<String>,
+        name: &str,
+        template_page: Option<(f64, f64)>,
+        mut import_notes: Vec<String>,
+    ) -> Result<BpmnImport, String> {
         let mut index = Index::default();
         let mut process_of: HashMap<&str, &str> = HashMap::new();
         for process in defs.processes() {
@@ -910,10 +1048,17 @@ impl Engine {
                 index.participants.insert(&participant.id, participant);
             }
         }
-        let details = details_of(&defs);
-        let shape_data = properties_of(&defs);
+        let mut details = details_of(&defs);
+        for (id, rows) in crate::bpmn_docs_engine::documentation_rows(&defs) {
+            details.entry(id).or_default().extend(rows);
+        }
+        let mut shape_data = properties_of(&defs);
+        for (id, rows) in extra_rows {
+            shape_data.entry(id).or_default().extend(rows);
+        }
         let mut base_losses = report_lines(&report);
         base_losses.append(&mut import_notes);
+        base_losses.extend(docs_notes);
         let multiple = defs.diagrams.len() > 1;
         let plans: Vec<(String, Plan)> = if defs.diagrams.is_empty() {
             let mut plan = plan_without_diagram(&defs);
@@ -946,15 +1091,16 @@ impl Engine {
             }
             return Err(format!("The file has nothing to draw.{}", if base_losses.is_empty() { String::new() } else { format!(" ({})", base_losses.join(" ")) }));
         }
-        let mut drawn: HashSet<String> = HashSet::new();
+        let mut drawn_pages: Vec<HashSet<String>> = Vec::new();
         let mut shapes = 0usize;
         let mut connectors = 0usize;
         let mut made_pages = 0usize;
         let mut losses = Vec::new();
         let mut placed = Landed::default();
         for (page_index, (page_name, plan)) in plans.iter().enumerate() {
-            drawn.extend(plan.items.iter().map(|item| item.id.clone()));
+            let mut drawn: HashSet<String> = plan.items.iter().map(|item| item.id.clone()).collect();
             drawn.extend(plan.links.iter().map(|link| link.id.clone()));
+            drawn_pages.push(drawn);
             let mut page_losses = if page_index == 0 { std::mem::take(&mut base_losses) } else { Vec::new() };
             let page_name = if made_pages == 0 { page_name.clone() } else { self.unique_page_name(page_name) };
             let page_notes: Vec<String> = if multiple { plan.notes.iter().map(|note| format!("Page \"{page_name}\": {note}")).collect() } else { plan.notes.clone() };
@@ -966,10 +1112,53 @@ impl Engine {
             made_pages += 1;
         }
         self.link_drill_down(&defs, &placed, &mut losses)?;
+        // remember the process id on the drawing so a later export (after saving and reopening) keeps it, and with it the process documentation
+        let mut wrote_process_id: HashSet<(usize, String)> = HashSet::new();
+        for collaboration in defs.collaborations() {
+            for participant in &collaboration.participants {
+                if let (Some(process_ref), Some((page, shape))) = (&participant.process_ref, placed.shapes.get(&participant.id)) {
+                    if wrote_process_id.insert((*page, shape.clone())) {
+                        self.data_row(*page, shape, "BPMN_ProcessId", process_ref)?;
+                    }
+                }
+            }
+        }
+        for process in defs.processes() {
+            fn first_id(content: &FlowContent) -> Option<String> {
+                for item in &content.items {
+                    match item {
+                        FlowItem::Node(node) => {
+                            if let NodeKind::SubProcess(sub) = &node.kind {
+                                if let Some(id) = first_id(&sub.content) {
+                                    return Some(id);
+                                }
+                            }
+                            return Some(node.id.clone());
+                        }
+                        FlowItem::Flow(flow) => return Some(flow.id.clone()),
+                        FlowItem::DataObject(object) => return Some(object.id.clone()),
+                        FlowItem::DataObjectReference(reference) | FlowItem::DataStoreReference(reference) => return Some(reference.id.clone()),
+                        FlowItem::Artifact(artifact) => return Some(artifact.id().to_string()),
+                        FlowItem::Other(_) => {}
+                    }
+                }
+                None
+            }
+            if let Some(id) = first_id(&process.content) {
+                if let Some((page, shape)) = placed.shapes.get(&id) {
+                    if wrote_process_id.insert((*page, shape.clone())) {
+                        self.data_row(*page, shape, "BPMN_ProcessId", &process.id)?;
+                    }
+                }
+            }
+        }
         if made_pages > 1 {
             losses.push(format!("The file has {made_pages} diagram pages; each was drawn on its own page."));
         }
-        self.bpmn_source = Some(BpmnSource { defs, drawn });
+        if !docs_meta.is_empty() {
+            self.write_bpmn_meta(&docs_meta, false)?;
+        }
+        self.bpmn_source = Some(BpmnSource { defs, pages: drawn_pages });
         Ok(BpmnImport { page: 0, pages: made_pages, shapes, connectors, losses })
     }
 
@@ -1139,7 +1328,18 @@ impl Engine {
                 }
             };
             let style = match link.kind {
-                LinkKind::Sequence => json!({"endArrow": 4}),
+                LinkKind::Sequence => {
+                    // the default flow carries the slash at its start, one with a condition the hollow diamond (BP-77)
+                    let details = plan.details.get(&link.id).map(Vec::as_slice).unwrap_or(&[]);
+                    let is_default = details.iter().any(|(name, value)| *name == "BPMN_Default" && value.trim().eq_ignore_ascii_case("true"));
+                    let has_condition = details.iter().any(|(name, value)| *name == "BPMN_Condition" && !value.trim().is_empty());
+                    let begin = match notation::flow_marker(is_default, has_condition) {
+                        notation::FlowMarker::None => 0,
+                        notation::FlowMarker::DefaultSlash => 9,
+                        notation::FlowMarker::ConditionalDiamond => 22,
+                    };
+                    json!({"endArrow": 4, "beginArrow": begin})
+                }
                 LinkKind::Message => json!({"pattern": 2, "beginArrow": 20, "endArrow": 14}),
                 LinkKind::Association => json!({"pattern": 3, "endArrow": 0}),
                 LinkKind::DataAssociation => json!({"pattern": 3, "endArrow": 1}),
@@ -1216,12 +1416,14 @@ pub struct BpmnDocumentation {
     pub csv: String,
     /// The elements table as an Excel workbook.
     pub xlsx: Vec<u8>,
-    /// The page's name, and the table's rows, for `bpmn_documentation_docx`.
-    title: String,
-    rows: Vec<ElementRow>,
-    processes: Vec<String>,
+    /// The page's name, and the table's rows, for `bpmn_documentation_docx` and the model-wide document.
+    pub(crate) title: String,
+    pub(crate) rows: Vec<ElementRow>,
+    pub(crate) processes: Vec<String>,
     /// What the page cannot say as BPMN, carried over from the export.
     pub notes: Vec<String>,
+    /// The attribute definitions the elements table has columns for, in definition order.
+    pub(crate) attributes: Vec<AttributeDef>,
 }
 
 /// One finding of `check_bpmn`.
@@ -1258,35 +1460,95 @@ pub fn issues_to_csv(issues: &[BpmnIssue], page: &str) -> String {
     rows.iter().map(|r| r.iter().map(|f| field(f)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n") + "\r\n"
 }
 
+pub(crate) fn csv_field(value: &str) -> String {
+    let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
+    if value.contains(['"', ',', '\r', '\n']) {
+        format!("\"{guard}{}\"", value.replace('"', "\"\""))
+    } else {
+        format!("{guard}{value}")
+    }
+}
+
+pub(crate) fn column_letters(mut index: usize) -> String {
+    let mut out = String::new();
+    loop {
+        out.insert(0, (b'A' + (index % 26) as u8) as char);
+        if index < 26 {
+            return out;
+        }
+        index = index / 26 - 1;
+    }
+}
+
 /// The elements table of the process documentation as CSV (RFC 4180), for a spreadsheet: one row per flow node and sequence flow,
 /// with plain-text names, documentation joined by line breaks. A cell that a spreadsheet would read as a formula gets a leading `'`.
-fn elements_to_csv(rows: &[ElementRow]) -> String {
-    fn field(value: &str) -> String {
-        let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
-        if value.contains(['"', ',', '\r', '\n']) {
-            format!("\"{guard}{}\"", value.replace('"', "\"\""))
-        } else {
-            format!("{guard}{value}")
-        }
+fn performer_label(def: &PerformerDef) -> String {
+    let kind = match def.kind {
+        PerformerKind::Role => "Role",
+        PerformerKind::Entity => "Entity",
+    };
+    format!("{} ({kind})", def.name.trim())
+}
+
+fn performer_labels(ids: &[String], definitions: &HashMap<&str, &PerformerDef>) -> Vec<String> {
+    ids.iter().filter_map(|id| definitions.get(id.as_str())).map(|def| performer_label(def)).collect()
+}
+
+fn elements_to_csv(rows: &[ElementRow], defs: &[AttributeDef]) -> String {
+    let any_performers = rows.iter().any(|row| !row.performers.is_empty());
+    let mut head: Vec<String> = ["Name", "Type", "Pool / lane", "Documentation"].iter().map(|name| name.to_string()).collect();
+    if any_performers {
+        head.push("Performers".to_string());
     }
-    let mut lines = vec!["Name,Type,Pool / lane,Documentation".to_string()];
+    head.extend(defs.iter().map(|def| csv_field(def.name.trim())));
+    let mut lines = vec![head.join(",")];
     for row in rows {
-        lines.push([&row.name, &row.kind, &row.place, &row.documentation.join("\n")].map(|value| field(value)).join(","));
+        let mut cells = vec![row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")];
+        if any_performers {
+            cells.push(row.performers.join(", "));
+        }
+        cells.extend(row.attributes.iter().map(|(_, plain, _)| plain.clone()));
+        lines.push(cells.iter().map(|value| csv_field(value)).collect::<Vec<_>>().join(","));
     }
     lines.join("\r\n") + "\r\n"
 }
 
 /// The elements table as an Excel workbook (`.xlsx`, one sheet "Elements", text cells only, so nothing in it is a formula).
-fn elements_to_xlsx(rows: &[ElementRow]) -> Result<Vec<u8>, String> {
+fn elements_to_xlsx(rows: &[ElementRow], defs: &[AttributeDef]) -> Result<Vec<u8>, String> {
     // a cell holds at most 32767 characters
     let escape = |text: &str| escape_html(&xml_text(text).chars().take(32_767).collect::<String>());
-    let mut table = vec![["Name", "Type", "Pool / lane", "Documentation"].map(str::to_string)];
-    table.extend(rows.iter().map(|row| [row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")]));
-    let mut sheet = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols><col min=\"1\" max=\"1\" width=\"32\" customWidth=\"1\"/><col min=\"2\" max=\"3\" width=\"24\" customWidth=\"1\"/><col min=\"4\" max=\"4\" width=\"60\" customWidth=\"1\"/></cols><sheetData>");
+    let any_performers = rows.iter().any(|row| !row.performers.is_empty());
+    let mut head: Vec<String> = ["Name", "Type", "Pool / lane", "Documentation"].iter().map(|name| name.to_string()).collect();
+    if any_performers {
+        head.push("Performers".to_string());
+    }
+    head.extend(defs.iter().map(|def| def.name.trim().to_string()));
+    let mut table = vec![head];
+    for row in rows {
+        let mut cells = vec![row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")];
+        if any_performers {
+            cells.push(row.performers.join(", "));
+        }
+        cells.extend(row.attributes.iter().map(|(_, plain, _)| plain.clone()));
+        table.push(cells);
+    }
+    let width = |column: usize| -> usize {
+        match column {
+            0 => 32,
+            1 | 2 => 24,
+            3 => 60,
+            _ => 32,
+        }
+    };
+    let mut sheet = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols>");
+    for column in 0..table[0].len() {
+        sheet.push_str(&format!("<col min=\"{}\" max=\"{}\" width=\"{}\" customWidth=\"1\"/>", column + 1, column + 1, width(column)));
+    }
+    sheet.push_str("</cols><sheetData>");
     for (r, cells) in table.iter().enumerate() {
         sheet.push_str(&format!("<row r=\"{}\">", r + 1));
         for (c, text) in cells.iter().enumerate() {
-            sheet.push_str(&format!("<c r=\"{}{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>", ['A', 'B', 'C', 'D'][c], r + 1, escape(text)));
+            sheet.push_str(&format!("<c r=\"{}{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>", column_letters(c), r + 1, escape(text)));
         }
         sheet.push_str("</row>");
     }
@@ -1304,7 +1566,7 @@ fn elements_to_xlsx(rows: &[ElementRow]) -> Result<Vec<u8>, String> {
 }
 
 /// The terms both process documents explain.
-const GLOSSARY: [(&str, &str); 8] = [
+pub(crate) const GLOSSARY: [(&str, &str); 8] = [
     ("Pool (participant)", "A participant of a collaboration: the container of a process; a black box pool has no process shown."),
     ("Lane", "A division inside a pool grouping the work of one role or area."),
     ("Event", "Something that happens during a process: start, intermediate, end or boundary."),
@@ -1316,10 +1578,10 @@ const GLOSSARY: [(&str, &str); 8] = [
 ];
 
 /// The collaborations, pools and processes of `defs` as plain lines for the Word document.
-fn process_lines(defs: &layoutcraft_bpmn::model::Definitions) -> Vec<String> {
+fn process_lines(defs: &layoutcraft_bpmn::model::Definitions, performers: &HashMap<String, Vec<String>>) -> Vec<String> {
     let named = |name: &Option<String>, id: &str| name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.to_string());
     let with = |line: String, common: &layoutcraft_bpmn::model::Common| {
-        let docs: Vec<&str> = common.documentation.iter().map(|d| d.text.trim()).filter(|t| !t.is_empty()).collect();
+        let docs: Vec<String> = common.documentation.iter().map(|d| documentation_plain(d.text.trim())).filter(|t| !t.trim().is_empty()).collect();
         if docs.is_empty() { line } else { format!("{line} - {}", docs.join("\n")) }
     };
     let mut lines = Vec::new();
@@ -1331,7 +1593,11 @@ fn process_lines(defs: &layoutcraft_bpmn::model::Definitions) -> Vec<String> {
         }
     }
     for process in defs.processes() {
-        lines.push(with(format!("{} (process)", named(&process.name, &process.id)), &process.common));
+        let mut line = with(format!("{} (process)", named(&process.name, &process.id)), &process.common);
+        if let Some(names) = performers.get(&process.id).filter(|names| !names.is_empty()) {
+            line.push_str(&format!(" - Performers: {}", names.join(", ")));
+        }
+        lines.push(line);
     }
     if lines.is_empty() {
         lines.push("No process is shown on this page.".to_string());
@@ -1340,12 +1606,12 @@ fn process_lines(defs: &layoutcraft_bpmn::model::Definitions) -> Vec<String> {
 }
 
 /// `text` without the control characters XML 1.0 cannot hold.
-fn xml_text(text: &str) -> String {
+pub(crate) fn xml_text(text: &str) -> String {
     text.chars().filter(|c| matches!(c, '\t' | '\n' | '\r') || (*c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}'))).collect()
 }
 
 /// A ZIP package (an Office file) of the named parts.
-fn zip_parts<'a>(parts: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<Vec<u8>, String> {
+pub(crate) fn zip_parts<'a>(parts: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<Vec<u8>, String> {
     use std::io::Write;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -1358,7 +1624,7 @@ fn zip_parts<'a>(parts: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<Vec
 
 /// The process documentation as a Word document (`.docx`): title, processes, the picture of the page, elements table, notes, glossary.
 /// `picture` is a PNG with its size in pixels.
-fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[String], rows: &[ElementRow], notes: &[String]) -> Result<Vec<u8>, String> {
+fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[String], rows: &[ElementRow], notes: &[String], attrs: &[AttributeDef]) -> Result<Vec<u8>, String> {
     // lines of a text become line breaks inside one run
     let run = |text: &str, bold: bool| {
         let body = xml_text(text).split('\n').map(|line| format!("<w:t xml:space=\"preserve\">{}</w:t>", escape_html(line))).collect::<Vec<_>>().join("<w:br/>");
@@ -1382,14 +1648,38 @@ fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[S
     body.push_str(&format!("<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"1\" name=\"Diagram\" descr=\"The process diagram; its elements are listed in the table below\"/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"diagram.png\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId2\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"));
     body.push_str(&paragraph("Heading1", "Elements"));
     let borders: String = ["top", "left", "bottom", "right", "insideH", "insideV"].iter().map(|side| format!("<w:{side} w:val=\"single\" w:sz=\"4\" w:color=\"808080\"/>")).collect();
-    body.push_str(&format!("<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders>{borders}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"2300\"/><w:gridCol w:w=\"1800\"/><w:gridCol w:w=\"1800\"/><w:gridCol w:w=\"3460\"/></w:tblGrid>"));
-    let cells = |texts: [&str; 4], head: bool| {
+    let any_performers = rows.iter().any(|row| !row.performers.is_empty());
+    let widths: Vec<u32> = {
+        let mut widths = vec![1800, 1300, 1300, 1800];
+        if any_performers {
+            widths.push(1400);
+        }
+        if !attrs.is_empty() {
+            let used: u32 = widths.iter().sum();
+            let each = (9360u32.saturating_sub(used) / attrs.len() as u32).max(600);
+            widths.extend(std::iter::repeat_n(each, attrs.len()));
+        }
+        widths
+    };
+    let grid: String = widths.iter().map(|width| format!("<w:gridCol w:w=\"{width}\"/>")).collect();
+    body.push_str(&format!("<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders>{borders}</w:tblBorders></w:tblPr><w:tblGrid>{grid}</w:tblGrid>"));
+    let cells = |texts: &[String], head: bool| {
         let cells: String = texts.iter().map(|text| format!("<w:tc><w:p>{}</w:p></w:tc>", run(text, head))).collect();
         format!("<w:tr>{}{cells}</w:tr>", if head { "<w:trPr><w:tblHeader/></w:trPr>" } else { "" })
     };
-    body.push_str(&cells(["Name", "Type", "Pool / lane", "Documentation"], true));
+    let mut head = vec!["Name".to_string(), "Type".to_string(), "Pool / lane".to_string(), "Documentation".to_string()];
+    if any_performers {
+        head.push("Performers".to_string());
+    }
+    head.extend(attrs.iter().map(|def| def.name.trim().to_string()));
+    body.push_str(&cells(&head, true));
     for row in rows {
-        body.push_str(&cells([&row.name, &row.kind, &row.place, &row.documentation.join("\n")], false));
+        let mut line = vec![row.name.clone(), row.kind.clone(), row.place.clone(), row.documentation.join("\n")];
+        if any_performers {
+            line.push(row.performers.join(", "));
+        }
+        line.extend(row.attributes.iter().map(|(_, plain, _)| plain.clone()));
+        body.push_str(&cells(&line, false));
     }
     body.push_str("</w:tbl>");
     if !notes.is_empty() {
@@ -1417,13 +1707,43 @@ fn documentation_to_docx(title: &str, picture: (&[u8], u32, u32), processes: &[S
     zip_parts(parts.iter().map(|(name, bytes)| (*name, bytes.as_slice())))
 }
 
-/// One row of the elements table: a flow node or a sequence flow, in plain text (not escaped).
+/// One row of the elements table: a flow node or a sequence flow, in plain text (not escaped) and safe HTML.
 #[derive(Debug, Clone, PartialEq)]
-struct ElementRow {
-    name: String,
-    kind: String,
-    place: String,
-    documentation: Vec<String>,
+pub(crate) struct ElementRow {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) place: String,
+    /// Plain-text documentation, one entry per documentation element.
+    pub(crate) documentation: Vec<String>,
+    /// Safe HTML of the documentation, ready for the page.
+    pub(crate) documentation_html: String,
+    /// Performer names with their kind, in assignment order; empty when the element has none.
+    pub(crate) performers: Vec<String>,
+    /// One (name, plain text, safe HTML) per attribute definition, in definition order; empty when there are no attributes.
+    pub(crate) attributes: Vec<(String, String, String)>,
+}
+
+fn element_attributes(id: &str, defs: &[AttributeDef], values: &HashMap<String, BTreeMap<String, String>>) -> Vec<(String, String, String)> {
+    let Some(own) = values.get(id) else {
+        return defs.iter().map(|def| (def.name.clone(), String::new(), String::new())).collect();
+    };
+    defs.iter()
+        .map(|def| {
+            let stored = own.get(&def.id).map(String::as_str).unwrap_or("");
+            (def.name.clone(), attribute_plain_text(def, stored), attribute_html(def, stored))
+        })
+        .collect()
+}
+
+fn html_documentation(common: &layoutcraft_bpmn::model::Common) -> String {
+    common
+        .documentation
+        .iter()
+        .map(|doc| render_documentation_html(doc.text.trim()))
+        .filter(|text| !text.trim().is_empty() && text.trim() != "<p></p>")
+        .collect::<Vec<_>>()
+        .join("<br>")
 }
 
 /// A shape of the page that shows a BPMN element.
@@ -1950,6 +2270,23 @@ impl Engine {
     pub fn bpmn_documentation(&self, page: usize) -> Result<BpmnDocumentation, String> {
         let exported = self.export_bpmn(page)?;
         let (defs, _report) = layoutcraft_bpmn::read(exported.text.as_bytes()).map_err(|e| e.to_string())?;
+        let docs_page = self.bpmn_docs_page(page)?;
+        let attr_defs = &docs_page.attributes;
+        let attr_values: HashMap<String, BTreeMap<String, String>> = docs_page.elements.iter().map(|element| (element.id.clone(), element.attributes.clone())).collect();
+        let performers_page = self.bpmn_performers_page(page)?;
+        let performer_defs: HashMap<&str, &PerformerDef> = performers_page.definitions.iter().map(|def| (def.id.as_str(), def)).collect();
+        let process_performers: HashMap<String, Vec<String>> = performers_page
+            .processes
+            .iter()
+            .map(|process| (process.id.clone(), performer_labels(&process.performers, &performer_defs)))
+            .filter(|(_, names)| !names.is_empty())
+            .collect();
+        let element_performers: HashMap<String, Vec<String>> = performers_page
+            .elements
+            .iter()
+            .map(|element| (element.id.clone(), performer_labels(&element.performers, &performer_defs)))
+            .filter(|(_, names)| !names.is_empty())
+            .collect();
         let title = self.document().and_then(|doc| doc.pages.get(page)).map(|p| p.name.clone()).unwrap_or_else(|| "Process".to_string());
         let svg = match self.svg(page, false) {
             Some(Ok(svg)) => {
@@ -1970,8 +2307,9 @@ impl Engine {
         for collaboration in defs.collaborations() {
             let name = format_collaboration(collaboration);
             html.push_str(&format!("<li><strong>{}</strong> (collaboration)", escape_html(&name)));
-            if let Some(doc) = documentation(&collaboration.common) {
-                html.push_str(&format!(" - {}", doc));
+            let doc = html_documentation(&collaboration.common);
+            if !doc.is_empty() {
+                html.push_str(&format!(" - {doc}"));
             }
             html.push_str("</li>\n");
             for participant in &collaboration.participants {
@@ -1980,8 +2318,9 @@ impl Engine {
                     Some(process_ref) => html.push_str(&format!("<li><strong>{}</strong> (pool) refers to process <code>{}</code>", escape_html(&name), escape_html(process_ref))),
                     None => html.push_str(&format!("<li><strong>{}</strong> (pool, black box: no process shown)", escape_html(&name))),
                 }
-                if let Some(doc) = documentation(&participant.common) {
-                    html.push_str(&format!(" - {}", doc));
+                let doc = html_documentation(&participant.common);
+                if !doc.is_empty() {
+                    html.push_str(&format!(" - {doc}"));
                 }
                 html.push_str("</li>\n");
             }
@@ -1993,8 +2332,12 @@ impl Engine {
             let name = process.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| process.id.clone());
             let pool = pool_of.get(process.id.as_str()).map(|p| format!(" in pool {}", escape_html(p))).unwrap_or_default();
             html.push_str(&format!("<li><strong>{}</strong> (process{}, id <code>{}</code>)", escape_html(&name), pool, escape_html(&process.id)));
-            if let Some(doc) = documentation(&process.common) {
-                html.push_str(&format!(" - {}", doc));
+            let doc = html_documentation(&process.common);
+            if !doc.is_empty() {
+                html.push_str(&format!(" - {doc}"));
+            }
+            if let Some(names) = process_performers.get(&process.id).filter(|names| !names.is_empty()) {
+                html.push_str(&format!(" - Performers: {}", escape_html(&names.join(", "))));
             }
             html.push_str("</li>\n");
         }
@@ -2004,14 +2347,28 @@ impl Engine {
         html.push_str(&svg);
         html.push_str("\n</div>\n");
 
-        html.push_str("<h2>Elements</h2>\n<table>\n<thead><tr><th>Name</th><th>Type</th><th>Pool / lane</th><th>Documentation</th></tr></thead>\n<tbody>\n");
-        let rows = element_rows(&defs, &pool_of);
+        let rows = element_rows(&defs, &pool_of, attr_defs, &attr_values, &element_performers);
+        let any_performers = rows.iter().any(|row| !row.performers.is_empty());
+        html.push_str("<h2>Elements</h2>\n<table>\n<thead><tr><th>Name</th><th>Type</th><th>Pool / lane</th><th>Documentation</th>");
+        if any_performers {
+            html.push_str("<th>Performers</th>");
+        }
+        for def in attr_defs {
+            html.push_str(&format!("<th>{}</th>", escape_html(def.name.trim())));
+        }
+        html.push_str("</tr></thead>\n<tbody>\n");
         for row in &rows {
-            let docs = row.documentation.iter().map(|text| escape_html(text)).collect::<Vec<_>>().join("<br>");
-            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n", escape_html(&row.name), escape_html(&row.kind), escape_html(&row.place), docs));
+            html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td>", escape_html(&row.name), escape_html(&row.kind), escape_html(&row.place), row.documentation_html));
+            if any_performers {
+                html.push_str(&format!("<td>{}</td>", escape_html(&row.performers.join(", "))));
+            }
+            for (_, _, attr_html) in &row.attributes {
+                html.push_str(&format!("<td>{attr_html}</td>"));
+            }
+            html.push_str("</tr>\n");
         }
         if rows.is_empty() {
-            html.push_str("<tr><td colspan=\"4\">No flow nodes or sequence flows are shown on this page.</td></tr>\n");
+            html.push_str(&format!("<tr><td colspan=\"{}\">No flow nodes or sequence flows are shown on this page.</td></tr>\n", 4 + usize::from(any_performers) + attr_defs.len()));
         }
         html.push_str("</tbody>\n</table>\n");
 
@@ -2028,7 +2385,7 @@ impl Engine {
             html.push_str(&format!("<dt><strong>{}</strong></dt><dd>{}</dd>\n", escape_html(term), escape_html(meaning)));
         }
         html.push_str("</dl>\n</body>\n</html>\n");
-        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows), xlsx: elements_to_xlsx(&rows)?, notes: exported.notes, title, rows, processes: process_lines(&defs) })
+        Ok(BpmnDocumentation { html, csv: elements_to_csv(&rows, attr_defs), xlsx: elements_to_xlsx(&rows, attr_defs)?, notes: exported.notes, title, rows, processes: process_lines(&defs, &process_performers), attributes: attr_defs.clone() })
     }
 
     /// The process documentation of `page` as a Word document (`.docx`): the sections of
@@ -2038,7 +2395,7 @@ impl Engine {
         let png = self.png_with_options(page, 2.0, false).ok_or_else(|| format!("no page {page}"))??;
         // the size stands at a fixed place in a PNG; the picture is twice the page's pixels
         let side = |at: usize| png.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).ok_or("the page picture has no size");
-        documentation_to_docx(&made.title, (&png, side(16)? / 2, side(20)? / 2), &made.processes, &made.rows, &made.notes)
+        documentation_to_docx(&made.title, (&png, side(16)? / 2, side(20)? / 2), &made.processes, &made.rows, &made.notes, &made.attributes)
     }
 
     /// Check the process `page` shows (what `export_bpmn` would write) and say what is wrong, in words, with the shape each finding is about.
@@ -2068,6 +2425,21 @@ impl Engine {
     /// The drawing on `page` as a BPMN 2.0 file: what the page shows (shapes of the BPMN stencil, glued connectors) written as the elements and
     /// the diagram they stand for. What a drawing cannot say (the message a flow carries, a condition) is not invented.
     pub fn export_bpmn(&self, page: usize) -> Result<BpmnExport, String> {
+        let (defs, notes) = self.export_bpmn_model(page)?;
+        Ok(BpmnExport { text: layoutcraft_bpmn::write(&defs), notes })
+    }
+
+    /// The drawing on `page` as a plain XPDL 2.2 file (`Package` in `http://www.wfmc.org/2009/XPDL2.2`): the same page model as
+    /// `export_bpmn` written as pools, lanes, processes, activities, events, gateways, sub-processes, transitions, message flows,
+    /// data, artifacts, documentation and diagram graphics. What the XPDL mapping cannot say is returned in `notes`; changes nothing.
+    pub fn export_xpdl(&self, page: usize) -> Result<BpmnExport, String> {
+        let (defs, mut notes) = self.export_bpmn_model(page)?;
+        let (text, mut xpdl_notes) = layoutcraft_bpmn::xpdl::write_xpdl(&defs).map_err(|error| error.to_string())?;
+        notes.append(&mut xpdl_notes);
+        Ok(BpmnExport { text, notes })
+    }
+
+    fn export_bpmn_model(&self, page: usize) -> Result<(Definitions, Vec<String>), String> {
         let document = self.document().ok_or("no document")?;
         let page_data = document.pages.get(page).ok_or("no such page")?;
         let size: Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
@@ -2092,6 +2464,7 @@ impl Engine {
         }
         let mut drawn: Vec<Drawn> = Vec::new();
         let mut detail_rows: HashMap<String, HashMap<String, String>> = HashMap::new();
+        let mut all_rows: HashMap<String, HashMap<String, String>> = HashMap::new();
         let mut used: HashSet<String> = HashSet::new();
         for shape in &page_data.shapes {
             let Some(visio) = shape.visio_id.as_deref() else { continue };
@@ -2101,6 +2474,7 @@ impl Engine {
                 id = format!("{id}_{visio}");
                 used.insert(id.clone());
             }
+            all_rows.insert(id.clone(), shape.data.iter().map(|r| (r.name.clone(), r.value.clone())).collect());
             let extra: HashMap<String, String> = shape.data.iter().filter(|r| r.name.starts_with("BPMN_") && !matches!(r.name.as_str(), "BPMN_Id" | "BPMN_Type" | "BPMN_LabelOf")).map(|r| (r.name.clone(), r.value.clone())).collect();
             if !extra.is_empty() {
                 detail_rows.insert(id.clone(), extra);
@@ -2121,16 +2495,32 @@ impl Engine {
         let lanes: Vec<usize> = drawn.iter().enumerate().filter(|(_, d)| matches!(d.spec, Spec::Lane { .. })).map(|(k, _)| k).collect();
         let pool_of = |k: usize| -> Option<usize> { pools.iter().copied().filter(|&p| p != k && drawn[p].contains(drawn[k].centre())).min_by(|&a, &b| drawn[a].area().partial_cmp(&drawn[b].area()).unwrap_or(std::cmp::Ordering::Equal)) };
         let source = self.bpmn_source.as_ref();
+        // the process id a previous import wrote on the drawing, by the exported element id of the shape that carries it
+        let process_id_rows: HashMap<String, String> = drawn
+            .iter()
+            .filter_map(|d| self.shape_data(page, &d.visio).get("BPMN_ProcessId").filter(|id| !id.is_empty()).map(|id| (d.id.clone(), id.clone())))
+            .collect();
         let process_id = |pool: Option<usize>| -> String {
             match pool {
                 Some(p) => source
                     .and_then(|s| s.defs.collaborations().flat_map(|c| &c.participants).find(|part| part.id == drawn[p].id))
                     .and_then(|part| part.process_ref.clone())
+                    .or_else(|| process_id_rows.get(&drawn[p].id).cloned())
                     .unwrap_or_else(|| format!("Process_{}", drawn[p].id)),
-                None => source
-                    .and_then(|s| {
-                        let used: HashSet<&str> = s.defs.collaborations().flat_map(|c| &c.participants).filter_map(|part| part.process_ref.as_deref()).collect();
-                        s.defs.processes().find(|process| !used.contains(process.id.as_str())).map(|process| process.id.clone())
+                None => drawn
+                    .iter()
+                    .enumerate()
+                    .find_map(|(k, d)| {
+                        if pools.iter().any(|&p| p == k || drawn[p].contains(d.centre())) {
+                            return None;
+                        }
+                        process_id_rows.get(&d.id).cloned()
+                    })
+                    .or_else(|| {
+                        source.and_then(|s| {
+                            let used: HashSet<&str> = s.defs.collaborations().flat_map(|c| &c.participants).filter_map(|part| part.process_ref.as_deref()).collect();
+                            s.defs.processes().find(|process| !used.contains(process.id.as_str())).map(|process| process.id.clone())
+                        })
                     })
                     .unwrap_or_else(|| "Process_1".to_string()),
             }
@@ -2247,6 +2637,7 @@ impl Engine {
             if !extra.is_empty() {
                 detail_rows.insert(id.clone(), extra);
             }
+            all_rows.insert(id.clone(), rows);
             outs.push(Out { id, kind, from, to, name: label, route });
         }
         // lanes
@@ -2287,7 +2678,35 @@ impl Engine {
                 node.incoming.push(out.id.clone());
             }
         }
-        // a connector between data and an activity is that activity's input or output, by its direction
+        // a connector between data and an activity is that activity's input or output, by its direction; a connector to an
+        // event's data association is kept through the event's own io elements (merged from the opened file)
+        let source_event_assocs: HashSet<String> = self
+            .bpmn_source
+            .as_ref()
+            .map(|source| {
+                fn walk(content: &FlowContent, out: &mut HashSet<String>) {
+                    for node in content.nodes() {
+                        if let NodeKind::Event(event) = &node.kind {
+                            for element in &event.io {
+                                if matches!(element.name.local.as_str(), "dataInputAssociation" | "dataOutputAssociation") {
+                                    if let Some(id) = element.attr("id") {
+                                        out.insert(id.to_string());
+                                    }
+                                }
+                            }
+                        }
+                        if let NodeKind::SubProcess(sub) = &node.kind {
+                            walk(&sub.content, out);
+                        }
+                    }
+                }
+                let mut out = HashSet::new();
+                for process in source.defs.processes() {
+                    walk(&process.content, &mut out);
+                }
+                out
+            })
+            .unwrap_or_default();
         let mut on_activity: HashSet<usize> = HashSet::new();
         for (n, out) in outs.iter().enumerate() {
             if out.kind != LinkKind::DataAssociation {
@@ -2301,6 +2720,12 @@ impl Engine {
             }
             let data_id = drawn[data].id.clone();
             let Some(node) = flow_nodes.get_mut(&other) else { continue };
+            if matches!(node.kind, NodeKind::Event(_)) {
+                if source_event_assocs.contains(&out.id) {
+                    on_activity.insert(n);
+                }
+                continue;
+            }
             let activity = match &mut node.kind {
                 NodeKind::Task(_, activity) | NodeKind::CallActivity { activity, .. } => activity,
                 NodeKind::SubProcess(sub) => &mut sub.activity,
@@ -2329,8 +2754,15 @@ impl Engine {
                 continue;
             }
             let item = match d.spec {
-                Spec::Data { .. } => {
-                    let object = Simple { id: format!("DataObject_{}", drawn[k].id), name: (!drawn[k].name.is_empty()).then(|| drawn[k].name.clone()), common: Common::default() };
+                // data inputs/outputs of a process or activity are drawn from their ioSpecification and kept there as written;
+                // they are not flow elements of their own
+                Spec::Data { kind: DataKind::Input, .. } | Spec::Data { kind: DataKind::Output, .. } => continue,
+                Spec::Data { collection, .. } => {
+                    let mut common = Common::default();
+                    if collection {
+                        common.set_attr("isCollection", "true");
+                    }
+                    let object = Simple { id: format!("DataObject_{}", drawn[k].id), name: (!drawn[k].name.is_empty()).then(|| drawn[k].name.clone()), common };
                     keyed.push((k, FlowItem::DataObject(object.clone())));
                     FlowItem::DataObjectReference(DataReference { id: drawn[k].id.clone(), name: object.name.clone(), target_ref: Some(object.id), common: Common::default() })
                 }
@@ -2410,10 +2842,14 @@ impl Engine {
             defs.roots.insert(0, Root::Collaboration(collaboration));
         }
         if let Some(source) = &self.bpmn_source {
-            merge_source(&mut defs, &source.defs, &source.drawn, &mut notes);
+            let drawn_on_page: HashSet<String> = source.pages.get(page).cloned().unwrap_or_default();
+            merge_source(&mut defs, &source.defs, &drawn_on_page, &mut notes);
         }
         apply_details(&mut defs, &detail_rows);
         name_references(&mut defs, &detail_rows, &mut notes);
+        let meta = self.bpmn_meta();
+        crate::bpmn_docs_engine::apply_docs_and_attributes(&mut defs, &meta, &all_rows);
+        crate::bpmn_performers_engine::apply_performers(&mut defs, &meta, &all_rows);
         // the diagram: shapes in the order of the page, then the edges
         let mut items: Vec<DiItem> = Vec::new();
         for d in &drawn {
@@ -2456,23 +2892,17 @@ impl Engine {
         }
         let root_element = defs.collaborations().next().map(|c| c.id.clone()).or_else(|| defs.processes().next().map(|p| p.id.clone()));
         defs.diagrams.push(Diagram { id: Some("Diagram_1".into()), name: None, plane: Plane { id: Some("Plane_1".into()), bpmn_element: root_element, items, common: Common::default() }, label_styles: Vec::new(), common: Common::default() });
-        Ok(BpmnExport { text: layoutcraft_bpmn::write(&defs), notes })
+        Ok((defs, notes))
     }
 }
 
 /// The reader's findings as plain sentences.
-fn escape_html(text: &str) -> String {
+pub(crate) fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
 fn format_collaboration(collaboration: &layoutcraft_bpmn::model::Collaboration) -> String {
     collaboration.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| collaboration.id.clone())
-}
-
-/// The documentation texts of an element, escaped for HTML and separated by line breaks; empty when it has none.
-fn documentation(common: &layoutcraft_bpmn::model::Common) -> Option<String> {
-    let parts: Vec<String> = common.documentation.iter().map(|d| d.text.trim()).filter(|t| !t.is_empty()).map(escape_html).collect();
-    if parts.is_empty() { None } else { Some(parts.join("<br>")) }
 }
 
 fn collect_lanes(set: &layoutcraft_bpmn::model::LaneSet, prefix: Option<&str>, map: &mut HashMap<String, String>) {
@@ -2514,35 +2944,53 @@ fn pool_names(defs: &layoutcraft_bpmn::model::Definitions) -> HashMap<&str, &str
 }
 
 /// The elements table of every process of `defs`.
-fn element_rows(defs: &layoutcraft_bpmn::model::Definitions, pool_of: &HashMap<&str, &str>) -> Vec<ElementRow> {
+fn element_rows(defs: &layoutcraft_bpmn::model::Definitions, pool_of: &HashMap<&str, &str>, attr_defs: &[AttributeDef], values: &HashMap<String, BTreeMap<String, String>>, performers: &HashMap<String, Vec<String>>) -> Vec<ElementRow> {
     let mut rows = Vec::new();
     for process in defs.processes() {
         let mut lanes = HashMap::new();
         for set in &process.content.lane_sets {
             collect_lanes(set, None, &mut lanes);
         }
-        collect_elements(&process.content, pool_of.get(process.id.as_str()).copied(), None, &lanes, &mut rows);
+        collect_elements(&process.content, pool_of.get(process.id.as_str()).copied(), None, &lanes, attr_defs, values, performers, &mut rows);
     }
     rows
 }
 
 /// The rows of the elements table for `content`: its flow nodes and sequence flows, and those inside its sub-processes, under the
 /// lane that holds the sub-process.
-fn collect_elements(content: &FlowContent, pool: Option<&str>, inherited: Option<&str>, lanes: &HashMap<String, String>, rows: &mut Vec<ElementRow>) {
-    let text = |common: &layoutcraft_bpmn::model::Common| common.documentation.iter().map(|d| d.text.trim().to_string()).filter(|t| !t.is_empty()).collect();
+fn collect_elements(content: &FlowContent, pool: Option<&str>, inherited: Option<&str>, lanes: &HashMap<String, String>, attr_defs: &[AttributeDef], values: &HashMap<String, BTreeMap<String, String>>, performers: &HashMap<String, Vec<String>>, rows: &mut Vec<ElementRow>) {
+    let text = |common: &layoutcraft_bpmn::model::Common| common.documentation.iter().map(|d| documentation_plain(d.text.trim())).filter(|t| !t.trim().is_empty()).collect();
     for item in &content.items {
         match item {
             FlowItem::Node(node) => {
                 let lane = lanes.get(&node.id).map(String::as_str).or(inherited);
                 let name = node.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_default();
-                rows.push(ElementRow { name, kind: type_label(&node_type(node)).to_string(), place: place_name(pool, lane), documentation: text(&node.common) });
+                rows.push(ElementRow {
+                    id: node.id.clone(),
+                    name,
+                    kind: type_label(&node_type(node)).to_string(),
+                    place: place_name(pool, lane),
+                    documentation: text(&node.common),
+                    documentation_html: html_documentation(&node.common),
+                    performers: performers.get(&node.id).cloned().unwrap_or_default(),
+                    attributes: element_attributes(&node.id, attr_defs, values),
+                });
                 if let NodeKind::SubProcess(sub) = &node.kind {
-                    collect_elements(&sub.content, pool, lane, lanes, rows);
+                    collect_elements(&sub.content, pool, lane, lanes, attr_defs, values, performers, rows);
                 }
             }
             FlowItem::Flow(flow) => {
                 let name = flow.name.clone().unwrap_or_default();
-                rows.push(ElementRow { name, kind: "Sequence flow".to_string(), place: place_name(pool, inherited), documentation: text(&flow.common) });
+                rows.push(ElementRow {
+                    id: flow.id.clone(),
+                    name,
+                    kind: "Sequence flow".to_string(),
+                    place: place_name(pool, inherited),
+                    documentation: text(&flow.common),
+                    documentation_html: html_documentation(&flow.common),
+                    performers: Vec::new(),
+                    attributes: element_attributes(&flow.id, attr_defs, values),
+                });
             }
             _ => {}
         }

@@ -144,20 +144,25 @@ fn bpsim_export_reports_what_it_cannot_write() {
     set_row(&mut engine, &start, "SIM_StartDate", "2024-01-05 16:00");
     set_row(&mut engine, &task, "SIM_Duration", "5 min");
     set_row(&mut engine, &task, "SIM_Resource", "Doctor | Nurse x2");
-    engine.define_bpmn_scenario(&serde_json::json!({"name": "Fast"})).expect("a named scenario is defined");
+    engine.define_bpmn_scenario(&serde_json::json!({"name": "Fast", "description": "Quick path", "seed": 7, "replications": 3, "overrides": {"a": {"SIM_Duration": "2 min"}}})).expect("a named scenario is defined");
     let exported = engine.export_bpsim(0, BpsimVersion::V2).expect("the page exports what it can");
     assert!(exported.notes.iter().any(|note| note.contains("SIM_Resource") && note.contains("was not exported")), "{:?}", exported.notes);
     assert!(exported.notes.iter().any(|note| note.contains("SIM_StartDate")), "{:?}", exported.notes);
-    assert!(exported.notes.iter().any(|note| note.contains("Named scenarios")), "{:?}", exported.notes);
+    assert!(!exported.notes.iter().any(|note| note.contains("Named scenarios")), "named scenarios are exported now: {:?}", exported.notes);
+    assert!(exported.xml.contains("<Scenario id=\"scn_1\" name=\"Fast\" description=\"Quick path\" seed=\"7\" replication=\"3\">"), "{}", exported.xml);
     assert!(!exported.xml.contains("Role"), "the unmapped resource is not written: {}", exported.xml);
     assert!(exported.xml.contains("<ProcessingTime>"), "{}", exported.xml);
+    let parsed = parse_bpsim(exported.xml.as_bytes()).expect("the scenario export reads back");
+    assert_eq!(parsed.scenarios.len(), 1, "named scenarios replace the base scenario on export");
+    assert_eq!(parsed.scenarios[0].name, "Fast");
+    assert_eq!(parsed.scenarios[0].rows["a"].iter().cloned().collect::<HashMap<_, _>>().get("SIM_Duration").map(String::as_str), Some("2"));
 }
 
 #[test]
 fn bpsim_import_maps_the_subset_and_reports_unmapped_items() {
     let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <BPSimData xmlns="http://www.bpsim.org/schemas/2.0">
-  <Scenario id="sc1" name="From elsewhere" description="Described" seed="7">
+  <Scenario id="sc1" name="From elsewhere" description="Described" seed="7" replication="3">
     <ScenarioParameters baseTimeUnit="hour" baseCurrencyUnit="EUR">
       <Start><DateTimeParameter value="2024-01-05T16:00:00"/></Start>
     </ScenarioParameters>
@@ -201,8 +206,8 @@ fn bpsim_import_maps_the_subset_and_reports_unmapped_items() {
     assert_eq!(rows.get("SIM_Resource").map(String::as_str), Some("Doctor; Nurse"));
     assert_eq!(rows.get("SIM_ActivityCost").map(String::as_str), Some("3.5"));
     assert!(!scenario.rows.contains_key("s"), "an unsupported distribution maps no row");
+    assert_eq!((scenario.seed, scenario.replications), (Some(7), Some(3)));
     for expected in [
-        "Scenario attribute \"seed\" is not mapped",
         "Scenario attribute \"baseCurrencyUnit\" is not mapped",
         "ScenarioParameters/Start is not mapped",
         "TimeParameters/WaitTime is not mapped",
@@ -251,7 +256,7 @@ fn bpm_with_part(part_name: &str, text: &str) -> Vec<u8> {
 fn bpm_import_applies_bpsim_data_and_reports_unmapped_parts() {
     let bpsim = r#"<?xml version="1.0" encoding="UTF-8"?>
 <BPSimData xmlns="http://www.bpsim.org/schemas/1.0">
-  <Scenario id="biz1" name="Bizagi scenario">
+  <Scenario id="biz1" name="Bizagi scenario" description="From Bizagi" seed="7" replication="3">
     <ScenarioParameters baseTimeUnit="min"/>
     <ElementParameters elementRef="Id_55555555-5555-4555-8555-555555555551">
       <ControlParameters><TriggerCount><NumericParameter value="2"/></TriggerCount></ControlParameters>
@@ -284,9 +289,58 @@ fn bpm_import_applies_bpsim_data_and_reports_unmapped_parts() {
     assert_eq!(task.get("SIM_Duration").map(String::as_str), Some("tri(4, 6, 10)"));
     assert_eq!(task.get("SIM_Resource").map(String::as_str), Some("Doctor"));
     assert_eq!(task.get("SIM_ActivityCost").map(String::as_str), Some("3"));
+    let scenarios = engine.bpmn_scenarios_page().definitions;
+    assert_eq!(scenarios.len(), 1, "the single BPSim Scenario is also kept as a named scenario: {scenarios:?}");
+    assert_eq!((scenarios[0].name.as_str(), scenarios[0].description.as_str(), scenarios[0].seed, scenarios[0].replications), ("Bizagi scenario", "From Bizagi", Some(7), Some(3)));
+    assert!(scenarios[0].overrides.is_empty(), "the single scenario's rows are on the base drawing: {:?}", scenarios[0].overrides);
 
     // An empty BPSim scaffold is reported as ignored, not mapped.
     let mut empty = Engine::new();
     let imported = empty.import_bpmn(&bpm_with_part("BPSimData.xml", "  \n"), "Bizagi empty").expect("the .bpm with an empty scaffold imports");
     assert!(imported.losses.iter().any(|line| line.contains("empty simulation scaffold parts")), "{:?}", imported.losses);
+}
+
+
+#[test]
+fn bpm_import_maps_multiple_bpsim_scenarios_to_named_scenarios() {
+    let bpsim = r#"<?xml version="1.0" encoding="UTF-8"?>
+<BPSimData xmlns="http://www.bpsim.org/schemas/1.0">
+  <Scenario id="one" name="One" description="First" seed="5" replication="2">
+    <ScenarioParameters baseTimeUnit="min"/>
+    <ElementParameters elementRef="Id_55555555-5555-4555-8555-555555555551">
+      <ControlParameters><TriggerCount><NumericParameter value="1"/></TriggerCount></ControlParameters>
+    </ElementParameters>
+    <ElementParameters elementRef="Id_55555555-5555-4555-8555-555555555552">
+      <TimeParameters><ProcessingTime><FloatingParameter value="5" timeUnit="min"/></ProcessingTime></TimeParameters>
+    </ElementParameters>
+  </Scenario>
+  <Scenario id="two" name="Two">
+    <ScenarioParameters baseTimeUnit="min"/>
+    <ElementParameters elementRef="Id_55555555-5555-4555-8555-555555555551">
+      <ControlParameters><TriggerCount><NumericParameter value="1"/></TriggerCount></ControlParameters>
+    </ElementParameters>
+    <ElementParameters elementRef="Id_55555555-5555-4555-8555-555555555552">
+      <TimeParameters><ProcessingTime><FloatingParameter value="8" timeUnit="min"/></ProcessingTime></TimeParameters>
+    </ElementParameters>
+  </Scenario>
+</BPSimData>"#;
+    let mut engine = Engine::new();
+    let imported = engine.import_bpmn(&bpm_with_part("BPSimData.xml", bpsim), "Bizagi two scenarios").expect("the .bpm imports");
+    let text = imported.losses.join("\n");
+    assert!(text.contains("scenario \"One\" (one) mapped 2 parameter(s) as named scenario \"One\" (scn_1)"), "{text}");
+    assert!(text.contains("scenario \"Two\" (two) mapped 2 parameter(s) as named scenario \"Two\" (scn_2)"), "{text}");
+    assert!(text.contains("2 BPSim scenarios were mapped as named scenarios; the base drawing has no BPSim rows."), "{text}");
+    let shapes = shapes_by_bpmn(&engine);
+    assert!(!shapes["Id_55555555-5555-4555-8555-555555555552"].1.contains_key("SIM_Duration"), "the base drawing stays empty with several scenarios");
+    let scenarios = engine.bpmn_scenarios_page().definitions;
+    assert_eq!(scenarios.len(), 2, "{scenarios:?}");
+    assert_eq!((scenarios[0].id.as_str(), scenarios[0].name.as_str(), scenarios[0].description.as_str(), scenarios[0].seed, scenarios[0].replications), ("scn_1", "One", "First", Some(5), Some(2)));
+    assert_eq!(scenarios[1].overrides["Id_55555555-5555-4555-8555-555555555552"]["SIM_Duration"], "8");
+    let one = engine.simulate_page_scenario(0, "One", &SimulationOptions::time()).expect("scenario One simulates");
+    let two = engine.simulate_page_scenario(0, "Two", &SimulationOptions::time()).expect("scenario Two simulates");
+    let makespan = |run: &layoutcraft_engine::simulation::SimulationRun| match &run.results {
+        Some(layoutcraft_engine::simulation::SimulationResults::Time(results)) => results.makespan,
+        other => panic!("expected time results, got {other:?} ({:?})", run.issues),
+    };
+    assert_eq!((makespan(&one), makespan(&two)), (Some(5.0), Some(8.0)));
 }

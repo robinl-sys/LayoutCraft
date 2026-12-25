@@ -23,7 +23,7 @@ A file is read as `.bpm` when it starts with a ZIP local header and opens as a Z
 ## Container and model
 
 - Outer ZIP: `ModelInfo.xml` (version fields), `Documentation/<id>.xml` (custom attribute definitions), and one or more `*.diag` entries.
-  `Users/`, `Preferences.bpp`, `Participants.xml`, `Actions.xml` are ignored and reported once. Empty `BPSim*.xml` simulation scaffold parts are ignored and reported; non-empty BPSim parts are read as BPSim 1.0/2.0 and mapped to `SIM_*` Shape Data rows on the drawn elements with unmapped items reported ([108](108-simulation-bpsim.md)).
+  `Users/`, `Preferences.bpp`, `Participants.xml`, `Actions.xml` are ignored and reported once. Empty `BPSim*.xml` simulation scaffold parts are ignored and reported; non-empty BPSim parts are read as BPSim 1.0/2.0 and mapped to `SIM_*` Shape Data rows on the drawn elements and named scenarios, with unmapped items reported ([108](108-simulation-bpsim.md), [109](109-simulation-bpsim-scenarios.md)).
 - Each `.diag` is a nested ZIP: `Diagram.xml` is XPDL 2.2 (`http://www.wfmc.org/2009/XPDL2.2`) with a small Bizagi dialect; optional
   `ExtendedAttributeValues.xml` and `Files/…` attachment entries are read for names/values only.
 - ZIP entries are read in memory with size/entry limits; archive names are never extracted to disk. XML parsing uses the same bounded,

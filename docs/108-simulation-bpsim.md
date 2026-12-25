@@ -76,9 +76,9 @@ committed.
 
 ## Limits and what remains
 
-- Single scenario only: export writes `scenario_1` from the page's rows (named scenarios are noted, not written); `.bpm` import maps
-  the first scenario and reports the others. Scenario properties (author, version, seed, replication, description on import,
-  base currency, Start, Duration, Warmup) and named scenarios/BPSim scenario mapping are the next SIM-42 slice.
+- Single scenario only in this first slice: export wrote `scenario_1` from the page's rows (named scenarios were noted, not written);
+  `.bpm` import mapped the first scenario only. The second SIM-42 slice adds description/seed/replication and named scenario mapping
+  ([109](109-simulation-bpsim-scenarios.md)); author, version, base currency, Start, Duration and Warmup still stay unmapped.
 - Resource definitions from performer metadata (capacity, fixed/hourly costs) and calendars (BPSim Calendar / iCalendar) are not
   mapped; only a simple single-resource `Role` on an activity maps to `SIM_Resource`. Complex requirement expressions are not
   exported. `SIM_LoopCount` and `SIM_StartDate` are not exported.

@@ -986,11 +986,15 @@ impl Engine {
         let (mut defs, report, docs_meta, extra_rows, docs_notes) = if layoutcraft_bpmn::bizagi::looks_like_zip(bytes) {
             let (defs, report, raw, bpsim_parts) = layoutcraft_bpmn::bizagi::read_bpm_with_parts(bytes).map_err(|e| e.to_string())?;
             let mut notes = Vec::new();
-            let meta = crate::bpmn_docs_engine::meta_from_bpm(&defs, raw, &mut notes);
+            let mut meta = crate::bpmn_docs_engine::meta_from_bpm(&defs, raw, &mut notes);
             let mut extra_rows: HashMap<String, Vec<(String, String)>> = HashMap::new();
             if !bpsim_parts.is_empty() {
                 let known = crate::bpsim::definitions_element_ids(&defs);
-                crate::bpsim::bpsim_parts_rows(&bpsim_parts, &known, &mut extra_rows, &mut notes);
+                let imported = crate::bpsim::bpsim_parts_import(&bpsim_parts, &known, &mut notes);
+                for (element, rows) in imported.base_rows {
+                    extra_rows.entry(element).or_default().extend(rows);
+                }
+                meta.scenarios.extend(imported.scenarios);
             }
             (defs, report, meta, extra_rows, notes)
         } else if layoutcraft_bpmn::xpdl::looks_like_xpdl(bytes) {

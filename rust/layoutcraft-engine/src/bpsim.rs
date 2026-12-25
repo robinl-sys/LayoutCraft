@@ -10,6 +10,7 @@ use layoutcraft_bpmn::xml::{self, Element};
 use layoutcraft_sim::Distribution;
 
 use crate::bpmn::escape_html;
+use crate::bpmn_scenarios::{ScenarioDef, MAX_SCENARIO_DESCRIPTION, MAX_SCENARIO_NAME};
 use crate::Engine;
 
 pub const BPSIM_1_NAMESPACE: &str = "http://www.bpsim.org/schemas/1.0";
@@ -60,6 +61,10 @@ pub struct BpsimScenario {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
+    /// BPSim Scenario `seed` when it is a non-negative whole number.
+    pub seed: Option<u64>,
+    /// BPSim Scenario `replication` when it is from 1 to 10000.
+    pub replications: Option<u64>,
     /// BPMN element id -> mapped `SIM_*` rows (text values), in element and row order.
     pub rows: BTreeMap<String, Vec<(String, String)>>,
     /// Scenario attributes, parameters and values that are not mapped in this slice.
@@ -313,7 +318,21 @@ fn parse_scenario(scenario: &Element, index: usize, notes: &mut Vec<String>) -> 
         });
     let name = scenario.attr("name").unwrap_or("").to_string();
     let description = scenario.attr("description").filter(|text| !text.trim().is_empty()).map(str::to_string);
-    for attribute in ["author", "vendor", "version", "inherits", "result", "created", "modified", "seed", "replication", "baseCurrencyUnit"] {
+    let mut seed = None;
+    if let Some(text) = scenario.attr("seed").map(str::trim).filter(|text| !text.is_empty()) {
+        match text.parse::<i64>() {
+            Ok(value) if value >= 0 => seed = Some(value as u64),
+            _ => note(notes, format!("Scenario seed \"{text}\" is not a non-negative whole number and was not mapped.")),
+        }
+    }
+    let mut replications = None;
+    if let Some(text) = scenario.attr("replication").map(str::trim).filter(|text| !text.is_empty()) {
+        match text.parse::<i64>() {
+            Ok(value) if (1..=10_000).contains(&value) => replications = Some(value as u64),
+            _ => note(notes, format!("Scenario replication \"{text}\" is not from 1 to 10000 and was not mapped.")),
+        }
+    }
+    for attribute in ["author", "vendor", "version", "inherits", "result", "created", "modified", "baseCurrencyUnit"] {
         if scenario.attr(attribute).is_some_and(|value| !value.trim().is_empty()) {
             note(notes, format!("Scenario attribute \"{attribute}\" is not mapped."));
         }
@@ -353,7 +372,7 @@ fn parse_scenario(scenario: &Element, index: usize, notes: &mut Vec<String>) -> 
         }
     }
     let rows = merged.into_iter().map(|(element, rows)| (element, rows.into_iter().collect())).collect();
-    BpsimScenario { id, name, description, rows, notes: notes.clone() }
+    BpsimScenario { id, name, description, seed, replications, rows, notes: notes.clone() }
 }
 
 /// Parses a BPSim 1.0 or 2.0 `BPSimData` XML document into scenarios and mapped `SIM_*` rows. Everything not mapped is reported in each
@@ -395,181 +414,332 @@ pub(crate) fn definitions_element_ids(defs: &layoutcraft_bpmn::model::Definition
     ids
 }
 
-/// The BPSim notes for non-empty `BPSim*.xml` parts of a Bizagi `.bpm`: applies the first scenario's mapped rows to `rows` and reports
-/// other scenarios, unmapped items and references that are not elements of the imported model.
-pub(crate) fn bpsim_parts_rows(
+/// What non-empty `BPSim*.xml` parts of a Bizagi `.bpm` give the importer: rows for the base drawing (a single BPSim Scenario) and named
+/// scenarios (every BPSim Scenario; a single scenario also keeps its name, description, seed and replications as a named scenario).
+pub(crate) struct BpsimPartsImport {
+    pub base_rows: HashMap<String, Vec<(String, String)>>,
+    pub scenarios: Vec<ScenarioDef>,
+}
+
+fn clean_scenario_name(raw: &str, id: &str, index: usize, taken: &[String]) -> String {
+    let sanitize = |text: &str| -> String { text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect() };
+    let mut name = sanitize(raw.trim());
+    if name.is_empty() {
+        name = sanitize(id.trim());
+    }
+    if name.is_empty() {
+        name = format!("BPSim scenario {}", index + 1);
+    }
+    let short = |text: &str| -> String { text.chars().take(MAX_SCENARIO_NAME).collect() };
+    name = short(&name);
+    let mut candidate = name.clone();
+    let mut number = 2;
+    while taken.iter().any(|known| known.eq_ignore_ascii_case(&candidate)) {
+        candidate = short(&format!("{name} ({number})"));
+        number += 1;
+    }
+    candidate
+}
+
+fn scenario_def_from_bpsim(scenario: &BpsimScenario, index: usize, taken: &[String], overrides: std::collections::BTreeMap<String, Vec<(String, String)>>, notes: &mut Vec<String>) -> Option<ScenarioDef> {
+    let name = clean_scenario_name(&scenario.name, &scenario.id, index, taken);
+    let mut description: String = scenario
+        .description
+        .as_deref()
+        .unwrap_or("")
+        .chars()
+        .map(|c| if c.is_control() && !matches!(c, '\n' | '\r' | '\t') { ' ' } else { c })
+        .collect();
+    if description.chars().count() > MAX_SCENARIO_DESCRIPTION {
+        description = description.chars().take(MAX_SCENARIO_DESCRIPTION).collect();
+        note(notes, format!("Scenario \"{name}\" description was cut to {MAX_SCENARIO_DESCRIPTION} characters."));
+    }
+    let def = ScenarioDef {
+        id: format!("scn_{}", index + 1),
+        name,
+        description,
+        level: None,
+        seed: scenario.seed,
+        replications: scenario.replications,
+        overrides: overrides
+            .into_iter()
+            .map(|(element, rows)| (element, rows.into_iter().collect()))
+            .collect(),
+    };
+    match def.validate() {
+        Ok(()) => Some(def),
+        Err(error) => {
+            note(notes, format!("BPSim scenario \"{}\" was not stored as a named scenario: {error}.", scenario.id));
+            None
+        }
+    }
+}
+
+pub(crate) fn bpsim_parts_import(
     parts: &[(String, Vec<u8>)],
     known_ids: &std::collections::HashSet<String>,
-    rows: &mut HashMap<String, Vec<(String, String)>>,
     notes: &mut Vec<String>,
-) -> usize {
-    let mut mapped = 0usize;
+) -> BpsimPartsImport {
+    let mut parsed: Vec<(&str, BpsimDocument)> = Vec::new();
     for (part_name, bytes) in parts {
         match parse_bpsim(bytes) {
-            Ok(document) => {
-                let scenario = &document.scenarios[0];
-                let mut part_rows = 0usize;
-                for (element, element_rows) in &scenario.rows {
-                    if !known_ids.contains(element) {
-                        note(notes, format!("\"{part_name}\": BPSim parameters for \"{element}\" were not applied (no element with this id)."));
-                        continue;
+            Ok(document) => parsed.push((part_name.as_str(), document)),
+            Err(error) => note(notes, format!("\"{part_name}\" was not read as BPSim: {error}")),
+        }
+    }
+    let total: usize = parsed.iter().map(|(_, document)| document.scenarios.len()).sum();
+    let single = total == 1;
+    let mut imported = BpsimPartsImport { base_rows: HashMap::new(), scenarios: Vec::new() };
+    let mut names: Vec<String> = Vec::new();
+    let mut index = 0usize;
+    for (part_name, document) in parsed {
+        for scenario in &document.scenarios {
+            let mut filtered: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+            let mut mapped = 0usize;
+            for (element, element_rows) in &scenario.rows {
+                if !known_ids.contains(element) {
+                    note(notes, format!("\"{part_name}\": BPSim parameters for \"{element}\" were not applied (no element with this id)."));
+                    continue;
+                }
+                filtered.entry(element.clone()).or_default().extend(element_rows.iter().cloned());
+                mapped += element_rows.len();
+            }
+            if single {
+                for (element, element_rows) in &filtered {
+                    imported.base_rows.entry(element.clone()).or_default().extend(element_rows.iter().cloned());
+                }
+                let has_metadata = !scenario.name.trim().is_empty() || scenario.description.is_some() || scenario.seed.is_some() || scenario.replications.is_some();
+                if has_metadata {
+                    if let Some(def) = scenario_def_from_bpsim(scenario, index, &names, BTreeMap::new(), notes) {
+                        names.push(def.name.clone());
+                        imported.scenarios.push(def);
                     }
-                    rows.entry(element.clone()).or_default().extend(element_rows.iter().cloned());
-                    part_rows += element_rows.len();
-                    mapped += element_rows.len();
                 }
                 note(
                     notes,
                     format!(
-                        "\"{part_name}\" is {} data: scenario \"{}\" ({}) mapped {part_rows} parameter(s).",
+                        "\"{part_name}\" is {} data: scenario \"{}\" ({}) mapped {mapped} parameter(s).",
                         document.version.label(),
                         if scenario.name.trim().is_empty() { &scenario.id } else { &scenario.name },
                         scenario.id
                     ),
                 );
-                if document.scenarios.len() > 1 {
-                    note(notes, format!("\"{part_name}\" has {} scenarios; only the first was mapped.", document.scenarios.len()));
-                }
-                for item in &scenario.notes {
-                    note(notes, format!("\"{part_name}\": {item}"));
+            } else {
+                if let Some(def) = scenario_def_from_bpsim(scenario, index, &names, filtered, notes) {
+                    names.push(def.name.clone());
+                    note(
+                        notes,
+                        format!(
+                            "\"{part_name}\" is {} data: scenario \"{}\" ({}) mapped {mapped} parameter(s) as named scenario \"{}\" ({}).",
+                            document.version.label(),
+                            if scenario.name.trim().is_empty() { &scenario.id } else { &scenario.name },
+                            scenario.id,
+                            def.name,
+                            def.id
+                        ),
+                    );
+                    imported.scenarios.push(def);
                 }
             }
-            Err(error) => note(notes, format!("\"{part_name}\" was not read as BPSim: {error}")),
+            for item in &scenario.notes {
+                note(notes, format!("\"{part_name}\": {item}"));
+            }
+            index += 1;
         }
     }
-    mapped
+    if !single && total > 1 {
+        note(notes, format!("{total} BPSim scenarios were mapped as named scenarios; the base drawing has no BPSim rows."));
+    }
+    imported
+}
+
+fn page_sim_elements(engine: &Engine, page: usize) -> Result<(String, BTreeMap<String, BTreeMap<String, String>>), String> {
+    let document = engine.document().ok_or("no document")?;
+    let page_data = document.pages.get(page).ok_or("no such page")?;
+    let mut elements: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for shape in &page_data.shapes {
+        let Some(visio) = shape.visio_id.as_deref() else { continue };
+        let rows: BTreeMap<String, String> = shape.data.iter().map(|row| (row.name.clone(), row.value.clone())).collect();
+        if rows.contains_key("BPMN_LabelOf") {
+            continue;
+        }
+        let id = rows
+            .get("BPMN_Id")
+            .map(|id| id.trim())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Shape_{visio}"));
+        let sim_rows: BTreeMap<String, String> = rows.into_iter().filter(|(name, _)| name.starts_with("SIM_")).collect();
+        if !sim_rows.is_empty() {
+            elements.entry(id).or_default().extend(sim_rows);
+        }
+    }
+    for connector in &page_data.connectors {
+        let Some(visio) = connector.visio_id.as_deref() else { continue };
+        let rows = engine.shape_data(page, visio);
+        let id = rows
+            .get("BPMN_Id")
+            .map(|id| id.trim())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Flow_{visio}"));
+        let sim_rows: BTreeMap<String, String> = rows.into_iter().filter(|(name, _)| name.starts_with("SIM_")).collect();
+        if !sim_rows.is_empty() {
+            elements.entry(id).or_default().extend(sim_rows);
+        }
+    }
+    Ok((page_data.name.clone(), elements))
+}
+
+fn bpsim_parameters_xml(elements: &BTreeMap<String, BTreeMap<String, String>>, notes: &mut Vec<String>) -> String {
+    let mut parameters = String::new();
+    for (element, rows) in elements {
+        let mut time_xml = String::new();
+        let mut control_xml = String::new();
+        let mut resource_xml = String::new();
+        let mut cost_xml = String::new();
+        if let Some(value) = rows.get("SIM_TriggerCount") {
+            match value.trim().parse::<u64>() {
+                Ok(count) if count >= 1 => control_xml.push_str(&format!("<TriggerCount><NumericParameter value=\"{count}\"/></TriggerCount>")),
+                _ => note(notes, format!("{element}: SIM_TriggerCount \"{value}\" is not a whole number at least 1 and was not exported.")),
+            }
+        }
+        if let Some(value) = rows.get("SIM_InterArrival") {
+            match Distribution::parse(value) {
+                Ok(distribution) => control_xml.push_str(&format!("<InterTriggerTimer>{}</InterTriggerTimer>", bpsim_time_value(&distribution))),
+                Err(error) => note(notes, format!("{element}: SIM_InterArrival \"{value}\" is not valid and was not exported: {error}.")),
+            }
+        }
+        if let Some(value) = rows.get("SIM_Probability") {
+            match value.trim().parse::<f64>() {
+                Ok(percent) if percent.is_finite() && (0.0..=100.0).contains(&percent) => {
+                    control_xml.push_str(&format!("<Probability><FloatingParameter value=\"{}\"/></Probability>", clean_number(percent / 100.0)));
+                }
+                _ => note(notes, format!("{element}: SIM_Probability \"{value}\" is not a percentage from 0 to 100 and was not exported.")),
+            }
+        }
+        if let Some(value) = rows.get("SIM_Duration") {
+            match Distribution::parse(value) {
+                Ok(distribution) => time_xml.push_str(&format!("<ProcessingTime>{}</ProcessingTime>", bpsim_time_value(&distribution))),
+                Err(error) => note(notes, format!("{element}: SIM_Duration \"{value}\" is not valid and was not exported: {error}.")),
+            }
+        }
+        if let Some(value) = rows.get("SIM_ActivityCost") {
+            match value.trim().parse::<f64>() {
+                Ok(cost) if cost.is_finite() && cost >= 0.0 => {
+                    cost_xml.push_str(&format!("<FixedCost><FloatingParameter value=\"{}\"/></FixedCost>", clean_number(cost)));
+                }
+                _ => note(notes, format!("{element}: SIM_ActivityCost \"{value}\" is not a non-negative number and was not exported.")),
+            }
+        }
+        if let Some(value) = rows.get("SIM_Resource") {
+            let text = value.trim();
+            if text.contains(';') || text.contains('|') {
+                match crate::simulation::parse_resource_option(text) {
+                    Ok((_, quantity)) if quantity > 1 => note(notes, format!("{element}: SIM_Resource \"{value}\" needs {quantity} units and was not exported to BPSim.")),
+                    Ok(_) => note(notes, format!("{element}: SIM_Resource \"{value}\" uses groups or alternatives and was not exported to BPSim.")),
+                    Err(error) => note(notes, format!("{element}: SIM_Resource \"{value}\" is not valid and was not exported: {error}.")),
+                }
+            } else {
+                match crate::simulation::parse_resource_option(text) {
+                    Ok((name, 1)) => resource_xml.push_str(&format!("<Role><StringParameter value=\"{}\"/></Role>", escape_html(&name))),
+                    Ok((_, quantity)) => note(notes, format!("{element}: SIM_Resource \"{value}\" needs {quantity} units and was not exported to BPSim.")),
+                    Err(error) => note(notes, format!("{element}: SIM_Resource \"{value}\" is not valid and was not exported: {error}.")),
+                }
+            }
+        }
+        for (name, value) in rows {
+            match name.as_str() {
+                "SIM_TriggerCount" | "SIM_Probability" | "SIM_InterArrival" | "SIM_Duration" | "SIM_ActivityCost" | "SIM_Resource" => {}
+                "SIM_LoopCount" => note(notes, format!("{element}: SIM_LoopCount is a LayoutCraft product rule with no BPSim equivalent and was not exported.")),
+                "SIM_StartDate" => note(notes, format!("{element}: SIM_StartDate is not exported as a BPSim Scenario Start yet.")),
+                other => note(notes, format!("{element}: the simulation row {other} (\"{value}\") is not exported to BPSim.")),
+            }
+        }
+        let mut body = String::new();
+        if !time_xml.is_empty() {
+            body.push_str(&format!("<TimeParameters>{time_xml}</TimeParameters>"));
+        }
+        if !control_xml.is_empty() {
+            body.push_str(&format!("<ControlParameters>{control_xml}</ControlParameters>"));
+        }
+        if !resource_xml.is_empty() {
+            body.push_str(&format!("<ResourceParameters>{resource_xml}</ResourceParameters>"));
+        }
+        if !cost_xml.is_empty() {
+            body.push_str(&format!("<CostParameters>{cost_xml}</CostParameters>"));
+        }
+        if !body.is_empty() {
+            parameters.push_str(&format!("    <ElementParameters elementRef=\"{}\">{body}</ElementParameters>\n", escape_html(element)));
+        }
+    }
+    parameters
+}
+
+fn bpsim_scenario_xml(id: &str, name: &str, description: Option<&str>, seed: Option<u64>, replications: Option<u64>, parameters: &str, notes: &mut Vec<String>) -> String {
+    let mut attributes = format!(" id=\"{}\" name=\"{}\"", escape_html(id), escape_html(name));
+    if let Some(description) = description.filter(|text| !text.trim().is_empty()) {
+        attributes.push_str(&format!(" description=\"{}\"", escape_html(description)));
+    }
+    if let Some(seed) = seed {
+        if seed <= i64::MAX as u64 {
+            attributes.push_str(&format!(" seed=\"{seed}\""));
+        } else {
+            note(notes, format!("Scenario \"{name}\": seed {seed} is above the BPSim signed 64-bit range and was not written."));
+        }
+    }
+    if let Some(replications) = replications {
+        attributes.push_str(&format!(" replication=\"{replications}\""));
+    }
+    format!("  <Scenario{attributes}>\n    <ScenarioParameters baseTimeUnit=\"min\"/>\n{parameters}  </Scenario>\n")
 }
 
 impl Engine {
-    /// The simulation parameters of `page` as a BPSim 1.0 or 2.0 `BPSimData` XML file with one Scenario (`scenario_1`, named after the
-    /// page). Mapped from the `SIM_*` Shape Data rows: `SIM_TriggerCount` -> ControlParameters/TriggerCount, `SIM_Probability` (percent)
-    /// -> ControlParameters/Probability (fraction 0..1), `SIM_InterArrival` -> InterTriggerTimer, `SIM_Duration` -> ProcessingTime,
-    /// `SIM_ActivityCost` -> FixedCost and a simple single `SIM_Resource` -> ResourceParameters/Role. Notes say what was left out.
-    /// The drawing is not changed.
+    /// The simulation parameters of `page` as a BPSim 1.0 or 2.0 `BPSimData` XML file. Without named scenarios it writes one Scenario
+    /// (`scenario_1`, named after the page) from the page's `SIM_*` Shape Data rows; with named scenarios it writes one Scenario per
+    /// named scenario (id, name, description, seed, replication and its effective rows: page rows merged with the scenario overrides).
+    /// Mapped rows: `SIM_TriggerCount` -> ControlParameters/TriggerCount, `SIM_Probability` (percent) -> ControlParameters/Probability
+    /// (fraction 0..1), `SIM_InterArrival` -> InterTriggerTimer, `SIM_Duration` -> ProcessingTime, `SIM_ActivityCost` -> FixedCost and a
+    /// simple single `SIM_Resource` -> ResourceParameters/Role. Notes say what was left out; the drawing is not changed.
     pub fn export_bpsim(&self, page: usize, version: BpsimVersion) -> Result<BpsimExport, String> {
-        let document = self.document().ok_or("no document")?;
-        let page_data = document.pages.get(page).ok_or("no such page")?;
+        let (page_name, base_elements) = page_sim_elements(self, page)?;
+        let meta = self.bpmn_meta();
         let mut notes: Vec<String> = Vec::new();
-        let mut elements: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-        for shape in &page_data.shapes {
-            let Some(visio) = shape.visio_id.as_deref() else { continue };
-            let rows: BTreeMap<String, String> = shape.data.iter().map(|row| (row.name.clone(), row.value.clone())).collect();
-            if rows.contains_key("BPMN_LabelOf") {
-                continue;
+        let mut scenarios = String::new();
+        if meta.scenarios.is_empty() {
+            let parameters = bpsim_parameters_xml(&base_elements, &mut notes);
+            if parameters.is_empty() {
+                note(&mut notes, "The page has no simulation parameters to export.".to_string());
             }
-            let id = rows
-                .get("BPMN_Id")
-                .map(|id| id.trim())
-                .filter(|id| !id.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("Shape_{visio}"));
-            let sim_rows: BTreeMap<String, String> = rows.into_iter().filter(|(name, _)| name.starts_with("SIM_")).collect();
-            if !sim_rows.is_empty() {
-                elements.entry(id).or_default().extend(sim_rows);
-            }
-        }
-        for connector in &page_data.connectors {
-            let Some(visio) = connector.visio_id.as_deref() else { continue };
-            let rows = self.shape_data(page, visio);
-            let id = rows
-                .get("BPMN_Id")
-                .map(|id| id.trim())
-                .filter(|id| !id.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("Flow_{visio}"));
-            let sim_rows: BTreeMap<String, String> = rows.into_iter().filter(|(name, _)| name.starts_with("SIM_")).collect();
-            if !sim_rows.is_empty() {
-                elements.entry(id).or_default().extend(sim_rows);
-            }
-        }
-        let mut parameters = String::new();
-        for (element, rows) in &elements {
-            let mut time_xml = String::new();
-            let mut control_xml = String::new();
-            let mut resource_xml = String::new();
-            let mut cost_xml = String::new();
-            if let Some(value) = rows.get("SIM_TriggerCount") {
-                match value.trim().parse::<u64>() {
-                    Ok(count) if count >= 1 => control_xml.push_str(&format!("<TriggerCount><NumericParameter value=\"{count}\"/></TriggerCount>")),
-                    _ => note(&mut notes, format!("{element}: SIM_TriggerCount \"{value}\" is not a whole number at least 1 and was not exported.")),
-                }
-            }
-            if let Some(value) = rows.get("SIM_InterArrival") {
-                match Distribution::parse(value) {
-                    Ok(distribution) => control_xml.push_str(&format!("<InterTriggerTimer>{}</InterTriggerTimer>", bpsim_time_value(&distribution))),
-                    Err(error) => note(&mut notes, format!("{element}: SIM_InterArrival \"{value}\" is not valid and was not exported: {error}.")),
-                }
-            }
-            if let Some(value) = rows.get("SIM_Probability") {
-                match value.trim().parse::<f64>() {
-                    Ok(percent) if percent.is_finite() && (0.0..=100.0).contains(&percent) => {
-                        control_xml.push_str(&format!("<Probability><FloatingParameter value=\"{}\"/></Probability>", clean_number(percent / 100.0)));
+            scenarios.push_str(&bpsim_scenario_xml("scenario_1", &page_name, None, None, None, &parameters, &mut notes));
+        } else {
+            let mut any_parameters = false;
+            for def in &meta.scenarios {
+                let mut effective = base_elements.clone();
+                for (element, rows) in &def.overrides {
+                    let entry = effective.entry(element.clone()).or_default();
+                    for (row, value) in rows {
+                        entry.insert(row.clone(), value.clone());
                     }
-                    _ => note(&mut notes, format!("{element}: SIM_Probability \"{value}\" is not a percentage from 0 to 100 and was not exported.")),
                 }
-            }
-            if let Some(value) = rows.get("SIM_Duration") {
-                match Distribution::parse(value) {
-                    Ok(distribution) => time_xml.push_str(&format!("<ProcessingTime>{}</ProcessingTime>", bpsim_time_value(&distribution))),
-                    Err(error) => note(&mut notes, format!("{element}: SIM_Duration \"{value}\" is not valid and was not exported: {error}.")),
+                let mut scenario_notes: Vec<String> = Vec::new();
+                let parameters = bpsim_parameters_xml(&effective, &mut scenario_notes);
+                any_parameters |= !parameters.is_empty();
+                if let Some(level) = &def.level {
+                    scenario_notes.push(format!("the scenario level \"{level}\" is not represented in BPSim and was not exported."));
                 }
-            }
-            if let Some(value) = rows.get("SIM_ActivityCost") {
-                match value.trim().parse::<f64>() {
-                    Ok(cost) if cost.is_finite() && cost >= 0.0 => {
-                        cost_xml.push_str(&format!("<FixedCost><FloatingParameter value=\"{}\"/></FixedCost>", clean_number(cost)));
-                    }
-                    _ => note(&mut notes, format!("{element}: SIM_ActivityCost \"{value}\" is not a non-negative number and was not exported.")),
+                for item in scenario_notes {
+                    note(&mut notes, format!("Scenario \"{}\": {item}", def.name));
                 }
+                scenarios.push_str(&bpsim_scenario_xml(&def.id, &def.name, Some(&def.description), def.seed, def.replications, &parameters, &mut notes));
             }
-            if let Some(value) = rows.get("SIM_Resource") {
-                let text = value.trim();
-                match crate::simulation::parse_resource_option(text) {
-                    Ok((name, 1)) if !text.contains(';') && !text.contains('|') => {
-                        resource_xml.push_str(&format!("<Role><StringParameter value=\"{}\"/></Role>", escape_html(&name)));
-                    }
-                    Ok((_, quantity)) if quantity > 1 => {
-                        note(&mut notes, format!("{element}: SIM_Resource \"{value}\" needs {quantity} units and was not exported to BPSim."));
-                    }
-                    Ok(_) => note(&mut notes, format!("{element}: SIM_Resource \"{value}\" uses groups or alternatives and was not exported to BPSim.")),
-                    Err(error) => note(&mut notes, format!("{element}: SIM_Resource \"{value}\" is not valid and was not exported: {error}.")),
-                }
+            if !any_parameters {
+                note(&mut notes, "The page has no simulation parameters to export.".to_string());
             }
-            for (name, value) in rows {
-                match name.as_str() {
-                    "SIM_TriggerCount" | "SIM_Probability" | "SIM_InterArrival" | "SIM_Duration" | "SIM_ActivityCost" | "SIM_Resource" => {}
-                    "SIM_LoopCount" => note(&mut notes, format!("{element}: SIM_LoopCount is a LayoutCraft product rule with no BPSim equivalent and was not exported.")),
-                    "SIM_StartDate" => note(&mut notes, format!("{element}: SIM_StartDate is not exported as a BPSim Scenario Start yet.")),
-                    other => note(&mut notes, format!("{element}: the simulation row {other} (\"{value}\") is not exported to BPSim.")),
-                }
-            }
-            let mut body = String::new();
-            if !time_xml.is_empty() {
-                body.push_str(&format!("<TimeParameters>{time_xml}</TimeParameters>"));
-            }
-            if !control_xml.is_empty() {
-                body.push_str(&format!("<ControlParameters>{control_xml}</ControlParameters>"));
-            }
-            if !resource_xml.is_empty() {
-                body.push_str(&format!("<ResourceParameters>{resource_xml}</ResourceParameters>"));
-            }
-            if !cost_xml.is_empty() {
-                body.push_str(&format!("<CostParameters>{cost_xml}</CostParameters>"));
-            }
-            if !body.is_empty() {
-                parameters.push_str(&format!("    <ElementParameters elementRef=\"{}\">{body}</ElementParameters>\n", escape_html(element)));
-            }
-        }
-        if !self.bpmn_meta().scenarios.is_empty() {
-            note(&mut notes, "Named scenarios are not exported to BPSim yet; only the page's Shape Data rows were written.".to_string());
-        }
-        if parameters.is_empty() {
-            note(&mut notes, "The page has no simulation parameters to export.".to_string());
         }
         let xml = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<BPSimData xmlns=\"{}\">\n  <Scenario id=\"scenario_1\" name=\"{}\">\n    <ScenarioParameters baseTimeUnit=\"min\"/>\n{parameters}  </Scenario>\n</BPSimData>\n",
-            version.namespace(),
-            escape_html(&page_data.name)
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<BPSimData xmlns=\"{}\">\n{scenarios}</BPSimData>\n",
+            version.namespace()
         );
         Ok(BpsimExport { version, xml, notes })
     }

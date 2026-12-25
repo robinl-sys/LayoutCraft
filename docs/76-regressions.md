@@ -68,3 +68,19 @@ Each entry has:
 - **Check that would catch it.** `visio_bpmn_shape_data_is_mapped_to_bpmn_shapes_and_connectors_in_one_undo_step` in `layoutcraft-engine/tests/visio_bpmn.rs` maps a collection data object, exports and reads it back; `xpdl_export` covers the XPDL model.
 - **Cross-repository sync points.** None.
 - **Links.** [91 Visio BPMN-stencil mapping](91-visio-bpmn-mapping.md).
+
+## 2026-12-24: the Comments pane snapped back when dragged narrower
+
+- **Symptom.** Dragging the left edge of the Comments pane to make it narrower snaps back to a width set by the action buttons and
+  text boxes, so the pane cannot be reduced past them.
+- **Cause.** The pane laid its five buttons (`Reply`, `Edit comment`, `Delete comment`, `Resolve thread`, `Edit author`), its
+  comment headings and its save/cancel rows out with non-wrapping rows (`ui.horizontal`), and the comment, reply and name text boxes
+  asked for fixed widths (360, 400 and 180 pixels). The panel's content therefore had a minimum width larger than the width chosen
+  by dragging, and egui's resizable side panel restored that minimum.
+- **Fix or current state.** Those rows use `horizontal_wrapped`, the headings and the new-comment target label wrap, the text boxes
+  take `ui.available_width()` clamped to their former maximum widths, and the panel declares a 180 pixel minimum.
+- **Check that would catch it.** `comments_pane_wraps_its_controls_and_can_be_narrowed_without_snapping_back` in `layoutcraft-app`:
+  it adds a comment, drags the pane edge to a 200 pixel pane, and checks the heading stays there over several frames while the
+  action buttons take more rows and all stay inside the pane.
+- **Cross-repository sync points.** None.
+- **Links.** [48 Features](48-features.md) (review comments).

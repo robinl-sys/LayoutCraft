@@ -43,6 +43,7 @@ the GitHub releases page.
 - MCP tools `get_bpmn_properties`, `set_bpmn_properties` and `transform_bpmn_element` (134 tools in all).
 - BPMN documentation and extended attributes: Process > Documentation edits process and element documentation (a safe rich-text subset: bold, italic, underline, lists, links) and typed attributes shared across element types (text, long text, number, date, choice, multiple choice, URL, file, table), saved with the drawing and in `.bpmn`, exchanged as attribute XML, and shown as columns in the process documentation exports.
 - MCP tools `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes` and `import_bpmn_attributes` (134 tools in all).
+- The Comments pane can be dragged narrower: its action buttons, headings and text boxes wrap instead of snapping the pane back to the width of the longest row.
 - A review that is still open when the app is closed is there again when the drawing is opened (desktop, saved drawings).
 - Edit text shows characters that are larger or smaller than the rest at a matching size (the font itself is still seen on the page only).
 - Export to SVG or PNG can draw the header and footer set in Print (a checkbox in the Export pane, off by default).

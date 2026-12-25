@@ -180,7 +180,7 @@ Rows where all three hosts have the feature are left out.
 | Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
-| Process simulation (Levels 1, 2, four Level 3 resource slices and four Level 4 calendar slices and SIM-40 first slice 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs, AND/OR quantities, std dev/total wait/bottlenecks/resource tabs, weekly/dated/named calendars, default fallback, holidays, Calendars window, named scenarios/overrides/replications via engine and MCP) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, 4 Calendars; Process > Calendars window (definitions, default, performer matrix); Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`; `define_bpmn_performer` resource settings; four calendar tools and four scenario tools (tool count 143) |
+| Process simulation (Levels 1, 2, four Level 3 resource slices, four Level 4 calendar slices and both SIM-40 slices 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs, AND/OR quantities, std dev/total wait/bottlenecks/resource tabs, weekly/dated/named calendars, default fallback, holidays, Calendars window, named scenarios/overrides/replications via engine and MCP, Simulate scenario tabs/override editor and What-If Comparison window) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, 4 Calendars; Process > Calendars window (definitions, default, performer matrix); Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`; `define_bpmn_performer` resource settings; four calendar tools and four scenario tools (tool count 143) |
 | BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
@@ -563,17 +563,31 @@ there (over white paper) into the window, without changing the selection; Esc pu
 
 Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).
 
+## Process simulation: what-if comparison window (docs/105, SIM-40 second slice, 2026-12-25)
+
+SIM-40 second slice: Process > Simulate scenario tabs (Drawing base + named scenarios), New scenario / Duplicate / Delete scenario and a
+Shape Data override editor (element, row, value; one undo step per edit); engine `compare_scenarios` returning Summary/Activity/Resource cells
+with `changed` flags; the What-If Comparison window (level strip, Left/Right scenario choices or Base drawing, Seed, Compare, sides line,
+Changed cells count, red `changed` rows in the Element/Metric/Left/Right/Changed table); 54 new en/de/es keys (2626 each); engine and app
+frame test. **SIM-40 is complete.**
+
+- **Built:** engine `ScenarioComparison`/`ComparisonCell`/`ComparisonSide` and comparison test assertions; app scenario tabs/override editor in
+  `simulation_ui.rs`; `whatif_ui.rs` window; frame test `process_simulate_scenarios_and_what_if_comparison_mark_changed_cells`; docs 105.
+- **Not built:** scenario description/level/seed/replications editing and persisted window/scenario selection; comparing more than two
+  sides or individual run distributions; SIM-41/42/44.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
 ## Process simulation: named scenarios, overrides and replications (docs/104, SIM-40 first slice, 2026-12-25)
 
 SIM-40 first slice: model-wide named scenarios with Shape Data overrides, level/seed/replications, duplicate/delete, scenario and replicated
 runs with aggregate statistics; engine CRUD and four MCP tools (`get_bpmn_scenarios`, `define_bpmn_scenario`,
 `duplicate_bpmn_scenario`, `delete_bpmn_scenario`), tool count 143; `simulate_page` accepts `scenario`/`replications` and returns the
-replication envelope. No app source, window or locale change (scenario selector/comparison window next slice).
+replication envelope. The app scenario tabs and comparison window followed in [105](105-what-if-comparison-window.md).
 
 - **Built:** `bpmn_scenarios` module and `BpmnMeta.scenarios` validation, engine override merge and replication aggregates, CRUD/duplicate/
   delete engine methods, MCP handlers/oracle/count, engine simulation test 18, MCP 53 tests including scenario/replication test, docs 104.
-- **Not built:** app scenario selector/tabs and side-by-side what-if comparison window; author/version/unit/duration scenario properties;
-  BPSim scenario storage; what-if comparison UI; SIM-41/42/44.
+- **Not built:** author/version/unit/duration scenario properties; BPSim scenario storage; app scenario tabs and what-if comparison window
+  followed in [105](105-what-if-comparison-window.md); SIM-41/42/44.
 - **Not tried by hand** (no release build opened, not compared with another simulator).
 
 ## Process simulation: calendar editor window (docs/103, SIM-31 fourth slice, 2026-12-25)

@@ -214,6 +214,7 @@ SIM_StartDate, Daily, Monthly, Yearly, Holidays, Closed (calendar start date and
 Calendar definition, default calendar, availability; `get_bpmn_calendars`, `define_bpmn_calendar`, `delete_bpmn_calendar`, `set_bpmn_default_calendar` (calendar metadata fields and MCP tools, 2026-12-25): descriptive words for named simulation calendars and their tool names; no register or common-use search was run, so they are kept by the reading check only (docs/102).
 Calendars, BPMN Calendars, Calendar definitions, New calendar, Delete calendar, Default calendar, Save calendar, Resource availability, Use default, Custom, Save assignments, No changes to save (Process > Calendars window, 2026-12-25): ordinary descriptive words for the calendar editor; no register or common-use search was run, so they are kept by the reading check only (docs/103).
 Scenario definition, override, replication, aggregate; `get_bpmn_scenarios`, `define_bpmn_scenario`, `duplicate_bpmn_scenario`, `delete_bpmn_scenario` (scenario metadata fields and MCP tools, 2026-12-25): descriptive words for named simulation scenarios and their tool names; no register or common-use search was run, so they are kept by the reading check only (docs/104).
+What-If, What-If Comparison, Base drawing, Left, Right, Changed, Changed cells, Sides, Compare, New scenario, Duplicate, Delete scenario (scenario tabs and comparison window, 2026-12-25): ordinary descriptive words for comparing two simulation scenarios side by side; no register or common-use search was run, so they are kept by the reading check only (docs/105).
 BPMN Properties (Process tab command, id `bpmnProps`, and window title): ordinary descriptive words for the selected BPMN element's properties
 and transforms; no register or common-use search was run (added 2026-12-24), so it is kept by the reading check only.
 Performers (Process tab command, id `bpmnPerformers`, and window title "BPMN Performers"): ordinary descriptive words for the BPMN performer and resource definitions and assignments; no register or common-use search was run (added 2026-12-24), so they are kept by the reading check only.
@@ -244,6 +245,7 @@ and "unclear" rows.
 | Define Styles, Edit Points, Change Shape, Connection Point, Fit Curve | same | keep (ordinary words) |
 | Layers, Find, Group, Align, Distribute, Themes, Variants, Process, Verify, Reports and the rest of 3.15 | same | keep |
 | Simulate, Process Simulation, Scenario (ribbon, window, 2026-12-24) | same | keep (ordinary words; register searches not run) |
+| What-If, What-If Comparison, Base drawing, Left, Right, Changed, Changed cells, Sides, Compare (window, 2026-12-25) | same | keep (ordinary words; register searches not run) |
 | Documentation, Extended attributes, BPMN Documentation and Attributes (ribbon, window, 2026-12-24) | same | keep (ordinary words; register searches not run) |
 | BPMN Properties (ribbon, window, context menu, 2026-12-24) | same | keep (ordinary words; register searches not run) |
 | Performers (ribbon, window, context menu, 2026-12-24) | same | keep (ordinary words; register searches not run) |

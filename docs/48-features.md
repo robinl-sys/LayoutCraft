@@ -287,8 +287,8 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), all four Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, the Process > Calendars window and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md), [103](103-calendar-editor-window.md)), SIM-31 is complete (with time zones/DST and recurrence end/count limits), and the first SIM-40 slice adds named scenarios, Shape Data overrides, duplicate/delete and replicated runs with aggregate statistics ([104](104-simulation-scenarios-replications.md)); the app scenario selector and what-if comparison window are not built.
-- **Window:** level strip (1 Validation, 2 Time, 3 Resources), scenario name, Run, Export CSV..., result tables (resource table at Level 3), and findings with a link that selects
+  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), all four Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, the Process > Calendars window and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md), [103](103-calendar-editor-window.md)), SIM-31 is complete (with time zones/DST and recurrence end/count limits), and both SIM-40 slices add named scenarios, Shape Data overrides, duplicate/delete, replicated runs with aggregate statistics, scenario tabs/override editor in Process > Simulate and the What-If Comparison window ([104](104-simulation-scenarios-replications.md), [105](105-what-if-comparison-window.md)); SIM-40 is complete (with subset scenario properties and key-mean comparison limits).
+- **Window:** level strip (1 Validation, 2 Time, 3 Resources, 4 Calendars), scenario name, scenario tabs (Drawing base + named scenarios) with New scenario / Duplicate / Delete scenario and an override editor (element, row, value), Run, Export CSV..., What-If..., result tables (resource table at Level 3), and findings with a link that selects
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
 - **MCP:** `simulate_page` takes the page, level (`validation`, `time` or `resources`), seed and run limits, changes nothing and returns the run as JSON;
@@ -297,7 +297,7 @@ the rules, the supported and unsupported constructs and the result fields.
   it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
   under Notes (a call activity treated as an activity, an end event with a definition treated as plain, things the export could not say),
   and unsupported constructs are refused with errors naming the element. Only one process (the first with content) is simulated per page;
-  saved scenarios, a parameter editor in the window, a seed field, canvas animation, BPSim import or export and translation of the engine's
+  scenario description/level/seed/replications in the window, a seed field in Simulate, canvas animation, BPSim import or export and translation of the engine's
   simulation messages are not built. Tested by engine, app frame and MCP tests; the window was not tried by hand and results were not
   compared with another simulator.
 
@@ -538,10 +538,31 @@ fallback and four MCP tools (tool count 139).
 - **Limits:** time zones/DST, recurrence end/count, last-day/nth-weekday and partial holidays are not built; definitions stay in metadata
   (not `.bpmn`); matrix assigns named definitions only; window not clicked by hand; see [103](103-calendar-editor-window.md).
 
+## Process simulation: what-if comparison window (docs/105, SIM-40 second slice)
+
+2026-12-25. Second and final SIM-40 slice: Process > Simulate scenario tabs and override editor, engine scenario comparison and the What-If
+Comparison window.
+
+- **Engine:** `Engine::compare_scenarios(page, left, right, options, replications)` returns `ScenarioComparison { left, right, cells }`
+  (`ComparisonSide` scenario/level/seed/replications; `ComparisonCell` section Summary/Activity/Resource, element, name, metric, left, right,
+  changed) over aggregate means: finished/unfinished tokens, makespan, throughput, total waiting, total cost, per-activity
+  wait/service/throughput and per-resource available/busy/utilisation/cost; scenario runs honor their stored level/seed/replications;
+  unknown scenarios are errors naming the side.
+- **App:** Process > Simulate gains a Scenarios strip (Drawing base + named scenarios), New scenario, Duplicate, Delete scenario and an override
+  editor (Element, Row, Value; Remove; one undo step per edit), runs the selected scenario and notes a replication count. **What-If...**
+  opens the What-If Comparison window (level strip, Left/Right scenario choices or Base drawing, Seed, Compare; sides line, Changed cells
+  count or no-differences line, table Element/Metric/Left/Right/Changed with differing rows in red marked `changed`). 54 new en/de/es
+  locale keys (2626 each).
+- **Tests:** engine `scenarios_override_rows_duplicate_and_replications_aggregate` extended with Fast vs Slow comparison (8 changed cells),
+  base vs Fast and unknown-left error; app frame test `process_simulate_scenarios_and_what_if_comparison_mark_changed_cells`; full app suite
+  446 + 1 + 5 passed; sim 89, MCP 53 unchanged; wasm check, provenance and notices pass.
+- **Limits:** compares two sides' key aggregate means only; scenario description/level/seed/replications are not edited in the window; no
+  persisted window state; see [105](105-what-if-comparison-window.md).
+
 ## Process simulation: named scenarios, overrides and replications (docs/104, SIM-40 first slice)
 
 2026-12-25. First SIM-40 slice: model-wide named scenarios with Shape Data overrides, scenario level/seed/replications, duplicate/delete and
-replicated runs with aggregated statistics (engine and MCP; no app window change yet).
+replicated runs with aggregated statistics (engine and MCP; the app scenario tabs and comparison window followed in [105](105-what-if-comparison-window.md)).
 
 - **Engine:** `ScenarioDef { id, name, description, level, seed, replications, overrides }` and `BpmnMeta.scenarios` in metadata (model JSON
   and `.vsdx`), validated (unique ids/names, level enum, replications 1..10000, known SIM_* override rows, text values); scenario runs merge
@@ -556,7 +577,7 @@ replicated runs with aggregated statistics (engine and MCP; no app window change
 - **Tests:** `bpmn_scenarios` unit test; engine simulation 18 tests including `scenarios_override_rows_duplicate_and_replications_aggregate`;
   MCP 53 tests including `bpmn_scenarios_and_replications_work_over_mcp`; sim 89 unchanged; full app suite 445 + 1 + 5 passed; wasm check,
   provenance and notices pass.
-- **Limits:** no app scenario selector/comparison window yet (next SIM-40 slice); scenario properties are a subset (no author/version/unit/
+- **Limits:** scenario properties are a subset (no author/version/unit/
   duration termination); overrides by BPMN id, unknown ids ignored; replication seeds are base+i; aggregate needs all runs to have results;
   no BPSim scenario storage; see [104](104-simulation-scenarios-replications.md).
 

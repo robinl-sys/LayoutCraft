@@ -169,6 +169,56 @@ pub struct SimulationReplications {
     pub aggregate: Option<SimulationAggregate>,
 }
 
+/// Which part of the results a comparison cell belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComparisonSection {
+    Summary,
+    Activity,
+    Resource,
+}
+
+impl ComparisonSection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ComparisonSection::Summary => "summary",
+            ComparisonSection::Activity => "activity",
+            ComparisonSection::Resource => "resource",
+        }
+    }
+}
+
+/// One comparable result cell: a summary metric or one metric of an activity or resource, left and right values and whether they differ.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonCell {
+    pub section: ComparisonSection,
+    /// Activity or resource id; None for summary cells.
+    pub element: Option<String>,
+    /// Activity or resource name when the page or scenario has one.
+    pub name: Option<String>,
+    /// Stable metric key, for example `makespanMean`, `throughputMean`, `serviceMean`, `utilizationMean`.
+    pub metric: String,
+    pub left: Option<f64>,
+    pub right: Option<f64>,
+    pub changed: bool,
+}
+
+/// One side of a scenario comparison: which scenario (None for the base drawing) and the settings used.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonSide {
+    pub scenario: Option<String>,
+    pub level: SimulationLevel,
+    pub seed: u64,
+    pub replications: u64,
+}
+
+/// A two-sided what-if comparison of the key result cells of two scenarios (or the base drawing and a scenario).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScenarioComparison {
+    pub left: ComparisonSide,
+    pub right: ComparisonSide,
+    pub cells: Vec<ComparisonCell>,
+}
+
 impl SimulationReplications {
     /// The first error finding of any replication, if one stopped a run.
     pub fn error(&self) -> Option<&SimulationIssue> {
@@ -610,6 +660,110 @@ fn sim_error_parts(error: &SimError) -> (&'static str, String, String) {
     (rule, element.clone(), error.to_string())
 }
 
+fn issue_error_text(error: &SimulationIssue) -> String {
+    let shape = error.shape.as_deref().map(|shape| format!(" [shape {shape}]")).unwrap_or_default();
+    format!("{}: {}{shape}", error.rule, error.message)
+}
+
+fn activity_name(runs: &[SimulationRun], id: &str) -> Option<String> {
+    for run in runs {
+        if let Some(SimulationResults::Time(results)) = &run.results {
+            if let Some(activity) = results.activities.iter().find(|activity| activity.id == id) {
+                return activity.name.clone();
+            }
+        }
+        if let Some(SimulationResults::Resources(results) | SimulationResults::Calendars(results)) = &run.results {
+            if let Some(activity) = results.time.activities.iter().find(|activity| activity.id == id) {
+                return activity.name.clone();
+            }
+        }
+    }
+    None
+}
+
+fn resource_name(runs: &[SimulationRun], id: &str) -> Option<String> {
+    for run in runs {
+        if let Some(SimulationResults::Resources(results) | SimulationResults::Calendars(results)) = &run.results {
+            if let Some(resource) = results.resources.iter().find(|resource| resource.id == id) {
+                return Some(resource.name.clone());
+            }
+        }
+    }
+    None
+}
+
+fn comparison_cells(left: &SimulationReplications, right: &SimulationReplications) -> Vec<ComparisonCell> {
+    let Some(left_aggregate) = left.aggregate.as_ref() else { return Vec::new() };
+    let Some(right_aggregate) = right.aggregate.as_ref() else { return Vec::new() };
+    let mut cells: Vec<ComparisonCell> = Vec::new();
+    let mut push = |section: ComparisonSection, element: Option<String>, name: Option<String>, metric: &str, left: Option<f64>, right: Option<f64>| {
+        let changed = left != right;
+        cells.push(ComparisonCell { section, element, name, metric: metric.to_string(), left, right, changed });
+    };
+    push(ComparisonSection::Summary, None, None, "finishedTokens", Some(left_aggregate.finished_tokens.mean), Some(right_aggregate.finished_tokens.mean));
+    push(ComparisonSection::Summary, None, None, "unfinishedTokens", Some(left_aggregate.unfinished_tokens.mean), Some(right_aggregate.unfinished_tokens.mean));
+    for (metric, left_value, right_value) in [
+        ("makespanMean", left_aggregate.makespan.as_ref().map(|stats| stats.mean), right_aggregate.makespan.as_ref().map(|stats| stats.mean)),
+        (
+            "throughputMean",
+            left_aggregate.throughput_mean.as_ref().map(|stats| stats.mean),
+            right_aggregate.throughput_mean.as_ref().map(|stats| stats.mean),
+        ),
+        ("totalWaitMean", left_aggregate.total_wait.as_ref().map(|stats| stats.mean), right_aggregate.total_wait.as_ref().map(|stats| stats.mean)),
+        ("totalCostMean", left_aggregate.total_cost.as_ref().map(|stats| stats.mean), right_aggregate.total_cost.as_ref().map(|stats| stats.mean)),
+    ] {
+        if left_value.is_some() || right_value.is_some() {
+            push(ComparisonSection::Summary, None, None, metric, left_value, right_value);
+        }
+    }
+    let mut activity_ids: std::collections::BTreeSet<String> = left_aggregate.activities.keys().cloned().collect();
+    activity_ids.extend(right_aggregate.activities.keys().cloned());
+    for id in activity_ids {
+        let left_stats = left_aggregate.activities.get(&id);
+        let right_stats = right_aggregate.activities.get(&id);
+        let name = activity_name(&left.runs, &id).or_else(|| activity_name(&right.runs, &id));
+        for (metric, left_value, right_value) in [
+            (
+                "waitMean",
+                left_stats.and_then(|stats| stats.wait_mean.as_ref()).map(|stats| stats.mean),
+                right_stats.and_then(|stats| stats.wait_mean.as_ref()).map(|stats| stats.mean),
+            ),
+            (
+                "serviceMean",
+                left_stats.and_then(|stats| stats.service_mean.as_ref()).map(|stats| stats.mean),
+                right_stats.and_then(|stats| stats.service_mean.as_ref()).map(|stats| stats.mean),
+            ),
+            (
+                "throughputMean",
+                left_stats.and_then(|stats| stats.throughput_mean.as_ref()).map(|stats| stats.mean),
+                right_stats.and_then(|stats| stats.throughput_mean.as_ref()).map(|stats| stats.mean),
+            ),
+        ] {
+            if left_value.is_some() || right_value.is_some() {
+                push(ComparisonSection::Activity, Some(id.clone()), name.clone(), metric, left_value, right_value);
+            }
+        }
+    }
+    let mut resource_ids: std::collections::BTreeSet<String> = left_aggregate.resources.keys().cloned().collect();
+    resource_ids.extend(right_aggregate.resources.keys().cloned());
+    for id in resource_ids {
+        let left_stats = left_aggregate.resources.get(&id);
+        let right_stats = right_aggregate.resources.get(&id);
+        let name = resource_name(&left.runs, &id).or_else(|| resource_name(&right.runs, &id));
+        for (metric, left_value, right_value) in [
+            ("availableTimeMean", left_stats.map(|stats| stats.available_time.mean), right_stats.map(|stats| stats.available_time.mean)),
+            ("busyTimeMean", left_stats.map(|stats| stats.busy_time.mean), right_stats.map(|stats| stats.busy_time.mean)),
+            ("utilizationMean", left_stats.map(|stats| stats.utilization.mean), right_stats.map(|stats| stats.utilization.mean)),
+            ("totalCostMean", left_stats.map(|stats| stats.total_cost.mean), right_stats.map(|stats| stats.total_cost.mean)),
+        ] {
+            if left_value.is_some() || right_value.is_some() {
+                push(ComparisonSection::Resource, Some(id.clone()), name.clone(), metric, left_value, right_value);
+            }
+        }
+    }
+    cells
+}
+
 fn scenario_level(text: &str) -> Option<SimulationLevel> {
     match text {
         "validation" => Some(SimulationLevel::Validation),
@@ -682,6 +836,64 @@ impl Engine {
         }
         let aggregate = aggregate_replications(&runs);
         Ok(SimulationReplications { level: options.level, seed: base_seed, replications, scenario: None, runs, aggregate })
+    }
+
+    /// Compare two scenarios side by side (either may be None for the base drawing): each side runs with its effective level, seed and
+    /// replications (explicit `replications` overrides both when given), and the result lists the summary, activity and resource cells
+    /// with left/right values and whether they differ. Error findings in either side are returned as an `Err` naming the side.
+    pub fn compare_scenarios(
+        &self,
+        page: usize,
+        left: Option<&str>,
+        right: Option<&str>,
+        options: &SimulationOptions,
+        replications: Option<u64>,
+    ) -> Result<ScenarioComparison, String> {
+        let left_run = self
+            .comparison_side(page, left, options, replications)
+            .map_err(|error| format!("The left scenario: {error}"))?;
+        if let Some(error) = left_run.error() {
+            return Err(format!("The left scenario: {}", issue_error_text(error)));
+        }
+        if left_run.aggregate.is_none() {
+            return Err("The left scenario: the run has no aggregate results.".to_string());
+        }
+        let right_run = self
+            .comparison_side(page, right, options, replications)
+            .map_err(|error| format!("The right scenario: {error}"))?;
+        if let Some(error) = right_run.error() {
+            return Err(format!("The right scenario: {}", issue_error_text(error)));
+        }
+        if right_run.aggregate.is_none() {
+            return Err("The right scenario: the run has no aggregate results.".to_string());
+        }
+        let left_side = ComparisonSide {
+            scenario: left_run.scenario.clone(),
+            level: left_run.level,
+            seed: left_run.seed,
+            replications: left_run.replications,
+        };
+        let right_side = ComparisonSide {
+            scenario: right_run.scenario.clone(),
+            level: right_run.level,
+            seed: right_run.seed,
+            replications: right_run.replications,
+        };
+        let cells = comparison_cells(&left_run, &right_run);
+        Ok(ScenarioComparison { left: left_side, right: right_side, cells })
+    }
+
+    fn comparison_side(
+        &self,
+        page: usize,
+        scenario: Option<&str>,
+        options: &SimulationOptions,
+        replications: Option<u64>,
+    ) -> Result<SimulationReplications, String> {
+        match scenario {
+            Some(key) => self.simulate_scenario(page, key, options, replications),
+            None => self.simulate_page_replications(page, options, replications.unwrap_or(1)),
+        }
     }
 
     /// Simulate the BPMN processes drawn on `page` (docs/79-simulation.md): Level 1 process validation, Level 2 time analysis, Level 3

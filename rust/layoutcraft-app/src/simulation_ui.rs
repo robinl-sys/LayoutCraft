@@ -8,7 +8,9 @@ use layoutcraft_engine::simulation::{
     ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, Level2Results, Level3Results, ResourceResult, SimulationIssue, SimulationLevel,
     SimulationOptions, SimulationResults, SimulationRun, Stats, Stuck,
 };
+use layoutcraft_engine::bpmn_scenarios::ScenarioDef;
 use layoutcraft_engine::Engine;
+use serde_json::{json, Map, Value};
 
 use crate::i18n;
 
@@ -17,8 +19,16 @@ use crate::i18n;
 pub(crate) struct SimulationWindow {
     pub(crate) open: bool,
     pub(crate) level: SimulationLevel,
-    /// The scenario name shown in the window (one active parameter set for now; named scenarios come later).
+    /// The scenario name shown in the window (the selected scenario's name or the base drawing's label for CSV).
     pub(crate) scenario: String,
+    /// The named scenarios from the model metadata.
+    pub(crate) scenarios: Vec<ScenarioDef>,
+    /// The selected named scenario, or None for the base drawing.
+    pub(crate) selected_scenario: Option<String>,
+    pub(crate) scenario_status: String,
+    pub(crate) override_element: String,
+    pub(crate) override_row: String,
+    pub(crate) override_value: String,
     /// The page the last run was for.
     pub(crate) page: Option<usize>,
     pub(crate) run: Option<SimulationRun>,
@@ -34,6 +44,12 @@ impl Default for SimulationWindow {
             open: false,
             level: SimulationLevel::Validation,
             scenario: i18n::tr("simulate.scenario_default"),
+            scenarios: Vec::new(),
+            selected_scenario: None,
+            scenario_status: String::new(),
+            override_element: String::new(),
+            override_row: String::new(),
+            override_value: String::new(),
             page: None,
             run: None,
             resource_tab: None,
@@ -42,11 +58,34 @@ impl Default for SimulationWindow {
     }
 }
 
-/// What the window asks the app to do after a frame: select a shape named by a finding, or export the results.
+/// What the window asks the app to do after a frame: select a shape named by a finding, export the results or open the what-if window.
 #[derive(Default)]
 pub(crate) struct Outcome {
     pub(crate) select_shape: Option<String>,
     pub(crate) export_csv: bool,
+    pub(crate) open_whatif: bool,
+}
+
+fn level_from_name(text: &str) -> Option<SimulationLevel> {
+    match text {
+        "validation" => Some(SimulationLevel::Validation),
+        "time" => Some(SimulationLevel::Time),
+        "resources" => Some(SimulationLevel::Resources),
+        "calendars" => Some(SimulationLevel::Calendars),
+        _ => None,
+    }
+}
+
+fn overrides_json(overrides: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>) -> Value {
+    let mut elements = Map::new();
+    for (element, rows) in overrides {
+        let mut object = Map::new();
+        for (row, value) in rows {
+            object.insert(row.clone(), json!(value));
+        }
+        elements.insert(element.clone(), Value::Object(object));
+    }
+    Value::Object(elements)
 }
 
 impl SimulationWindow {
@@ -59,12 +98,23 @@ impl SimulationWindow {
         }
     }
 
-    /// Runs the simulation of `page` at the chosen level and keeps the result; the drawing is not changed.
+    /// Runs the simulation of `page` at the chosen level (or the selected named scenario with its own level, seed and overrides) and
+    /// keeps the result; the drawing is not changed.
     pub(crate) fn refresh(&mut self, engine: &Engine, page: usize) {
         self.page = Some(page);
         self.resource_tab = None;
+        self.scenarios = engine.bpmn_scenarios_page().definitions;
+        if let Some(id) = &self.selected_scenario {
+            if !self.scenarios.iter().any(|scenario| &scenario.id == id) {
+                self.selected_scenario = None;
+            }
+        }
         let options = self.options();
-        match engine.simulate_page(page, &options) {
+        let result = match &self.selected_scenario {
+            Some(id) => engine.simulate_page_scenario(page, id, &options),
+            None => engine.simulate_page(page, &options),
+        };
+        match result {
             Ok(run) => {
                 self.run = Some(run);
                 self.failure = None;
@@ -426,7 +476,7 @@ fn draw_resource_tab(ui: &mut egui::Ui, results: &Level3Results, resource: &Reso
 }
 
 /// Draws the window when it is open and refreshes it for a new page; returns what the app should do after the frame.
-pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &Engine, page: usize, page_name: &str) -> Outcome {
+pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &mut Engine, page: usize, page_name: &str) -> Outcome {
     let mut outcome = Outcome::default();
     if !window.open {
         return outcome;
@@ -438,8 +488,20 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
     let mut open = true;
     let mut rerun = false;
     let mut level_changed = false;
+    let mut select_scenario: Option<Option<String>> = None;
+    let mut new_scenario = false;
+    let mut duplicate_scenario = false;
+    let mut delete_scenario = false;
+    let mut add_override = false;
+    let mut remove_override: Option<(String, String)> = None;
     let mut resource_tab = window.resource_tab.clone();
-    egui::Window::new(i18n::tr("simulate.title")).open(&mut open).collapsible(false).default_width(760.0).default_height(480.0).show(ctx, |ui| {
+    let scenarios_snapshot = window.scenarios.clone();
+    let selected_def = window
+        .selected_scenario
+        .as_ref()
+        .and_then(|id| scenarios_snapshot.iter().find(|scenario| &scenario.id == id))
+        .cloned();
+    egui::Window::new(i18n::tr("simulate.title")).open(&mut open).collapsible(false).default_width(820.0).default_height(620.0).show(ctx, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(i18n::trf("simulate.page", &[("name", page_name)])).strong());
             ui.separator();
@@ -461,6 +523,70 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
                 outcome.export_csv = true;
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(i18n::tr("simulate.scenario_tabs")).strong());
+            if ui.selectable_label(window.selected_scenario.is_none(), i18n::tr("simulate.scenario_base")).clicked() {
+                select_scenario = Some(None);
+            }
+            for def in &scenarios_snapshot {
+                let selected = window.selected_scenario.as_deref() == Some(def.id.as_str());
+                if ui.selectable_label(selected, def.name.clone()).clicked() {
+                    select_scenario = Some(Some(def.id.clone()));
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(i18n::tr("simulate.scenario_new")).clicked() {
+                new_scenario = true;
+            }
+            if ui.add_enabled(window.selected_scenario.is_some(), egui::Button::new(i18n::tr("simulate.scenario_duplicate"))).clicked() {
+                duplicate_scenario = true;
+            }
+            if ui.add_enabled(window.selected_scenario.is_some(), egui::Button::new(i18n::tr("simulate.scenario_delete"))).clicked() {
+                delete_scenario = true;
+            }
+            if ui.button(i18n::tr("simulate.compare")).clicked() {
+                outcome.open_whatif = true;
+            }
+        });
+        if !window.scenario_status.is_empty() {
+            ui.label(window.scenario_status.as_str());
+        }
+        if let Some(def) = selected_def.as_ref() {
+            if let Some(count) = def.replications.filter(|count| *count > 1) {
+                ui.label(i18n::trf("simulate.scenario_replications_note", &[("count", &count.to_string())]));
+            }
+            ui.separator();
+            ui.label(egui::RichText::new(i18n::tr("simulate.overrides_heading")).strong());
+            if def.overrides.is_empty() {
+                ui.label(i18n::tr("simulate.overrides_none"));
+            }
+            for (element, rows) in &def.overrides {
+                for (row, value) in rows {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{element} · {row} = {value}"));
+                        if ui.button(i18n::tr("simulate.override_remove")).clicked() {
+                            remove_override = Some((element.clone(), row.clone()));
+                        }
+                    });
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(i18n::tr("simulate.override_element"));
+                ui.add(egui::TextEdit::singleline(&mut window.override_element).desired_width(110.0));
+                ui.label(i18n::tr("simulate.override_row"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut window.override_row)
+                        .desired_width(130.0)
+                        .hint_text(i18n::tr("simulate.override_row_hint")),
+                );
+                ui.label(i18n::tr("simulate.override_value"));
+                ui.add(egui::TextEdit::singleline(&mut window.override_value).desired_width(110.0));
+                if ui.button(i18n::tr("simulate.override_add")).clicked() {
+                    add_override = true;
+                }
+            });
+        }
         ui.separator();
         if let Some(failure) = &window.failure {
             ui.label(i18n::engine(failure));
@@ -499,6 +625,105 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
         });
     });
     window.resource_tab = resource_tab;
+    if let Some(choice) = select_scenario {
+        window.selected_scenario = choice;
+        window.scenario_status.clear();
+        if let Some(id) = window.selected_scenario.clone() {
+            if let Some(def) = window.scenarios.iter().find(|scenario| scenario.id == id) {
+                window.scenario = def.name.clone();
+                if let Some(level) = def.level.as_deref().and_then(level_from_name) {
+                    window.level = level;
+                }
+            }
+        } else {
+            window.scenario = i18n::tr("simulate.scenario_default");
+        }
+        rerun = true;
+    }
+    if new_scenario {
+        let name = if window.scenario.trim().is_empty() { "Scenario".to_string() } else { window.scenario.trim().to_string() };
+        match engine.define_bpmn_scenario(&json!({"name": name})) {
+            Ok(stored) => {
+                let saved: Value = serde_json::from_str(&stored).unwrap_or(Value::Null);
+                let saved_name = saved["name"].as_str().unwrap_or(&name).to_string();
+                if let Some(id) = saved["id"].as_str() {
+                    window.selected_scenario = Some(id.to_string());
+                }
+                window.scenario = saved_name.clone();
+                window.scenario_status = i18n::trf("simulate.scenario_saved", &[("name", &saved_name)]);
+                rerun = true;
+            }
+            Err(error) => window.scenario_status = i18n::engine(&error),
+        }
+    }
+    if duplicate_scenario {
+        if let Some(id) = window.selected_scenario.clone() {
+            match engine.duplicate_bpmn_scenario(&id, None) {
+                Ok(stored) => {
+                    let saved: Value = serde_json::from_str(&stored).unwrap_or(Value::Null);
+                    let saved_name = saved["name"].as_str().unwrap_or("").to_string();
+                    if let Some(new_id) = saved["id"].as_str() {
+                        window.selected_scenario = Some(new_id.to_string());
+                    }
+                    window.scenario = saved_name.clone();
+                    window.scenario_status = i18n::trf("simulate.scenario_saved", &[("name", &saved_name)]);
+                    rerun = true;
+                }
+                Err(error) => window.scenario_status = i18n::engine(&error),
+            }
+        }
+    }
+    if delete_scenario {
+        if let Some(id) = window.selected_scenario.clone() {
+            match engine.remove_bpmn_scenario(&id) {
+                Ok(name) => {
+                    window.selected_scenario = None;
+                    window.scenario = i18n::tr("simulate.scenario_default");
+                    window.scenario_status = i18n::trf("simulate.scenario_removed", &[("name", &name)]);
+                    rerun = true;
+                }
+                Err(error) => window.scenario_status = i18n::engine(&error),
+            }
+        }
+    }
+    if let Some(def) = selected_def.as_ref() {
+        let mut overrides = def.overrides.clone();
+        let mut changed = false;
+        if let Some((element, row)) = remove_override {
+            if let Some(rows) = overrides.get_mut(&element) {
+                rows.remove(&row);
+                if rows.is_empty() {
+                    overrides.remove(&element);
+                }
+                changed = true;
+            }
+        } else if add_override {
+            let element = window.override_element.trim().to_string();
+            let row = window.override_row.trim().to_string();
+            if element.is_empty() || row.is_empty() {
+                window.scenario_status = i18n::tr("simulate.override_missing").to_string();
+            } else {
+                overrides.entry(element).or_default().insert(row, window.override_value.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            let spec = json!({"id": def.id, "name": def.name, "overrides": overrides_json(&overrides)});
+            match engine.define_bpmn_scenario(&spec) {
+                Ok(_) => {
+                    if add_override {
+                        window.override_element.clear();
+                        window.override_row.clear();
+                        window.override_value.clear();
+                    }
+                    window.selected_scenario = Some(def.id.clone());
+                    window.scenario_status = i18n::tr("simulate.scenario_saved_overrides").to_string();
+                    rerun = true;
+                }
+                Err(error) => window.scenario_status = i18n::engine(&error),
+            }
+        }
+    }
     if level_changed || rerun {
         window.refresh(engine, page);
     }

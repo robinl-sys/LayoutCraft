@@ -73,15 +73,14 @@ definition, not BPMN execution semantics or BPSim conformance; results remain es
   null cost and no resources; duplicate copy name and overrides; update by id and makespan 7; list count and delete). The tool list
   count is now 143.
 - `cargo test -p layoutcraft-sim`: unchanged 89 tests pass.
-- `cargo test -p layoutcraft-app`: the full suite still passes (445 + 1 + 5) with the changed engine; no app source or locale changed.
+- `cargo test -p layoutcraft-app`: the full suite passed (445 + 1 + 5) with the changed engine; no app source or locale changed in this slice.
 - `cargo check -p layoutcraft-sim --target wasm32-unknown-unknown --offline`, `cargo xtask provenance` and `cargo xtask notices --check`
   pass; locale key sets are unchanged (2572 keys each).
 
 ## Limits and what remains of SIM-40
 
-- There is no scenario selector, scenario tabs or side-by-side what-if comparison window in the app yet: named scenarios are created and
-  run through MCP or the engine, and the window's Scenario name field stays a local label. The next SIM-40 slice is the scenario
-  list/selector and the side-by-side comparison with differing cells marked.
+- The scenario tabs/override editor in Process > Simulate and the side-by-side What-If Comparison window were added in
+  [105](105-what-if-comparison-window.md), completing SIM-40.
 - Scenario properties are a product subset: name, description, level, seed, replications and Shape Data overrides. There are no author,
   version, start duration, base time/currency unit or scenario-duration termination properties; a time limit still stops a run with an
   error finding. Scenario definitions live in metadata/model JSON/`.vsdx`, not BPSim files.

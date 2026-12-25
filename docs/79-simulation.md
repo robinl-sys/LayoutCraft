@@ -1,6 +1,6 @@
 # 79. Process simulation: scope and decisions
 
-Status: scope decision, Level 1 and Level 2 engine core, first Level 3 resource slice, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23; message, signal and link event matching added 2026-12-25 ([95](95-simulation-message-signal-link.md)), completing SIM-24; the first SIM-30 Level 3 resource-queueing slice added 2026-12-25 ([96](96-simulation-resources.md)); the second SIM-30 slice with resource counts and costs added 2026-12-25 ([97](97-simulation-resource-costs.md)); the third SIM-30 slice with multiple resource requirements and the fourth with standard deviation, total waiting, bottleneck ranking and per-resource tabs added 2026-12-25 ([98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), completing SIM-30; the first SIM-31 Level 4 slice with per-resource weekly calendars added 2026-12-25 ([100](100-simulation-calendars.md)); the second SIM-31 slice with a simulation start date/time, daily/monthly/yearly recurrence and holidays added 2026-12-25 ([101](101-simulation-calendar-recurrence.md)); the third SIM-31 slice with named calendar definitions, performer references and a default calendar added 2026-12-25 ([102](102-simulation-calendar-definitions.md)); the fourth SIM-31 slice with the Process > Calendars window added 2026-12-25 ([103](103-calendar-editor-window.md)), completing SIM-31; the first SIM-40 slice with named scenarios, Shape Data overrides and replications added 2026-12-25 ([104](104-simulation-scenarios-replications.md)). Local note for the repository;
+Status: scope decision, Level 1 and Level 2 engine core, first Level 3 resource slice, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23; message, signal and link event matching added 2026-12-25 ([95](95-simulation-message-signal-link.md)), completing SIM-24; the first SIM-30 Level 3 resource-queueing slice added 2026-12-25 ([96](96-simulation-resources.md)); the second SIM-30 slice with resource counts and costs added 2026-12-25 ([97](97-simulation-resource-costs.md)); the third SIM-30 slice with multiple resource requirements and the fourth with standard deviation, total waiting, bottleneck ranking and per-resource tabs added 2026-12-25 ([98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), completing SIM-30; the first SIM-31 Level 4 slice with per-resource weekly calendars added 2026-12-25 ([100](100-simulation-calendars.md)); the second SIM-31 slice with a simulation start date/time, daily/monthly/yearly recurrence and holidays added 2026-12-25 ([101](101-simulation-calendar-recurrence.md)); the third SIM-31 slice with named calendar definitions, performer references and a default calendar added 2026-12-25 ([102](102-simulation-calendar-definitions.md)); the fourth SIM-31 slice with the Process > Calendars window added 2026-12-25 ([103](103-calendar-editor-window.md)), completing SIM-31; the first SIM-40 slice with named scenarios, Shape Data overrides and replications added 2026-12-25 ([104](104-simulation-scenarios-replications.md)); the second SIM-40 slice with scenario tabs/overrides and the What-If Comparison window added 2026-12-25 ([105](105-what-if-comparison-window.md)), completing SIM-40. Local note for the repository;
 the analysis that led here is in the private analysis workspace (not part of this repository). This note states what is built, what is
 decided, what is not built and how the feature is named. Suggestions about later phases are marked as later; the built sections describe code
 that exists.
@@ -34,10 +34,10 @@ Built:
   `SIM_Resource` (AND groups, OR alternatives, quantities) or the activity's `BPMN_Performers` assignment, activity fixed cost
   (`SIM_ActivityCost`), shared FIFO queueing with all-or-nothing acquisition, activity waiting statistics, per-resource busy time, idle
   time, utilisation, acquisitions, activities served, bottleneck rank, waiting and cost rows, and run cost totals. SIM-30 is complete.
-- **Named scenarios and replications** (`bpmn_scenarios.rs`, `simulation.rs` engine glue and MCP): scenarios in model metadata with
-  optional level, seed, replication count and per-element Shape Data overrides, duplicate/delete, scenario runs that apply overrides
-  without changing the drawing, replicated runs with seeds `seed + i` and aggregated statistics for key cells. The first SIM-40 slice is
-  built; the scenario selector and comparison window are next.
+- **Named scenarios, replications and what-if comparison** (`bpmn_scenarios.rs`, `simulation.rs` engine glue, MCP and the Process >
+  Simulate / What-If windows): scenarios in model metadata with optional level, seed, replication count and per-element Shape Data
+  overrides, duplicate/delete, scenario runs that apply overrides without changing the drawing, replicated runs with seeds `seed + i`
+  and aggregated statistics for key cells, and a two-sided comparison with differing cells marked. SIM-40 is complete.
 - **Level 4, calendar analysis** (`calendar.rs` and the shared `level2.rs` runner): a repeating weekly, daily, monthly or yearly
   availability calendar per resource, inline or as a named model calendar definition with a default fallback (24/7 when none is set),
   anchored to a simulation start date/time, with whole-day holidays; queueing and work that skips closed periods, common open periods
@@ -58,14 +58,14 @@ Built:
   `layoutcraft-engine/tests/simulation.rs` on hand-drawn and imported pages with Shape Data, an app frame test in `layoutcraft-app` and an MCP
   test in `layoutcraft-mcp`.
 
-Not built yet: a seed field in the window, canvas animation, BPSim import or export, Excel export and translation of the engine's simulation
-messages (new messages show in English until added to the engine tables). SIM-31 is complete in four slices: per-resource availability
+Not built yet: a seed field in the Simulate window, canvas animation, BPSim import or export, Excel export and translation of the engine's
+simulation messages (new messages show in English until added to the engine tables). SIM-31 is complete in four slices: per-resource availability
 calendars, 24/7 default, queueing and work skipping closed periods ([100](100-simulation-calendars.md)), start date/time,
 daily/monthly/yearly recurrence and holidays ([101](101-simulation-calendar-recurrence.md)), named calendar definitions with a default
 fallback ([102](102-simulation-calendar-definitions.md)), and the Process > Calendars editor window ([103](103-calendar-editor-window.md)).
-The first SIM-40 slice is built: named scenarios, Shape Data overrides, duplicate/delete, scenario runs and replicated runs with
-aggregated statistics ([104](104-simulation-scenarios-replications.md)); the app scenario selector and side-by-side what-if comparison
-window remain. SIM-23 is complete in three slices: inclusive gateway and intermediate-event delays
+SIM-40 is complete in two slices: named scenarios, Shape Data overrides, duplicate/delete, scenario runs and replicated runs with aggregated
+statistics ([104](104-simulation-scenarios-replications.md)), and the scenario tabs/override editor with the side-by-side What-If
+Comparison window ([105](105-what-if-comparison-window.md)). SIM-23 is complete in three slices: inclusive gateway and intermediate-event delays
 ([92](92-simulation-inclusive-gateway.md)), event-based gateway and timer boundary events ([93](93-simulation-event-gateway-boundary.md)), and
 top-level timer event sub-processes and standard loops ([94](94-simulation-event-subprocess-loop.md)). SIM-24 is built
 ([95](95-simulation-message-signal-link.md)): message events and message flows across pools, signal broadcast and link throw/catch pairs by
@@ -75,8 +75,8 @@ wait results ([96](96-simulation-resources.md)); configurable counts, resource f
 ([98](98-simulation-resource-requirements.md)); and population standard deviation, total waiting, bottleneck ranking, activities served and
 per-resource result tabs ([99](99-simulation-statistics-bottlenecks.md)). Parallel event-based gateways, complex gateways, multi-instance
 markers, transaction and ad-hoc sub-processes, non-timer boundary events, boundaries on expanded sub-processes, event sub-processes inside
-embedded sub-processes and non-timer event sub-processes remain explicit refusals; SIM-30 and SIM-31 are complete; the next simulation work
-is the rest of SIM-40 (scenario selector and what-if comparison window), then SIM-41/42/44.
+embedded sub-processes and non-timer event sub-processes remain explicit refusals; SIM-30, SIM-31 and SIM-40 are complete; the next
+simulation work is SIM-41/42/44.
 
 ## Naming and wording
 
@@ -381,6 +381,14 @@ the event queue (Level 2), so the same model, parameters and seed give identical
   replications, runs[], aggregate}`. Aggregate statistics are `Stats` over runs: finished/unfinished tokens over all runs; makespan over
   runs that finished; per-run throughput mean; total waiting (Levels 2-4); total cost (Levels 3-4); per-activity wait/service/throughput
   means; per-resource available/busy time, utilisation and total cost. `aggregate` is null when any run had an error finding.
+- **Comparison (`compare_scenarios`).** `Engine::compare_scenarios(page, left, right, options, replications)` runs both sides (named
+  scenario or base drawing) with their effective level/seed/replications and returns `ScenarioComparison` with a `ComparisonSide` per side
+  and `ComparisonCell` rows (summary finished/unfinished tokens, makespan, throughput mean, total waiting, total cost; per-activity
+  wait/service/throughput means; per-resource available/busy time, utilisation and total cost means) with `left`, `right` and `changed`
+  (values differ, None-versus-value counts as changed); an error finding names the side. In Process > Simulate a scenario strip
+  (Drawing base + named scenarios), New/Duplicate/Delete and an override editor (add/remove `element · row = value`) run the selected
+  scenario; **What-If...** opens the What-If Comparison window with left/right scenario choices, level strip, seed and a table of Element,
+  Metric, Left, Right and Changed where differing rows are red and marked `changed`. See [105](105-what-if-comparison-window.md).
 - **Editing and MCP.** `bpmn_scenarios_page/json`, `bpmn_scenario`, `define_bpmn_scenario` (generated `scn_N` or update by id),
   `duplicate_bpmn_scenario` (copies description, level, seed, replications and overrides; default name `<name> copy`, numbered when
   taken), `remove_bpmn_scenario`; each accepted edit is one undo step and refused calls change nothing. MCP adds `get_bpmn_scenarios`,
@@ -501,7 +509,11 @@ Process Simulation window (`layoutcraft-app/src/simulation_ui.rs`), which:
   (with the time statistics and std dev at Level 2), sequence flows, end events, unfinished tokens and notes.
 
 On a page without BPMN shapes the window shows the plain message that there is no BPMN process to simulate. The window does not remember a
-scenario between sessions yet.
+scenario between sessions yet. Below the Scenario name field, Process > Simulate has a Scenarios strip (Drawing (base) plus named
+scenarios), New scenario / Duplicate / Delete scenario, and a selected scenario's parameter override editor (element, row, value; add and
+remove) with one undo step per edit; **What-If...** opens the What-If Comparison window (level strip, left/right scenario choices or Base
+ drawing, seed, Compare; a sides line and a table of Element, Metric, Left, Right and Changed with differing cells in red). See
+[105](105-what-if-comparison-window.md).
 
 ## Desktop window: Process > Calendars
 
@@ -619,7 +631,8 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   1980, Night shift makespan 2820 with wait 1080 and available/busy 600) and clearing default and reference returns to 24/7 (makespan 600);
   the new `scenarios_override_rows_duplicate_and_replications_aggregate` test checks scenario overrides without changing the base page,
   scenario level/seed/replications, seed 5 and 6 runs, aggregate makespan/throughput/wait/cost/activity/resource stats (Fast and Slow),
-  duplicate names and overrides, update by id and removal; the performer tests (3) include `calendar_definitions_and_performer_assignments_are_one_undo_step_each` (definition/default/assignment
+  comparison of Fast 5 min versus Slow 7 min (makespan/service/busy cells changed, finished tokens and utilisation unchanged, 8 changed
+  cells), base versus Fast and an unknown left scenario error; duplicate names and overrides, update by id and removal; the performer tests (3) include `calendar_definitions_and_performer_assignments_are_one_undo_step_each` (definition/default/assignment
   undo steps, refusals, renaming updates old name references, deleting clears default and references); a missing row or a bad value is
   reported with the shape it is about; a blank page gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one
   step; an imported BPMN drawing reads its Shape Data; unknown or higher-level rows are notes, not errors.
@@ -633,8 +646,11 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   exporting add no undo step and no drawing change. The new frame test
   `process_calendars_window_defines_defaults_assigns_and_removes_calendars_in_one_undo_step` opens Process > Calendars, checks the empty
   list and default line, defines a performer, saves `Day shift` (one undo step), toggles the default checkbox (one undo step), saves the
-  matrix choice (one undo step) and deletes the calendar (one undo step, default and reference cleared). The ribbon tests check the new
-  commands' ids, labels, icons and grouping.
+  matrix choice (one undo step) and deletes the calendar (one undo step, default and reference cleared). The third frame test
+  `process_simulate_scenarios_and_what_if_comparison_mark_changed_cells` creates scenario Fast, adds an override (`t` `SIM_Duration` 5 min),
+  switches to Time and checks 5-minute summary and CSV scenario name, duplicates to Fast copy, changes the override to 8 min, clicks the
+  Fast tab, opens What-If..., picks Fast and Fast copy at Time seed 1, clicks Compare and checks the sides line, Changed cells 4, four
+  `changed` markers, Makespan (mean) and unchanged undo depth. The ribbon tests check the new commands' ids, labels, icons and grouping.
 - The MCP test `simulate_page_runs_from_shape_data_and_changes_nothing` imports a BPMN file, checks the error result naming the start shape when
   the trigger count is missing, sets Shape Data through the tool, checks the Level 1 and Level 2 JSON, defines a performer and sets
   `SIM_Resource` to run Level 3 (`level: "resources"`) with queued makespan 15, busy 15, utilisation 100%, acquisitions 3 and wait max 10,
@@ -647,19 +663,21 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   the start shape), plus `bpmn_calendars_work_over_mcp` for the four calendar tools and `bpmn_scenarios_and_replications_work_over_mcp`
   for scenario CRUD, a scenario run envelope (Fast/Slow makespans 5/8, aggregate cost 15/18, seeds 5 and 6), base replications (seeds 3
   and 4) and refusals; MCP has 53 tests and 143 tools. The Process >
-  Simulate and Process > Calendars frame tests cover Levels 3-4 and the calendar editor; the full app test suite passes (445 + 1 + 5);
-  there is no release build or manual click test yet.
+  Simulate, Process > Calendars and scenario/What-If frame tests cover Levels 3-4, the calendar editor and the comparison window; the full
+  app test suite passes (446 + 1 + 5) and the en/de/es locale key sets match (2626 keys each); there is no release build or manual click
+  test yet.
 - Not run: the app was not looked at by hand (no release build was opened), and the Export CSV dialog was not clicked in a test (its CSV text
   is checked directly). Nothing was compared with Bizagi Modeler or any other simulator. The distribution tests are unit tests with fixed seeds;
   no timing of the machine is asserted.
 
 ## Limits of this step
 
-- Levels 1 and 2, all four Level 3 resource slices (SIM-30 complete), all four Level 4 calendar slices (SIM-31 complete) and the first
-  SIM-40 slice (named scenarios, overrides and replications) are built; the app scenario selector/comparison window, animation and BPSim
-  interchange are later phases and are described here only as the ladder they will follow.
-- The windows have no parameter editor, no seed field and no saved scenarios; `SIM_StartDate` is set as a Shape Data row on a start event,
-  and MCP has the one `simulate_page` tool.
+- Levels 1 and 2, all four Level 3 resource slices (SIM-30 complete), all four Level 4 calendar slices (SIM-31 complete) and both SIM-40
+  slices (named scenarios, overrides, replications and what-if comparison) are built; animation and BPSim interchange are later phases and
+  are described here only as the ladder they will follow.
+- The Simulate window has no seed field and remembers no scenario between sessions (scenarios live in the model metadata and are selected
+  through the scenario tabs or MCP); `SIM_StartDate` is set as a Shape Data row on a start event; the What-If window compares two sides at
+  the selected level and seed with one run per side unless a scenario carries replications.
 - Level 3 resources come from Performers metadata with configurable count and fixed/hourly costs; timed activities claim AND/OR
   requirement groups with quantities via `SIM_Resource` (or `BPMN_Performers`); activity fixed cost via `SIM_ActivityCost`; no currency
   unit; `SIM_ResourceCount`/`SIM_ResourceCost` Shape Data rows are not read. Shared FIFO waiting is strict head-of-line (a front request
@@ -670,7 +688,10 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   [99](99-simulation-statistics-bottlenecks.md).
 - Scenarios store a product subset of properties: no author, version, base time/currency unit, duration termination property or BPSim
   storage; overrides target page elements by BPMN id and unknown ids are ignored; replication seeds are `base_seed + i` (deterministic but
-  adjacent, not independent streams) and aggregate statistics need every run to have results. See [104](104-simulation-scenarios-replications.md).
+  adjacent, not independent streams) and aggregate statistics need every run to have results. The What-If Comparison window compares the
+  key aggregate means of two sides at a time (not every result table row); scenario description/level/seed/replications are edited through
+  MCP/engine and the Simulate window runs one run of a replicated scenario with a note. See [104](104-simulation-scenarios-replications.md)
+  and [105](105-what-if-comparison-window.md).
 - Calendars at Level 4 repeat from the simulation start date/time (`SIM_StartDate`, default Monday 2024-01-01 00:00) with weekly, daily,
   monthly and yearly rules and whole-day holidays; there is no time zone, daylight saving, recurrence end/count, last-day/nth-weekday
   form, partial holiday or extra open exception; work pauses when any held resource is closed, so activity `service`/`throughput` are

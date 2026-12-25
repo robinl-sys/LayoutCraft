@@ -1,5 +1,5 @@
 //! Process simulation on a drawn page (docs/79-simulation.md): Shape Data rows in, results and findings out; no file on disk.
-use layoutcraft_engine::simulation::{SimulationLevel, SimulationOptions, SimulationResults};
+use layoutcraft_engine::simulation::{ComparisonSection, SimulationLevel, SimulationOptions, SimulationResults};
 use layoutcraft_engine::Engine;
 
 fn row(name: &str, value: &str) -> String {
@@ -988,6 +988,40 @@ fn scenarios_override_rows_duplicate_and_replications_aggregate() {
     let run = engine.simulate_page_scenario(0, &slow_id, &SimulationOptions::resources()).expect("the updated scenario should run");
     let Some(SimulationResults::Resources(results)) = &run.results else { panic!("expected Level 3 results") };
     assert_eq!(results.time.makespan, Some(7.0));
+
+    // Side-by-side comparison marks only the cells that differ.
+    let comparison = engine
+        .compare_scenarios(0, Some("Fast"), Some(&slow_id), &SimulationOptions::resources(), None)
+        .expect("the scenarios should compare");
+    assert_eq!((comparison.left.scenario.as_deref(), comparison.right.scenario.as_deref()), (Some("Fast"), Some("Slow")));
+    assert_eq!((comparison.left.level, comparison.right.level), (SimulationLevel::Resources, SimulationLevel::Resources));
+    let cell = |section, metric: &str| {
+        comparison
+            .cells
+            .iter()
+            .find(|cell| cell.section == section && cell.metric == metric)
+            .unwrap_or_else(|| panic!("no {section:?} {metric} cell"))
+    };
+    let makespan = cell(ComparisonSection::Summary, "makespanMean");
+    assert_eq!((makespan.left, makespan.right, makespan.changed), (Some(5.0), Some(7.0), true));
+    let finished = cell(ComparisonSection::Summary, "finishedTokens");
+    assert_eq!((finished.left, finished.right, finished.changed), (Some(1.0), Some(1.0), false));
+    let service = comparison.cells.iter().find(|cell| cell.element.as_deref() == Some("work") && cell.metric == "serviceMean").expect("work serviceMean");
+    assert_eq!((service.left, service.right, service.changed), (Some(5.0), Some(7.0), true));
+    let busy = cell(ComparisonSection::Resource, "busyTimeMean");
+    assert_eq!((busy.left, busy.right, busy.changed), (Some(5.0), Some(7.0), true));
+    let utilization = cell(ComparisonSection::Resource, "utilizationMean");
+    assert_eq!((utilization.left, utilization.right, utilization.changed), (Some(100.0), Some(100.0), false));
+    assert_eq!(comparison.cells.iter().filter(|cell| cell.changed).count(), 8);
+    let base = engine
+        .compare_scenarios(0, None, Some("Fast"), &SimulationOptions::resources(), None)
+        .expect("the base and scenario should compare");
+    assert!(base.left.scenario.is_none() && base.left.level == SimulationLevel::Resources);
+    assert!(base.cells.iter().any(|cell| cell.metric == "finishedTokens" && !cell.changed));
+    let base_makespan = base.cells.iter().find(|cell| cell.metric == "makespanMean").expect("base makespan");
+    assert_eq!((base_makespan.left, base_makespan.right, base_makespan.changed), (Some(10.0), Some(5.0), true));
+    let error = engine.compare_scenarios(0, Some("No such"), None, &SimulationOptions::resources(), None).expect_err("an unknown left scenario is an error");
+    assert!(error.starts_with("The left scenario:"), "{error}");
     assert_eq!(engine.remove_bpmn_scenario("Fast").unwrap(), "Fast");
     assert!(engine.remove_bpmn_scenario("Fast").is_err());
     assert!(engine.simulate_page_scenario(0, "No such", &SimulationOptions::resources()).is_err());

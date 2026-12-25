@@ -50,6 +50,7 @@ mod bpmn_performers_ui;
 mod bpmn_calendars_ui;
 mod model_docs_ui;
 mod simulation_ui;
+mod whatif_ui;
 mod staging;
 mod templates;
 mod textlook;
@@ -9456,6 +9457,110 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         assert!(!driver.texts("No calendar definitions yet.").is_empty(), "the empty list is shown again");
     }
 
+    /// Process > Simulate scenario tabs, overrides, duplicate and the What-If comparison window mark the differing cells
+    /// (docs/105-what-if-comparison-window.md).
+    #[test]
+    fn process_simulate_scenarios_and_what_if_comparison_mark_changed_cells() {
+        let (mut driver, _) = Driver::new();
+        let ctx = driver.ctx.clone();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpmn/minimal-no-diagram.bpmn");
+        driver.app.load(&ctx, &file);
+        let shape_by_bpmn = |engine: &layoutcraft_engine::Engine, bpmn: &str| -> String {
+            engine
+                .document()
+                .unwrap()
+                .pages[0]
+                .shapes
+                .iter()
+                .find(|shape| shape.data.iter().any(|row| row.name == "BPMN_Id" && row.value == bpmn) && !shape.data.iter().any(|row| row.name == "BPMN_LabelOf"))
+                .unwrap_or_else(|| panic!("no shape for {bpmn}"))
+                .visio_id
+                .clone()
+                .unwrap()
+        };
+        let start_shape = shape_by_bpmn(&driver.app.engine, "s");
+        let task_shape = shape_by_bpmn(&driver.app.engine, "t");
+        let row = |name: &str, value: &str| serde_json::json!({"name":name,"label":name,"value":value,"type":0,"invisible":true}).to_string();
+        driver.app.engine.edit(0, 17, &format!("{start_shape}\n{}", row("SIM_TriggerCount", "1")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.engine.edit(0, 17, &format!("{task_shape}\n{}", row("SIM_Duration", "10 min")), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
+        driver.app.run_action(&ctx, None, Some(crate::Action::Simulate));
+        driver.frames(3);
+        driver.app.simulate.scenario = "Fast".to_string();
+        driver.frames(2);
+        let new_scenario = *driver.texts("New scenario").first().expect("the New scenario button");
+        driver.click(new_scenario.center(), Modifiers::NONE);
+        driver.frames(3);
+        let scenarios = driver.app.engine.bpmn_scenarios_page().definitions;
+        assert_eq!(scenarios.len(), 1);
+        assert_eq!(scenarios[0].name, "Fast");
+        let fast_id = scenarios[0].id.clone();
+        assert_eq!(driver.app.simulate.selected_scenario.as_deref(), Some(fast_id.as_str()), "the new scenario is selected");
+
+        driver.app.simulate.override_element = "t".to_string();
+        driver.app.simulate.override_row = "SIM_Duration".to_string();
+        driver.app.simulate.override_value = "5 min".to_string();
+        driver.frames(2);
+        let add_override = *driver.texts("Add override").first().expect("the Add override button");
+        driver.click(add_override.center(), Modifiers::NONE);
+        driver.frames(3);
+        let scenarios = driver.app.engine.bpmn_scenarios_page().definitions;
+        assert_eq!(scenarios[0].overrides["t"]["SIM_Duration"], "5 min");
+        let time_level = *driver.texts("2 Time").first().expect("the Time level in the strip");
+        driver.click(time_level.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.texts("Throughput time (min): min 5, max 5, mean 5, sum 5; last finish 5 min.").is_empty(), "the selected scenario runs with its override");
+        let csv = driver.app.simulate.csv("Page-1").expect("the scenario results as CSV");
+        assert!(csv.contains("Page-1,Fast,time,1,1,1,0,true,1,5,5,5,5,5,0,0"), "the scenario name is exported: {csv}");
+
+        let duplicate = *driver.texts("Duplicate").first().expect("the Duplicate button");
+        driver.click(duplicate.center(), Modifiers::NONE);
+        driver.frames(3);
+        let scenarios = driver.app.engine.bpmn_scenarios_page().definitions;
+        assert_eq!(scenarios.len(), 2);
+        let copy = scenarios.iter().find(|scenario| scenario.name == "Fast copy").expect("the copy");
+        let copy_id = copy.id.clone();
+        assert_eq!(driver.app.simulate.selected_scenario.as_deref(), Some(copy_id.as_str()), "the copy is selected");
+        driver.app.simulate.override_element = "t".to_string();
+        driver.app.simulate.override_row = "SIM_Duration".to_string();
+        driver.app.simulate.override_value = "8 min".to_string();
+        driver.frames(2);
+        let add_override = *driver.texts("Add override").first().expect("the Add override button");
+        driver.click(add_override.center(), Modifiers::NONE);
+        driver.frames(3);
+        let scenarios = driver.app.engine.bpmn_scenarios_page().definitions;
+        assert_eq!(scenarios.iter().find(|scenario| scenario.id == copy_id).unwrap().overrides["t"]["SIM_Duration"], "8 min");
+        let fast_tab = *driver.texts("Fast").first().expect("the Fast scenario tab");
+        driver.click(fast_tab.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert_eq!(driver.app.simulate.selected_scenario.as_deref(), Some(fast_id.as_str()), "the Fast tab selects Fast again");
+
+        let depth = driver.app.engine.undo_depth();
+        let compare = *driver.texts("What-If...").first().expect("the What-If button");
+        driver.click(compare.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(driver.app.whatif.open, "the comparison window opens");
+        assert!(!driver.texts("What-If Comparison").is_empty(), "the comparison window has its title");
+        driver.app.whatif.left = Some(fast_id.clone());
+        driver.app.whatif.right = Some(copy_id.clone());
+        driver.app.whatif.level = layoutcraft_engine::simulation::SimulationLevel::Time;
+        driver.app.whatif.seed = "1".to_string();
+        driver.frames(2);
+        let compare_button = *driver.texts("Compare").first().expect("the Compare button");
+        driver.click(compare_button.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(
+            !driver
+                .texts("Left: Fast (2 Time, seed 1, 1 run(s)) — Right: Fast copy (2 Time, seed 1, 1 run(s))")
+                .is_empty(),
+            "both sides are named with their level, seed and replications"
+        );
+        assert!(!driver.texts("Changed cells: 4").is_empty(), "makespan, throughput, service and activity throughput differ");
+        assert_eq!(driver.texts("changed").len(), 4, "the four differing cells carry the changed marker");
+        assert!(!driver.texts("Makespan (mean)").is_empty(), "the metric names are readable text");
+        assert_eq!(driver.app.whatif.scenarios.len(), 2, "both scenarios are available to choose");
+        assert_eq!(driver.app.engine.undo_depth(), depth, "comparing scenarios changes no undo history");
+    }
+
     /// Process > Documentation edits process and element documentation and typed extended attributes, saves all edited
     /// documentation in one undo step, saves definitions and values, and shows the attributes in the window.
     #[test]
@@ -13286,6 +13391,8 @@ struct LayoutCraftApp {
     check_bpmn_error: Option<String>,
     /// The Process > Simulate window and its last run (docs/79-simulation.md).
     simulate: simulation_ui::SimulationWindow,
+    /// The what-if scenario comparison window (docs/105-what-if-comparison-window.md).
+    whatif: whatif_ui::WhatIfWindow,
     /// The Process > Documentation window (docs/80-bpmn-documentation.md).
     bpmn_docs: bpmn_docs_ui::BpmnDocsWindow,
     /// The Process > BPMN Properties window (docs/82-bpmn-properties.md).
@@ -13626,6 +13733,7 @@ impl LayoutCraftApp {
             check_bpmn_issues: Vec::new(),
             check_bpmn_error: None,
             simulate: simulation_ui::SimulationWindow::default(),
+            whatif: whatif_ui::WhatIfWindow::default(),
             bpmn_docs: bpmn_docs_ui::BpmnDocsWindow::default(),
             bpmn_props: bpmn_props_ui::BpmnPropsWindow::default(),
             bpmn_performers: bpmn_performers_ui::BpmnPerformersWindow::default(),
@@ -24466,7 +24574,7 @@ impl eframe::App for LayoutCraftApp {
                 .and_then(|document| document.pages.get(self.page_index))
                 .map(|page| page.name.clone())
                 .unwrap_or_default();
-            let outcome = simulation_ui::show(&ctx, &mut self.simulate, &self.engine, self.page_index, &page_name);
+            let outcome = simulation_ui::show(&ctx, &mut self.simulate, &mut self.engine, self.page_index, &page_name);
             if let Some(id) = outcome.select_shape {
                 self.selected = Some(id);
             }
@@ -24481,6 +24589,12 @@ impl eframe::App for LayoutCraftApp {
                     }
                 }
             }
+            if outcome.open_whatif {
+                self.whatif.open = true;
+            }
+        }
+        if self.whatif.open {
+            whatif_ui::show(&ctx, &mut self.whatif, &self.engine, self.page_index);
         }
 
         if self.bpmn_docs.open {

@@ -27,6 +27,8 @@ pub enum SimulationLevel {
     Time,
     /// Level 3: resource analysis (Level 2 plus FIFO resource queues, waiting, busy/idle and utilisation).
     Resources,
+    /// Level 4: calendar analysis (Level 3 with each resource's weekly availability calendar; resources without a calendar are 24/7).
+    Calendars,
 }
 
 /// Options of a simulation run.
@@ -70,6 +72,11 @@ impl SimulationOptions {
     pub fn resources() -> Self {
         Self { level: SimulationLevel::Resources, ..Self::default() }
     }
+
+    /// Options for Level 4 (calendar analysis) with the default seed and limits.
+    pub fn calendars() -> Self {
+        Self { level: SimulationLevel::Calendars, ..Self::default() }
+    }
 }
 
 /// One finding of a simulation: an error that stopped it, or a note.
@@ -84,12 +91,13 @@ pub struct SimulationIssue {
     pub shape: Option<String>,
 }
 
-/// The results of a run: Level 1, Level 2 or Level 3.
+/// The results of a run: Level 1, Level 2, Level 3 or Level 4.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SimulationResults {
     Validation(Level1Results),
     Time(Level2Results),
     Resources(Level3Results),
+    Calendars(Level3Results),
 }
 
 /// What a simulation run made: the results (None when an error stopped it) and the findings.
@@ -146,6 +154,7 @@ fn resources_json(resources: &[ResourceResult]) -> Value {
             .map(|resource| {
                 json!({
                     "id": resource.id, "name": resource.name, "capacity": resource.capacity,
+                    "availableTime": resource.available_time, "calendar": resource.calendar,
                     "busyTime": resource.busy_time, "idleTime": resource.idle_time,
                     "utilization": resource.utilization, "acquisitions": resource.acquisitions,
                     "bottleneckRank": resource.bottleneck_rank, "activities": resource.activities,
@@ -220,6 +229,14 @@ impl SimulationResults {
                 }
                 value
             }
+            SimulationResults::Calendars(results) => {
+                let mut value = time_results_json("calendars", &results.time);
+                if let Some(map) = value.as_object_mut() {
+                    map.insert("resources".to_string(), resources_json(&results.resources));
+                    map.insert("cost".to_string(), costs_json(&results.costs));
+                }
+                value
+            }
         }
     }
 }
@@ -235,6 +252,7 @@ impl SimulationRun {
             SimulationLevel::Validation => "validation",
             SimulationLevel::Time => "time",
             SimulationLevel::Resources => "resources",
+            SimulationLevel::Calendars => "calendars",
         }
     }
 
@@ -327,17 +345,18 @@ fn sim_error_parts(error: &SimError) -> (&'static str, String, String) {
 }
 
 impl Engine {
-    /// Simulate the BPMN processes drawn on `page` (docs/79-simulation.md): Level 1 process validation, Level 2 time analysis or Level 3
-    /// resource analysis.
+    /// Simulate the BPMN processes drawn on `page` (docs/79-simulation.md): Level 1 process validation, Level 2 time analysis, Level 3
+    /// resource analysis or Level 4 calendar analysis.
     ///
     /// The page is read as the BPMN model `export_bpmn` writes, so a drawing made with the BPMN stencil simulates without a file on disk. All
     /// page processes with content are simulated together. The parameters are read from the `SIM_*` Shape Data rows of the BPMN elements:
     /// `SIM_TriggerCount` on start events, `SIM_Probability` on sequence flows out of exclusive, inclusive or event-based gateways,
-    /// `SIM_LoopCount` on standard-loop activities, for Time/Resource analysis `SIM_Duration` on timed activities, catching events and timer
-    /// boundary events and `SIM_InterArrival` on start events, and for Resource analysis `SIM_Resource` (or `BPMN_Performers`) with resource
-    /// definitions from the Performers metadata. `SIM_Resource` lists requirement groups separated by `;` (all required together), each
-    /// with alternatives separated by `|` and an optional quantity written `Name x2`, `Name x 2` or `Name*2`. The drawing is not changed. A reading or simulation error is returned in `issues` with the
-    /// shape or connector it is about and `results` is then None; only a missing document or page is an `Err`.
+    /// `SIM_LoopCount` on standard-loop activities, for Time/Resource/Calendar analysis `SIM_Duration` on timed activities, catching events
+    /// and timer boundary events and `SIM_InterArrival` on start events, and for Resource/Calendar analysis `SIM_Resource` (or
+    /// `BPMN_Performers`) with resource definitions (and for Level 4 the optional weekly `calendar`) from the Performers metadata.
+    /// `SIM_Resource` lists requirement groups separated by `;` (all required together), each with alternatives separated by `|` and an
+    /// optional quantity written `Name x2`, `Name x 2` or `Name*2`. The drawing is not changed. A reading or simulation error is returned
+    /// in `issues` with the shape or connector it is about and `results` is then None; only a missing document or page is an `Err`.
     pub fn simulate_page(&self, page: usize, options: &SimulationOptions) -> Result<SimulationRun, String> {
         let document = self.document().ok_or("no document")?;
         let page_data = document.pages.get(page).ok_or("no such page")?;
@@ -424,8 +443,9 @@ impl Engine {
         for selected in &simulated_processes {
             collect_elements(&selected.content, &mut node_ids, &mut flow_ids);
         }
-        let level2 = matches!(options.level, SimulationLevel::Time | SimulationLevel::Resources);
-        let resources_level = options.level == SimulationLevel::Resources;
+        let level2 = matches!(options.level, SimulationLevel::Time | SimulationLevel::Resources | SimulationLevel::Calendars);
+        let resources_level = matches!(options.level, SimulationLevel::Resources | SimulationLevel::Calendars);
+        let calendars_level = options.level == SimulationLevel::Calendars;
         let mut parameters = Parameters::new();
         let mut parse_errors: Vec<SimulationIssue> = Vec::new();
         let mut resource_by_name: HashMap<String, String> = HashMap::new();
@@ -438,6 +458,18 @@ impl Engine {
                     definition.resource_fixed_cost.unwrap_or(0.0),
                     definition.resource_hourly_cost.unwrap_or(0.0),
                 );
+                if calendars_level {
+                    if let Some(text) = definition.calendar.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+                        match layoutcraft_sim::Calendar::parse(text) {
+                            Ok(calendar) => parameters.set_resource_calendar(definition.id.clone(), calendar),
+                            Err(error) => parse_errors.push(issue_error(
+                                "invalid-parameter",
+                                None,
+                                format!("The calendar \"{text}\" of resource \"{}\" is not valid: {error}.", definition.name),
+                            )),
+                        }
+                    }
+                }
                 resource_by_name.insert(definition.name.trim().to_ascii_lowercase(), definition.id.clone());
             }
         }
@@ -551,7 +583,7 @@ impl Engine {
                     "SIM_Resource" | "SIM_ActivityCost" => issues.push(issue_note(
                         "unused-parameter",
                         Some(shape_id.clone()),
-                        format!("The row {name} is used by Resource analysis (Level 3) only; this run did not use it."),
+                        format!("The row {name} is used by Resource and calendar analysis (Levels 3 and 4) only; this run did not use it."),
                     )),
                     _ => {
                         debug_assert!(!KNOWN_ROWS.contains(&name.as_str()));
@@ -589,7 +621,11 @@ impl Engine {
             parse_errors.push(issue_error(
                 "invalid-parameter",
                 None,
-                "Resource analysis (Level 3) needs at least one resource definition; define a performer (resource) first.".to_string(),
+                if calendars_level {
+                    "Calendar analysis (Level 4) needs at least one resource definition; define a performer (resource) first.".to_string()
+                } else {
+                    "Resource analysis (Level 3) needs at least one resource definition; define a performer (resource) first.".to_string()
+                },
             ));
         }
         if !parse_errors.is_empty() {
@@ -619,13 +655,20 @@ impl Engine {
                 &Level2Options { seed: options.seed, max_steps: options.max_steps, max_tokens: options.max_tokens, max_time: options.max_time },
             )
             .map(SimulationResults::Resources),
+            SimulationLevel::Calendars => layoutcraft_sim::simulate_level4_processes(
+                &simulated_processes,
+                &message_flows,
+                &parameters,
+                &Level2Options { seed: options.seed, max_steps: options.max_steps, max_tokens: options.max_tokens, max_time: options.max_time },
+            )
+            .map(SimulationResults::Calendars),
         };
         match outcome {
             Ok(results) => {
                 let notes = match &results {
                     SimulationResults::Validation(results) => results.notes.clone(),
                     SimulationResults::Time(results) => results.notes.clone(),
-                    SimulationResults::Resources(results) => results.time.notes.clone(),
+                    SimulationResults::Resources(results) | SimulationResults::Calendars(results) => results.time.notes.clone(),
                 };
                 for note in notes {
                     issues.push(issue_note("simulation-note", shape_of(&note.element), note.message));

@@ -180,7 +180,7 @@ Rows where all three hosts have the feature are left out.
 | Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
-| Process simulation (Levels 1, 2 and four Level 3 resource slices; SIM-23/SIM-24 complete, SIM-30 complete 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs, AND/OR quantities, std dev/total wait/bottlenecks/resource tabs) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, resource/cost table and CSV; Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`; `define_bpmn_performer` resource settings (tool count stays 135) |
+| Process simulation (Levels 1, 2, four Level 3 resource slices and first Level 4 calendar slice; SIM-23/SIM-24 complete, SIM-30 complete, SIM-31 first slice 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs, AND/OR quantities, std dev/total wait/bottlenecks/resource tabs, weekly calendars) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, resource/cost table and CSV; Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`; `define_bpmn_performer` resource settings (tool count stays 135) |
 | BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
@@ -563,6 +563,21 @@ there (over white paper) into the window, without changing the selection; Esc pu
 
 Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).
 
+## Process simulation: resource calendars (docs/100, SIM-31 first slice, 2026-12-25)
+
+SIM-31 first slice: **Level 4 Calendar analysis** adds per-resource weekly availability calendars (24/7 default). `Calendar::parse` reads
+text like `Mo-Fr 08:00-17:00` (clauses `;`, day lists/ranges, `HH:MM-HH:MM`, Monday 00:00 weekly origin); performer definitions gain optional
+`calendar` (metadata, Performers window field with localized hint, MCP `define_bpmn_performer`); Level 4 waits for openings, works across
+common open periods, keeps activity/timer times wall-clock and counts busy/available time in open minutes; results/JSON/CSV add
+`availableTime` and `calendar`; engine/app/MCP level `calendars` (**4 Calendars**). No new MCP tools (135).
+
+- **Built:** calendar parser/arithmetic and unit tests, `simulate_level4` APIs, runner calendar wake/work/busy/available logic, performer
+  calendar validation/to_json/from_spec, 5 Level 4 sim tests (86 sim tests total), engine test 15 + performer 2, MCP calendar assertions,
+  extended app frame test and full app suite 444 + 1 + 5, docs 100.
+- **Not built:** calendar editor window, start date/time, monthly/annual recurrence, default calendar fallback/holidays, BPSim iCalendar;
+  what-if scenarios/replications, Excel export, BPSim, animation.
+- **Not tried by hand** (no release build opened, not compared with another simulator).
+
 ## Process simulation: statistics, total waiting, bottleneck ranking and resource tabs (docs/99, 2026-12-25)
 
 SIM-30 fourth and final slice: population standard deviation in every statistic, run total waiting, bottleneck ranking, served activities
@@ -572,7 +587,8 @@ std-dev, total-wait, rank and activities columns; new labels in en/de/es. No new
 
 - **Built:** `Stats.std_dev`, `Level2Results.total_wait`, `ResourceResult.bottleneck_rank`/`activities`, 10 Level 3 sim tests (78 sim
   tests total), engine/MCP assertions, extended Process > Simulate frame test, docs 99.
-- **Not built:** calendars (SIM-31), what-if scenarios/replications, parameter editor, Excel export, BPSim, animation.
+- **Not built:** calendars (SIM-31; first weekly slice in [100](100-simulation-calendars.md)), what-if scenarios/replications, parameter
+  editor, Excel export, BPSim, animation.
 - **Not tried by hand** (no release build opened, not compared with another simulator).
 
 ## Process simulation: multiple resource requirements (docs/98, 2026-12-25)

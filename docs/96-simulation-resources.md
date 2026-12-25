@@ -62,6 +62,6 @@ semantics or a conformance claim; results remain estimates from a seeded sample.
 - Resource cost and configurable capacity were added in [97](97-simulation-resource-costs.md); multiple resources per activity (AND/OR
   selection and quantity) in [98](98-simulation-resource-requirements.md); standard deviation, total waiting, bottleneck ranking and
   per-resource result tabs in [99](99-simulation-statistics-bottlenecks.md), completing SIM-30.
-- Time units stay simulated minutes; there is no currency unit; calendars are SIM-31 (Level 4).
+- Time units stay simulated minutes; there is no currency unit; calendars are SIM-31 ([100](100-simulation-calendars.md)).
 - Resource definitions come from Performers metadata only; no dedicated resource shape or resource editor exists yet.
 - Not tried by hand in the app or compared with Bizagi Modeler; results are estimates from one seeded run.

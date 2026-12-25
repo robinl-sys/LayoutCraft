@@ -14,8 +14,9 @@ use crate::level1::{
     expected_arrivals, loop_counts_for, pick_flow, pick_inclusive_flows, validate_and_compute_weights, validate_loop_counts, validate_trigger_counts,
     Activation, EndEventResult, FlowResult, GatewayWeights, Stuck, DEFAULT_MAX_STEPS, DEFAULT_MAX_TOKENS, DEFAULT_SEED,
 };
+use crate::calendar::{advance_open_minutes_in, intersect_intervals, is_open_in, next_open_in, open_minutes_between_in, FULL_WEEK};
 use crate::rng::Rng;
-use crate::{Error, Note, Parameters, ResourceNeed};
+use crate::{Calendar, Error, Note, Parameters, ResourceNeed};
 
 /// The default maximum simulated time, in minutes (about two years of continuous running).
 pub const DEFAULT_MAX_TIME: f64 = 1_000_000.0;
@@ -109,12 +110,17 @@ pub struct ResourceResult {
     pub id: String,
     pub name: String,
     pub capacity: u64,
-    /// Time units busy over the run, in minutes (sum over all capacity units).
+    /// Available capacity-minutes over the run: open minutes of the resource up to the horizon times its capacity. Without a calendar
+    /// (or at Level 3, which assumes 24/7) this is `horizon * capacity`; with a calendar it counts only the open minutes.
+    pub available_time: f64,
+    /// Time units busy over the run, in minutes (sum over all capacity units, counted only while work was possible).
     pub busy_time: f64,
-    /// Time units idle over the run, in minutes (`horizon * capacity - busy_time`, not below 0).
+    /// Time units idle over the run, in minutes (`available_time - busy_time`, not below 0).
     pub idle_time: f64,
-    /// Busy time as a percentage of available time (`busy_time / (horizon * capacity) * 100`).
+    /// Busy time as a percentage of available time (`busy_time / available_time * 100`; 0 when no time was available).
     pub utilization: f64,
+    /// The resource's weekly calendar text at Level 4; None for an always-available (24/7) resource or at Level 3.
+    pub calendar: Option<String>,
     /// How many times an activity acquired the resource.
     pub acquisitions: u64,
     /// 1-based bottleneck rank among resources that were acquired at least once: highest utilisation first, then highest waiting total,
@@ -177,7 +183,7 @@ pub fn simulate_level2_processes(
     validate_loop_counts(&graph, parameters)?;
     validate_durations(&graph, parameters)?;
     validate_inter_arrivals(&graph, parameters)?;
-    Runner::new(&graph, &weights, parameters, *options).run().map(|(results, _resources, _costs)| results)
+    Runner::new(&graph, &weights, parameters, *options, false).run().map(|(results, _resources, _costs)| results)
 }
 
 /// Runs Level 3 (resource analysis) on one `process` with `parameters` and `options`.
@@ -198,12 +204,36 @@ pub fn simulate_level3_processes(
     validate_loop_counts(&graph, parameters)?;
     validate_durations(&graph, parameters)?;
     validate_inter_arrivals(&graph, parameters)?;
-    validate_resources(&graph, parameters)?;
-    let (time, resources, costs) = Runner::new(&graph, &weights, parameters, *options).run()?;
+    validate_resources(&graph, parameters, false)?;
+    let (time, resources, costs) = Runner::new(&graph, &weights, parameters, *options, false).run()?;
     Ok(Level3Results { time, resources, costs })
 }
 
-fn validate_resources(graph: &ProcessGraph, parameters: &Parameters) -> Result<(), Error> {
+/// Runs Level 4 (calendar analysis) on one `process` with `parameters` and `options`.
+pub fn simulate_level4(process: &Process, parameters: &Parameters, options: &Level2Options) -> Result<Level3Results, Error> {
+    simulate_level4_processes(&[process], &[], parameters, options)
+}
+
+/// Runs Level 4 (calendar analysis) on one or more `processes` connected by `message_flows`: Level 3 resource analysis with each
+/// resource's weekly calendar applied (a resource without a calendar is available 24/7).
+pub fn simulate_level4_processes(
+    processes: &[&Process],
+    message_flows: &[&MessageFlow],
+    parameters: &Parameters,
+    options: &Level2Options,
+) -> Result<Level3Results, Error> {
+    let graph = ProcessGraph::from_processes(processes, message_flows)?;
+    let weights = validate_and_compute_weights(&graph, parameters, false)?;
+    validate_trigger_counts(&graph, parameters)?;
+    validate_loop_counts(&graph, parameters)?;
+    validate_durations(&graph, parameters)?;
+    validate_inter_arrivals(&graph, parameters)?;
+    validate_resources(&graph, parameters, true)?;
+    let (time, resources, costs) = Runner::new(&graph, &weights, parameters, *options, true).run()?;
+    Ok(Level3Results { time, resources, costs })
+}
+
+fn validate_resources(graph: &ProcessGraph, parameters: &Parameters, use_calendars: bool) -> Result<(), Error> {
     for (id, resource) in &parameters.resources {
         if resource.capacity == 0 {
             return Err(Error::InvalidParameter { element: id.clone(), message: "A resource capacity must be at least 1.".to_string() });
@@ -293,20 +323,37 @@ fn validate_resources(graph: &ProcessGraph, parameters: &Parameters) -> Result<(
                 }
             }
         }
-        if !groups_fit(parameters, required) {
+        if !groups_fit(parameters, required, use_calendars) {
+            let capacity_ok = groups_fit(parameters, required, false);
             return Err(Error::InvalidParameter {
                 element: activity_id.clone(),
-                message: "The resource requirements cannot be met together within the resource capacities.".to_string(),
+                message: if capacity_ok {
+                    "The calendars of the required resources never overlap, so the activity could never work.".to_string()
+                } else {
+                    "The resource requirements cannot be met together within the resource capacities.".to_string()
+                },
             });
         }
     }
     Ok(())
 }
 
-/// Whether some choice of one option per requirement group fits within every resource's capacity at the same time.
-fn groups_fit(parameters: &Parameters, groups: &[Vec<ResourceNeed>]) -> bool {
-    fn search(parameters: &Parameters, groups: &[Vec<ResourceNeed>], index: usize, chosen: &mut Vec<(String, u64)>) -> bool {
+/// Whether some choice of one option per requirement group fits within every resource's capacity at the same time and, when
+/// `use_calendars` is set, the chosen resources have at least one open minute in common in the week.
+fn groups_fit(parameters: &Parameters, groups: &[Vec<ResourceNeed>], use_calendars: bool) -> bool {
+    fn search(parameters: &Parameters, groups: &[Vec<ResourceNeed>], index: usize, chosen: &mut Vec<(String, u64)>, use_calendars: bool) -> bool {
         if index == groups.len() {
+            if use_calendars {
+                let mut common: Vec<(u32, u32)> = FULL_WEEK.to_vec();
+                for (id, _) in chosen.iter() {
+                    if let Some(calendar) = parameters.resources.get(id).and_then(|resource| resource.calendar.as_ref()) {
+                        common = intersect_intervals(&common, calendar.intervals());
+                        if common.is_empty() {
+                            return false;
+                        }
+                    }
+                }
+            }
             return true;
         }
         for need in &groups[index] {
@@ -314,7 +361,7 @@ fn groups_fit(parameters: &Parameters, groups: &[Vec<ResourceNeed>]) -> bool {
             let capacity = parameters.resources.get(&need.resource).map(|resource| resource.capacity).unwrap_or(0);
             if already + need.quantity <= capacity {
                 chosen.push((need.resource.clone(), need.quantity));
-                if search(parameters, groups, index + 1, chosen) {
+                if search(parameters, groups, index + 1, chosen, use_calendars) {
                     return true;
                 }
                 chosen.pop();
@@ -322,7 +369,7 @@ fn groups_fit(parameters: &Parameters, groups: &[Vec<ResourceNeed>]) -> bool {
         }
         false
     }
-    search(parameters, groups, 0, &mut Vec::new())
+    search(parameters, groups, 0, &mut Vec::new(), use_calendars)
 }
 
 /// Whether a node takes a required time of its own: a task, a call activity, an empty embedded sub-process or a timer boundary event. An
@@ -420,6 +467,8 @@ enum Purpose {
     BoundaryTimer { instance: u64, boundary: usize },
     /// A timer event sub-process triggering at its start event.
     EventSubProcessTrigger { subprocess: usize },
+    /// A Level 4 wake-up at the next opening of a closed resource, to retry queued activities.
+    CalendarWake,
 }
 
 #[derive(Clone, Debug)]
@@ -459,6 +508,7 @@ struct ResourceRuntime {
     capacity: u64,
     fixed_cost: f64,
     hourly_cost: f64,
+    calendar: Option<Calendar>,
     busy: u64,
     busy_time: f64,
     acquisitions: u64,
@@ -572,7 +622,7 @@ struct Runner<'a> {
 }
 
 impl<'a> Runner<'a> {
-    fn new(graph: &'a ProcessGraph, weights: &'a GatewayWeights, parameters: &'a Parameters, options: Level2Options) -> Self {
+    fn new(graph: &'a ProcessGraph, weights: &'a GatewayWeights, parameters: &'a Parameters, options: Level2Options, use_calendars: bool) -> Self {
         let count = graph.nodes.len();
         let pending = graph
             .nodes
@@ -600,6 +650,7 @@ impl<'a> Runner<'a> {
                 capacity: resource.capacity,
                 fixed_cost: resource.fixed_cost,
                 hourly_cost: resource.hourly_cost,
+                calendar: if use_calendars { resource.calendar.clone() } else { None },
                 busy: 0,
                 busy_time: 0.0,
                 acquisitions: 0,
@@ -938,7 +989,7 @@ impl<'a> Runner<'a> {
     fn start_timed_activity(&mut self, host: usize, token: Token, start_time: f64, wait: f64, service: f64, holdings: Vec<(usize, u64)>) -> Result<(), Error> {
         self.activity_fixed_total += self.activity_fixed_costs[host];
         let element = self.graph.nodes[host].id.clone();
-        let finish = start_time + service;
+        let finish = self.finish_time(host, &holdings, start_time, service)?;
         self.check_time(&element, finish)?;
         self.next_instance += 1;
         let instance = self.next_instance;
@@ -966,19 +1017,61 @@ impl<'a> Runner<'a> {
         Ok(())
     }
 
-    /// Chooses one option from each requirement group so that all chosen units fit together without exceeding any capacity. Options are
-    /// tried in their listed order; a later group's choice can make an earlier choice backtrack to its next alternative. Returns the
-    /// merged distinct `(resource index, units)` holdings.
-    fn plan_requirement(&self, groups: &[Vec<(usize, u64)>]) -> Option<Vec<(usize, u64)>> {
-        fn search(resources: &[ResourceRuntime], groups: &[Vec<(usize, u64)>], index: usize, chosen: &mut Vec<(usize, u64)>) -> bool {
+    /// The weekly open intervals common to every held resource: the whole week when none of them has a calendar, otherwise the
+    /// intersection of their calendars.
+    fn common_schedule(&self, holdings: &[(usize, u64)]) -> Vec<(u32, u32)> {
+        let mut common: Vec<(u32, u32)> = FULL_WEEK.to_vec();
+        for &(resource_index, _) in holdings {
+            if let Some(calendar) = &self.resources[resource_index].calendar {
+                common = intersect_intervals(&common, calendar.intervals());
+                if common.is_empty() {
+                    break;
+                }
+            }
+        }
+        common
+    }
+
+    /// Whether every held resource is open at `time` (a resource without a calendar is always open).
+    fn holdings_open_at(&self, holdings: &[(usize, u64)], time: f64) -> bool {
+        holdings.iter().all(|&(resource_index, _)| {
+            self.resources[resource_index].calendar.as_ref().map_or(true, |calendar| is_open_in(calendar.intervals(), time))
+        })
+    }
+
+    /// Minutes of work possible for `holdings` between `start` and `end` (all held resources open together).
+    fn work_minutes(&self, holdings: &[(usize, u64)], start: f64, end: f64) -> f64 {
+        if holdings.is_empty() {
+            return (end - start).max(0.0);
+        }
+        let common = self.common_schedule(holdings);
+        open_minutes_between_in(&common, start, end)
+    }
+
+    /// The simulated time at which `service` work minutes after `start_time` are done for `holdings`, skipping periods in which
+    /// any held resource is closed.
+    fn finish_time(&self, host: usize, holdings: &[(usize, u64)], start_time: f64, service: f64) -> Result<f64, Error> {
+        let common = self.common_schedule(holdings);
+        advance_open_minutes_in(&common, start_time, service).ok_or_else(|| Error::InvalidParameter {
+            element: self.graph.nodes[host].id.clone(),
+            message: "The calendars of the resources held by the activity never overlap, so it cannot work.".to_string(),
+        })
+    }
+
+    /// Chooses one option from each requirement group so that all chosen units fit together without exceeding any capacity and, at
+    /// Level 4, every chosen resource is open at `time`. Options are tried in their listed order; a later group's choice can make an
+    /// earlier choice backtrack to its next alternative. Returns the merged distinct `(resource index, units)` holdings.
+    fn plan_requirement(&self, groups: &[Vec<(usize, u64)>], time: f64) -> Option<Vec<(usize, u64)>> {
+        fn search(resources: &[ResourceRuntime], groups: &[Vec<(usize, u64)>], index: usize, chosen: &mut Vec<(usize, u64)>, time: f64) -> bool {
             if index == groups.len() {
                 return true;
             }
             for &(resource, quantity) in &groups[index] {
+                let open = resources[resource].calendar.as_ref().map_or(true, |calendar| is_open_in(calendar.intervals(), time));
                 let already: u64 = chosen.iter().filter(|(held, _)| *held == resource).map(|(_, units)| *units).sum();
-                if resources[resource].busy + already + quantity <= resources[resource].capacity {
+                if open && resources[resource].busy + already + quantity <= resources[resource].capacity {
                     chosen.push((resource, quantity));
-                    if search(resources, groups, index + 1, chosen) {
+                    if search(resources, groups, index + 1, chosen, time) {
                         return true;
                     }
                     chosen.pop();
@@ -987,7 +1080,7 @@ impl<'a> Runner<'a> {
             false
         }
         let mut chosen = Vec::new();
-        if !search(&self.resources, groups, 0, &mut chosen) {
+        if !search(&self.resources, groups, 0, &mut chosen, time) {
             return None;
         }
         let mut holdings: Vec<(usize, u64)> = Vec::new();
@@ -1001,7 +1094,7 @@ impl<'a> Runner<'a> {
     }
 
     /// Queues an activity for its requirement groups and starts as many waiting activities as the free capacity allows, strictly in
-    /// arrival order. A waiting activity at the front blocks later ones while any of its required resources is short.
+    /// arrival order. A waiting activity at the front blocks later ones while any of its required resources is short or closed.
     fn acquire_or_queue(&mut self, groups: Vec<Vec<(usize, u64)>>, host: usize, token: Token, time: f64, service: f64) -> Result<(), Error> {
         self.pending_activities.push_back(PendingActivity { host, token, arrival_time: time, service, groups });
         self.start_pending(time)
@@ -1009,8 +1102,12 @@ impl<'a> Runner<'a> {
 
     fn start_pending(&mut self, time: f64) -> Result<(), Error> {
         loop {
-            let Some(front) = self.pending_activities.front() else { break };
-            let Some(holdings) = self.plan_requirement(&front.groups) else { break };
+            let Some(front) = self.pending_activities.front().cloned() else { break };
+            let Some(holdings) = self.plan_requirement(&front.groups, time) else {
+                self.schedule_calendar_wake(&front, time)?;
+                break;
+            };
+            debug_assert!(self.holdings_open_at(&holdings, time) || holdings.is_empty());
             let request = self.pending_activities.pop_front().expect("the front activity exists");
             let wait = (time - request.arrival_time).max(0.0);
             let activity_id = self.graph.nodes[request.host].id.clone();
@@ -1028,12 +1125,45 @@ impl<'a> Runner<'a> {
         Ok(())
     }
 
-    /// Releases the held units at the end of a service, adding `elapsed` minutes of busy time for every unit held.
-    fn release_resources(&mut self, holdings: &[(usize, u64)], elapsed: f64) {
+    /// At Level 4, when the front queued activity cannot start because a resource option it asks for is closed, schedules one
+    /// internal wake-up at the earliest next opening among those closed options so the queue is retried then.
+    fn schedule_calendar_wake(&mut self, front: &PendingActivity, time: f64) -> Result<(), Error> {
+        let mut wake: Option<f64> = None;
+        let mut seen: Vec<usize> = Vec::new();
+        for group in &front.groups {
+            for &(resource_index, _) in group {
+                if seen.contains(&resource_index) {
+                    continue;
+                }
+                seen.push(resource_index);
+                if let Some(calendar) = &self.resources[resource_index].calendar {
+                    if !calendar.is_open_at(time) {
+                        if let Some(next) = next_open_in(calendar.intervals(), time) {
+                            if next > time && wake.map_or(true, |current| next < current) {
+                                wake = Some(next);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(wake_time) = wake {
+            self.schedule_with(front.host, front.token.clone(), wake_time, Purpose::CalendarWake)?;
+        }
+        Ok(())
+    }
+
+    /// Releases the held units at the end of a service or on interruption, adding busy minutes for every unit held only while work
+    /// was possible (all held resources open together).
+    fn release_resources(&mut self, holdings: &[(usize, u64)], start_time: f64, end_time: f64) {
+        if holdings.is_empty() {
+            return;
+        }
+        let work = self.work_minutes(holdings, start_time, end_time);
         for &(resource_index, quantity) in holdings {
             let resource = &mut self.resources[resource_index];
             resource.busy = resource.busy.saturating_sub(quantity);
-            resource.busy_time += elapsed * quantity as f64;
+            resource.busy_time += work * quantity as f64;
         }
     }
 
@@ -1100,7 +1230,6 @@ impl<'a> Runner<'a> {
 
         while let Some(event) = self.heap.pop() {
             let time = event.time;
-            self.horizon = self.horizon.max(time);
             let mut token = event.token;
             if token.generation != self.generation {
                 continue;
@@ -1108,16 +1237,18 @@ impl<'a> Runner<'a> {
             match event.purpose {
                 Purpose::ActivityFinish { instance } => {
                     if let Some(state) = self.host_instances.remove(&instance) {
+                        self.horizon = self.horizon.max(time);
                         let elapsed = (time - state.start_time).max(0.0);
                         self.record_activity(state.host, state.wait, elapsed);
                         self.emit_all(state.host, token, time)?;
-                        self.release_resources(&state.holdings, elapsed);
+                        self.release_resources(&state.holdings, state.start_time, time);
                         self.start_pending(time)?;
                     }
                     continue;
                 }
                 Purpose::BoundaryTimer { instance, boundary } => {
                     let Some(state) = self.host_instances.get(&instance).cloned() else { continue };
+                    self.horizon = self.horizon.max(time);
                     if token.steps + 1 > self.options.max_steps {
                         return Err(Error::LimitReached {
                             element: self.graph.nodes[boundary].id.clone(),
@@ -1133,7 +1264,7 @@ impl<'a> Runner<'a> {
                         self.host_instances.remove(&instance);
                         let elapsed = (time - state.start_time).max(0.0);
                         self.record_activity(state.host, state.wait, elapsed);
-                        self.release_resources(&state.holdings, elapsed);
+                        self.release_resources(&state.holdings, state.start_time, time);
                         self.start_pending(time)?;
                     } else {
                         self.created += 1;
@@ -1148,6 +1279,7 @@ impl<'a> Runner<'a> {
                     if self.live_tokens <= 0 {
                         continue;
                     }
+                    self.horizon = self.horizon.max(time);
                     let (entry, interrupting) = match &self.graph.nodes[subprocess].kind {
                         NodeKind::EventSubProcess { entry, interrupting } => (entry.clone(), *interrupting),
                         _ => continue,
@@ -1163,8 +1295,9 @@ impl<'a> Runner<'a> {
                         for state in active {
                             let elapsed = (time - state.start_time).max(0.0);
                             self.record_activity(state.host, state.wait, elapsed);
+                            let work = self.work_minutes(&state.holdings, state.start_time, time);
                             for &(resource_index, quantity) in &state.holdings {
-                                self.resources[resource_index].busy_time += elapsed * quantity as f64;
+                                self.resources[resource_index].busy_time += work * quantity as f64;
                             }
                         }
                         for resource in &mut self.resources {
@@ -1191,7 +1324,16 @@ impl<'a> Runner<'a> {
                     self.schedule(start, token, time)?;
                     continue;
                 }
-                Purpose::Normal => {}
+                Purpose::CalendarWake => {
+                    if !self.pending_activities.is_empty() {
+                        self.horizon = self.horizon.max(time);
+                        self.start_pending(time)?;
+                    }
+                    continue;
+                }
+                Purpose::Normal => {
+                    self.horizon = self.horizon.max(time);
+                }
             }
             token.steps += 1;
             if token.steps > self.options.max_steps {
@@ -1447,7 +1589,11 @@ impl<'a> Runner<'a> {
             .resources
             .iter()
             .map(|resource| {
-                let available = self.horizon * resource.capacity as f64;
+                let open_minutes = match &resource.calendar {
+                    Some(calendar) => calendar.open_minutes_between(0.0, self.horizon),
+                    None => self.horizon,
+                };
+                let available = open_minutes * resource.capacity as f64;
                 let busy_time = resource.busy_time.min(available);
                 let idle_time = (available - busy_time).max(0.0);
                 let utilization = if available > 0.0 { busy_time / available * 100.0 } else { 0.0 };
@@ -1457,9 +1603,11 @@ impl<'a> Runner<'a> {
                     id: resource.id.clone(),
                     name: resource.name.clone(),
                     capacity: resource.capacity,
+                    available_time: available,
                     busy_time,
                     idle_time,
                     utilization,
+                    calendar: resource.calendar.as_ref().map(|calendar| calendar.text().to_string()),
                     acquisitions: resource.acquisitions,
                     bottleneck_rank: None,
                     activities: resource.activities.clone(),

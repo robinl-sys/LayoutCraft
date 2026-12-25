@@ -8,6 +8,7 @@
 //! element; a run limit stops a loop instead of hanging.
 #![forbid(unsafe_code)]
 
+pub mod calendar;
 pub mod distribution;
 pub mod graph;
 pub mod level1;
@@ -24,7 +25,8 @@ pub struct ResourceNeed {
     pub quantity: u64,
 }
 
-/// A resource definition for Level 3: a shared pool of `capacity` units used by activities that claim it, with optional fixed and hourly cost.
+/// A resource definition for Levels 3 and 4: a shared pool of `capacity` units used by activities that claim it, with optional fixed
+/// and hourly cost and an optional weekly availability calendar (Level 4; None is available 24/7).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resource {
     pub id: String,
@@ -34,8 +36,11 @@ pub struct Resource {
     pub fixed_cost: f64,
     /// Cost per busy hour, per busy capacity unit.
     pub hourly_cost: f64,
+    /// Weekly availability for Level 4; None means always available (24/7).
+    pub calendar: Option<Calendar>,
 }
 
+pub use calendar::{Calendar, MINUTES_PER_DAY, MINUTES_PER_WEEK};
 pub use distribution::{Distribution, DistributionError};
 pub use graph::{EventBehavior, Flow, FlowKind, Node, NodeKind, ProcessGraph};
 pub use level1::{
@@ -43,8 +48,8 @@ pub use level1::{
     DEFAULT_MAX_TOKENS, DEFAULT_SEED,
 };
 pub use level2::{
-    simulate_level2, simulate_level2_processes, simulate_level3, simulate_level3_processes, ActivityTimeResult, CostSummary, Level2Options,
-    Level2Results, Level3Results, ResourceResult, Stats, DEFAULT_MAX_TIME,
+    simulate_level2, simulate_level2_processes, simulate_level3, simulate_level3_processes, simulate_level4, simulate_level4_processes,
+    ActivityTimeResult, CostSummary, Level2Options, Level2Results, Level3Results, ResourceResult, Stats, DEFAULT_MAX_TIME,
 };
 pub use rng::Rng;
 
@@ -180,7 +185,27 @@ impl Parameters {
 
     pub fn set_resource_details(&mut self, id: impl Into<String>, name: impl Into<String>, capacity: u64, fixed_cost: f64, hourly_cost: f64) {
         let id = id.into();
-        self.resources.insert(id.clone(), Resource { id, name: name.into(), capacity, fixed_cost, hourly_cost });
+        let calendar = self.resources.get(&id).and_then(|resource| resource.calendar.clone());
+        self.resources.insert(id.clone(), Resource { id, name: name.into(), capacity, fixed_cost, hourly_cost, calendar });
+    }
+
+    /// Sets the weekly availability calendar of a resource (Level 4).
+    pub fn with_resource_calendar(mut self, id: impl Into<String>, calendar: Calendar) -> Self {
+        self.set_resource_calendar(id, calendar);
+        self
+    }
+
+    pub fn set_resource_calendar(&mut self, id: impl Into<String>, calendar: Calendar) {
+        if let Some(resource) = self.resources.get_mut(&id.into()) {
+            resource.calendar = Some(calendar);
+        }
+    }
+
+    /// Removes the calendar of a resource, making it available 24/7 again (Level 4).
+    pub fn clear_resource_calendar(&mut self, id: &str) {
+        if let Some(resource) = self.resources.get_mut(id) {
+            resource.calendar = None;
+        }
     }
 
     /// Sets a fixed cost charged once each time an activity starts service (Level 3).

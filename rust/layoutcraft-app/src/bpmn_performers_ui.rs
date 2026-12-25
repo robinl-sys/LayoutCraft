@@ -18,6 +18,7 @@ pub(crate) struct PerformerForm {
     pub(crate) resource_count: String,
     pub(crate) resource_fixed_cost: String,
     pub(crate) resource_hourly_cost: String,
+    pub(crate) calendar: String,
 }
 
 fn opt_num(value: Option<f64>) -> String {
@@ -34,6 +35,7 @@ impl PerformerForm {
             resource_count: def.resource_count.map(|count| count.to_string()).unwrap_or_default(),
             resource_fixed_cost: opt_num(def.resource_fixed_cost),
             resource_hourly_cost: opt_num(def.resource_hourly_cost),
+            calendar: def.calendar.clone().unwrap_or_default(),
         }
     }
 }
@@ -199,6 +201,9 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut BpmnPerformersWindow, engin
                 ui.label(i18n::tr("bpmnperformers.resource_hourly_cost"));
                 ui.add(egui::TextEdit::singleline(&mut form.resource_hourly_cost).desired_width(120.0));
                 ui.end_row();
+                ui.label(i18n::tr("bpmnperformers.calendar"));
+                ui.add(egui::TextEdit::singleline(&mut form.calendar).desired_width(300.0).hint_text(i18n::tr("bpmnperformers.calendar_hint")));
+                ui.end_row();
             });
             if ui.button(i18n::tr("bpmnperformers.save_performer")).clicked() {
                 save_performer = true;
@@ -280,6 +285,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut BpmnPerformersWindow, engin
             resource_count: String::new(),
             resource_fixed_cost: String::new(),
             resource_hourly_cost: String::new(),
+            calendar: String::new(),
         });
         window.selected_def = None;
         return outcome;
@@ -323,6 +329,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut BpmnPerformersWindow, engin
             spec.insert("resourceCount".into(), optional(&form.resource_count));
             spec.insert("resourceFixedCost".into(), optional(&form.resource_fixed_cost));
             spec.insert("resourceHourlyCost".into(), optional(&form.resource_hourly_cost));
+            spec.insert("calendar".into(), optional(&form.calendar));
             match engine.define_bpmn_performer(&Value::Object(spec)) {
                 Ok(stored) => {
                     outcome.changed = true;

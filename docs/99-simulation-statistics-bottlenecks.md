@@ -70,7 +70,7 @@ product definition of simulation, not BPMN execution semantics or a conformance 
 - Bottleneck ranking is a deterministic ordering from utilisation, waiting total, busy time and id; it does not trace which resource
   causally limits makespan or report a confidence.
 - Per-resource tabs show one resource at a time; there is no side-by-side scenario comparison (what-if scenarios are SIM-40) and no
-  calendar (SIM-31). The window still has no parameter editor, seed field or saved scenarios; time stays in simulated minutes with no
+  calendar (SIM-31, [100](100-simulation-calendars.md)). The window still has no parameter editor, seed field or saved scenarios; time stays in simulated minutes with no
   currency unit, and resources still come from Performers metadata (`SIM_ResourceCount`/`SIM_ResourceCost` rows are not read).
 - Not tried by hand in the app (no release build opened) and not compared with Bizagi Modeler; the window was driven by the app frame
-  test. Next in the simulation queue: SIM-31 calendars, then SIM-40/41/42/44.
+  test. The first SIM-31 calendar slice is in [100](100-simulation-calendars.md); next in the simulation queue: the rest of SIM-31 (calendar editor, start date and recurrence), then SIM-40/41/42/44.

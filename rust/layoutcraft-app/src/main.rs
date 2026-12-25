@@ -9352,6 +9352,39 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
         );
         assert!(csv.contains("Wait std dev"), "{csv}");
         assert!(csv.contains("Bottleneck rank,Activities"), "{csv}");
+
+        // Level 4: the Doctor calendar opens Monday 08:00 (480), so the four 5-minute services finish at minute 500
+        let updated = driver
+            .app
+            .engine
+            .define_bpmn_performer(&serde_json::json!({"id": doctor_id, "name": "Doctor", "kind": "role", "calendar": "Mo-Fr 08:00-17:00"}))
+            .expect("the calendar is saved on the performer");
+        let updated: serde_json::Value = serde_json::from_str(&updated).expect("performer JSON");
+        assert_eq!(updated["calendar"], "Mo-Fr 08:00-17:00");
+        let calendars_level = *driver.texts("4 Calendars").first().expect("the Calendars level in the strip");
+        driver.click(calendars_level.center(), Modifiers::NONE);
+        driver.frames(3);
+        // The results area kept the earlier scroll position: bring the summary at the top back into view.
+        driver.run(vec![egui::Event::PointerMoved(tab_center)]);
+        for _ in 0..4 {
+            driver.run(vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 600.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            }]);
+            driver.frames(2);
+        }
+        assert!(!driver.texts("Total waiting time (min): 1950.").is_empty(), "480 + 485 + 490 + 495 minutes waiting for the open calendar");
+        let csv = driver.app.simulate.csv("Page-1").expect("the Level 4 results as CSV");
+        assert!(
+            csv.contains("Page-1,Scenario 1,calendars,1,4,4,0,true,4,485,500,492.5,1970,500,5.59,1950"),
+            "the calendar summary row: {csv}"
+        );
+        assert!(csv.contains("Capacity,Available,Busy,Idle,Utilization"), "{csv}");
+        assert!(csv.contains("Calendar"), "{csv}");
+        assert!(csv.contains("Mo-Fr 08:00-17:00"), "{csv}");
     }
 
     /// Process > Documentation edits process and element documentation and typed extended attributes, saves all edited
@@ -9649,6 +9682,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             resource_count: String::new(),
             resource_fixed_cost: String::new(),
             resource_hourly_cost: String::new(),
+            calendar: String::new(),
         });
         driver.frames(2);
         let depth = driver.app.engine.undo_depth();
@@ -9669,6 +9703,7 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
             resource_count: String::new(),
             resource_fixed_cost: String::new(),
             resource_hourly_cost: String::new(),
+            calendar: String::new(),
         });
         driver.frames(2);
         let save = *driver.texts("Save performer").first().expect("the Save performer button");

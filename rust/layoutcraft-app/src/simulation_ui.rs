@@ -1,8 +1,8 @@
 //! Process > Simulate (docs/79-simulation.md, SIM-20): the process simulation window.
 //!
 //! It runs `Engine::simulate_page` for the shown page and level and shows the results, or the findings with a link that selects the shape each
-//! one is about. It never changes the drawing. The level strip has the levels built today (1 Validation, 2 Time and 3 Resources); Level 4 comes
-//! later. Exporting writes the results as CSV through the same save dialog as the other lists.
+//! one is about. It never changes the drawing. The level strip has the levels built today (1 Validation, 2 Time, 3 Resources and
+//! 4 Calendars). Exporting writes the results as CSV through the same save dialog as the other lists.
 use eframe::egui;
 use layoutcraft_engine::simulation::{
     ActivityResult, ActivityTimeResult, EndEventResult, FlowResult, Level2Results, Level3Results, ResourceResult, SimulationIssue, SimulationLevel,
@@ -55,6 +55,7 @@ impl SimulationWindow {
             SimulationLevel::Validation => SimulationOptions::validation(),
             SimulationLevel::Time => SimulationOptions::time(),
             SimulationLevel::Resources => SimulationOptions::resources(),
+            SimulationLevel::Calendars => SimulationOptions::calendars(),
         }
     }
 
@@ -301,6 +302,7 @@ fn draw_resource_table(ui: &mut egui::Ui, resources: &[ResourceResult]) {
         ui.strong(i18n::tr("simulate.col.resource"));
         ui.strong(i18n::tr("simulate.col.rank"));
         ui.strong(i18n::tr("simulate.col.capacity"));
+        ui.strong(i18n::tr("simulate.col.available"));
         ui.strong(i18n::tr("simulate.col.busy"));
         ui.strong(i18n::tr("simulate.col.idle"));
         ui.strong(i18n::tr("simulate.col.utilization"));
@@ -320,6 +322,7 @@ fn resource_row(ui: &mut egui::Ui, resource: &ResourceResult) {
     ui.label(element_label(&Some(resource.name.clone()), &resource.id));
     ui.label(resource.bottleneck_rank.map(|rank| rank.to_string()).unwrap_or_else(|| "-".to_string()));
     ui.label(resource.capacity.to_string());
+    ui.label(fmt_num(resource.available_time));
     ui.label(fmt_num(resource.busy_time));
     ui.label(fmt_num(resource.idle_time));
     ui.label(format!("{}%", fmt_num(resource.utilization)));
@@ -365,6 +368,12 @@ fn draw_resource_tab(ui: &mut egui::Ui, results: &Level3Results, resource: &Reso
     egui::Grid::new(format!("simulate-resource-details-{}", resource.id)).striped(true).show(ui, |ui| {
         ui.label(i18n::tr("simulate.col.capacity"));
         ui.label(resource.capacity.to_string());
+        ui.end_row();
+        ui.label(i18n::tr("simulate.col.calendar"));
+        ui.label(resource.calendar.clone().unwrap_or_else(|| i18n::tr("simulate.calendar_always")));
+        ui.end_row();
+        ui.label(i18n::tr("simulate.col.available"));
+        ui.label(fmt_num(resource.available_time));
         ui.end_row();
         ui.label(i18n::tr("simulate.col.busy"));
         ui.label(fmt_num(resource.busy_time));
@@ -438,6 +447,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
             ui.selectable_value(&mut window.level, SimulationLevel::Validation, i18n::tr("simulate.level_one"));
             ui.selectable_value(&mut window.level, SimulationLevel::Time, i18n::tr("simulate.level_two"));
             ui.selectable_value(&mut window.level, SimulationLevel::Resources, i18n::tr("simulate.level_three"));
+            ui.selectable_value(&mut window.level, SimulationLevel::Calendars, i18n::tr("simulate.level_four"));
             level_changed = window.level != before;
         });
         ui.horizontal(|ui| {
@@ -474,7 +484,9 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
                 match results {
                     SimulationResults::Validation(results) => draw_validation(ui, results),
                     SimulationResults::Time(results) => draw_time(ui, results),
-                    SimulationResults::Resources(results) => draw_resources(ui, results, &mut resource_tab),
+                    SimulationResults::Resources(results) | SimulationResults::Calendars(results) => {
+                        draw_resources(ui, results, &mut resource_tab)
+                    }
                 }
             }
             if !notes.is_empty() {
@@ -641,8 +653,13 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
             out.push_str("\r\n");
         }
         SimulationResults::Time(results) => time_csv_rows(&mut out, results, page_name, scenario, run.seed, "time"),
-        SimulationResults::Resources(results) => {
-            time_csv_rows(&mut out, &results.time, page_name, scenario, run.seed, "resources");
+        results @ (SimulationResults::Resources(_) | SimulationResults::Calendars(_)) => {
+            let (level, results) = match results {
+                SimulationResults::Resources(results) => ("resources", results),
+                SimulationResults::Calendars(results) => ("calendars", results),
+                _ => unreachable!("only the resource and calendar results carry resources"),
+            };
+            time_csv_rows(&mut out, &results.time, page_name, scenario, run.seed, level);
             let strings = |fields: &[&str]| fields.iter().map(|field| field.to_string()).collect::<Vec<String>>();
             csv_row(&mut out, &strings(&["Resources"]));
             csv_row(
@@ -651,6 +668,7 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
                     "Resource",
                     "Name",
                     "Capacity",
+                    "Available",
                     "Busy",
                     "Idle",
                     "Utilization",
@@ -667,6 +685,7 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
                     "Total cost",
                     "Bottleneck rank",
                     "Activities",
+                    "Calendar",
                 ]),
             );
             for resource in &results.resources {
@@ -674,6 +693,7 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
                     resource.id.clone(),
                     resource.name.clone(),
                     resource.capacity.to_string(),
+                    fmt_num(resource.available_time),
                     fmt_num(resource.busy_time),
                     fmt_num(resource.idle_time),
                     format!("{}%", fmt_num(resource.utilization)),
@@ -687,6 +707,7 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
                     fmt_num(resource.total_cost),
                     resource.bottleneck_rank.map(|rank| rank.to_string()).unwrap_or_default(),
                     resource.activities.join("; "),
+                    resource.calendar.clone().unwrap_or_default(),
                 ]);
                 csv_row(&mut out, &row);
             }
@@ -710,7 +731,9 @@ pub(crate) fn results_csv(run: &SimulationRun, page_name: &str, scenario: &str) 
     let (flows, end_events, stuck) = match results {
         SimulationResults::Validation(results) => (&results.flows, &results.end_events, &results.stuck),
         SimulationResults::Time(results) => (&results.flows, &results.end_events, &results.stuck),
-        SimulationResults::Resources(results) => (&results.time.flows, &results.time.end_events, &results.time.stuck),
+        SimulationResults::Resources(results) | SimulationResults::Calendars(results) => {
+            (&results.time.flows, &results.time.end_events, &results.time.stuck)
+        }
     };
     csv_row(&mut out, &strings(&["Sequence flows"]));
     csv_row(&mut out, &strings(&["Flow", "Name", "Source", "Target", "Tokens"]));

@@ -674,3 +674,63 @@ fn resource_requirement_syntax_supports_and_or_and_quantity() {
     let error = run.error().expect("an undefined alternative is an error finding");
     assert!(error.message.contains("not defined"), "{}", error.message);
 }
+
+#[test]
+fn calendar_analysis_uses_the_performer_calendar_and_level_3_ignores_it() {
+    let mut engine = Engine::new();
+    let bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    engine.import_bpmn(bpmn, "Calendars").expect("the BPMN should import");
+    let defined: serde_json::Value = serde_json::from_str(
+        &engine
+            .define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role", "calendar": "Mo-Fr 08:00-17:00"}))
+            .expect("the performer with a calendar should be defined"),
+    )
+    .expect("performer JSON");
+    assert_eq!(defined["calendar"], "Mo-Fr 08:00-17:00");
+    let bad = engine.define_bpmn_performer(&serde_json::json!({"name": "Bad", "kind": "role", "calendar": "Mo-Fr 17:00-08:00"}));
+    assert!(bad.is_err() && bad.expect_err("a bad calendar is refused").contains("calendar"), "a bad calendar is refused");
+    let start = shape_by_bpmn_id(&engine, "start").visio_id.clone().expect("start id");
+    let work = shape_by_bpmn_id(&engine, "work").visio_id.clone().expect("work id");
+    set_row(&mut engine, &start, "SIM_TriggerCount", "1");
+    set_row(&mut engine, &work, "SIM_Duration", "10 h");
+    set_row(&mut engine, &work, "SIM_Resource", "Doctor");
+
+    // Level 3 assumes 24/7 availability even when the performer has a calendar.
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Resources(results)) = &run.results else { panic!("expected Level 3 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(600.0), "10 hours without a calendar");
+    let doctor = results.resources.iter().find(|resource| resource.name == "Doctor").expect("the Doctor resource");
+    assert_eq!((doctor.available_time, doctor.busy_time, doctor.calendar.as_deref()), (600.0, 600.0, None));
+
+    // Level 4 starts Monday 08:00 (480 min wait), works Monday 08:00-17:00 (540) and Tuesday 08:00-09:00 (60).
+    let run = engine.simulate_page(0, &SimulationOptions::calendars()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    assert_eq!(run.level_name(), "calendars");
+    let Some(SimulationResults::Calendars(results)) = &run.results else { panic!("expected Level 4 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(1980.0));
+    assert_eq!(results.time.total_wait, 480.0);
+    let work_result = results.time.activities.iter().find(|activity| activity.id == "work").expect("the task");
+    assert_eq!(work_result.wait.as_ref().map(|stats| stats.mean), Some(480.0));
+    assert_eq!(work_result.service.as_ref().map(|stats| stats.mean), Some(1500.0));
+    let doctor = results.resources.iter().find(|resource| resource.name == "Doctor").expect("the Doctor resource");
+    assert_eq!((doctor.available_time, doctor.busy_time, doctor.idle_time, doctor.utilization), (600.0, 600.0, 0.0, 100.0));
+    assert_eq!(doctor.calendar.as_deref(), Some("Mo-Fr 08:00-17:00"));
+    let json = run.to_json();
+    assert_eq!(json["level"], "calendars");
+    assert_eq!(json["results"]["level"], "calendars");
+    assert_eq!(json["results"]["makespan"], 1980.0);
+    assert_eq!(json["results"]["totalWait"], 480.0);
+    assert_eq!(json["results"]["resources"][0]["availableTime"], 600.0);
+    assert_eq!(json["results"]["resources"][0]["calendar"], "Mo-Fr 08:00-17:00");
+}

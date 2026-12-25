@@ -81,6 +81,6 @@ claim; results remain estimates from a seeded sample.
   beyond the first feasible combination in listed order); it does not optimize a cost or balance load across alternatives.
 - Strict shared FIFO can leave a free resource idle while the waiting activity at the front still needs another busy resource; this is the
   documented fairness rule, not a work-conserving per-resource queue.
-- Time units stay simulated minutes (60-minute hours) with no currency unit; calendars are SIM-31 (Level 4); resource definitions still
+- Time units stay simulated minutes (60-minute hours) with no currency unit; calendars are SIM-31 (Level 4, [100](100-simulation-calendars.md)); resource definitions still
   come from Performers metadata (no dedicated resource shape); `SIM_ResourceCount`/`SIM_ResourceCost` Shape Data rows are not read.
 - Not tried by hand in the app or compared with Bizagi Modeler; results are estimates from one seeded run.

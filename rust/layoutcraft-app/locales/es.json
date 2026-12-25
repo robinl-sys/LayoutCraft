@@ -2537,5 +2537,11 @@
   "simulate.col.max": "Máx.",
   "simulate.col.mean": "Media",
   "simulate.col.std_dev": "Desv. típ.",
-  "simulate.col.sum": "Total (min)"
+  "simulate.col.sum": "Total (min)",
+  "simulate.level_four": "4 Calendarios",
+  "simulate.col.available": "Disponible (min)",
+  "simulate.col.calendar": "Calendario",
+  "simulate.calendar_always": "24/7 (sin calendario)",
+  "bpmnperformers.calendar": "Calendario (disponibilidad semanal)",
+  "bpmnperformers.calendar_hint": "p. ej. Mo-Fr 08:00-17:00"
 }

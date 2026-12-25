@@ -1241,12 +1241,14 @@ impl Server {
                     Some(Value::String(text)) if text == "validation" => SimulationLevel::Validation,
                     Some(Value::String(text)) if text == "time" => SimulationLevel::Time,
                     Some(Value::String(text)) if text == "resources" => SimulationLevel::Resources,
-                    Some(other) => return Err(format!("level must be \"validation\", \"time\" or \"resources\", not {other}")),
+                    Some(Value::String(text)) if text == "calendars" => SimulationLevel::Calendars,
+                    Some(other) => return Err(format!("level must be \"validation\", \"time\", \"resources\" or \"calendars\", not {other}")),
                 };
                 let mut options = match level {
                     SimulationLevel::Validation => SimulationOptions::validation(),
                     SimulationLevel::Time => SimulationOptions::time(),
                     SimulationLevel::Resources => SimulationOptions::resources(),
+                    SimulationLevel::Calendars => SimulationOptions::calendars(),
                 };
                 if let Some(given) = a.get("seed").filter(|v| !v.is_null()) {
                     options.seed = given.as_u64().ok_or("seed must be a whole number, 0 or more")?;
@@ -1363,13 +1365,14 @@ impl Server {
                     "resourceCount",
                     "resourceFixedCost",
                     "resourceHourlyCost",
+                    "calendar",
                 ] {
                     if let Some(value) = a.get(key).filter(|value| !value.is_null()) {
                         spec.insert(key.to_string(), value.clone());
                     }
                 }
                 if spec.is_empty() {
-                    return Err("give the performer definition (name, kind and optional id, description or resource settings)".into());
+                    return Err("give the performer definition (name, kind and optional id, description, resource settings or calendar)".into());
                 }
                 let stored = self.engine.define_bpmn_performer(&Value::Object(spec))?;
                 let value: Value = serde_json::from_str(&stored).map_err(|e| e.to_string())?;
@@ -2531,9 +2534,11 @@ mod tests {
         let (err, made) = call(
             &mut s,
             "define_bpmn_performer",
-            json!({"name": "Doctor", "kind": "role", "resourceCount": 1, "resourceFixedCost": 10, "resourceHourlyCost": 60}),
+            json!({"name": "Doctor", "kind": "role", "resourceCount": 1, "resourceFixedCost": 10, "resourceHourlyCost": 60, "calendar": "Mo-Fr 08:00-17:00"}),
         );
         assert!(!err, "{made}");
+        let made: Value = serde_json::from_str(&made).unwrap();
+        assert_eq!(made["calendar"], "Mo-Fr 08:00-17:00", "the calendar is stored on the performer definition");
         assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_Resource","value":"Doctor"})).0);
         assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_ActivityCost","value":"2"})).0);
         let before_resource_run = revision(&mut s);
@@ -2588,6 +2593,25 @@ mod tests {
         assert_eq!(nurse["bottleneckRank"], 2);
         assert_eq!(nurse["activities"][0], "t");
         assert_eq!(revision(&mut s), before_or_run, "resource analysis changes nothing");
+
+        // level calendars applies the Doctor calendar: the three 5-minute services start Monday 08:00 (480) and finish at 495
+        assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_Resource","value":"Doctor"})).0);
+        let before_calendar_run = revision(&mut s);
+        let (err, out) = call(&mut s, "simulate_page", json!({"level":"calendars","seed":7}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["level"], "calendars");
+        assert_eq!(out["results"]["makespan"], 495.0, "Monday 08:00 (480) plus three 5-minute services");
+        assert_eq!(out["results"]["totalWait"], 1455.0, "480 + 485 + 490 minutes waiting for the next open time and the queue");
+        let doctor = &out["results"]["resources"][0];
+        assert_eq!(doctor["name"], "Doctor");
+        assert_eq!(doctor["calendar"], "Mo-Fr 08:00-17:00");
+        assert_eq!(doctor["availableTime"], 15.0, "only the 15 open minutes Monday 08:00-08:15");
+        assert_eq!(doctor["busyTime"], 15.0);
+        assert_eq!(doctor["idleTime"], 0.0);
+        assert_eq!(doctor["utilization"], 100.0);
+        assert_eq!(out["results"]["cost"]["total"], 31.0, "calendar work keeps the same busy time and cost");
+        assert_eq!(revision(&mut s), before_calendar_run, "calendar analysis changes nothing");
 
         assert!(call(&mut s, "simulate_page", json!({"level":"speed"})).0, "an unknown level is refused");
         assert!(call(&mut s, "simulate_page", json!({"maxSteps":0})).0, "maxSteps must be at least 1");

@@ -77,6 +77,7 @@ pub(crate) fn extract_performers(defs: &Definitions, meta: &mut BpmnMeta, rows: 
             resource_count: None,
             resource_fixed_cost: None,
             resource_hourly_cost: None,
+            calendar: None,
         };
         if let Err(error) = def.validate() {
             notes.push(format!("The resource \"{id}\" is not a valid performer ({error}) and was ignored."));
@@ -478,6 +479,7 @@ mod tests {
             resource_count: None,
             resource_fixed_cost: None,
             resource_hourly_cost: None,
+            calendar: None,
         };
         let root = resource_element(&def, None);
         assert_eq!(root.attr("name"), Some("Buyer"));

@@ -287,7 +287,7 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)); Level 4 calendars are not built.
+  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), and the first Level 4 calendar slice adds weekly resource calendars, 24/7 default, queueing/work across closed periods and available-time results ([100](100-simulation-calendars.md)); monthly/annual recurrence, holidays and a calendar editor are not built.
 - **Window:** level strip (1 Validation, 2 Time, 3 Resources), scenario name, Run, Export CSV..., result tables (resource table at Level 3), and findings with a link that selects
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
@@ -453,7 +453,31 @@ served activities per resource and per-resource result tabs.
   waiting, bottleneck summary, Doctor tab selection and Level 3 CSV columns.
 - **Limits:** population std dev over one run's samples; `total_wait` sums activity entries (not per-token accumulated wait); bottleneck
   ranking is a deterministic utilisation/wait/busy/id heuristic, not causal analysis; one run in simulated minutes, no currency unit, no
-  parameter editor or saved scenarios; calendars are SIM-31; see [99](99-simulation-statistics-bottlenecks.md).
+  parameter editor or saved scenarios; calendars are SIM-31 ([100](100-simulation-calendars.md)); see [99](99-simulation-statistics-bottlenecks.md).
+
+## Process simulation: resource calendars (docs/100, SIM-31 first slice, Level 4)
+
+2026-12-25. First Level 4 calendar slice: weekly availability per resource, 24/7 default, queueing and work skipping closed periods, and
+available time/calendar text in results.
+
+- **Engine:** `calendar.rs` parses weekly availability text (`;` clauses, day lists/ranges including wrapping, `HH:MM-HH:MM` ranges, start
+  included/end excluded, `24:00` end, merged overlaps; Monday 00:00 origin, 1440-minute day, 10080-minute week) with plain errors; `Resource`
+  gains `Option<Calendar>` (`Parameters::with_resource_calendar`/`set_resource_calendar`/`clear_resource_calendar`). `simulate_level4` /
+  `simulate_level4_processes` return the Level 3 result shape under calendars; Level 3 ignores calendars. Level 4 acquires only when chosen
+  resources are open, schedules internal wake-ups at the next opening of closed queued options, works only while all held resources are open
+  together, keeps activity wait/service/throughput and boundary/event sub-process timers wall-clock, counts `busy_time` only in common open
+  working minutes and `available_time` as open minutes up to the horizon times capacity; invalid or never-overlapping requirement calendars
+  are refused. `ResourceResult` gains `available_time` and `calendar`; JSON adds `availableTime` and `calendar`; horizon counts only
+  processed events (cancelled/stale finishes ignored).
+- **Hosts:** performer definitions gain optional `calendar` (metadata/model/`.vsdx`, validation, `to_json`/`from_spec`), Performers window
+  form field with localized hint (en/de/es), MCP `define_bpmn_performer` accepts `calendar`; Process > Simulate adds **4 Calendars**, shows
+  an Available column and Calendar/Available in the resource tab, CSV adds level `calendars`, Available and Calendar columns; engine level
+  `Calendars` and MCP level `calendars`. No new MCP tools (135).
+- **Tests:** calendar unit tests (3; 86 sim tests total including 5 Level 4 fixtures in `tests/level4.rs`), engine simulation test 15 (plus 2
+  performer tests), MCP simulation test with calendar level assertions, app frame test with 4 Calendars and full app suite 444 + 1 + 5.
+- **Limits:** weekly repeating only, Monday 00:00 simulated origin, no start date/holidays/time zone/DST/monthly or annual recurrence, no
+  calendar editor, calendars on performer definitions only (not activities/unlimited resources), no BPSim iCalendar; see
+  [100](100-simulation-calendars.md).
 
 ## BPMN documentation and typed extended attributes (docs/80)
 
@@ -536,9 +560,10 @@ simulation defaults.
 - **UI:** Process > Performers (ribbon command **Performers**, id `bpmnPerformers`); labels in
   English, German and Spanish. **MCP:** six tools (`get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`,
   `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers`), 135 tools in all.
-- **Simulation:** the definitions are returned as `defaultResources` and consumed by simulation Level 3
-  ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md)). Limits: not
-  checked by eye in a release build, not compared with Bizagi Modeler or Visio; see [84](84-bpmn-performers.md).
+- **Simulation:** the definitions are returned as `defaultResources` and consumed by simulation Levels 3 and 4
+  ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md),
+  [100](100-simulation-calendars.md)). Limits: not checked by eye in a release build, not compared with Bizagi Modeler or Visio; see
+  [84](84-bpmn-performers.md).
 
 ## BPMN multi-page export and data/collaboration drawing (docs/85)
 

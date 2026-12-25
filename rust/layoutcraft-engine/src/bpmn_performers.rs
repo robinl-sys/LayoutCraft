@@ -56,6 +56,9 @@ pub struct PerformerDef {
     /// Level 3 cost per busy hour per busy capacity unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource_hourly_cost: Option<f64>,
+    /// Level 4 weekly availability text (for example `Mo-Fr 08:00-17:00`); None means available 24/7.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<String>,
 }
 
 impl PerformerDef {
@@ -88,6 +91,11 @@ impl PerformerDef {
                 return Err("the resource hourly cost must be a finite number 0 or more".to_string());
             }
         }
+        if let Some(calendar) = &self.calendar {
+            if !calendar.trim().is_empty() {
+                layoutcraft_sim::Calendar::parse(calendar).map_err(|error| format!("the resource calendar is not valid: {error}"))?;
+            }
+        }
         Ok(())
     }
 
@@ -101,6 +109,11 @@ impl PerformerDef {
         }
         if let Some(cost) = self.resource_hourly_cost {
             value["resourceHourlyCost"] = json!(cost);
+        }
+        if let Some(calendar) = &self.calendar {
+            if !calendar.trim().is_empty() {
+                value["calendar"] = json!(calendar.trim());
+            }
         }
         value
     }
@@ -149,7 +162,14 @@ impl PerformerDef {
         let resource_count = Self::optional_u64(spec, "resourceCount", existing.and_then(|old| old.resource_count))?;
         let resource_fixed_cost = Self::optional_cost(spec, "resourceFixedCost", existing.and_then(|old| old.resource_fixed_cost))?;
         let resource_hourly_cost = Self::optional_cost(spec, "resourceHourlyCost", existing.and_then(|old| old.resource_hourly_cost))?;
-        let def = PerformerDef { id, name, kind, description, resource_count, resource_fixed_cost, resource_hourly_cost };
+        let calendar = match spec.get("calendar") {
+            None => existing.and_then(|old| old.calendar.clone()),
+            Some(Value::Null) => None,
+            Some(Value::String(text)) if text.trim().is_empty() => None,
+            Some(Value::String(text)) => Some(text.trim().to_string()),
+            Some(_) => return Err("calendar must be a text such as Mo-Fr 08:00-17:00".to_string()),
+        };
+        let def = PerformerDef { id, name, kind, description, resource_count, resource_fixed_cost, resource_hourly_cost, calendar };
         def.validate()?;
         Ok(def)
     }
@@ -240,6 +260,7 @@ mod tests {
             resource_count: None,
             resource_fixed_cost: None,
             resource_hourly_cost: None,
+            calendar: None,
         };
         let entity = PerformerDef::from_spec(&json!({"name":"Warehouse","kind":"entity"}), None, || "perf_2".into()).unwrap();
         assert_eq!(entity.kind, PerformerKind::Entity);
@@ -248,7 +269,10 @@ mod tests {
         assert!(PerformerDef { id: "1 bad".into(), ..role.clone() }.validate().is_err());
         assert!(PerformerDef { id: "Res-1".into(), ..role.clone() }.validate().is_ok(), "BPMN resource ids may carry hyphens");
         assert!(PerformerDef { id: "a;b".into(), ..role.clone() }.validate().is_err(), "an id cannot break the row separator");
-        assert!(PerformerDef { id: "perf_9".into(), name: "  ".into(), kind: PerformerKind::Role, description: String::new(), resource_count: None, resource_fixed_cost: None, resource_hourly_cost: None }.validate().is_err());
+        assert!(PerformerDef { id: "perf_9".into(), name: "  ".into(), kind: PerformerKind::Role, description: String::new(), resource_count: None, resource_fixed_cost: None, resource_hourly_cost: None, calendar: None }.validate().is_err());
+        let with_calendar = PerformerDef::from_spec(&json!({"name":"Shift","kind":"role","calendar":"Mo-Fr 08:00-17:00"}), None, || "perf_4".into()).unwrap();
+        assert_eq!(with_calendar.to_json()["calendar"], "Mo-Fr 08:00-17:00");
+        assert!(PerformerDef::from_spec(&json!({"name":"Bad","kind":"role","calendar":"Mo-Fr 17:00-08:00"}), None, || "perf_5".into()).is_err());
         let defs = vec![role.clone(), entity.clone()];
         assert_eq!(parse_ids("perf_1; perf_2;perf_1;"), vec!["perf_1", "perf_2"]);
         assert_eq!(row_text(&parse_ids("perf_1;perf_2")), "perf_1;perf_2");

@@ -1,0 +1,292 @@
+//! BPSim 1.0/2.0 XML read/write and Bizagi `.bpm` BPSimData.xml import (docs/108-simulation-bpsim.md, SIM-42 first slice).
+use std::collections::HashMap;
+use std::io::{Cursor, Read, Write};
+
+use layoutcraft_engine::bpsim::{parse_bpsim, BpsimVersion};
+use layoutcraft_engine::simulation::SimulationOptions;
+use layoutcraft_engine::Engine;
+
+fn row(name: &str, value: &str) -> String {
+    serde_json::json!({"name":name,"label":name,"value":value,"type":0,"invisible":true}).to_string()
+}
+
+fn shapes_by_bpmn(engine: &Engine) -> HashMap<String, (String, HashMap<String, String>)> {
+    let mut out = HashMap::new();
+    for shape in &engine.document().expect("a document").pages[0].shapes {
+        let rows: HashMap<String, String> = shape.data.iter().map(|row| (row.name.clone(), row.value.clone())).collect();
+        if let Some(id) = rows.get("BPMN_Id") {
+            if let Some(visio) = &shape.visio_id {
+                out.insert(id.clone(), (visio.clone(), rows));
+            }
+        }
+    }
+    out
+}
+
+fn connector_by_bpmn_id(engine: &Engine, id: &str) -> String {
+    let list: serde_json::Value = serde_json::from_str(&engine.connectors_json(0).expect("the connectors")).expect("connector JSON");
+    for item in list.as_array().into_iter().flatten() {
+        let Some(visio) = item["id"].as_str() else { continue };
+        let Ok(text) = engine.shape_sheet_json(0, visio) else { continue };
+        let Ok(sheet) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        for section in sheet["sections"].as_array().into_iter().flatten() {
+            if section["name"] != "Property" {
+                continue;
+            }
+            for row in section["rows"].as_array().into_iter().flatten() {
+                let value = row["cells"].as_array().and_then(|cells| cells.iter().find(|cell| cell["name"] == "Value")).and_then(|cell| cell["value"].as_str());
+                if row["name"] == "BPMN_Id" && value == Some(id) {
+                    return visio.to_string();
+                }
+            }
+        }
+    }
+    panic!("no connector for BPMN id {id}");
+}
+
+fn inline_process() -> Vec<u8> {
+    br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/bpsim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="s"/>
+    <bpmn:task id="a" name="Work"/>
+    <bpmn:exclusiveGateway id="g"/>
+    <bpmn:endEvent id="e1"/>
+    <bpmn:endEvent id="e2"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="s" targetRef="a"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="a" targetRef="g"/>
+    <bpmn:sequenceFlow id="f3" sourceRef="g" targetRef="e1"/>
+    <bpmn:sequenceFlow id="f4" sourceRef="g" targetRef="e2"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#
+    .to_vec()
+}
+
+fn set_row(engine: &mut Engine, shape: &str, name: &str, value: &str) {
+    engine.edit(0, 17, &format!("{shape}\n{}", row(name, value)), 0.0, 0.0, 0.0, 0.0, 0).expect("the Shape Data row should be set");
+}
+
+#[test]
+fn bpsim_round_trip_keeps_parameters_and_results() {
+    let mut source = Engine::new();
+    source.import_bpmn(&inline_process(), "BPSim source").expect("the inline process imports");
+    source
+        .define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role"}))
+        .expect("the performer is defined");
+    let shapes = shapes_by_bpmn(&source);
+    let start = shapes["s"].0.clone();
+    let task = shapes["a"].0.clone();
+    let flow3 = connector_by_bpmn_id(&source, "f3");
+    let flow4 = connector_by_bpmn_id(&source, "f4");
+    set_row(&mut source, &start, "SIM_TriggerCount", "3");
+    set_row(&mut source, &start, "SIM_InterArrival", "normal(5, 1)");
+    set_row(&mut source, &task, "SIM_Duration", "uniform(2, 4)");
+    set_row(&mut source, &task, "SIM_ActivityCost", "2");
+    set_row(&mut source, &task, "SIM_Resource", "Doctor");
+    set_row(&mut source, &flow3, "SIM_Probability", "30");
+    set_row(&mut source, &flow4, "SIM_Probability", "70");
+
+    for version in [BpsimVersion::V1, BpsimVersion::V2] {
+        let exported = source.export_bpsim(0, version).expect("the page has simulation parameters");
+        assert!(exported.xml.contains(&format!("xmlns=\"{}\"", version.namespace())), "{}", exported.xml);
+        assert!(exported.notes.is_empty(), "all rows mapped: {:?}", exported.notes);
+        let parsed = parse_bpsim(exported.xml.as_bytes()).expect("our own BPSim text reads back");
+        assert_eq!(parsed.version, version);
+        let scenario = &parsed.scenarios[0];
+        assert_eq!((scenario.id.as_str(), scenario.name.as_str()), ("scenario_1", "BPSim source"));
+        assert!(scenario.notes.is_empty(), "our exported subset maps cleanly: {:?}", scenario.notes);
+        let rows = |element: &str| -> HashMap<String, String> { scenario.rows[element].iter().cloned().collect() };
+        assert_eq!(rows("s").get("SIM_TriggerCount").map(String::as_str), Some("3"));
+        assert_eq!(rows("s").get("SIM_InterArrival").map(String::as_str), Some("normal(5, 1)"));
+        assert_eq!(rows("a").get("SIM_Duration").map(String::as_str), Some("uniform(2, 4)"));
+        assert_eq!(rows("a").get("SIM_ActivityCost").map(String::as_str), Some("2"));
+        assert_eq!(rows("a").get("SIM_Resource").map(String::as_str), Some("Doctor"));
+        assert_eq!(rows("f3").get("SIM_Probability").map(String::as_str), Some("30"));
+        assert_eq!(rows("f4").get("SIM_Probability").map(String::as_str), Some("70"));
+        if version == BpsimVersion::V1 {
+            assert!(exported.xml.contains("<Probability><FloatingParameter value=\"0.3\"/></Probability>"), "{}", exported.xml);
+            assert!(exported.xml.contains("<UniformDistribution min=\"2\" max=\"4\" timeUnit=\"min\"/>"), "{}", exported.xml);
+            assert!(exported.xml.contains("<NormalDistribution mean=\"5\" standardDeviation=\"1\" timeUnit=\"min\"/>"), "{}", exported.xml);
+        }
+
+        // Apply the mapped rows to a second drawing of the same process and compare simulation results.
+        let mut target = Engine::new();
+        target.import_bpmn(&inline_process(), "BPSim target").expect("the inline process imports");
+        target
+            .define_bpmn_performer(&serde_json::json!({"name": "Doctor", "kind": "role"}))
+            .expect("the performer is defined");
+        let target_shapes = shapes_by_bpmn(&target);
+        for (element, element_rows) in &scenario.rows {
+            let shape = match target_shapes.get(element) {
+                Some((visio, _)) => visio.clone(),
+                None => connector_by_bpmn_id(&target, element),
+            };
+            for (name, value) in element_rows {
+                set_row(&mut target, &shape, name, value);
+            }
+        }
+        let before = source.simulate_page(0, &SimulationOptions::resources()).expect("the source simulates");
+        let after = target.simulate_page(0, &SimulationOptions::resources()).expect("the target simulates");
+        assert!(before.error().is_none() && after.error().is_none(), "{:?} {:?}", before.issues, after.issues);
+        assert_eq!(before.to_json(), after.to_json(), "parameters and results survive the BPSim round trip");
+    }
+}
+
+#[test]
+fn bpsim_export_reports_what_it_cannot_write() {
+    let mut engine = Engine::new();
+    engine.import_bpmn(&inline_process(), "Notes").expect("the inline process imports");
+    let shapes = shapes_by_bpmn(&engine);
+    let start = shapes["s"].0.clone();
+    let task = shapes["a"].0.clone();
+    set_row(&mut engine, &start, "SIM_TriggerCount", "2");
+    set_row(&mut engine, &start, "SIM_StartDate", "2024-01-05 16:00");
+    set_row(&mut engine, &task, "SIM_Duration", "5 min");
+    set_row(&mut engine, &task, "SIM_Resource", "Doctor | Nurse x2");
+    engine.define_bpmn_scenario(&serde_json::json!({"name": "Fast"})).expect("a named scenario is defined");
+    let exported = engine.export_bpsim(0, BpsimVersion::V2).expect("the page exports what it can");
+    assert!(exported.notes.iter().any(|note| note.contains("SIM_Resource") && note.contains("was not exported")), "{:?}", exported.notes);
+    assert!(exported.notes.iter().any(|note| note.contains("SIM_StartDate")), "{:?}", exported.notes);
+    assert!(exported.notes.iter().any(|note| note.contains("Named scenarios")), "{:?}", exported.notes);
+    assert!(!exported.xml.contains("Role"), "the unmapped resource is not written: {}", exported.xml);
+    assert!(exported.xml.contains("<ProcessingTime>"), "{}", exported.xml);
+}
+
+#[test]
+fn bpsim_import_maps_the_subset_and_reports_unmapped_items() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<BPSimData xmlns="http://www.bpsim.org/schemas/2.0">
+  <Scenario id="sc1" name="From elsewhere" description="Described" seed="7">
+    <ScenarioParameters baseTimeUnit="hour" baseCurrencyUnit="EUR">
+      <Start><DateTimeParameter value="2024-01-05T16:00:00"/></Start>
+    </ScenarioParameters>
+    <ElementParameters elementRef="ns1:a">
+      <TimeParameters>
+        <ProcessingTime><NormalDistribution mean="1" standardDeviation="0.5"/></ProcessingTime>
+        <WaitTime><FloatingParameter value="2"/></WaitTime>
+      </TimeParameters>
+      <ControlParameters>
+        <TriggerCount><NumericParameter value="4"/></TriggerCount>
+        <Probability><FloatingParameter value="0.25"/></Probability>
+        <InterTriggerTimer><NegativeExponentialDistribution mean="2"/></InterTriggerTimer>
+      </ControlParameters>
+      <ResourceParameters>
+        <Role><StringParameter value="Doctor"/></Role>
+        <Role><StringParameter value="Nurse"/></Role>
+        <Quantity><NumericParameter value="2"/></Quantity>
+      </ResourceParameters>
+      <CostParameters>
+        <FixedCost><FloatingParameter value="3.5" currencyUnit="USD"/></FixedCost>
+        <UnitCost><FloatingParameter value="10"/></UnitCost>
+      </CostParameters>
+    </ElementParameters>
+    <ElementParameters elementRef="s">
+      <TimeParameters><ProcessingTime><GammaDistribution shape="2" scale="1"/></ProcessingTime></TimeParameters>
+    </ElementParameters>
+    <Calendar id="cal1" name="Day shift">Mo-Fr 08:00-17:00</Calendar>
+    <VendorExtension name="x"/>
+  </Scenario>
+</BPSimData>
+"#;
+    let document = parse_bpsim(xml).expect("the BPSim 2.0 document reads");
+    assert_eq!(document.version, BpsimVersion::V2);
+    let scenario = &document.scenarios[0];
+    assert_eq!((scenario.id.as_str(), scenario.name.as_str(), scenario.description.as_deref()), ("sc1", "From elsewhere", Some("Described")));
+    let rows: HashMap<String, String> = scenario.rows["a"].iter().cloned().collect();
+    assert_eq!(rows.get("SIM_Duration").map(String::as_str), Some("normal(60, 30)"), "hours are converted to minutes");
+    assert_eq!(rows.get("SIM_InterArrival").map(String::as_str), Some("exp(120)"), "the base time unit applies when timeUnit is omitted");
+    assert_eq!(rows.get("SIM_TriggerCount").map(String::as_str), Some("4"));
+    assert_eq!(rows.get("SIM_Probability").map(String::as_str), Some("25"), "a fraction becomes a percentage");
+    assert_eq!(rows.get("SIM_Resource").map(String::as_str), Some("Doctor; Nurse"));
+    assert_eq!(rows.get("SIM_ActivityCost").map(String::as_str), Some("3.5"));
+    assert!(!scenario.rows.contains_key("s"), "an unsupported distribution maps no row");
+    for expected in [
+        "Scenario attribute \"seed\" is not mapped",
+        "Scenario attribute \"baseCurrencyUnit\" is not mapped",
+        "ScenarioParameters/Start is not mapped",
+        "TimeParameters/WaitTime is not mapped",
+        "ResourceParameters/Quantity is not mapped",
+        "CostParameters/UnitCost is not mapped",
+        "currencyUnit \"USD\" is not mapped",
+        "Calendar \"Day shift\" is not mapped",
+        "VendorExtension is not mapped",
+        "the distribution GammaDistribution is not mapped",
+    ] {
+        assert!(scenario.notes.iter().any(|note| note.contains(expected)), "missing note {expected:?}: {:?}", scenario.notes);
+    }
+    assert!(parse_bpsim(br#"<BPSimData xmlns="http://example.invalid/other"><Scenario id="x"/></BPSimData>"#).unwrap_err().contains("namespace"));
+    assert!(parse_bpsim(br#"<BPSimData xmlns="http://www.bpsim.org/schemas/1.0"></BPSimData>"#).unwrap_err().contains("no Scenario"));
+    assert!(parse_bpsim(b"not xml").is_err());
+}
+
+fn bpm_with_part(part_name: &str, text: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/public/bpm/minimal.bpm");
+    let bytes = std::fs::read(path).expect("the public .bpm fixture");
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("a zip archive");
+    let mut out = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(Cursor::new(&mut out));
+        let options = zip::write::SimpleFileOptions::default();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).expect("an entry");
+            let name = entry.name().expect("an entry name").to_string();
+            zip.start_file(name.as_str(), options).expect("copy entry");
+            if name == "ModelInfo.xml" || name.ends_with(".diag") || name.starts_with("Documentation/") {
+                std::io::copy(&mut entry, &mut zip).expect("copy bytes");
+            } else {
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).expect("read entry");
+                zip.write_all(&bytes).expect("write entry");
+            }
+        }
+        zip.start_file(part_name, options).expect("start BPSim part");
+        zip.write_all(text.as_bytes()).expect("write BPSim part");
+        zip.finish().expect("finish zip");
+    }
+    out
+}
+
+#[test]
+fn bpm_import_applies_bpsim_data_and_reports_unmapped_parts() {
+    let bpsim = r#"<?xml version="1.0" encoding="UTF-8"?>
+<BPSimData xmlns="http://www.bpsim.org/schemas/1.0">
+  <Scenario id="biz1" name="Bizagi scenario">
+    <ScenarioParameters baseTimeUnit="min"/>
+    <ElementParameters elementRef="Id_55555555-5555-4555-8555-555555555551">
+      <ControlParameters><TriggerCount><NumericParameter value="2"/></TriggerCount></ControlParameters>
+    </ElementParameters>
+    <ElementParameters elementRef="Id_55555555-5555-4555-8555-555555555552">
+      <TimeParameters>
+        <ProcessingTime><TriangularDistribution min="4" mode="6" max="10"/></ProcessingTime>
+        <WaitTime><FloatingParameter value="1"/></WaitTime>
+      </TimeParameters>
+      <ResourceParameters><Role><StringParameter value="Doctor"/></Role></ResourceParameters>
+      <CostParameters><FixedCost><FloatingParameter value="3"/></FixedCost></CostParameters>
+    </ElementParameters>
+    <ElementParameters elementRef="Id_missing">
+      <ControlParameters><TriggerCount><NumericParameter value="1"/></TriggerCount></ControlParameters>
+    </ElementParameters>
+    <Calendar id="cal" name="Shift">Mo-Fr 09:00-17:00</Calendar>
+  </Scenario>
+</BPSimData>"#;
+    let mut engine = Engine::new();
+    let imported = engine.import_bpmn(&bpm_with_part("BPSimData.xml", bpsim), "Bizagi simulation").expect("the .bpm with BPSim data imports");
+    let text = imported.losses.join("\n");
+    assert!(text.contains("BPSim 1.0 data: scenario \"Bizagi scenario\" (biz1) mapped 4 parameter(s)."), "{text}");
+    assert!(text.contains("BPSim parameters for \"Id_missing\" were not applied (no element with this id)."), "{text}");
+    assert!(text.contains("TimeParameters/WaitTime is not mapped"), "{text}");
+    assert!(text.contains("Calendar \"Shift\" is not mapped"), "{text}");
+    let shapes = shapes_by_bpmn(&engine);
+    let start = &shapes["Id_55555555-5555-4555-8555-555555555551"].1;
+    let task = &shapes["Id_55555555-5555-4555-8555-555555555552"].1;
+    assert_eq!(start.get("SIM_TriggerCount").map(String::as_str), Some("2"));
+    assert_eq!(task.get("SIM_Duration").map(String::as_str), Some("tri(4, 6, 10)"));
+    assert_eq!(task.get("SIM_Resource").map(String::as_str), Some("Doctor"));
+    assert_eq!(task.get("SIM_ActivityCost").map(String::as_str), Some("3"));
+
+    // An empty BPSim scaffold is reported as ignored, not mapped.
+    let mut empty = Engine::new();
+    let imported = empty.import_bpmn(&bpm_with_part("BPSimData.xml", "  \n"), "Bizagi empty").expect("the .bpm with an empty scaffold imports");
+    assert!(imported.losses.iter().any(|line| line.contains("empty simulation scaffold parts")), "{:?}", imported.losses);
+}

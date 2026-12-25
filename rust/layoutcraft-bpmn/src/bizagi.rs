@@ -56,6 +56,17 @@ pub fn read_bpm(bytes: &[u8]) -> Result<(Definitions, Report), Error> {
 
 /// `read_bpm`, also returning the custom attribute definitions from `Documentation/*.xml` in file order (dedup by id).
 pub fn read_bpm_with_attributes(bytes: &[u8]) -> Result<(Definitions, Report, Vec<RawAttributeDef>), Error> {
+    let (defs, report, raw, _) = read_bpm_full(bytes)?;
+    Ok((defs, report, raw))
+}
+
+/// `read_bpm`, also returning the custom attribute definitions and the non-empty `BPSim*.xml` outer parts (name and bytes) in file
+/// order, so the caller can map BPSim simulation data; empty Bizagi simulation scaffold parts are left out.
+pub fn read_bpm_with_parts(bytes: &[u8]) -> Result<(Definitions, Report, Vec<RawAttributeDef>, Vec<(String, Vec<u8>)>), Error> {
+    read_bpm_full(bytes)
+}
+
+fn read_bpm_full(bytes: &[u8]) -> Result<(Definitions, Report, Vec<RawAttributeDef>, Vec<(String, Vec<u8>)>), Error> {
     if !looks_like_zip(bytes) {
         return Err(Error::new("This is not a Bizagi Process Modeler .bpm file: it is not a ZIP archive. Unrelated formats that use the .bpm extension (statistics, game or tempo data) are refused."));
     }
@@ -111,18 +122,30 @@ pub fn read_bpm_with_attributes(bytes: &[u8]) -> Result<(Definitions, Report, Ve
     let mut first_diagram = true;
     let mut ignored_users = false;
     let mut ignored_prefs = false;
+    let mut bpsim_parts: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut empty_bpsim = false;
     for name in &names {
         if name.starts_with("Users/") {
             ignored_users = true;
-        } else if name == "Preferences.bpp" || name == "Participants.xml" || name == "Actions.xml" || name.starts_with("BPSim") {
+        } else if name == "Preferences.bpp" || name == "Participants.xml" || name == "Actions.xml" {
             ignored_prefs = true;
+        } else if name.starts_with("BPSim") && name.ends_with(".xml") {
+            let part = zip_entry(&mut outer, name, name)?;
+            if part.iter().all(|byte| byte.is_ascii_whitespace()) {
+                empty_bpsim = true;
+            } else {
+                bpsim_parts.push((name.clone(), part));
+            }
         }
     }
     if ignored_users {
         report.add(FindingKind::Extension, "", "The Bizagi user profiles and their preferences (Users/) were ignored; they are not part of the process.".to_string());
     }
     if ignored_prefs {
-        report.add(FindingKind::Extension, "", "Bizagi's preferences, simulation scaffold and empty participants/actions parts were ignored; they are not part of the process.".to_string());
+        report.add(FindingKind::Extension, "", "Bizagi's preferences and empty participants/actions parts were ignored; they are not part of the process.".to_string());
+    }
+    if empty_bpsim {
+        report.add(FindingKind::Extension, "", "Bizagi's empty simulation scaffold parts (BPSim*.xml) were ignored; they hold no simulation data.".to_string());
     }
 
     // Custom attribute definitions live in Documentation/<attrId>.xml of the outer archive (c08).
@@ -293,7 +316,7 @@ pub fn read_bpm_with_attributes(bytes: &[u8]) -> Result<(Definitions, Report, Ve
     if defs.diagrams.len() > 1 {
         report.add(FindingKind::Note, "", format!("The .bpm file has {} diagram page(s); each is kept as a diagram of the model.", defs.diagrams.len()));
     }
-    Ok((defs, report, raw_attrs))
+    Ok((defs, report, raw_attrs, bpsim_parts))
 }
 
 /// Whether `bytes` is a plain XPDL 2.2 file: not a ZIP and its XML root is `{http://www.wfmc.org/2009/XPDL2.2}Package`.

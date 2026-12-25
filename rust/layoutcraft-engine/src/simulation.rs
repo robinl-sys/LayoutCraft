@@ -1043,7 +1043,7 @@ fn issue_note(rule: &'static str, shape: Option<String>, message: String) -> Sim
     SimulationIssue { severity: "note", rule, message, shape }
 }
 
-fn collect_elements(content: &FlowContent, nodes: &mut Vec<String>, flows: &mut Vec<String>) {
+pub(crate) fn collect_elements(content: &FlowContent, nodes: &mut Vec<String>, flows: &mut Vec<String>) {
     for item in &content.items {
         match item {
             FlowItem::Node(node) => {
@@ -1060,7 +1060,7 @@ fn collect_elements(content: &FlowContent, nodes: &mut Vec<String>, flows: &mut 
 
 /// Parses one `SIM_Resource` option: a resource id or performer name with an optional quantity, written `Doctor`, `Doctor x2`,
 /// `Doctor x 2`, `Doctor *2` or `Doctor*2`.
-fn parse_resource_option(text: &str) -> Result<(String, u64), String> {
+pub(crate) fn parse_resource_option(text: &str) -> Result<(String, u64), String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("the resource option is empty".to_string());

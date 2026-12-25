@@ -287,7 +287,7 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), all four Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, the Process > Calendars window and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md), [103](103-calendar-editor-window.md)), SIM-31 is complete (with time zones/DST and recurrence end/count limits), both SIM-40 slices add named scenarios, Shape Data overrides, duplicate/delete, replicated runs with aggregate statistics, scenario tabs/override editor in Process > Simulate and the What-If Comparison window ([104](104-simulation-scenarios-replications.md), [105](105-what-if-comparison-window.md)), SIM-40 is complete (with subset scenario properties and key-mean comparison limits), the first SIM-41 slice adds the read-only simulation view with red frames and `Problem` tags on shapes/connectors with missing or invalid data ([106](106-simulation-read-only-view.md)), and SIM-44 adds Excel results export and a pre-run Check Process gate ([107](107-simulation-export-precheck.md)); SIM-44 is complete (with text-only workbook and Check Process errors-only gate limits).
+  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), all four Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, the Process > Calendars window and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md), [103](103-calendar-editor-window.md)), SIM-31 is complete (with time zones/DST and recurrence end/count limits), both SIM-40 slices add named scenarios, Shape Data overrides, duplicate/delete, replicated runs with aggregate statistics, scenario tabs/override editor in Process > Simulate and the What-If Comparison window ([104](104-simulation-scenarios-replications.md), [105](105-what-if-comparison-window.md)), SIM-40 is complete (with subset scenario properties and key-mean comparison limits), the first SIM-41 slice adds the read-only simulation view with red frames and `Problem` tags on shapes/connectors with missing or invalid data ([106](106-simulation-read-only-view.md)), SIM-44 adds Excel results export and a pre-run Check Process gate ([107](107-simulation-export-precheck.md)), SIM-44 is complete (with text-only workbook and Check Process errors-only gate limits), and the first SIM-42 slice adds BPSim 1.0/2.0 XML read/write for the supported subset and `.bpm` BPSimData.xml import ([108](108-simulation-bpsim.md)).
 - **Window:** level strip (1 Validation, 2 Time, 3 Resources, 4 Calendars), a read-only note, scenario name, scenario tabs (Drawing base + named scenarios) with New scenario / Duplicate / Delete scenario and an override editor (element, row, value), Run, Export CSV..., **Export Excel...**, **Highlight problems on the diagram**, What-If..., result tables (resource table at Level 3), and findings with a link that selects
   the shape or connector they are about; with the highlight checkbox on, shapes/connectors named by error findings are framed in red with a `Problem` tag on the drawing. Before running, Check Process errors block the run and are listed under **Pre-run check (Check Process)** with a **Run anyway** checkbox. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
@@ -297,8 +297,8 @@ the rules, the supported and unsupported constructs and the result fields.
   it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
   under Notes (a call activity treated as an activity, an end event with a definition treated as plain, things the export could not say),
   and unsupported constructs are refused with errors naming the element. Only one process (the first with content) is simulated per page;
-  scenario description/level/seed/replications in the window, a seed field in Simulate, the animated live run with Start/Stop, BPSim import or export
-  and translation of the engine's simulation messages are not built. Tested by engine, app frame and MCP tests; the window was not tried by hand and results were not
+  scenario description/level/seed/replications in the window, a seed field in Simulate, the animated live run with Start/Stop, BPSim scenario and
+  calendar mapping, app/MCP BPSim export and translation of the engine's simulation messages are not built. Tested by engine, app frame and MCP tests; the window was not tried by hand and results were not
   compared with another simulator.
 
 ## Process simulation: inclusive gateway and event delays (docs/92, SIM-23 first slice)
@@ -537,6 +537,24 @@ fallback and four MCP tools (tool count 139).
   including `process_calendars_window_defines_defaults_assigns_and_removes_calendars_in_one_undo_step`; engine simulation 17; sim 89; MCP 52.
 - **Limits:** time zones/DST, recurrence end/count, last-day/nth-weekday and partial holidays are not built; definitions stay in metadata
   (not `.bpmn`); matrix assigns named definitions only; window not clicked by hand; see [103](103-calendar-editor-window.md).
+
+## Process simulation: BPSim 1.0/2.0 XML and .bpm BPSimData import (docs/108, SIM-42 first slice)
+
+2026-12-25. First SIM-42 slice: a BPSim XML subset reader/writer and `.bpm` BPSimData.xml import.
+
+- **Engine:** `bpsim.rs` parses BPSim 1.0/2.0 `BPSimData` into scenarios with mapped `SIM_*` rows (`ProcessingTime`->`SIM_Duration`,
+  `TriggerCount`, `Probability` fraction->percent, `InterTriggerTimer`, `FixedCost`->`SIM_ActivityCost`, `Role`->simple `SIM_Resource`;
+  five distribution forms; time units converted to minutes) and notes everything unmapped. `Engine::export_bpsim(page, version)` writes one
+  Scenario from the page rows with notes for what it cannot write. `.bpm` import reads non-empty `BPSim*.xml` parts, applies the first
+  Scenario's rows and reports mapped count, unmapped items, missing refs and extra scenarios; empty scaffolds are still ignored.
+- **Provenance:** element/attribute names read from the CC BY 3.0 BusinessProcessSimulation/BPSim schemas; no schema file committed; not a
+  BPSim conformance claim. No app/MCP export or locale change yet.
+- **Tests:** 4 in `layoutcraft-engine/tests/bpsim.rs` (round trip with identical Level 3 results, export notes, import unmapped notes, `.bpm`
+  import with a self-authored BPSim part); `layoutcraft-bpmn` bizagi 11 and engine `bizagi_import` 2 still pass; engine lib 122, engine
+  simulation 19 + performers 3, sim 89, MCP 53, app 448 + 1 + 5; wasm check, provenance, notices and locale parity pass.
+- **Limits:** one scenario exported/mapped; scenario attributes, resource definitions, calendars, complex `SIM_Resource`,
+  `SIM_LoopCount`/`SIM_StartDate` and BPSim embedded in BPMN relationships are not mapped; no app/MCP BPSim export yet; see
+  [108](108-simulation-bpsim.md).
 
 ## Process simulation: results Excel export and pre-run check (docs/107, SIM-44)
 

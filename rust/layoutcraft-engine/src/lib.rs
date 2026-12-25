@@ -41,6 +41,7 @@ mod bpmn_props_engine;
 mod bpmn_visio_engine;
 mod bpmn_connections_engine;
 pub mod simulation;
+pub mod bpsim;
 pub mod mermaid;
 pub mod mermaid_export;
 pub mod graph_export;

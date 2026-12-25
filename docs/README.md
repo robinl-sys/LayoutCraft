@@ -100,6 +100,7 @@ is intended to be read before changing the importer or writer.
 - [105 What-If Comparison window and scenario tabs](105-what-if-comparison-window.md) - SIM-40 second slice (SIM-40 complete): Process > Simulate scenario tabs, New/Duplicate/Delete scenario and override editor, engine `compare_scenarios` with changed-cell flags, What-If Comparison window with sides line and red changed rows, tests and limits
 - [106 Read-only simulation view and missing-data highlights](106-simulation-read-only-view.md) - SIM-41 first slice: engine `SimulationRun::error_shapes()`, Process > Simulate read-only note and Highlight problems on the diagram checkbox, red frames and Problem tags on error shapes, tests and limits
 - [107 Simulation results Excel export and pre-run check](107-simulation-export-precheck.md) - SIM-44: engine `SimulationRun::to_csv`/`to_xlsx` with one sheet per result table, Export Excel... in Process > Simulate, pre-run Check Process gate with Run anyway, tests and limits
+- [108 BPSim 1.0/2.0 XML and .bpm BPSimData import](108-simulation-bpsim.md) - SIM-42 first slice: engine `bpsim.rs` parser/writer subset, `Engine::export_bpsim`, notes for unmapped items, `.bpm` non-empty BPSim parts mapped to Shape Data, attribution, tests and limits
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

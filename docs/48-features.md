@@ -287,9 +287,9 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), all four Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, the Process > Calendars window and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md), [103](103-calendar-editor-window.md)), SIM-31 is complete (with time zones/DST and recurrence end/count limits), and both SIM-40 slices add named scenarios, Shape Data overrides, duplicate/delete, replicated runs with aggregate statistics, scenario tabs/override editor in Process > Simulate and the What-If Comparison window ([104](104-simulation-scenarios-replications.md), [105](105-what-if-comparison-window.md)); SIM-40 is complete (with subset scenario properties and key-mean comparison limits).
-- **Window:** level strip (1 Validation, 2 Time, 3 Resources, 4 Calendars), scenario name, scenario tabs (Drawing base + named scenarios) with New scenario / Duplicate / Delete scenario and an override editor (element, row, value), Run, Export CSV..., What-If..., result tables (resource table at Level 3), and findings with a link that selects
-  the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
+  Level 3 resource queues, capacity/cost configuration, multiple resource requirements, std dev/total wait/bottleneck ranking and per-resource tabs are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md), [99](99-simulation-statistics-bottlenecks.md)), all four Level 4 calendar slices add weekly/daily/monthly/yearly resource calendars, 24/7 default, a `SIM_StartDate` start date/time, whole-day holidays, named calendar definitions with a default fallback, the Process > Calendars window and available-time results ([100](100-simulation-calendars.md), [101](101-simulation-calendar-recurrence.md), [102](102-simulation-calendar-definitions.md), [103](103-calendar-editor-window.md)), SIM-31 is complete (with time zones/DST and recurrence end/count limits), both SIM-40 slices add named scenarios, Shape Data overrides, duplicate/delete, replicated runs with aggregate statistics, scenario tabs/override editor in Process > Simulate and the What-If Comparison window ([104](104-simulation-scenarios-replications.md), [105](105-what-if-comparison-window.md)), SIM-40 is complete (with subset scenario properties and key-mean comparison limits), and the first SIM-41 slice adds the read-only simulation view with red frames and `Problem` tags on shapes/connectors with missing or invalid data ([106](106-simulation-read-only-view.md)).
+- **Window:** level strip (1 Validation, 2 Time, 3 Resources, 4 Calendars), a read-only note, scenario name, scenario tabs (Drawing base + named scenarios) with New scenario / Duplicate / Delete scenario and an override editor (element, row, value), Run, Export CSV..., **Highlight problems on the diagram**, What-If..., result tables (resource table at Level 3), and findings with a link that selects
+  the shape or connector they are about; with the highlight checkbox on, shapes/connectors named by error findings are framed in red with a `Problem` tag on the drawing. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
 - **MCP:** `simulate_page` takes the page, level (`validation`, `time` or `resources`), seed and run limits, changes nothing and returns the run as JSON;
   an error finding is an `isError` result naming its rule and shape. The server has 143 tools.
@@ -297,8 +297,8 @@ the rules, the supported and unsupported constructs and the result fields.
   it makes no BPMN 2.0 execution or conformance claim and no BPSim conformance claim. What was not simulated or was simplified is listed
   under Notes (a call activity treated as an activity, an end event with a definition treated as plain, things the export could not say),
   and unsupported constructs are refused with errors naming the element. Only one process (the first with content) is simulated per page;
-  scenario description/level/seed/replications in the window, a seed field in Simulate, canvas animation, BPSim import or export and translation of the engine's
-  simulation messages are not built. Tested by engine, app frame and MCP tests; the window was not tried by hand and results were not
+  scenario description/level/seed/replications in the window, a seed field in Simulate, the animated live run with Start/Stop, BPSim import or export,
+  Excel results export and translation of the engine's simulation messages are not built. Tested by engine, app frame and MCP tests; the window was not tried by hand and results were not
   compared with another simulator.
 
 ## Process simulation: inclusive gateway and event delays (docs/92, SIM-23 first slice)
@@ -537,6 +537,22 @@ fallback and four MCP tools (tool count 139).
   including `process_calendars_window_defines_defaults_assigns_and_removes_calendars_in_one_undo_step`; engine simulation 17; sim 89; MCP 52.
 - **Limits:** time zones/DST, recurrence end/count, last-day/nth-weekday and partial holidays are not built; definitions stay in metadata
   (not `.bpmn`); matrix assigns named definitions only; window not clicked by hand; see [103](103-calendar-editor-window.md).
+
+## Process simulation: read-only view and missing-data highlights (docs/106, SIM-41 first slice)
+
+2026-12-25. First SIM-41 slice: a read-only simulation view that frames shapes and connectors with missing or invalid data on the drawing.
+
+- **Engine:** `SimulationRun::error_shapes()` returns shapes/connectors named by error findings in order, each once (notes and errors without a
+  shape excluded); unit test `error_shapes_lists_each_error_shape_once_and_skips_notes_and_global_errors` and extensions to
+  `missing_data_is_reported_with_the_shape_it_is_about` cover it.
+- **App:** Process > Simulate shows `Read-only results: nothing in this window changes the drawing.` and a **Highlight problems on the diagram**
+  checkbox (default on, enabled when error findings name shapes). While the window is open, the box is on and the run is for the shown page, the
+  canvas frames each error shape/connector in red `SIMULATION_PROBLEM` with a `Problem` tag; unchecking, closing the window or changing page
+  removes them; no drawing change or undo step. Three new en/de/es labels (2629 keys each).
+- **Tests:** extended app frame test `process_simulate_window_runs_the_page_from_shape_data_and_selects_a_missing_shape`; engine lib 122,
+  engine simulation 18, app 447 + 1 + 5, sim 89, MCP 53; wasm check, provenance 1271 files, notices and locale parity pass.
+- **Limits:** only error findings with shapes are framed; the canvas remains editable; the animated live run with Start/Stop is the next SIM-41 slice;
+  see [106](106-simulation-read-only-view.md).
 
 ## Process simulation: what-if comparison window (docs/105, SIM-40 second slice)
 

@@ -98,6 +98,7 @@ is intended to be read before changing the importer or writer.
 - [103 Simulation calendar editor window](103-calendar-editor-window.md) - SIM-31 fourth slice (SIM-31 complete): Process > Calendars window with definitions list/form, default checkbox, delete/new, resource availability matrix, one-step Save assignments, engine batch assignment methods, tests and limits
 - [104 Simulation named scenarios, Shape Data overrides and replications](104-simulation-scenarios-replications.md) - SIM-40 first slice: named model scenarios with level/seed/replications and per-element Shape Data overrides, duplicate/delete, scenario and replicated runs with aggregate statistics, four MCP scenario tools (143 tools) and `simulate_page` scenario/replications envelope, tests and limits
 - [105 What-If Comparison window and scenario tabs](105-what-if-comparison-window.md) - SIM-40 second slice (SIM-40 complete): Process > Simulate scenario tabs, New/Duplicate/Delete scenario and override editor, engine `compare_scenarios` with changed-cell flags, What-If Comparison window with sides line and red changed rows, tests and limits
+- [106 Read-only simulation view and missing-data highlights](106-simulation-read-only-view.md) - SIM-41 first slice: engine `SimulationRun::error_shapes()`, Process > Simulate read-only note and Highlight problems on the diagram checkbox, red frames and Problem tags on error shapes, tests and limits
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

@@ -114,6 +114,7 @@ fn missing_data_is_reported_with_the_shape_it_is_about() {
     assert_eq!(error.rule, "invalid-parameter");
     assert_eq!(error.shape.as_deref(), Some(start.as_str()), "the start shape is named: {error:?}");
     assert!(error.message.contains("no trigger count"), "{}", error.message);
+    assert_eq!(run.error_shapes(), vec![start.clone()], "the error shape is what a read-only view frames on the drawing");
 
     set_row(&mut engine, &start, "SIM_TriggerCount", "many");
     let run = engine.simulate_page(0, &SimulationOptions::validation()).expect("the page should be read");
@@ -129,6 +130,7 @@ fn missing_data_is_reported_with_the_shape_it_is_about() {
     assert_eq!(error.rule, "invalid-parameter");
     assert_eq!(error.shape.as_deref(), Some(task.as_str()), "the task shape is named: {error:?}");
     assert!(error.message.contains("no service time"), "{}", error.message);
+    assert_eq!(run.error_shapes(), vec![task.clone()]);
 }
 
 #[test]

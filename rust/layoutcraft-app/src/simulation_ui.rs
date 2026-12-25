@@ -34,6 +34,8 @@ pub(crate) struct SimulationWindow {
     pub(crate) run: Option<SimulationRun>,
     /// The resource detail tab chosen in Level 3 results, by resource id; None shows the Summary tab.
     pub(crate) resource_tab: Option<String>,
+    /// Whether error findings are framed on the drawing while the window is open (read-only simulation view).
+    pub(crate) highlight_problems: bool,
     /// Why the engine could not read the page at all (no document, no such page, an export failure other than a page without BPMN shapes).
     pub(crate) failure: Option<String>,
 }
@@ -53,6 +55,7 @@ impl Default for SimulationWindow {
             page: None,
             run: None,
             resource_tab: None,
+            highlight_problems: true,
             failure: None,
         }
     }
@@ -129,6 +132,11 @@ impl SimulationWindow {
     /// The results of the last run as CSV text, when it has results.
     pub(crate) fn csv(&self, page_name: &str) -> Option<String> {
         results_csv(self.run.as_ref()?, page_name, &self.scenario)
+    }
+
+    /// Shapes and connectors named by error findings of the last run, for framing on the drawing.
+    pub(crate) fn problem_shapes(&self) -> Vec<String> {
+        self.run.as_ref().map(SimulationRun::error_shapes).unwrap_or_default()
     }
 }
 
@@ -512,6 +520,7 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
             ui.selectable_value(&mut window.level, SimulationLevel::Calendars, i18n::tr("simulate.level_four"));
             level_changed = window.level != before;
         });
+        ui.add(egui::Label::new(egui::RichText::new(i18n::tr("simulate.read_only")).small().weak()).wrap());
         ui.horizontal(|ui| {
             let label = ui.label(i18n::tr("simulate.scenario"));
             ui.add(egui::TextEdit::singleline(&mut window.scenario).desired_width(220.0)).labelled_by(label.id);
@@ -522,6 +531,8 @@ pub(crate) fn show(ctx: &egui::Context, window: &mut SimulationWindow, engine: &
             if ui.add_enabled(can_export, egui::Button::new(i18n::tr("simulate.save"))).clicked() {
                 outcome.export_csv = true;
             }
+            let has_problem_shapes = window.run.as_ref().is_some_and(|run| !run.error_shapes().is_empty());
+            ui.add_enabled(has_problem_shapes, egui::Checkbox::new(&mut window.highlight_problems, i18n::tr("simulate.highlight_problems")));
         });
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(i18n::tr("simulate.scenario_tabs")).strong());

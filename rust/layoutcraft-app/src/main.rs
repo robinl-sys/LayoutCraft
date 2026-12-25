@@ -9306,6 +9306,18 @@ label"), 0.0, 0.0, 0.0, 0.0, 0).unwrap();
 
         // the missing trigger count is shown in words and offers to select the start shape by a named link
         assert!(!driver.texts("The start event has no trigger count; set how many tokens it generates. (s)").is_empty(), "the missing data is explained");
+        assert!(!driver.texts("Read-only results: nothing in this window changes the drawing.").is_empty(), "the window says the results are read-only");
+        let framed = |driver: &Driver, colour: egui::Color32| driver.drawn.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.stroke.color == colour && rect.stroke.width >= 2.0));
+        assert!(framed(&driver, crate::appearance::mark::SIMULATION_PROBLEM), "the shape named by the missing-data error is framed on the drawing");
+        assert!(!driver.texts("Problem").is_empty(), "the framed shape has a Problem tag");
+        let highlight = *driver.texts("Highlight problems on the diagram").first().expect("the highlight checkbox label");
+        driver.click(highlight.center(), Modifiers::NONE);
+        driver.frames(3);
+        assert!(!driver.app.simulate.highlight_problems, "the highlight checkbox is off");
+        assert!(
+            !framed(&driver, crate::appearance::mark::SIMULATION_PROBLEM) && driver.texts("Problem").is_empty(),
+            "unchecking removes the frames and tags"
+        );
         let link = driver.named(&format!("Select shape {start_shape}"));
         assert_eq!(link.len(), 1, "the finding offers a named link for its shape");
         driver.click(link[0].0.center(), Modifiers::NONE);
@@ -24026,6 +24038,52 @@ impl eframe::App for LayoutCraftApp {
                             painter.rect_stroke(screen.expand(3.0), 3.0, stroke, egui::StrokeKind::Outside);
                             let at = egui::pos2(screen.min.x, (screen.min.y - 20.0).max(image_rect.min.y));
                             tag(&painter, at, colour, &text);
+                        }
+                    }
+                }
+                // while the Simulate window is open with highlighting on, frames mark the shapes and connectors named by error
+                // findings (missing or invalid data) in the read-only simulation view
+                if self.simulate.open && self.simulate.highlight_problems && self.simulate.page == Some(self.page_index) {
+                    let shapes = self.simulate.problem_shapes();
+                    if !shapes.is_empty() {
+                        let colour = appearance::mark::SIMULATION_PROBLEM;
+                        let stroke = egui::Stroke::new(2.2, colour);
+                        let text = i18n::tr("simulate.diagram_problem");
+                        let tag = |painter: &egui::Painter, at: egui::Pos2| {
+                            let width = 7.0 * text.chars().count() as f32 + 10.0;
+                            let box_rect = egui::Rect::from_min_size(at, egui::vec2(width, 16.0));
+                            painter.rect_filled(box_rect, 2.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 235));
+                            painter.text(box_rect.min + egui::vec2(5.0, 8.0), egui::Align2::LEFT_CENTER, &text, egui::FontId::proportional(11.0), colour);
+                        };
+                        for id in &shapes {
+                            if let Some(scene) = self.scene_shape(id) {
+                                let screen = self.scene_rect_to_screen(Self::shape_scene_rect(scene), image_rect);
+                                painter.rect_stroke(screen, 3.0, stroke, egui::StrokeKind::Outside);
+                                let at = egui::pos2(screen.min.x, (screen.min.y - 18.0).max(image_rect.min.y));
+                                tag(&painter, at);
+                            } else if let Some(connector) = self.scene.as_ref().and_then(|scene| {
+                                scene.items.iter().find_map(|item| match item {
+                                    SceneItem::Connector(conn) if conn.visio_id.as_deref() == Some(id.as_str()) => Some(conn),
+                                    _ => None,
+                                })
+                            }) {
+                                let (mut min_x, mut max_x) = (connector.from.x.min(connector.to.x), connector.from.x.max(connector.to.x));
+                                let (mut min_y, mut max_y) = (connector.from.y.min(connector.to.y), connector.from.y.max(connector.to.y));
+                                for point in &connector.waypoints {
+                                    min_x = min_x.min(point.x);
+                                    max_x = max_x.max(point.x);
+                                    min_y = min_y.min(point.y);
+                                    max_y = max_y.max(point.y);
+                                }
+                                let rect = egui::Rect::from_min_max(
+                                    egui::pos2(min_x as f32, min_y as f32),
+                                    egui::pos2(max_x.max(min_x + 1.0) as f32, max_y.max(min_y + 1.0) as f32),
+                                );
+                                let screen = self.scene_rect_to_screen(rect, image_rect);
+                                painter.rect_stroke(screen.expand(3.0), 3.0, stroke, egui::StrokeKind::Outside);
+                                let at = egui::pos2(screen.min.x, (screen.min.y - 20.0).max(image_rect.min.y));
+                                tag(&painter, at);
+                            }
                         }
                     }
                 }

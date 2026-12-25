@@ -2624,5 +2624,8 @@
   "whatif.metric.availableTimeMean": "Verfügbare Zeit (Mittel)",
   "whatif.metric.busyTimeMean": "Belegte Zeit (Mittel)",
   "whatif.metric.utilizationMean": "Auslastung (Mittel)",
-  "simulate.scenario_replications_note": "Dieses Szenario hat {count} Wiederholungen; diese Ansicht zeigt einen Lauf. Was-wäre-wenn-Vergleich und MCP melden die aggregierten Werte."
+  "simulate.scenario_replications_note": "Dieses Szenario hat {count} Wiederholungen; diese Ansicht zeigt einen Lauf. Was-wäre-wenn-Vergleich und MCP melden die aggregierten Werte.",
+  "simulate.read_only": "Nur-Lese-Ergebnisse: Nichts in diesem Fenster ändert die Zeichnung.",
+  "simulate.highlight_problems": "Probleme im Diagramm hervorheben",
+  "simulate.diagram_problem": "Problem"
 }

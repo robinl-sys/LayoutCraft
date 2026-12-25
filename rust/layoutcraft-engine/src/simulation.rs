@@ -568,6 +568,20 @@ impl SimulationRun {
         self.issues.iter().find(|issue| issue.severity == "error")
     }
 
+    /// Shapes or connectors named by error findings (missing or invalid data), in finding order and each listed once: what a host
+    /// can frame on the drawing in a read-only simulation view. Notes and errors without a shape are not included.
+    pub fn error_shapes(&self) -> Vec<String> {
+        let mut shapes: Vec<String> = Vec::new();
+        for issue in self.issues.iter().filter(|issue| issue.severity == "error") {
+            if let Some(shape) = &issue.shape {
+                if !shapes.iter().any(|known| known == shape) {
+                    shapes.push(shape.clone());
+                }
+            }
+        }
+        shapes
+    }
+
     pub fn level_name(&self) -> &'static str {
         level_name(self.level)
     }
@@ -1289,5 +1303,28 @@ impl Engine {
                 Ok(SimulationRun { level: options.level, seed: options.seed, results: None, issues })
             }
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_shapes_lists_each_error_shape_once_and_skips_notes_and_global_errors() {
+        let run = SimulationRun {
+            level: SimulationLevel::Validation,
+            seed: 1,
+            results: None,
+            issues: vec![
+                issue_error("invalid-parameter", Some("shape_a".to_string()), "missing".to_string()),
+                issue_note("unused-parameter", Some("shape_b".to_string()), "not used".to_string()),
+                issue_error("invalid-parameter", None, "global".to_string()),
+                issue_error("invalid-model", Some("shape_a".to_string()), "twice".to_string()),
+                issue_error("unsupported", Some("connector_c".to_string()), "unsupported".to_string()),
+            ],
+        };
+        assert_eq!(run.error_shapes(), vec!["shape_a".to_string(), "connector_c".to_string()]);
     }
 }

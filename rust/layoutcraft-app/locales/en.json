@@ -2624,5 +2624,8 @@
   "whatif.metric.availableTimeMean": "Available time (mean)",
   "whatif.metric.busyTimeMean": "Busy time (mean)",
   "whatif.metric.utilizationMean": "Utilization (mean)",
-  "simulate.scenario_replications_note": "This scenario has {count} replications; this view shows one run. What-If comparison and MCP report the aggregate."
+  "simulate.scenario_replications_note": "This scenario has {count} replications; this view shows one run. What-If comparison and MCP report the aggregate.",
+  "simulate.read_only": "Read-only results: nothing in this window changes the drawing.",
+  "simulate.highlight_problems": "Highlight problems on the diagram",
+  "simulate.diagram_problem": "Problem"
 }

@@ -41,7 +41,8 @@ no schema file is committed (attribution as in [108](108-simulation-bpsim.md)).
   scenario id/name/description/seed/replication from named scenarios ([109](109-simulation-bpsim-scenarios.md)). Resource definitions
   from performer metadata (capacity, fixed/hourly costs), BPSim calendars, complex `SIM_Resource` requirements and
   `SIM_LoopCount`/`SIM_StartDate` export remain for the next slice.
-- There is no standalone BPSim import into an open drawing and no BPSim embedded in a BPMN relationship; `.bpm` import still maps
-  BPSim parts and `.bpm` writing stays out of scope (maintainer decision). MCP returns the XML text without the export notes.
+- There is no app/MCP entry for standalone BPSim import and no BPSim embedded in a BPMN relationship (the engine API
+  `Engine::import_bpsim_xml` is added in [111](111-simulation-bpsim-standalone-import.md)); `.bpm` import still maps BPSim parts and
+  `.bpm` writing stays out of scope (maintainer decision). MCP returns the XML text without the export notes.
 - The new `.bpsim` extension is LayoutCraft's choice for a standalone BPSimData file; Bizagi's own `.bpm` container is read-only and
   is not written. Nothing was checked against an XSD validator or Bizagi Modeler, and nothing was tried by hand in a release build.

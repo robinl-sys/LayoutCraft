@@ -83,8 +83,9 @@ committed.
   mapped; only a simple single-resource `Role` on an activity maps to `SIM_Resource`. Complex requirement expressions are not
   exported. `SIM_LoopCount` and `SIM_StartDate` are not exported.
 - Only a standalone `BPSimData` document is read; BPSim data embedded in a BPMN `relationship` extension is not read yet. The third
-  SIM-42 slice adds app Export and MCP `bpsim1`/`bpsim2` formats ([110](110-simulation-bpsim-export-app-mcp.md)); there is still no
-  standalone import-into-open-drawing command; `.bpm` writing stays out of scope (maintainer decision), so export is BPSim XML text.
+  SIM-42 slice adds app Export and MCP `bpsim1`/`bpsim2` formats ([110](110-simulation-bpsim-export-app-mcp.md)); the fourth adds the
+  engine standalone import `Engine::import_bpsim_xml` into an open page ([111](111-simulation-bpsim-standalone-import.md)); `.bpm` writing
+  stays out of scope (maintainer decision), so export is BPSim XML text.
 - No BPSim conformance claim; nothing is checked against the XSD validator and nothing was compared with Bizagi Modeler's stored
   results. The next loop steps are the remaining SIM-42 slice (app/MCP export, scenario mapping, resource calendars) and then the
   rest of the queue.

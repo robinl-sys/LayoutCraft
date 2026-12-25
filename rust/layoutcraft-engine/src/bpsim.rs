@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use layoutcraft_bpmn::model::FlowContent;
 use layoutcraft_bpmn::xml::{self, Element};
 use layoutcraft_sim::Distribution;
+use serde_json::json;
 
 use crate::bpmn::escape_html;
 use crate::bpmn_scenarios::{ScenarioDef, MAX_SCENARIO_DESCRIPTION, MAX_SCENARIO_NAME};
@@ -553,6 +554,67 @@ pub(crate) fn bpsim_parts_import(
     imported
 }
 
+/// The BPMN element id -> Visio shape or connector id of every element on `page` (labels are not elements), for applying imported rows.
+fn page_element_targets(engine: &Engine, page: usize) -> Result<(String, BTreeMap<String, String>), String> {
+    let document = engine.document().ok_or("no document")?;
+    let page_data = document.pages.get(page).ok_or("no such page")?;
+    let mut targets: BTreeMap<String, String> = BTreeMap::new();
+    for shape in &page_data.shapes {
+        let Some(visio) = shape.visio_id.as_deref() else { continue };
+        let rows: BTreeMap<&str, &str> = shape.data.iter().map(|row| (row.name.as_str(), row.value.as_str())).collect();
+        if rows.contains_key("BPMN_LabelOf") {
+            continue;
+        }
+        let id = rows
+            .get("BPMN_Id")
+            .map(|id| id.trim())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Shape_{visio}"));
+        targets.entry(id).or_insert_with(|| visio.to_string());
+    }
+    for connector in &page_data.connectors {
+        let Some(visio) = connector.visio_id.as_deref() else { continue };
+        let rows = engine.shape_data(page, visio);
+        let id = rows
+            .get("BPMN_Id")
+            .map(|id| id.trim())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Flow_{visio}"));
+        targets.entry(id).or_insert_with(|| visio.to_string());
+    }
+    Ok((page_data.name.clone(), targets))
+}
+
+fn set_bpsim_row(engine: &mut Engine, page: usize, shape: &str, name: &str, value: &str) -> Result<(), String> {
+    let row = json!({"name": name, "label": name, "value": value, "type": 0, "invisible": true});
+    engine.edit(page, 17, &format!("{shape}\n{row}"), 0.0, 0.0, 0.0, 0.0, 0)
+}
+
+fn unique_scenario_def(existing: &[ScenarioDef], imported: ScenarioDef, next_id: &mut usize) -> ScenarioDef {
+    let mut def = imported;
+    loop {
+        let candidate = format!("scn_{}", *next_id);
+        *next_id += 1;
+        if !existing.iter().any(|known| known.id == candidate) {
+            def.id = candidate;
+            break;
+        }
+    }
+    let base_name = def.name.trim().to_string();
+    let mut name = base_name.clone();
+    let mut number = 2;
+    while existing.iter().any(|known| known.name.eq_ignore_ascii_case(&name)) {
+        let suffix = format!(" ({number})");
+        let keep = MAX_SCENARIO_NAME.saturating_sub(suffix.chars().count());
+        name = format!("{}{suffix}", base_name.chars().take(keep).collect::<String>());
+        number += 1;
+    }
+    def.name = name;
+    def
+}
+
 fn page_sim_elements(engine: &Engine, page: usize) -> Result<(String, BTreeMap<String, BTreeMap<String, String>>), String> {
     let document = engine.document().ok_or("no document")?;
     let page_data = document.pages.get(page).ok_or("no such page")?;
@@ -742,5 +804,73 @@ impl Engine {
             version.namespace()
         );
         Ok(BpsimExport { version, xml, notes })
+    }
+
+    /// Imports a standalone BPSim 1.0 or 2.0 `BPSimData` XML document into the existing drawing's `page`: the mapped rows are written
+    /// as `SIM_*` Shape Data rows on the shapes and connectors whose BPMN ids match the `elementRef`s, and named scenarios are added
+    /// to the model metadata. ONE undo step; a refused or unreadable document changes nothing. With one BPSim Scenario its rows go on
+    /// the base page and, when it has a name, description, seed or replication, it is also kept as a named scenario; with several
+    /// Scenarios each becomes a named scenario with its complete rows as overrides and the base rows on the page stay as they were.
+    /// Existing rows not named by the document are kept; rows named by the document are replaced. Returns a JSON summary
+    /// `{page, pageName, version, rows, elements, scenarios, notes}`; unmapped items and element refs not on the page are in `notes`.
+    pub fn import_bpsim_xml(&mut self, page: usize, bytes: &[u8]) -> Result<String, String> {
+        let document = parse_bpsim(bytes)?;
+        let (page_name, targets) = page_element_targets(self, page)?;
+        let page_had_sim_rows = !page_sim_elements(self, page)?.1.is_empty();
+        let known: std::collections::HashSet<String> = targets.keys().cloned().collect();
+        let mut notes: Vec<String> = Vec::new();
+        let imported = bpsim_parts_import(&[("BPSimData".to_string(), bytes.to_vec())], &known, &mut notes);
+        let depth = self.undo_depth();
+        let mut rows = 0usize;
+        let mut elements: Vec<String> = Vec::new();
+        for (element, element_rows) in &imported.base_rows {
+            let Some(target) = targets.get(element) else { continue };
+            for (name, value) in element_rows {
+                set_bpsim_row(self, page, target, name, value)?;
+                rows += 1;
+            }
+            elements.push(element.clone());
+        }
+        elements.sort();
+        elements.dedup();
+        let mut added: Vec<String> = Vec::new();
+        let had_scenarios = !imported.scenarios.is_empty();
+        if had_scenarios {
+            let mut meta = self.bpmn_meta();
+            let existing_scenarios = meta.scenarios.clone();
+            let mut next_id = 1usize;
+            let mut to_add: Vec<ScenarioDef> = Vec::new();
+            for def in imported.scenarios {
+                let taken: Vec<ScenarioDef> = existing_scenarios.iter().chain(to_add.iter()).cloned().collect();
+                let mut unique = unique_scenario_def(&taken, def, &mut next_id);
+                // a new scenario id always comes from next_id and is checked against every taken id above
+                while existing_scenarios.iter().chain(to_add.iter()).any(|known| known.id == unique.id) {
+                    let candidate = format!("scn_{next_id}");
+                    next_id += 1;
+                    unique.id = candidate;
+                }
+                unique.validate()?;
+                added.push(format!("{} ({})", unique.name, unique.id));
+                to_add.push(unique);
+            }
+            meta.scenarios.extend(to_add);
+            self.write_bpmn_meta(&meta, true)?;
+        }
+        if self.undo_depth() > depth {
+            self.collapse_history(depth);
+        }
+        if imported.base_rows.is_empty() && had_scenarios && page_had_sim_rows {
+            note(&mut notes, "The base drawing keeps its existing Shape Data rows; the imported rows are in the named scenarios.".to_string());
+        }
+        Ok(json!({
+            "page": page,
+            "pageName": page_name,
+            "version": document.version.label(),
+            "rows": rows,
+            "elements": elements,
+            "scenarios": added,
+            "notes": notes,
+        })
+        .to_string())
     }
 }

@@ -344,3 +344,83 @@ fn bpm_import_maps_multiple_bpsim_scenarios_to_named_scenarios() {
     };
     assert_eq!((makespan(&one), makespan(&two)), (Some(5.0), Some(8.0)));
 }
+
+#[test]
+fn standalone_bpsim_import_applies_rows_and_scenarios_in_one_undo_step() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<BPSimData xmlns="http://www.bpsim.org/schemas/2.0">
+  <Scenario id="sc" name="Imported" description="From a BPSim file" seed="5" replication="2">
+    <ScenarioParameters baseTimeUnit="min"/>
+    <ElementParameters elementRef="s"><ControlParameters><TriggerCount><NumericParameter value="2"/></TriggerCount></ControlParameters></ElementParameters>
+    <ElementParameters elementRef="a"><TimeParameters><ProcessingTime><FloatingParameter value="4" timeUnit="min"/></ProcessingTime></TimeParameters></ElementParameters>
+  </Scenario>
+</BPSimData>"#;
+    let mut engine = Engine::new();
+    engine.import_bpmn(&inline_process(), "Import source").expect("the inline process imports");
+    let depth = engine.undo_depth();
+    let summary: serde_json::Value = serde_json::from_str(&engine.import_bpsim_xml(0, xml).expect("the BPSim imports")).unwrap();
+    assert_eq!((summary["page"].as_u64(), summary["pageName"].as_str(), summary["version"].as_str()), (Some(0), Some("Import source"), Some("BPSim 2.0")));
+    assert_eq!(summary["rows"].as_u64(), Some(2), "{summary}");
+    assert_eq!(summary["elements"], serde_json::json!(["a", "s"]), "{summary}");
+    assert_eq!(summary["scenarios"], serde_json::json!(["Imported (scn_1)"]), "{summary}");
+    let shapes = shapes_by_bpmn(&engine);
+    assert_eq!(shapes["s"].1.get("SIM_TriggerCount").map(String::as_str), Some("2"));
+    assert_eq!(shapes["a"].1.get("SIM_Duration").map(String::as_str), Some("4"));
+    let scenarios = engine.bpmn_scenarios_page().definitions;
+    assert_eq!((scenarios.len(), scenarios[0].name.as_str(), scenarios[0].description.as_str(), scenarios[0].seed, scenarios[0].replications), (1, "Imported", "From a BPSim file", Some(5), Some(2)));
+    assert_eq!(engine.undo_depth(), depth + 1, "rows and scenario metadata are one undo step");
+    assert!(engine.undo().expect("undo"), "one undo takes the import back");
+    let shapes = shapes_by_bpmn(&engine);
+    assert!(!shapes["s"].1.contains_key("SIM_TriggerCount") && !shapes["a"].1.contains_key("SIM_Duration"), "the rows are undone");
+    assert!(engine.bpmn_scenarios_page().definitions.is_empty(), "the imported scenario is undone");
+    assert!(engine.redo().expect("redo"), "redo applies the import again");
+    assert_eq!(shapes_by_bpmn(&engine)["a"].1.get("SIM_Duration").map(String::as_str), Some("4"));
+
+    assert!(engine.import_bpsim_xml(0, b"not xml").is_err(), "unreadable XML is refused");
+    assert_eq!(engine.undo_depth(), depth + 1, "a refused import changes nothing");
+}
+
+#[test]
+fn standalone_bpsim_import_maps_several_scenarios_and_avoids_name_and_id_clashes() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<BPSimData xmlns="http://www.bpsim.org/schemas/1.0">
+  <Scenario id="one" name="One" seed="5" replication="2">
+    <ScenarioParameters baseTimeUnit="min"/>
+    <ElementParameters elementRef="s"><ControlParameters><TriggerCount><NumericParameter value="1"/></TriggerCount></ControlParameters></ElementParameters>
+    <ElementParameters elementRef="a"><TimeParameters><ProcessingTime><FloatingParameter value="5" timeUnit="min"/></ProcessingTime></TimeParameters></ElementParameters>
+  </Scenario>
+  <Scenario id="two" name="Two">
+    <ScenarioParameters baseTimeUnit="min"/>
+    <ElementParameters elementRef="s"><ControlParameters><TriggerCount><NumericParameter value="1"/></TriggerCount></ControlParameters></ElementParameters>
+    <ElementParameters elementRef="a"><TimeParameters><ProcessingTime><FloatingParameter value="8" timeUnit="min"/></ProcessingTime></TimeParameters></ElementParameters>
+  </Scenario>
+</BPSimData>"#;
+    let mut engine = Engine::new();
+    engine.import_bpmn(&inline_process(), "Multi import").expect("the inline process imports");
+    let task = shapes_by_bpmn(&engine)["a"].0.clone();
+    set_row(&mut engine, &task, "SIM_Duration", "9 min");
+    engine.define_bpmn_scenario(&serde_json::json!({"name": "One"})).expect("an existing scenario named One");
+    let depth = engine.undo_depth();
+    let summary: serde_json::Value = serde_json::from_str(&engine.import_bpsim_xml(0, xml).expect("the multi-scenario BPSim imports")).unwrap();
+    assert_eq!(summary["rows"].as_u64(), Some(0), "no base rows for several scenarios: {summary}");
+    assert_eq!(summary["scenarios"], serde_json::json!(["One (2) (scn_2)", "Two (scn_3)"]), "{summary}");
+    assert!(summary["notes"].as_array().unwrap().iter().any(|note| note.as_str().unwrap_or("").contains("base drawing keeps its existing Shape Data rows")), "{summary}");
+    let shapes = shapes_by_bpmn(&engine);
+    assert_eq!(shapes["a"].1.get("SIM_Duration").map(String::as_str), Some("9 min"), "the existing base row stays");
+    let scenarios = engine.bpmn_scenarios_page().definitions;
+    assert_eq!(scenarios.len(), 3, "{scenarios:?}");
+    assert_eq!((scenarios[0].name.as_str(), scenarios[0].id.as_str()), ("One", "scn_1"));
+    assert_eq!((scenarios[1].name.as_str(), scenarios[1].id.as_str(), scenarios[1].overrides["a"]["SIM_Duration"].as_str()), ("One (2)", "scn_2", "5"));
+    assert_eq!((scenarios[2].name.as_str(), scenarios[2].id.as_str(), scenarios[2].overrides["a"]["SIM_Duration"].as_str()), ("Two", "scn_3", "8"));
+    assert_eq!(engine.undo_depth(), depth + 1, "the import is one undo step");
+    let one = engine.simulate_page_scenario(0, "One (2)", &SimulationOptions::time()).expect("scenario One (2) simulates");
+    let two = engine.simulate_page_scenario(0, "Two", &SimulationOptions::time()).expect("scenario Two simulates");
+    let makespan = |run: &layoutcraft_engine::simulation::SimulationRun| match &run.results {
+        Some(layoutcraft_engine::simulation::SimulationResults::Time(results)) => results.makespan,
+        other => panic!("expected time results, got {other:?} ({:?})", run.issues),
+    };
+    assert_eq!((makespan(&one), makespan(&two)), (Some(5.0), Some(8.0)));
+    assert!(engine.undo().expect("undo"));
+    assert_eq!(engine.bpmn_scenarios_page().definitions.len(), 1, "the imported scenarios are undone together");
+    assert_eq!(shapes_by_bpmn(&engine)["a"].1.get("SIM_Duration").map(String::as_str), Some("9 min"), "the base row was already there before the import");
+}

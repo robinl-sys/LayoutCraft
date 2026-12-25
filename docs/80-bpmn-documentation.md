@@ -79,7 +79,9 @@ part is part of every revision token and every undo step.
   embedded file bytes, a relative-path switch for file links, per-element-type ordering (one order for all definitions), required flags
   and default values. A `file` value is stored as its path or link text and is not opened or checked for existence. Number, date,
   choice and table cells are validated; text lengths are capped (32,000 characters for documentation and long text, 4,000 for a
-  table cell; 200 table rows, 30 columns, 200 options).
+  table cell; 200 table rows, 30 columns, 200 options). A stored table value is a JSON array of row objects with the column names as
+  keys sorted alphabetically, so the stored text does not depend on whether another crate in the build enables `serde_json`'s
+  `preserve_order` feature (`layoutcraft-mcp` does); fixed 2026-12-25 after the workspace CI build caught column-order text.
 - **Bizagi mapping:** imported `LongText`/`Text`/`Number`/`Date`/`Combo`/`Radio`/`MultipleSelection`/`URL`/`FileLinked`/`FileEmbedded`/
   `Table` map to the types above; `Image` and unknown types are skipped with a note and their Shape Data rows stay. A choice without
   options or a table without columns falls back to text/long text with a note. Bizagi's `ExportAsTable`, `Visible`, `Color` and

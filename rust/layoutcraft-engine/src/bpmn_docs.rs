@@ -1122,7 +1122,9 @@ pub fn validate_attribute_value(def: &AttributeDef, value: &Value) -> Result<Str
                         return Err(format!("row {} of \"{}\" has the unknown column \"{key}\"", index + 1, def.name));
                     }
                 }
-                let mut clean = serde_json::Map::new();
+                // Sorted keys keep the stored JSON text the same whether or not another crate in the build enables
+                // serde_json's preserve_order feature (layoutcraft-mcp does), which would otherwise keep column order.
+                let mut clean = BTreeMap::new();
                 for column in &def.columns {
                     let raw = object.get(column.name.trim()).cloned().unwrap_or(Value::Null);
                     let cell = match raw {
@@ -1164,7 +1166,7 @@ pub fn validate_attribute_value(def: &AttributeDef, value: &Value) -> Result<Str
                     clean.insert(column.name.trim().to_string(), Value::String(canonical));
                 }
                 // keep every row even when it is empty (a row of empty cells)
-                out.push(Value::Object(clean));
+                out.push(Value::Object(clean.into_iter().collect()));
             }
             if out.is_empty() {
                 Ok(String::new())

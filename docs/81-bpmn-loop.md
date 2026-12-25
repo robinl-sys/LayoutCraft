@@ -65,7 +65,8 @@ files only); all of BP-81 (presentation mode, presentation actions, Header/Forma
 PowerPoint export covers presentations); and `.bpm` writing (keep `.bpm` read-only). In scope next — BP-62 XPDL 2.2 export writer;
 BP-83 on-premise collaboration design (lock/unlock, sync, conflict resolution, user profiles; design note first, then code);
 BP-61/63 Visio BPMN-stencil mapping (needs public/own fixtures and a measurement); and the simulation queue starting with SIM-23
-(separate loop, `docs/79-simulation.md`). The loop is reopened for these items in the order below.
+(separate loop, `docs/79-simulation.md`). The loop is reopened for these items; next up: the BP-62 XPDL 2.2 export writer,
+then the BP-83 collaboration design note, then BP-61/63 Visio BPMN-stencil mapping; SIM-23 starts the separate simulation loop.
 
 Next loopable items, in a suggested order (each gets its own branch/PR and a loop note entry when built):
 

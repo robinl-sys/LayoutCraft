@@ -5,8 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use layoutcraft_bpmn::model::{
-    self as bpmn, Activity, EventPosition, FlowContent, FlowItem, FlowNode, GatewayKind, LoopKind, NodeKind as BpmnNodeKind, SequenceFlow,
-    SubProcessKind,
+    self as bpmn, Activity, EventDefinitionKind, EventPosition, FlowContent, FlowItem, FlowNode, GatewayKind, LoopKind,
+    NodeKind as BpmnNodeKind, SequenceFlow, SubProcessKind,
 };
 
 use crate::{Error, Note};
@@ -19,14 +19,20 @@ pub enum NodeKind {
     Start,
     /// A task, sub-process, call activity or intermediate event: the token is counted and leaves along every outgoing flow. `entry` holds the
     /// internal start events of an embedded sub-process with content; empty for every other activity. `kind` is the BPMN element name.
-    Activity { kind: &'static str, entry: Vec<usize> },
+    /// `has_definition` says whether an intermediate event carries an event definition (event-based gateway targets need one).
+    Activity { kind: &'static str, entry: Vec<usize>, has_definition: bool },
     /// An exclusive gateway: the token leaves along one outgoing flow, chosen by probability (index into `ProcessGraph::flows`).
     ExclusiveGateway { default_flow: Option<usize> },
     /// An inclusive gateway: a split takes one or more outgoing flows by activation probability; a join waits for the selected branches of the
     /// same activation group and then splits again.
     InclusiveGateway { default_flow: Option<usize> },
+    /// An event-based gateway: the first catching event after it wins. Level 1 chooses one way by probability; Level 2 chooses the target with
+    /// the shortest sampled catching-event wait.
+    EventBasedGateway,
     /// A parallel gateway: every arrival leaves along every outgoing flow; with several incoming flows it waits for one token on each.
     ParallelGateway,
+    /// A timer boundary event attached to activity `host`. Simulated at Level 2 only; interrupting boundary events cancel the host completion.
+    Boundary { host: usize, interrupting: bool },
     /// An end event. `owner` is `None` at the top level (the token finishes); inside an embedded sub-process it is the sub-process node, and
     /// the token leaves along that node's outgoing flows.
     End { owner: Option<usize> },
@@ -205,6 +211,8 @@ impl Builder {
         let mut local: HashMap<String, usize> = HashMap::new();
         let mut scope = Scope::default();
         let mut pending_defaults: Vec<(usize, String)> = Vec::new();
+        let mut pending_event_gateways: Vec<usize> = Vec::new();
+        let mut pending_boundaries: Vec<(usize, String, bool, String)> = Vec::new();
 
         for item in &content.items {
             let node = match item {
@@ -229,7 +237,7 @@ impl Builder {
             let kind = match &node.kind {
                 BpmnNodeKind::Task(task_kind, activity) => {
                     self.check_activity(node, activity)?;
-                    NodeKind::Activity { kind: task_kind.xml_name(), entry: Vec::new() }
+                    NodeKind::Activity { kind: task_kind.xml_name(), entry: Vec::new(), has_definition: false }
                 }
                 BpmnNodeKind::SubProcess(sub) => {
                     if sub.triggered_by_event {
@@ -261,7 +269,7 @@ impl Builder {
                     }
                     self.check_activity(node, &sub.activity)?;
                     sub_process = Some(sub);
-                    NodeKind::Activity { kind: "subProcess", entry: Vec::new() }
+                    NodeKind::Activity { kind: "subProcess", entry: Vec::new(), has_definition: false }
                 }
                 BpmnNodeKind::CallActivity { activity, .. } => {
                     self.check_activity(node, activity)?;
@@ -269,12 +277,16 @@ impl Builder {
                         element: node.id.clone(),
                         message: format!("The call activity {} is simulated as an activity; the called process is not simulated.", quoted(node)),
                     });
-                    NodeKind::Activity { kind: "callActivity", entry: Vec::new() }
+                    NodeKind::Activity { kind: "callActivity", entry: Vec::new(), has_definition: false }
                 }
                 BpmnNodeKind::Event(event) => match event.position {
                     EventPosition::Start => NodeKind::Start,
-                    EventPosition::IntermediateCatch => NodeKind::Activity { kind: "intermediateCatchEvent", entry: Vec::new() },
-                    EventPosition::IntermediateThrow => NodeKind::Activity { kind: "intermediateThrowEvent", entry: Vec::new() },
+                    EventPosition::IntermediateCatch => {
+                        NodeKind::Activity { kind: "intermediateCatchEvent", entry: Vec::new(), has_definition: !event.definitions.is_empty() }
+                    }
+                    EventPosition::IntermediateThrow => {
+                        NodeKind::Activity { kind: "intermediateThrowEvent", entry: Vec::new(), has_definition: !event.definitions.is_empty() }
+                    }
                     EventPosition::End => {
                         if !event.definitions.is_empty() {
                             self.notes.push(Note {
@@ -288,10 +300,23 @@ impl Builder {
                         NodeKind::End { owner }
                     }
                     EventPosition::Boundary => {
-                        return Err(Error::Unsupported {
+                        let timer = event.definitions.iter().any(|definition| matches!(definition.kind, EventDefinitionKind::Timer { .. }));
+                        if !timer {
+                            return Err(Error::Unsupported {
+                                element: node.id.clone(),
+                                message: format!(
+                                    "Only timer boundary events are simulated; the boundary event {} has another or no event definition.",
+                                    quoted(node)
+                                ),
+                            });
+                        }
+                        let attached = event.attached_to.clone().ok_or_else(|| Error::InvalidModel {
                             element: node.id.clone(),
-                            message: format!("The boundary event {} is not simulated in the first version.", quoted(node)),
-                        });
+                            message: format!("The boundary event {} has no attached activity.", quoted(node)),
+                        })?;
+                        let interrupting = event.cancel_activity.unwrap_or(true);
+                        pending_boundaries.push((index, attached, interrupting, node.id.clone()));
+                        NodeKind::Boundary { host: usize::MAX, interrupting }
                     }
                 },
                 BpmnNodeKind::Gateway(gateway) => match gateway.kind {
@@ -306,6 +331,19 @@ impl Builder {
                             pending_defaults.push((index, default_id.clone()));
                         }
                         NodeKind::InclusiveGateway { default_flow: None }
+                    }
+                    GatewayKind::EventBased => {
+                        if gateway.event_gateway_type.as_deref() == Some("Parallel") {
+                            return Err(Error::Unsupported {
+                                element: node.id.clone(),
+                                message: format!(
+                                    "The parallel event-based gateway {} is not simulated; only an exclusive event-based gateway with catching-event targets is.",
+                                    quoted(node)
+                                ),
+                            });
+                        }
+                        pending_event_gateways.push(index);
+                        NodeKind::EventBasedGateway
                     }
                     GatewayKind::Parallel => NodeKind::ParallelGateway,
                     other => {
@@ -349,6 +387,40 @@ impl Builder {
                     if let NodeKind::Activity { entry, .. } = &mut self.nodes[index].kind {
                         *entry = inner.starts;
                     }
+                }
+            }
+        }
+
+        for (boundary_index, attached_id, interrupting, boundary_id) in pending_boundaries {
+            let Some(&host) = local.get(&attached_id) else {
+                return Err(Error::InvalidModel {
+                    element: boundary_id.clone(),
+                    message: format!(
+                        "The boundary event \"{boundary_id}\" is attached to \"{attached_id}\", which is not an element of the same process or sub-process."
+                    ),
+                });
+            };
+            match &self.nodes[host].kind {
+                NodeKind::Activity { kind, entry, .. }
+                    if entry.is_empty() && !matches!(*kind, "intermediateCatchEvent" | "intermediateThrowEvent") =>
+                {
+                    self.nodes[boundary_index].kind = NodeKind::Boundary { host, interrupting };
+                }
+                NodeKind::Activity { entry, .. } if !entry.is_empty() => {
+                    return Err(Error::Unsupported {
+                        element: boundary_id.clone(),
+                        message: format!(
+                            "The boundary event \"{boundary_id}\" is attached to the sub-process \"{attached_id}\" with content; boundary events on expanded sub-processes are not simulated yet."
+                        ),
+                    });
+                }
+                _ => {
+                    return Err(Error::InvalidModel {
+                        element: boundary_id.clone(),
+                        message: format!(
+                            "The boundary event \"{boundary_id}\" is attached to \"{attached_id}\", which is not an activity of the process."
+                        ),
+                    });
                 }
             }
         }
@@ -407,6 +479,33 @@ impl Builder {
                     return Err(Error::InvalidModel {
                         element: element.clone(),
                         message: format!("The default flow \"{default_id}\" is not an outgoing sequence flow of the gateway \"{element}\"."),
+                    });
+                }
+            }
+        }
+
+        for gateway_index in pending_event_gateways {
+            let gateway = self.nodes[gateway_index].id.clone();
+            let outgoing = self.nodes[gateway_index].outgoing.clone();
+            if outgoing.is_empty() {
+                return Err(Error::InvalidModel {
+                    element: gateway.clone(),
+                    message: format!("The event-based gateway \"{gateway}\" has no outgoing catching event."),
+                });
+            }
+            for flow_index in outgoing {
+                let target = self.flows[flow_index].target;
+                let catching = matches!(
+                    self.nodes[target].kind,
+                    NodeKind::Activity { kind: "intermediateCatchEvent", has_definition: true, .. }
+                );
+                if !catching {
+                    let target_id = self.nodes[target].id.clone();
+                    return Err(Error::Unsupported {
+                        element: gateway.clone(),
+                        message: format!(
+                            "The event-based gateway \"{gateway}\" can only be followed by catching events with an event definition (not none events or tasks); \"{target_id}\" is not one."
+                        ),
                     });
                 }
             }

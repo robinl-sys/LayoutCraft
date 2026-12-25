@@ -302,3 +302,69 @@ fn unused_simulation_rows_are_notes_not_errors() {
     let Some(SimulationResults::Time(results)) = &run.results else { panic!("expected Level 2 results") };
     assert_eq!(results.makespan, Some(5.0), "SIM_Duration is used by Time analysis");
 }
+
+#[test]
+fn event_based_gateway_and_timer_boundary_delays_are_read_from_shape_data() {
+    let mut engine = Engine::new();
+    let bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:eventBasedGateway id="g_event"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f_timer</bpmn:outgoing><bpmn:outgoing>f_message</bpmn:outgoing></bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="catch_timer"><bpmn:incoming>f_timer</bpmn:incoming><bpmn:outgoing>f_end_t</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="catch_message"><bpmn:incoming>f_message</bpmn:incoming><bpmn:outgoing>f_end_m</bpmn:outgoing><bpmn:messageEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="end_t"><bpmn:incoming>f_end_t</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_m"><bpmn:incoming>f_end_m</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="g_event"/>
+    <bpmn:sequenceFlow id="f_timer" sourceRef="g_event" targetRef="catch_timer"/>
+    <bpmn:sequenceFlow id="f_message" sourceRef="g_event" targetRef="catch_message"/>
+    <bpmn:sequenceFlow id="f_end_t" sourceRef="catch_timer" targetRef="end_t"/>
+    <bpmn:sequenceFlow id="f_end_m" sourceRef="catch_message" targetRef="end_m"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    engine.import_bpmn(bpmn, "Event gateway").expect("the inline BPMN should import");
+    let start = shape_by_bpmn_id(&engine, "start").visio_id.clone().expect("start id");
+    let catch_timer = shape_by_bpmn_id(&engine, "catch_timer").visio_id.clone().expect("catch_timer id");
+    let catch_message = shape_by_bpmn_id(&engine, "catch_message").visio_id.clone().expect("catch_message id");
+    set_row(&mut engine, &start, "SIM_TriggerCount", "1");
+    set_row(&mut engine, &catch_timer, "SIM_Duration", "4 min");
+    set_row(&mut engine, &catch_message, "SIM_Duration", "7 min");
+    let run = engine.simulate_page(0, &SimulationOptions::time()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Time(results)) = &run.results else { panic!("expected Level 2 results: {:?}", run.issues) };
+    assert_eq!(results.makespan, Some(4.0), "the 4 minute timer catch wins over the 7 minute message catch");
+    assert_eq!(results.flows.iter().find(|flow| flow.id == "f_timer").map(|flow| flow.tokens), Some(1));
+    assert_eq!(results.flows.iter().find(|flow| flow.id == "f_message").map(|flow| flow.tokens), Some(0));
+    assert_eq!(results.activities.iter().find(|activity| activity.id == "catch_timer").and_then(|activity| activity.service.as_ref()).map(|stats| stats.mean), Some(4.0));
+
+    let mut boundary_engine = Engine::new();
+    let boundary_bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f_normal</bpmn:outgoing></bpmn:task>
+    <bpmn:boundaryEvent id="be" attachedToRef="work"><bpmn:outgoing>f_boundary</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:boundaryEvent>
+    <bpmn:endEvent id="end_normal"><bpmn:incoming>f_normal</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_boundary"><bpmn:incoming>f_boundary</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f_normal" sourceRef="work" targetRef="end_normal"/>
+    <bpmn:sequenceFlow id="f_boundary" sourceRef="be" targetRef="end_boundary"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    boundary_engine.import_bpmn(boundary_bpmn, "Boundary").expect("the boundary BPMN should import");
+    let start = shape_by_bpmn_id(&boundary_engine, "start").visio_id.clone().expect("start id");
+    let work = shape_by_bpmn_id(&boundary_engine, "work").visio_id.clone().expect("work id");
+    let be = shape_by_bpmn_id(&boundary_engine, "be").visio_id.clone().expect("boundary id");
+    set_row(&mut boundary_engine, &start, "SIM_TriggerCount", "1");
+    set_row(&mut boundary_engine, &work, "SIM_Duration", "10 min");
+    set_row(&mut boundary_engine, &be, "SIM_Duration", "3 min");
+    let run = boundary_engine.simulate_page(0, &SimulationOptions::time()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Time(results)) = &run.results else { panic!("expected Level 2 results: {:?}", run.issues) };
+    assert_eq!(results.makespan, Some(3.0), "the 3 minute timer boundary interrupts the 10 minute task");
+    assert_eq!(results.flows.iter().find(|flow| flow.id == "f_boundary").map(|flow| flow.tokens), Some(1));
+    assert_eq!(results.flows.iter().find(|flow| flow.id == "f_normal").map(|flow| flow.tokens), Some(0));
+    assert_eq!(results.end_events.iter().find(|end| end.id == "end_boundary").map(|end| end.tokens), Some(1));
+}

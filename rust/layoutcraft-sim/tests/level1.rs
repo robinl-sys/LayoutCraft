@@ -504,9 +504,94 @@ fn nested_inclusive_splits_are_refused_explicitly() {
     assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "inner"), "{error}");
 }
 
+fn event_based_gateway() -> &'static str {
+    r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:eventBasedGateway id="g_event" name="Wait for one"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f_timer</bpmn:outgoing><bpmn:outgoing>f_message</bpmn:outgoing></bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="catch_timer" name="Timer"><bpmn:incoming>f_timer</bpmn:incoming><bpmn:outgoing>f_end_t</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="catch_message" name="Message"><bpmn:incoming>f_message</bpmn:incoming><bpmn:outgoing>f_end_m</bpmn:outgoing><bpmn:messageEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="end_t"><bpmn:incoming>f_end_t</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_m"><bpmn:incoming>f_end_m</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="g_event"/>
+    <bpmn:sequenceFlow id="f_timer" sourceRef="g_event" targetRef="catch_timer"/>
+    <bpmn:sequenceFlow id="f_message" sourceRef="g_event" targetRef="catch_message"/>
+    <bpmn:sequenceFlow id="f_end_t" sourceRef="catch_timer" targetRef="end_t"/>
+    <bpmn:sequenceFlow id="f_end_m" sourceRef="catch_message" targetRef="end_m"/>"#
+}
+
+#[test]
+fn an_event_based_gateway_routes_one_catching_event_way_at_validation() {
+    let process = parse_process(event_based_gateway());
+    let equal = simulate_level1(&process, &Parameters::new().with_trigger_count("start", 1_000), &Level1Options::default())
+        .expect("the event-based gateway should validate");
+    let timer = flow(&equal, "f_timer").tokens;
+    let message = flow(&equal, "f_message").tokens;
+    assert!(timer > 0 && message > 0, "both catching event routes should be used: {timer} and {message}");
+    assert_eq!(timer + message, 1_000);
+    assert_eq!(equal.finished_tokens, 1_000);
+    assert!(equal.all_finished);
+
+    let forced = simulate_level1(&process, &Parameters::new().with_trigger_count("start", 3).with_probability("f_timer", 100.0), &Level1Options::default())
+        .expect("the event-based gateway should validate");
+    assert_eq!(flow(&forced, "f_timer").tokens, 3);
+    assert_eq!(flow(&forced, "f_message").tokens, 0);
+    assert_eq!(activity(&forced, "catch_timer").tokens, 3);
+    assert_eq!(activity(&forced, "catch_message").tokens, 0);
+}
+
+#[test]
+fn an_event_based_gateway_requires_catching_event_targets_and_refuses_parallel() {
+    let task_case = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:eventBasedGateway id="g_event"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:eventBasedGateway>
+    <bpmn:task id="middle"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="g_event"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="g_event" targetRef="middle"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="middle" targetRef="end"/>"#;
+    let error = simulate_level1(&parse_process(task_case), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a task after an event-based gateway is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "g_event"), "{error}");
+    assert!(error.to_string().contains("catching events"), "{error}");
+
+    let none_case = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:eventBasedGateway id="g_event"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="middle"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="end"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="g_event"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="g_event" targetRef="middle"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="middle" targetRef="end"/>"#;
+    let error = simulate_level1(&parse_process(none_case), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a none intermediate event after an event-based gateway is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "g_event"), "{error}");
+
+    let parallel = event_based_gateway().replace(
+        r#"<bpmn:eventBasedGateway id="g_event" name="Wait for one">"#,
+        r#"<bpmn:eventBasedGateway id="g_event" name="Wait for one" eventGatewayType="Parallel">"#,
+    );
+    let error = simulate_level1(&parse_process(&parallel), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a parallel event-based gateway is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "g_event"), "{error}");
+    assert!(error.to_string().contains("parallel event-based"), "{error}");
+}
+
+#[test]
+fn a_timer_boundary_event_is_refused_at_validation() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:boundaryEvent id="be" attachedToRef="work"><bpmn:outgoing>f_b</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:boundaryEvent>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_b"><bpmn:incoming>f_b</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="end"/>
+    <bpmn:sequenceFlow id="f_b" sourceRef="be" targetRef="end_b"/>"#;
+    let error = simulate_level1(&parse_process(body), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a timer boundary event needs time analysis");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "be"), "{error}");
+    assert!(error.to_string().contains("Level 2"), "{error}");
+}
+
 #[test]
 fn unsupported_gateways_are_refused_with_the_element_id() {
-    for (tag, id) in [("eventBasedGateway", "g_event"), ("complexGateway", "g_complex")] {
+    for (tag, id) in [("complexGateway", "g_complex")] {
         let body = format!(
             r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
     <bpmn:{tag} id="{id}"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:{tag}>

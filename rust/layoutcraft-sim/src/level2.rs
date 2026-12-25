@@ -101,18 +101,19 @@ pub struct Level2Results {
 /// Runs Level 2 (time analysis) on `process` with `parameters` and `options`.
 pub fn simulate_level2(process: &Process, parameters: &Parameters, options: &Level2Options) -> Result<Level2Results, Error> {
     let graph = ProcessGraph::from_process(process)?;
-    let weights = validate_and_compute_weights(&graph, parameters)?;
+    let weights = validate_and_compute_weights(&graph, parameters, false)?;
     validate_trigger_counts(&graph, parameters)?;
     validate_durations(&graph, parameters)?;
     validate_inter_arrivals(&graph, parameters)?;
     Runner::new(&graph, &weights, parameters, *options).run()
 }
 
-/// Whether an activity node takes a required service time of its own: a task, a call activity or an empty embedded sub-process. An
+/// Whether a node takes a required time of its own: a task, a call activity, an empty embedded sub-process or a timer boundary event. An
 /// embedded sub-process with content is timed by its internal activities.
 fn needs_duration(kind: &NodeKind) -> bool {
     match kind {
-        NodeKind::Activity { kind, entry } => entry.is_empty() && !is_intermediate_event(kind),
+        NodeKind::Activity { kind, entry, .. } => entry.is_empty() && !is_intermediate_event(kind),
+        NodeKind::Boundary { .. } => true,
         _ => false,
     }
 }
@@ -121,7 +122,7 @@ fn needs_duration(kind: &NodeKind) -> bool {
 /// time in the manual). An intermediate event without a duration takes no time.
 fn allows_duration(kind: &NodeKind) -> bool {
     match kind {
-        NodeKind::Activity { kind, entry } => entry.is_empty() && is_intermediate_event(kind),
+        NodeKind::Activity { kind, entry, .. } => entry.is_empty() && is_intermediate_event(kind),
         _ => false,
     }
 }
@@ -141,7 +142,7 @@ fn validate_durations(graph: &ProcessGraph, parameters: &Parameters) -> Result<(
         if !needs_duration(&node.kind) && !allows_duration(&node.kind) {
             return Err(Error::InvalidParameter {
                 element: id.clone(),
-                message: "A duration was given for an element that has no service time of its own; only tasks, call activities, empty sub-processes and intermediate events take a duration.".to_string(),
+                message: "A duration was given for an element that has no service time of its own; only tasks, call activities, empty sub-processes, intermediate events and timer boundary events take a duration.".to_string(),
             });
         }
         duration
@@ -150,10 +151,11 @@ fn validate_durations(graph: &ProcessGraph, parameters: &Parameters) -> Result<(
     }
     for node in &graph.nodes {
         if needs_duration(&node.kind) && !parameters.durations.contains_key(&node.id) {
-            return Err(Error::InvalidParameter {
-                element: node.id.clone(),
-                message: "The activity has no service time; set its duration.".to_string(),
-            });
+            let message = match node.kind {
+                NodeKind::Boundary { .. } => "The timer boundary event has no waiting time; set its duration.",
+                _ => "The activity has no service time; set its duration.",
+            };
+            return Err(Error::InvalidParameter { element: node.id.clone(), message: message.to_string() });
         }
     }
     Ok(())
@@ -182,6 +184,19 @@ struct Token {
     /// The simulated time at which this token arrived at its top-level start event; forked and joined tokens keep the earliest one.
     start_time: f64,
     activation: Option<Activation>,
+    /// A waiting time sampled by an event-based gateway for the catching event this token is about to enter.
+    preset_service: Option<f64>,
+}
+
+/// Why an event is in the queue.
+#[derive(Clone, Copy, Debug)]
+enum Purpose {
+    /// A normal token arrival at `Token::at`.
+    Normal,
+    /// Completion of a timed host activity whose boundary timers were scheduled.
+    ActivityFinish { instance: u64 },
+    /// A timer boundary event firing for a host activity instance.
+    BoundaryTimer { instance: u64, boundary: usize },
 }
 
 #[derive(Clone, Debug)]
@@ -189,6 +204,15 @@ struct Event {
     time: f64,
     seq: u64,
     token: Token,
+    purpose: Purpose,
+}
+
+/// A timed host activity that has timer boundary events scheduled.
+#[derive(Clone, Debug)]
+struct HostInstance {
+    host: usize,
+    start_time: f64,
+    service: f64,
 }
 
 impl PartialEq for Event {
@@ -256,6 +280,11 @@ struct Runner<'a> {
     /// Tokens waiting at an inclusive join, by activation group.
     inclusive_pending: Vec<HashMap<u64, Vec<Token>>>,
     next_group: u64,
+    /// For each host activity, the timer boundary events attached to it.
+    boundary_hosts: Vec<Vec<usize>>,
+    /// Active timed host activities that have boundary timers scheduled, by instance id.
+    host_instances: HashMap<u64, HostInstance>,
+    next_instance: u64,
     created: u64,
     finished: u64,
     process_throughput: StatsAcc,
@@ -276,6 +305,12 @@ impl<'a> Runner<'a> {
                 }
             })
             .collect();
+        let mut boundary_hosts: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for (boundary, node) in graph.nodes.iter().enumerate() {
+            if let NodeKind::Boundary { host, .. } = node.kind {
+                boundary_hosts[host].push(boundary);
+            }
+        }
         Self {
             graph,
             weights,
@@ -294,6 +329,9 @@ impl<'a> Runner<'a> {
             pending,
             inclusive_pending: (0..count).map(|_| HashMap::new()).collect(),
             next_group: 0,
+            boundary_hosts,
+            host_instances: HashMap::new(),
+            next_instance: 0,
             created: 0,
             finished: 0,
             process_throughput: StatsAcc::default(),
@@ -323,13 +361,17 @@ impl<'a> Runner<'a> {
     }
 
     fn schedule(&mut self, node: usize, token: Token, time: f64) -> Result<(), Error> {
+        self.schedule_with(node, token, time, Purpose::Normal)
+    }
+
+    fn schedule_with(&mut self, node: usize, token: Token, time: f64, purpose: Purpose) -> Result<(), Error> {
         let element = self.graph.nodes[node].id.clone();
         self.check_time(&element, time)?;
         let seq = self.seq;
         self.seq += 1;
         let mut next = token.clone();
         next.at = node;
-        self.heap.push(Event { time, seq, token: next });
+        self.heap.push(Event { time, seq, token: next, purpose });
         Ok(())
     }
 
@@ -462,6 +504,29 @@ impl<'a> Runner<'a> {
         self.emit_selected(index, &selected, token, time)
     }
 
+    fn event_based_gateway(&mut self, index: usize, mut token: Token, time: f64) -> Result<(), Error> {
+        let outgoing = self.graph.nodes[index].outgoing.clone();
+        if outgoing.is_empty() {
+            self.mark_stuck(index, "no outgoing flow");
+            return Ok(());
+        }
+        let mut chosen: Option<(usize, f64)> = None;
+        for flow_index in outgoing {
+            let target = self.graph.flows[flow_index].target;
+            let element = self.graph.nodes[target].id.clone();
+            let wait = match self.parameters.durations.get(&element) {
+                Some(duration) => duration.sample(&mut self.rng),
+                None => 0.0,
+            };
+            if chosen.map_or(true, |(_, best)| wait < best) {
+                chosen = Some((flow_index, wait));
+            }
+        }
+        let (flow_index, wait) = chosen.expect("the event-based gateway has an outgoing flow");
+        token.preset_service = Some(wait);
+        self.send_along(flow_index, token, time)
+    }
+
     fn record_activity(&mut self, index: usize, wait: f64, service: f64) {
         self.waits[index].add(wait);
         self.services[index].add(service);
@@ -484,7 +549,7 @@ impl<'a> Runner<'a> {
                 self.created += 1;
                 self.check_token_limit(&id)?;
                 self.check_time(&id, arrival)?;
-                self.schedule(start, Token { at: start, via: None, steps: 0, start_time: arrival, activation: None }, arrival)?;
+                self.schedule(start, Token { at: start, via: None, steps: 0, start_time: arrival, activation: None, preset_service: None }, arrival)?;
             }
         }
         let trigger_tokens = self.created;
@@ -492,6 +557,40 @@ impl<'a> Runner<'a> {
         while let Some(event) = self.heap.pop() {
             let time = event.time;
             let mut token = event.token;
+            match event.purpose {
+                Purpose::ActivityFinish { instance } => {
+                    if let Some(state) = self.host_instances.remove(&instance) {
+                        self.record_activity(state.host, 0.0, state.service);
+                        self.emit_all(state.host, token, time)?;
+                    }
+                    continue;
+                }
+                Purpose::BoundaryTimer { instance, boundary } => {
+                    let Some(state) = self.host_instances.get(&instance).cloned() else { continue };
+                    if token.steps + 1 > self.options.max_steps {
+                        return Err(Error::LimitReached {
+                            element: self.graph.nodes[boundary].id.clone(),
+                            limit: self.options.max_steps,
+                            what: "steps for one token",
+                        });
+                    }
+                    token.steps += 1;
+                    token.at = boundary;
+                    token.preset_service = None;
+                    let interrupting = matches!(self.graph.nodes[boundary].kind, NodeKind::Boundary { interrupting: true, .. });
+                    if interrupting {
+                        self.host_instances.remove(&instance);
+                        self.record_activity(state.host, 0.0, time - state.start_time);
+                    } else {
+                        self.created += 1;
+                        let element = self.graph.nodes[boundary].id.clone();
+                        self.check_token_limit(&element)?;
+                    }
+                    self.emit_all(boundary, token, time)?;
+                    continue;
+                }
+                Purpose::Normal => {}
+            }
             token.steps += 1;
             if token.steps > self.options.max_steps {
                 return Err(Error::LimitReached {
@@ -504,17 +603,22 @@ impl<'a> Runner<'a> {
             let kind = self.graph.nodes[index].kind.clone();
             match kind {
                 NodeKind::Start => self.emit_all(index, token, time)?,
-                NodeKind::Activity { kind, entry } => {
+                NodeKind::Activity { kind, entry, .. } => {
                     self.visits[index] += 1;
                     if !entry.is_empty() {
                         self.record_activity(index, 0.0, 0.0);
                         self.emit_entry(index, &entry, token, time)?;
                     } else {
                         let element = self.graph.nodes[index].id.clone();
+                        let boundaries = self.boundary_hosts[index].clone();
+                        let preset = token.preset_service.take();
                         let service = if is_intermediate_event(kind) {
-                            match self.parameters.durations.get(&element) {
-                                Some(duration) => duration.sample(&mut self.rng),
-                                None => 0.0,
+                            match preset {
+                                Some(service) => service,
+                                None => match self.parameters.durations.get(&element) {
+                                    Some(duration) => duration.sample(&mut self.rng),
+                                    None => 0.0,
+                                },
                             }
                         } else {
                             let duration = self.parameters.durations.get(&element).ok_or_else(|| Error::InvalidParameter {
@@ -523,11 +627,36 @@ impl<'a> Runner<'a> {
                             })?;
                             duration.sample(&mut self.rng)
                         };
-                        let wait = 0.0;
-                        self.record_activity(index, wait, service);
                         let finish = time + service;
                         self.check_time(&element, finish)?;
-                        self.emit_all(index, token, finish)?;
+                        if boundaries.is_empty() {
+                            self.record_activity(index, 0.0, service);
+                            self.emit_all(index, token, finish)?;
+                        } else {
+                            self.next_instance += 1;
+                            let instance = self.next_instance;
+                            self.host_instances.insert(instance, HostInstance { host: index, start_time: time, service });
+                            self.schedule_with(index, token.clone(), finish, Purpose::ActivityFinish { instance })?;
+                            for boundary in boundaries {
+                                let boundary_id = self.graph.nodes[boundary].id.clone();
+                                let wait = self
+                                    .parameters
+                                    .durations
+                                    .get(&boundary_id)
+                                    .ok_or_else(|| Error::InvalidParameter {
+                                        element: boundary_id.clone(),
+                                        message: "The timer boundary event has no waiting time; set its duration.".to_string(),
+                                    })?
+                                    .sample(&mut self.rng);
+                                let fire_time = time + wait;
+                                self.check_time(&boundary_id, fire_time)?;
+                                let mut fire_token = token.clone();
+                                fire_token.at = boundary;
+                                fire_token.via = None;
+                                fire_token.preset_service = None;
+                                self.schedule_with(boundary, fire_token, fire_time, Purpose::BoundaryTimer { instance, boundary })?;
+                            }
+                        }
                     }
                 }
                 NodeKind::ExclusiveGateway { .. } => {
@@ -545,6 +674,16 @@ impl<'a> Runner<'a> {
                     }
                 }
                 NodeKind::InclusiveGateway { default_flow } => self.inclusive_gateway(index, default_flow, token, time)?,
+                NodeKind::EventBasedGateway => self.event_based_gateway(index, token, time)?,
+                NodeKind::Boundary { .. } => {
+                    return Err(Error::InvalidModel {
+                        element: self.graph.nodes[index].id.clone(),
+                        message: format!(
+                            "A token reached the boundary event \"{}\" by a sequence flow; boundary events are triggered from their attached activity.",
+                            self.graph.nodes[index].id
+                        ),
+                    });
+                }
                 NodeKind::ParallelGateway => {
                     let incoming = self.graph.nodes[index].incoming.clone();
                     if incoming.len() <= 1 {

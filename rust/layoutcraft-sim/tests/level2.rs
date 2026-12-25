@@ -369,3 +369,147 @@ fn an_inclusive_join_waits_for_the_slower_activated_branch() {
     assert_eq!(flow(&result, "f_out").tokens, 1);
     assert!(result.all_finished);
 }
+
+fn event_based_gateway_body() -> &'static str {
+    r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:eventBasedGateway id="g_event"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f_timer</bpmn:outgoing><bpmn:outgoing>f_message</bpmn:outgoing></bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="catch_timer"><bpmn:incoming>f_timer</bpmn:incoming><bpmn:outgoing>f_end_t</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="catch_message"><bpmn:incoming>f_message</bpmn:incoming><bpmn:outgoing>f_end_m</bpmn:outgoing><bpmn:messageEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="end_t"><bpmn:incoming>f_end_t</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_m"><bpmn:incoming>f_end_m</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="g_event"/>
+    <bpmn:sequenceFlow id="f_timer" sourceRef="g_event" targetRef="catch_timer"/>
+    <bpmn:sequenceFlow id="f_message" sourceRef="g_event" targetRef="catch_message"/>
+    <bpmn:sequenceFlow id="f_end_t" sourceRef="catch_timer" targetRef="end_t"/>
+    <bpmn:sequenceFlow id="f_end_m" sourceRef="catch_message" targetRef="end_m"/>"#
+}
+
+#[test]
+fn an_event_based_gateway_picks_the_catching_event_with_the_shortest_wait() {
+    let process = parse_process(event_based_gateway_body());
+    let message_first = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("catch_timer", constant(10.0))
+        .with_duration("catch_message", constant(3.0));
+    let result = simulate_level2(&process, &message_first, &Level2Options::default()).expect("the event-based gateway should run");
+    assert_eq!(result.makespan, Some(3.0));
+    assert_eq!(flow(&result, "f_timer").tokens, 0);
+    assert_eq!(flow(&result, "f_message").tokens, 1);
+    assert_eq!(activity(&result, "catch_timer").tokens, 0);
+    assert_eq!(activity(&result, "catch_message").tokens, 1);
+    assert_eq!(stats(activity(&result, "catch_message").service.as_ref(), "message event service").mean, 3.0);
+    assert_eq!(stats(result.throughput.as_ref(), "process throughput").mean, 3.0);
+    assert_eq!(result.finished_tokens, 1);
+    assert!(result.all_finished);
+
+    let timer_first = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("catch_timer", constant(2.0))
+        .with_duration("catch_message", constant(9.0));
+    let result = simulate_level2(&process, &timer_first, &Level2Options::default()).expect("the event-based gateway should run");
+    assert_eq!(result.makespan, Some(2.0));
+    assert_eq!(flow(&result, "f_timer").tokens, 1);
+    assert_eq!(flow(&result, "f_message").tokens, 0);
+    assert_eq!(activity(&result, "catch_timer").tokens, 1);
+    assert_eq!(activity(&result, "catch_message").tokens, 0);
+
+    let tie = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("catch_timer", constant(5.0))
+        .with_duration("catch_message", constant(5.0));
+    let result = simulate_level2(&process, &tie, &Level2Options::default()).expect("the event-based gateway should run");
+    assert_eq!(flow(&result, "f_timer").tokens, 1, "a tie takes the first outgoing catching event in model order");
+    assert_eq!(flow(&result, "f_message").tokens, 0);
+
+    let no_wait = Parameters::new().with_trigger_count("start", 1).with_duration("catch_timer", constant(10.0));
+    let result = simulate_level2(&process, &no_wait, &Level2Options::default()).expect("the event-based gateway should run");
+    assert_eq!(result.makespan, Some(0.0), "a catching event without SIM_Duration has no wait and wins");
+    assert_eq!(flow(&result, "f_message").tokens, 1);
+    assert_eq!(flow(&result, "f_timer").tokens, 0);
+
+    let probability = message_first.with_probability("f_timer", 50.0);
+    let error = simulate_level2(&process, &probability, &Level2Options::default()).expect_err("probabilities are a Validation-level routing input");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "f_timer"), "{error}");
+    assert!(error.to_string().contains("Validation"), "{error}");
+}
+
+fn boundary_body(cancel_activity: Option<&str>) -> String {
+    let cancel = cancel_activity.map(|value| format!(" cancelActivity=\"{value}\"")).unwrap_or_default();
+    format!(
+        r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f_normal</bpmn:outgoing></bpmn:task>
+    <bpmn:boundaryEvent id="be" attachedToRef="work"{cancel}><bpmn:outgoing>f_boundary</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:boundaryEvent>
+    <bpmn:endEvent id="end_normal"><bpmn:incoming>f_normal</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_boundary"><bpmn:incoming>f_boundary</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f_normal" sourceRef="work" targetRef="end_normal"/>
+    <bpmn:sequenceFlow id="f_boundary" sourceRef="be" targetRef="end_boundary"/>"#
+    )
+}
+
+#[test]
+fn timer_boundary_events_interrupt_or_run_beside_their_activity() {
+    let interrupting = parse_process(&boundary_body(None));
+    let parameters = Parameters::new().with_trigger_count("start", 1).with_duration("work", constant(10.0)).with_duration("be", constant(2.0));
+    let result = simulate_level2(&interrupting, &parameters, &Level2Options::default()).expect("the interrupting boundary should run");
+    assert_eq!(result.makespan, Some(2.0), "the boundary timer cancels the 10 minute task at minute 2");
+    assert_eq!(result.finished_tokens, 1);
+    assert_eq!(result.unfinished_tokens, 0);
+    assert!(result.all_finished);
+    assert_eq!(flow(&result, "f_normal").tokens, 0);
+    assert_eq!(flow(&result, "f_boundary").tokens, 1);
+    assert_eq!(result.end_events.iter().find(|end| end.id == "end_normal").map(|end| end.tokens), Some(0));
+    assert_eq!(result.end_events.iter().find(|end| end.id == "end_boundary").map(|end| end.tokens), Some(1));
+    let work = activity(&result, "work");
+    assert_eq!(work.tokens, 1);
+    assert_eq!(stats(work.service.as_ref(), "work service").mean, 2.0, "the interrupted task only ran for 2 minutes");
+    assert_eq!(stats(work.throughput.as_ref(), "work throughput").mean, 2.0);
+
+    let non_interrupting = parse_process(&boundary_body(Some("false")));
+    let result = simulate_level2(&non_interrupting, &parameters, &Level2Options::default()).expect("the non-interrupting boundary should run");
+    assert_eq!(result.makespan, Some(10.0), "the main task still finishes at minute 10");
+    assert_eq!(result.tokens_created, 2, "the non-interrupting boundary spawns a second token");
+    assert_eq!(result.finished_tokens, 2);
+    assert!(result.all_finished);
+    assert_eq!(flow(&result, "f_normal").tokens, 1);
+    assert_eq!(flow(&result, "f_boundary").tokens, 1);
+    assert_eq!(stats(activity(&result, "work").service.as_ref(), "work service").mean, 10.0);
+    let throughput = stats(result.throughput.as_ref(), "process throughput");
+    assert_eq!((throughput.count, throughput.min, throughput.max, throughput.sum), (2, 2.0, 10.0, 12.0));
+
+    let late_boundary = Parameters::new().with_trigger_count("start", 1).with_duration("work", constant(3.0)).with_duration("be", constant(10.0));
+    let result = simulate_level2(&interrupting, &late_boundary, &Level2Options::default()).expect("the late boundary should not fire");
+    assert_eq!(result.makespan, Some(3.0));
+    assert_eq!(result.finished_tokens, 1);
+    assert_eq!(flow(&result, "f_normal").tokens, 1);
+    assert_eq!(flow(&result, "f_boundary").tokens, 0);
+    assert_eq!(stats(activity(&result, "work").service.as_ref(), "work service").mean, 3.0);
+
+    let missing_boundary = Parameters::new().with_trigger_count("start", 1).with_duration("work", constant(3.0));
+    let error = simulate_level2(&interrupting, &missing_boundary, &Level2Options::default()).expect_err("a timer boundary needs a duration");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "be"), "{error}");
+    assert!(error.to_string().contains("boundary event has no waiting time"), "{error}");
+}
+
+#[test]
+fn a_boundary_event_on_an_expanded_sub_process_is_refused_explicitly() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:subProcess id="sub"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing>
+      <bpmn:startEvent id="s2"><bpmn:outgoing>fs</bpmn:outgoing></bpmn:startEvent>
+      <bpmn:task id="inner"><bpmn:incoming>fs</bpmn:incoming><bpmn:outgoing>fe</bpmn:outgoing></bpmn:task>
+      <bpmn:endEvent id="e2"><bpmn:incoming>fe</bpmn:incoming></bpmn:endEvent>
+      <bpmn:sequenceFlow id="fs" sourceRef="s2" targetRef="inner"/>
+      <bpmn:sequenceFlow id="fe" sourceRef="inner" targetRef="e2"/>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="be" attachedToRef="sub"><bpmn:outgoing>f_b</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:boundaryEvent>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_b"><bpmn:incoming>f_b</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="sub"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="sub" targetRef="end"/>
+    <bpmn:sequenceFlow id="f_b" sourceRef="be" targetRef="end_b"/>"#;
+    let process = parse_process(body);
+    let parameters = Parameters::new().with_trigger_count("start", 1).with_duration("inner", constant(5.0)).with_duration("be", constant(2.0));
+    let error = simulate_level2(&process, &parameters, &Level2Options::default()).expect_err("a boundary on an expanded sub-process is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "be"), "{error}");
+    assert!(error.to_string().contains("expanded sub-processes"), "{error}");
+}

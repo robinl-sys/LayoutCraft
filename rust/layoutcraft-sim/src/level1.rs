@@ -104,7 +104,13 @@ pub struct Level1Results {
 /// Runs Level 1 (process validation) on `process` with `parameters` and `options`.
 pub fn simulate_level1(process: &Process, parameters: &Parameters, options: &Level1Options) -> Result<Level1Results, Error> {
     let graph = ProcessGraph::from_process(process)?;
-    let weights = validate_and_compute_weights(&graph, parameters)?;
+    if let Some(node) = graph.nodes.iter().find(|node| matches!(node.kind, NodeKind::Boundary { .. })) {
+        return Err(Error::Unsupported {
+            element: node.id.clone(),
+            message: "Timer boundary events are simulated in Time analysis (Level 2) only; Validation cannot place the timer.".to_string(),
+        });
+    }
+    let weights = validate_and_compute_weights(&graph, parameters, true)?;
     validate_trigger_counts(&graph, parameters)?;
     Runner::new(&graph, &weights, *options).run(parameters)
 }
@@ -138,7 +144,7 @@ pub(crate) fn validate_trigger_counts(graph: &ProcessGraph, parameters: &Paramet
 /// outgoing flow (flow index, percent).
 pub(crate) type GatewayWeights = Vec<Option<Vec<(usize, f64)>>>;
 
-pub(crate) fn validate_and_compute_weights(graph: &ProcessGraph, parameters: &Parameters) -> Result<GatewayWeights, Error> {
+pub(crate) fn validate_and_compute_weights(graph: &ProcessGraph, parameters: &Parameters, event_based_probabilities: bool) -> Result<GatewayWeights, Error> {
     for (flow_id, &percent) in &parameters.probabilities {
         if !percent.is_finite() || !(0.0..=100.0).contains(&percent) {
             return Err(Error::InvalidParameter {
@@ -151,11 +157,15 @@ pub(crate) fn validate_and_compute_weights(graph: &ProcessGraph, parameters: &Pa
             message: "A probability was given for a sequence flow that is not in the process.".to_string(),
         })?;
         let source = graph.flows[flow_index].source;
-        if !matches!(graph.nodes[source].kind, NodeKind::ExclusiveGateway { .. } | NodeKind::InclusiveGateway { .. }) {
-            return Err(Error::InvalidParameter {
-                element: flow_id.clone(),
-                message: "A probability is only used on a sequence flow out of an exclusive or inclusive gateway.".to_string(),
-            });
+        let exclusive_or_inclusive = matches!(graph.nodes[source].kind, NodeKind::ExclusiveGateway { .. } | NodeKind::InclusiveGateway { .. });
+        let event_based = matches!(graph.nodes[source].kind, NodeKind::EventBasedGateway);
+        if !exclusive_or_inclusive && !(event_based && event_based_probabilities) {
+            let message = if event_based {
+                "A probability on a sequence flow out of an event-based gateway is only used in Validation (Level 1); Time analysis chooses the catching event by its SIM_Duration waiting time.".to_string()
+            } else {
+                "A probability is only used on a sequence flow out of an exclusive, inclusive or event-based gateway.".to_string()
+            };
+            return Err(Error::InvalidParameter { element: flow_id.clone(), message });
         }
     }
 
@@ -164,6 +174,7 @@ pub(crate) fn validate_and_compute_weights(graph: &ProcessGraph, parameters: &Pa
         match node.kind {
             NodeKind::ExclusiveGateway { default_flow } => weights[index] = Some(exclusive_weights(node, graph, parameters, default_flow)?),
             NodeKind::InclusiveGateway { default_flow } => weights[index] = Some(inclusive_weights(node, graph, parameters, default_flow)?),
+            NodeKind::EventBasedGateway if event_based_probabilities => weights[index] = Some(exclusive_weights(node, graph, parameters, None)?),
             _ => {}
         }
     }
@@ -571,6 +582,26 @@ impl<'a> Runner<'a> {
                     }
                 }
                 NodeKind::InclusiveGateway { default_flow } => self.inclusive_gateway(index, default_flow, token)?,
+                NodeKind::EventBasedGateway => {
+                    let chosen = {
+                        let weights = self.weights[index].as_deref().unwrap_or(&[]);
+                        if weights.is_empty() {
+                            None
+                        } else {
+                            Some(pick_flow(weights, &mut self.rng))
+                        }
+                    };
+                    match chosen {
+                        Some(flow_index) => self.emit_flow(flow_index, token),
+                        None => self.mark_stuck(index, "no outgoing flow"),
+                    }
+                }
+                NodeKind::Boundary { .. } => {
+                    return Err(Error::Unsupported {
+                        element: self.graph.nodes[index].id.clone(),
+                        message: "Timer boundary events are simulated in Time analysis (Level 2) only; Validation cannot place the timer.".to_string(),
+                    });
+                }
                 NodeKind::ParallelGateway => {
                     let incoming = self.graph.nodes[index].incoming.clone();
                     if incoming.len() <= 1 {

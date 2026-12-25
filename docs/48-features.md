@@ -319,6 +319,24 @@ the rules, the supported and unsupported constructs and the result fields.
   away can leave tokens waiting and stuck; event-based gateway, boundary events, event sub-process semantics and standard-loop evaluation
   remain for the next SIM-23 slice; see [92](92-simulation-inclusive-gateway.md).
 
+## Process simulation: event-based gateway and timer boundary events (docs/93, SIM-23 second slice)
+
+2026-12-25. Second slice of SIM-23: exclusive event-based gateways and timer boundary events in Levels 1 and 2.
+
+- **Engine:** `layoutcraft-sim` supports exclusive event-based gateways whose targets are intermediate catching events with a definition
+  (Validation picks one catching route by `SIM_Probability`/equal shares; Time analysis picks the target with the shortest sampled
+  `SIM_Duration` wait, missing = 0, ties by model order, and refuses probabilities), and timer boundary events on timed activities at
+  Level 2 (interrupting cancels host completion and records elapsed host time, non-interrupting spawns a token, late timers ignored,
+  boundary `SIM_Duration` required). Parallel event-based gateways, non-timer boundary definitions, boundary on expanded sub-processes
+  and timer boundary events at Validation are refused with plain messages.
+- **Hosts:** no new Shape Data rows or MCP tools; the Process > Simulate window and MCP `simulate_page` use the new rules through the same
+  engine call; tool count stays 135.
+- **Tests:** `layoutcraft-sim` Level 1/2 tests for event-based gateway routing, targets, waits and refusals and interrupting/non-interrupting
+  boundary timers; `layoutcraft-engine/tests/simulation.rs` reads event-target and boundary `SIM_Duration` rows from Shape Data.
+- **Limits:** event-based gateway is exclusive only; boundary timers cover timed activities only and are not listed in `activities`;
+  event sub-process semantics and a standard-loop evaluation rule remain for the next SIM-23 slice; see
+  [93](93-simulation-event-gateway-boundary.md).
+
 ## BPMN documentation and typed extended attributes (docs/80)
 
 2026-12-24. Process > Documentation (ribbon command **Documentation**, id `bpmnDocs`, Process > Verify) opens a window for the BPMN process

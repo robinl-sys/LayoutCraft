@@ -573,6 +573,75 @@ fn an_event_based_gateway_requires_catching_event_targets_and_refuses_parallel()
     assert!(error.to_string().contains("parallel event-based"), "{error}");
 }
 
+fn standard_loop_body() -> &'static str {
+    r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="looped" name="Repeat"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:standardLoopCharacteristics/></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="looped"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="looped" targetRef="end"/>"#
+}
+
+#[test]
+fn a_standard_loop_repeats_an_activity_for_its_sim_loop_count() {
+    let process = parse_process(standard_loop_body());
+    let parameters = Parameters::new().with_trigger_count("start", 2).with_loop_count("looped", 3);
+    let result = simulate_level1(&process, &parameters, &Level1Options::default()).expect("a standard loop with a loop count should run");
+    assert_eq!(result.trigger_tokens, 2);
+    assert_eq!(result.tokens_created, 2);
+    assert_eq!(result.finished_tokens, 2);
+    assert!(result.all_finished);
+    assert_eq!(activity(&result, "looped").tokens, 6, "two tokens repeat the task three times each");
+    assert_eq!(flow(&result, "f0").tokens, 2);
+    assert_eq!(flow(&result, "f1").tokens, 2);
+    assert_eq!(end_event(&result, "end").tokens, 2);
+
+    let missing = simulate_level1(&process, &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a standard loop needs a loop count");
+    assert!(matches!(missing, Error::InvalidParameter { ref element, .. } if element == "looped"), "{missing}");
+    assert!(missing.to_string().contains("SIM_LoopCount"), "{missing}");
+
+    let zero = simulate_level1(&process, &Parameters::new().with_trigger_count("start", 1).with_loop_count("looped", 0), &Level1Options::default())
+        .expect_err("a loop count of zero is refused");
+    assert!(matches!(zero, Error::InvalidParameter { ref element, .. } if element == "looped"), "{zero}");
+
+    let misplaced = simulate_level1(&parse_process(one_task()), &Parameters::new().with_trigger_count("start", 1).with_loop_count("work", 2), &Level1Options::default())
+        .expect_err("a loop count on a task without a loop marker is refused");
+    assert!(matches!(misplaced, Error::InvalidParameter { ref element, .. } if element == "work"), "{misplaced}");
+
+    let sub_loop = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:subProcess id="sub" name="Looping sub"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:standardLoopCharacteristics/>
+      <bpmn:startEvent id="s2"><bpmn:outgoing>fs</bpmn:outgoing></bpmn:startEvent>
+      <bpmn:task id="inner"><bpmn:incoming>fs</bpmn:incoming><bpmn:outgoing>fe</bpmn:outgoing></bpmn:task>
+      <bpmn:endEvent id="e2"><bpmn:incoming>fe</bpmn:incoming></bpmn:endEvent>
+      <bpmn:sequenceFlow id="fs" sourceRef="s2" targetRef="inner"/>
+      <bpmn:sequenceFlow id="fe" sourceRef="inner" targetRef="e2"/>
+    </bpmn:subProcess>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="sub"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="sub" targetRef="end"/>"#;
+    let error = simulate_level1(&parse_process(sub_loop), &Parameters::new().with_trigger_count("start", 1).with_loop_count("sub", 2), &Level1Options::default())
+        .expect_err("a standard loop on an expanded sub-process is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "sub"), "{error}");
+}
+
+#[test]
+fn a_timer_event_sub_process_is_refused_at_validation() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:subProcess id="es" triggeredByEvent="true">
+      <bpmn:startEvent id="es_start"><bpmn:outgoing>fs</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:startEvent>
+      <bpmn:task id="es_task"><bpmn:incoming>fs</bpmn:incoming><bpmn:outgoing>fe</bpmn:outgoing></bpmn:task>
+      <bpmn:endEvent id="es_end"><bpmn:incoming>fe</bpmn:incoming></bpmn:endEvent>
+      <bpmn:sequenceFlow id="fs" sourceRef="es_start" targetRef="es_task"/>
+      <bpmn:sequenceFlow id="fe" sourceRef="es_task" targetRef="es_end"/>
+    </bpmn:subProcess>
+    <bpmn:endEvent id="end"><bpmn:incoming>f0</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="end"/>"#;
+    let error = simulate_level1(&parse_process(body), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("an event sub-process needs time analysis");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "es"), "{error}");
+    assert!(error.to_string().contains("Level 2"), "{error}");
+}
+
 #[test]
 fn a_timer_boundary_event_is_refused_at_validation() {
     let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
@@ -635,14 +704,6 @@ fn unsupported_constructs_are_refused_with_the_element_id() {
     <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="end"/>"#;
     let error = run(ad_hoc).expect_err("an ad-hoc sub-process is not simulated");
     assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "adhoc"), "{error}");
-
-    let loop_task = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
-    <bpmn:task id="looped"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:standardLoopCharacteristics/></bpmn:task>
-    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
-    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="looped"/>
-    <bpmn:sequenceFlow id="f1" sourceRef="looped" targetRef="end"/>"#;
-    let error = run(loop_task).expect_err("a loop marker is not simulated");
-    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "looped"), "{error}");
 
     let multi_instance = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
     <bpmn:task id="many"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:multiInstanceLoopCharacteristics/></bpmn:task>

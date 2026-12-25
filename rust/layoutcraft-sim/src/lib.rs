@@ -74,6 +74,8 @@ pub struct Parameters {
     pub durations: BTreeMap<String, Distribution>,
     /// Interval between token arrivals at each top-level start event (Level 2, `SIM_InterArrival`).
     pub inter_arrivals: BTreeMap<String, Distribution>,
+    /// How many times an activity with a standard loop marker runs for each token (`SIM_LoopCount`; required for standard loops).
+    pub loop_counts: BTreeMap<String, u64>,
 }
 
 impl Parameters {
@@ -119,6 +121,16 @@ impl Parameters {
 
     pub fn set_inter_arrival(&mut self, start_event: impl Into<String>, interval: Distribution) {
         self.inter_arrivals.insert(start_event.into(), interval);
+    }
+
+    /// Sets how many times an activity with a standard loop marker runs for each token.
+    pub fn with_loop_count(mut self, activity: impl Into<String>, count: u64) -> Self {
+        self.set_loop_count(activity, count);
+        self
+    }
+
+    pub fn set_loop_count(&mut self, activity: impl Into<String>, count: u64) {
+        self.loop_counts.insert(activity.into(), count);
     }
 }
 

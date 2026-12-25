@@ -180,7 +180,7 @@ Rows where all three hosts have the feature are left out.
 | Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
-| Process simulation (Levels 1 and 2; inclusive gateway + event delay and event gateway + timer boundary slices 2026-12-25) | `simulate_page` | Process > Simulate window (2026-12-24; inclusive gateways/event delays and event-based gateways/timer boundary events 2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` (2026-12-24; tool count stays 135) |
+| Process simulation (Levels 1 and 2; SIM-23 complete 2026-12-25: inclusive/event-based gateways, event delays/boundaries, event sub-process, standard loops) | `simulate_page` | Process > Simulate window (2026-12-24; SIM-23 constructs 2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` (2026-12-24; tool count stays 135) |
 | BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
@@ -562,6 +562,21 @@ there (over white paper) into the window, without changing the selection; Esc pu
 2026-12-19. The desktop app keeps several drawings open in tabs: File > New tab (Ctrl+T) and File > Open in new tab... (desktop; the browser build says it is not available there), with a document tab strip above the ribbon while more than one document is open. Each tab keeps its own engine, file path, baseline, dirty state, undo labels, selection, page index and page-link history; switching parks the shown document and restores the other (view reset to fit). A tab with no unsaved changes closes with its × (Ctrl+W is not bound); closing a tab with unsaved changes says so in the status line and keeps it open until it is saved (or its changes are undone). Closing the window with any tab dirty asks the existing quit question, saving or asking for each dirty tab in turn. Tests: `open_tabs_keep_their_own_documents_and_undo_history`, `a_file_opens_in_a_new_tab_and_a_tab_with_changes_is_not_closed`.
 
 Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).
+
+## Process simulation: event sub-process and standard loop (docs/94, 2026-12-25)
+
+SIM-23 third and final slice: `layoutcraft-sim` supports top-level timer event sub-processes at Level 2 (one timer start event with
+`SIM_Duration` wait; interrupting cancels other active tokens and records elapsed active activity time, non-interrupting spawns a token,
+late timers after main flow do not fire; nested/non-timer/multi-start/flow-touching/Validation refused) and standard loops by required
+`SIM_LoopCount` at Levels 1 and 2 (Level 1 counts executions, Level 2 sums independently sampled durations; expanded sub-process loops
+refused; multi-instance still refused). Engine glue adds `SIM_LoopCount` to the known rows; tool count stays 135.
+
+- **Built:** graph/node rules, Level 1/2 semantics, deferred timed-activity completion/cancellation bookkeeping, hand-computed tests,
+  engine Shape Data tests, updated supported/unsupported table and docs; SIM-23 complete.
+- **Not built:** event sub-process non-timer triggers and nested event sub-processes (message/error/signal matching in SIM-24); standard
+  loop condition/`loopMaximum` evaluation; Levels 3-4; scenarios/export/BPSim.
+- **Not tried by hand** (no release build opened, not compared with another simulator); covered by `tests/level1.rs`, `tests/level2.rs`
+  and `layoutcraft-engine/tests/simulation.rs`.
 
 ## Process simulation: event-based gateway and timer boundary events (docs/93, 2026-12-25)
 

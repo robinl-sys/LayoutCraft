@@ -11,8 +11,8 @@ use layoutcraft_bpmn::model::Process;
 
 use crate::graph::{NodeKind, ProcessGraph};
 use crate::level1::{
-    expected_arrivals, pick_flow, pick_inclusive_flows, validate_and_compute_weights, validate_trigger_counts, Activation, EndEventResult, FlowResult,
-    GatewayWeights, Stuck, DEFAULT_MAX_STEPS, DEFAULT_MAX_TOKENS, DEFAULT_SEED,
+    expected_arrivals, loop_counts_for, pick_flow, pick_inclusive_flows, validate_and_compute_weights, validate_loop_counts, validate_trigger_counts,
+    Activation, EndEventResult, FlowResult, GatewayWeights, Stuck, DEFAULT_MAX_STEPS, DEFAULT_MAX_TOKENS, DEFAULT_SEED,
 };
 use crate::rng::Rng;
 use crate::{Error, Note, Parameters};
@@ -103,6 +103,7 @@ pub fn simulate_level2(process: &Process, parameters: &Parameters, options: &Lev
     let graph = ProcessGraph::from_process(process)?;
     let weights = validate_and_compute_weights(&graph, parameters, false)?;
     validate_trigger_counts(&graph, parameters)?;
+    validate_loop_counts(&graph, parameters)?;
     validate_durations(&graph, parameters)?;
     validate_inter_arrivals(&graph, parameters)?;
     Runner::new(&graph, &weights, parameters, *options).run()
@@ -114,6 +115,7 @@ fn needs_duration(kind: &NodeKind) -> bool {
     match kind {
         NodeKind::Activity { kind, entry, .. } => entry.is_empty() && !is_intermediate_event(kind),
         NodeKind::Boundary { .. } => true,
+        NodeKind::Start { event_subprocess: true } => true,
         _ => false,
     }
 }
@@ -153,6 +155,7 @@ fn validate_durations(graph: &ProcessGraph, parameters: &Parameters) -> Result<(
         if needs_duration(&node.kind) && !parameters.durations.contains_key(&node.id) {
             let message = match node.kind {
                 NodeKind::Boundary { .. } => "The timer boundary event has no waiting time; set its duration.",
+                NodeKind::Start { event_subprocess: true } => "The timer event sub-process start event has no waiting time; set its duration.",
                 _ => "The activity has no service time; set its duration.",
             };
             return Err(Error::InvalidParameter { element: node.id.clone(), message: message.to_string() });
@@ -186,6 +189,8 @@ struct Token {
     activation: Option<Activation>,
     /// A waiting time sampled by an event-based gateway for the catching event this token is about to enter.
     preset_service: Option<f64>,
+    /// Interrupting event sub-process generation this token belongs to; events from an older generation are ignored.
+    generation: u64,
 }
 
 /// Why an event is in the queue.
@@ -197,6 +202,8 @@ enum Purpose {
     ActivityFinish { instance: u64 },
     /// A timer boundary event firing for a host activity instance.
     BoundaryTimer { instance: u64, boundary: usize },
+    /// A timer event sub-process triggering at its start event.
+    EventSubProcessTrigger { subprocess: usize },
 }
 
 #[derive(Clone, Debug)]
@@ -285,6 +292,9 @@ struct Runner<'a> {
     /// Active timed host activities that have boundary timers scheduled, by instance id.
     host_instances: HashMap<u64, HostInstance>,
     next_instance: u64,
+    loop_counts: Vec<u64>,
+    generation: u64,
+    live_tokens: i64,
     created: u64,
     finished: u64,
     process_throughput: StatsAcc,
@@ -332,6 +342,9 @@ impl<'a> Runner<'a> {
             boundary_hosts,
             host_instances: HashMap::new(),
             next_instance: 0,
+            loop_counts: loop_counts_for(graph, parameters),
+            generation: 0,
+            live_tokens: 0,
             created: 0,
             finished: 0,
             process_throughput: StatsAcc::default(),
@@ -341,6 +354,9 @@ impl<'a> Runner<'a> {
 
     fn mark_stuck(&mut self, index: usize, reason: &'static str) {
         self.stuck[index] += 1;
+        if self.live_tokens > 0 {
+            self.live_tokens -= 1;
+        }
         if self.stuck_reason[index].is_none() {
             self.stuck_reason[index] = Some(reason);
         }
@@ -396,6 +412,7 @@ impl<'a> Runner<'a> {
         }
         for flow_index in flows {
             self.created += 1;
+            self.live_tokens += 1;
             let element = self.graph.nodes[source].id.clone();
             self.check_token_limit(&element)?;
             self.send_along(flow_index, token.clone(), time)?;
@@ -416,6 +433,7 @@ impl<'a> Runner<'a> {
         }
         for flow_index in flows {
             self.created += 1;
+            self.live_tokens += 1;
             let element = self.graph.nodes[source].id.clone();
             self.check_token_limit(&element)?;
             self.send_along(flow_index, token.clone(), time)?;
@@ -433,6 +451,7 @@ impl<'a> Runner<'a> {
         }
         for &target in targets {
             self.created += 1;
+            self.live_tokens += 1;
             let element = self.graph.nodes[source].id.clone();
             self.check_token_limit(&element)?;
             let mut next = token.clone();
@@ -456,6 +475,9 @@ impl<'a> Runner<'a> {
                         return Ok(());
                     }
                     let waiting = self.inclusive_pending[index].remove(&group).unwrap_or_default();
+                    if waiting.len() > 1 {
+                        self.live_tokens = (self.live_tokens - (waiting.len() as i64 - 1)).max(0);
+                    }
                     let start_time = waiting.iter().map(|item| item.start_time).fold(f64::INFINITY, f64::min);
                     let steps = waiting.iter().map(|item| item.steps).max().unwrap_or(0);
                     let mut released = waiting.into_iter().next().unwrap();
@@ -547,16 +569,53 @@ impl<'a> Runner<'a> {
                     }
                 }
                 self.created += 1;
+                self.live_tokens += 1;
                 self.check_token_limit(&id)?;
                 self.check_time(&id, arrival)?;
-                self.schedule(start, Token { at: start, via: None, steps: 0, start_time: arrival, activation: None, preset_service: None }, arrival)?;
+                self.schedule(
+                    start,
+                    Token { at: start, via: None, steps: 0, start_time: arrival, activation: None, preset_service: None, generation: 0 },
+                    arrival,
+                )?;
             }
         }
         let trigger_tokens = self.created;
+        let event_subprocesses: Vec<(usize, usize)> = self
+            .graph
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| match &node.kind {
+                NodeKind::EventSubProcess { entry, .. } => entry.first().map(|&start| (index, start)),
+                _ => None,
+            })
+            .collect();
+        for (subprocess, start) in event_subprocesses {
+            let id = self.graph.nodes[start].id.clone();
+            let wait = match self.parameters.durations.get(&id) {
+                Some(duration) => duration.sample(&mut self.rng),
+                None => {
+                    return Err(Error::InvalidParameter {
+                        element: id.clone(),
+                        message: "The timer event sub-process start event has no waiting time; set its duration.".to_string(),
+                    });
+                }
+            };
+            self.check_time(&id, wait)?;
+            self.schedule_with(
+                start,
+                Token { at: start, via: None, steps: 0, start_time: wait, activation: None, preset_service: None, generation: self.generation },
+                wait,
+                Purpose::EventSubProcessTrigger { subprocess },
+            )?;
+        }
 
         while let Some(event) = self.heap.pop() {
             let time = event.time;
             let mut token = event.token;
+            if token.generation != self.generation {
+                continue;
+            }
             match event.purpose {
                 Purpose::ActivityFinish { instance } => {
                     if let Some(state) = self.host_instances.remove(&instance) {
@@ -583,10 +642,50 @@ impl<'a> Runner<'a> {
                         self.record_activity(state.host, 0.0, time - state.start_time);
                     } else {
                         self.created += 1;
+                        self.live_tokens += 1;
                         let element = self.graph.nodes[boundary].id.clone();
                         self.check_token_limit(&element)?;
                     }
                     self.emit_all(boundary, token, time)?;
+                    continue;
+                }
+                Purpose::EventSubProcessTrigger { subprocess } => {
+                    if self.live_tokens <= 0 {
+                        continue;
+                    }
+                    let (entry, interrupting) = match &self.graph.nodes[subprocess].kind {
+                        NodeKind::EventSubProcess { entry, interrupting } => (entry.clone(), *interrupting),
+                        _ => continue,
+                    };
+                    let Some(&start) = entry.first() else { continue };
+                    let start_id = self.graph.nodes[start].id.clone();
+                    self.created += 1;
+                    self.live_tokens += 1;
+                    self.check_token_limit(&start_id)?;
+                    if interrupting {
+                        self.generation += 1;
+                        let active: Vec<HostInstance> = self.host_instances.drain().map(|(_, state)| state).collect();
+                        for state in active {
+                            self.record_activity(state.host, 0.0, (time - state.start_time).max(0.0));
+                        }
+                        for pending in &mut self.pending {
+                            for queue in pending {
+                                queue.clear();
+                            }
+                        }
+                        for pending in &mut self.inclusive_pending {
+                            pending.clear();
+                        }
+                        self.live_tokens = 1;
+                    }
+                    token.generation = self.generation;
+                    token.at = start;
+                    token.via = None;
+                    token.steps = 0;
+                    token.start_time = time;
+                    token.activation = None;
+                    token.preset_service = None;
+                    self.schedule(start, token, time)?;
                     continue;
                 }
                 Purpose::Normal => {}
@@ -602,8 +701,17 @@ impl<'a> Runner<'a> {
             let index = token.at;
             let kind = self.graph.nodes[index].kind.clone();
             match kind {
-                NodeKind::Start => self.emit_all(index, token, time)?,
-                NodeKind::Activity { kind, entry, .. } => {
+                NodeKind::Start { .. } => self.emit_all(index, token, time)?,
+                NodeKind::EventSubProcess { .. } => {
+                    return Err(Error::InvalidModel {
+                        element: self.graph.nodes[index].id.clone(),
+                        message: format!(
+                            "A token reached the event sub-process \"{}\" by a sequence flow; an event sub-process has no incoming sequence flow.",
+                            self.graph.nodes[index].id
+                        ),
+                    });
+                }
+                NodeKind::Activity { kind, entry, standard_loop, .. } => {
                     self.visits[index] += 1;
                     if !entry.is_empty() {
                         self.record_activity(index, 0.0, 0.0);
@@ -612,6 +720,7 @@ impl<'a> Runner<'a> {
                         let element = self.graph.nodes[index].id.clone();
                         let boundaries = self.boundary_hosts[index].clone();
                         let preset = token.preset_service.take();
+                        let loops = if standard_loop { self.loop_counts[index] } else { 1 };
                         let service = if is_intermediate_event(kind) {
                             match preset {
                                 Some(service) => service,
@@ -625,37 +734,36 @@ impl<'a> Runner<'a> {
                                 element: element.clone(),
                                 message: "The activity has no service time; set its duration.".to_string(),
                             })?;
-                            duration.sample(&mut self.rng)
+                            let mut total = 0.0;
+                            for _ in 0..loops {
+                                total += duration.sample(&mut self.rng);
+                            }
+                            total
                         };
                         let finish = time + service;
                         self.check_time(&element, finish)?;
-                        if boundaries.is_empty() {
-                            self.record_activity(index, 0.0, service);
-                            self.emit_all(index, token, finish)?;
-                        } else {
-                            self.next_instance += 1;
-                            let instance = self.next_instance;
-                            self.host_instances.insert(instance, HostInstance { host: index, start_time: time, service });
-                            self.schedule_with(index, token.clone(), finish, Purpose::ActivityFinish { instance })?;
-                            for boundary in boundaries {
-                                let boundary_id = self.graph.nodes[boundary].id.clone();
-                                let wait = self
-                                    .parameters
-                                    .durations
-                                    .get(&boundary_id)
-                                    .ok_or_else(|| Error::InvalidParameter {
-                                        element: boundary_id.clone(),
-                                        message: "The timer boundary event has no waiting time; set its duration.".to_string(),
-                                    })?
-                                    .sample(&mut self.rng);
-                                let fire_time = time + wait;
-                                self.check_time(&boundary_id, fire_time)?;
-                                let mut fire_token = token.clone();
-                                fire_token.at = boundary;
-                                fire_token.via = None;
-                                fire_token.preset_service = None;
-                                self.schedule_with(boundary, fire_token, fire_time, Purpose::BoundaryTimer { instance, boundary })?;
-                            }
+                        self.next_instance += 1;
+                        let instance = self.next_instance;
+                        self.host_instances.insert(instance, HostInstance { host: index, start_time: time, service });
+                        self.schedule_with(index, token.clone(), finish, Purpose::ActivityFinish { instance })?;
+                        for boundary in boundaries {
+                            let boundary_id = self.graph.nodes[boundary].id.clone();
+                            let wait = self
+                                .parameters
+                                .durations
+                                .get(&boundary_id)
+                                .ok_or_else(|| Error::InvalidParameter {
+                                    element: boundary_id.clone(),
+                                    message: "The timer boundary event has no waiting time; set its duration.".to_string(),
+                                })?
+                                .sample(&mut self.rng);
+                            let fire_time = time + wait;
+                            self.check_time(&boundary_id, fire_time)?;
+                            let mut fire_token = token.clone();
+                            fire_token.at = boundary;
+                            fire_token.via = None;
+                            fire_token.preset_service = None;
+                            self.schedule_with(boundary, fire_token, fire_time, Purpose::BoundaryTimer { instance, boundary })?;
                         }
                     }
                 }
@@ -701,10 +809,15 @@ impl<'a> Runner<'a> {
                         self.pending[index][position].push_back(token.start_time);
                         if self.pending[index].iter().all(|queue| !queue.is_empty()) {
                             let mut earliest = token.start_time;
+                            let mut consumed = 0i64;
                             for queue in &mut self.pending[index] {
                                 if let Some(start_time) = queue.pop_front() {
                                     earliest = earliest.min(start_time);
+                                    consumed += 1;
                                 }
+                            }
+                            if consumed > 1 {
+                                self.live_tokens = (self.live_tokens - (consumed - 1)).max(0);
                             }
                             token.start_time = earliest;
                             self.emit_all(index, token, time)?;
@@ -713,10 +826,14 @@ impl<'a> Runner<'a> {
                 }
                 NodeKind::End { owner } => {
                     self.visits[index] += 1;
+                    let event_subprocess_end = owner.is_some_and(|owner_index| matches!(self.graph.nodes[owner_index].kind, NodeKind::EventSubProcess { .. }));
                     match owner {
-                        Some(owner_index) => self.emit_all(owner_index, token, time)?,
-                        None => {
+                        Some(owner_index) if !event_subprocess_end => self.emit_all(owner_index, token, time)?,
+                        _ => {
                             self.finished += 1;
+                            if self.live_tokens > 0 {
+                                self.live_tokens -= 1;
+                            }
                             self.process_throughput.add(time - token.start_time);
                             self.last_finish = Some(self.last_finish.map_or(time, |last| last.max(time)));
                         }

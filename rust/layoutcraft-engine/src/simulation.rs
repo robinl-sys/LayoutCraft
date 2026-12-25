@@ -13,7 +13,7 @@ pub use layoutcraft_sim::{ActivityResult, ActivityTimeResult, EndEventResult, Fl
 
 use crate::Engine;
 
-const KNOWN_ROWS: [&str; 4] = ["SIM_TriggerCount", "SIM_Probability", "SIM_Duration", "SIM_InterArrival"];
+const KNOWN_ROWS: [&str; 5] = ["SIM_TriggerCount", "SIM_Probability", "SIM_Duration", "SIM_InterArrival", "SIM_LoopCount"];
 
 /// Which simulation level to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,8 +233,9 @@ impl Engine {
     ///
     /// The page is read as the BPMN model `export_bpmn` writes, so a drawing made with the BPMN stencil simulates without a file on disk.
     /// The parameters are read from the `SIM_*` Shape Data rows of the BPMN elements: `SIM_TriggerCount` on start events, `SIM_Probability`
-    /// on sequence flows out of exclusive gateways, and for Time analysis `SIM_Duration` on timed activities and `SIM_InterArrival` on start
-    /// events. The drawing is not changed. A reading or simulation error is returned in `issues` with the shape or connector it is about and
+    /// on sequence flows out of exclusive, inclusive or event-based gateways, `SIM_LoopCount` on standard-loop activities, and for Time
+    /// analysis `SIM_Duration` on timed activities, catching events and timer boundary events, and `SIM_InterArrival` on start events. The
+    /// drawing is not changed. A reading or simulation error is returned in `issues` with the shape or connector it is about and
     /// `results` is then None; only a missing document or page is an `Err`.
     pub fn simulate_page(&self, page: usize, options: &SimulationOptions) -> Result<SimulationRun, String> {
         let document = self.document().ok_or("no document")?;
@@ -357,6 +358,14 @@ impl Engine {
                             "invalid-parameter",
                             Some(shape_id.clone()),
                             format!("The inter-arrival \"{value}\" is not valid: {error}"),
+                        )),
+                    },
+                    "SIM_LoopCount" => match value.trim().parse::<u64>() {
+                        Ok(count) => parameters.set_loop_count(id.clone(), count),
+                        Err(_) => parse_errors.push(issue_error(
+                            "invalid-parameter",
+                            Some(shape_id.clone()),
+                            format!("The loop count \"{value}\" is not a whole number."),
                         )),
                     },
                     "SIM_Duration" | "SIM_InterArrival" => issues.push(issue_note(

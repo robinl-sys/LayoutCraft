@@ -9,18 +9,24 @@ use layoutcraft_bpmn::model::{
     NodeKind as BpmnNodeKind, SequenceFlow, SubProcessKind,
 };
 
+
 use crate::{Error, Note};
 
 /// What a node does to a token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeKind {
-    /// A start event: a token source at the top level, or an entry point inside an embedded sub-process. A token that reaches a start event
-    /// leaves along every outgoing flow.
-    Start,
+    /// A start event: a token source at the top level, or an entry point inside a sub-process. A token that reaches a start event leaves along
+    /// every outgoing flow. `event_subprocess` is true for the timer start event of an event sub-process (its `SIM_Duration` is the trigger
+    /// wait; it is not a top-level token source).
+    Start { event_subprocess: bool },
     /// A task, sub-process, call activity or intermediate event: the token is counted and leaves along every outgoing flow. `entry` holds the
     /// internal start events of an embedded sub-process with content; empty for every other activity. `kind` is the BPMN element name.
-    /// `has_definition` says whether an intermediate event carries an event definition (event-based gateway targets need one).
-    Activity { kind: &'static str, entry: Vec<usize>, has_definition: bool },
+    /// `has_definition` says whether an intermediate event carries an event definition (event-based gateway targets need one);
+    /// `standard_loop` says the activity has a standard loop marker (`SIM_LoopCount` repeats it).
+    Activity { kind: &'static str, entry: Vec<usize>, has_definition: bool, standard_loop: bool },
+    /// A timer event sub-process at the top level: triggered after its start event's `SIM_Duration` wait from the run start; `entry` holds its
+    /// internal start event. An interrupting event sub-process cancels the other active tokens of the run.
+    EventSubProcess { entry: Vec<usize>, interrupting: bool },
     /// An exclusive gateway: the token leaves along one outgoing flow, chosen by probability (index into `ProcessGraph::flows`).
     ExclusiveGateway { default_flow: Option<usize> },
     /// An inclusive gateway: a split takes one or more outgoing flows by activation probability; a join waits for the selected branches of the
@@ -182,29 +188,29 @@ fn quoted_node(node: &Node) -> String {
 }
 
 impl Builder {
-    fn check_activity(&mut self, node: &FlowNode, activity: &Activity) -> Result<(), Error> {
+    fn check_activity(&mut self, node: &FlowNode, activity: &Activity) -> Result<bool, Error> {
+        let mut standard_loop = false;
         if let Some(loop_marker) = &activity.loop_characteristics {
-            let message = match loop_marker.kind {
-                LoopKind::Standard => format!(
-                    "A standard loop on {} is not simulated: the manual does not define how its loop condition is evaluated; model the repetition with sequence flows.",
-                    quoted(node)
-                ),
+            match loop_marker.kind {
+                LoopKind::Standard => standard_loop = true,
                 LoopKind::MultiInstanceParallel | LoopKind::MultiInstanceSequential => {
-                    format!("A multi-instance marker on {} is not simulated.", quoted(node))
+                    return Err(Error::Unsupported {
+                        element: node.id.clone(),
+                        message: format!("A multi-instance marker on {} is not simulated.", quoted(node)),
+                    });
                 }
-            };
-            return Err(Error::Unsupported { element: node.id.clone(), message });
+            }
         }
         if activity.default_flow.is_some() {
             return Err(Error::Unsupported {
                 element: node.id.clone(),
                 message: format!(
-                    "A default flow on {} is not simulated in the first version; use an exclusive gateway to choose a way out.",
+                    "A default flow on {} is not simulated in the first version; use an exclusive or inclusive gateway to choose a way out.",
                     quoted(node)
                 ),
             });
         }
-        Ok(())
+        Ok(standard_loop)
     }
 
     fn add_content(&mut self, content: &FlowContent, owner: Option<usize>) -> Result<Scope, Error> {
@@ -236,57 +242,95 @@ impl Builder {
             let mut sub_process: Option<&bpmn::SubProcess> = None;
             let kind = match &node.kind {
                 BpmnNodeKind::Task(task_kind, activity) => {
-                    self.check_activity(node, activity)?;
-                    NodeKind::Activity { kind: task_kind.xml_name(), entry: Vec::new(), has_definition: false }
+                    let standard_loop = self.check_activity(node, activity)?;
+                    NodeKind::Activity { kind: task_kind.xml_name(), entry: Vec::new(), has_definition: false, standard_loop }
                 }
                 BpmnNodeKind::SubProcess(sub) => {
                     if sub.triggered_by_event {
-                        return Err(Error::Unsupported {
-                            element: node.id.clone(),
-                            message: format!("The event sub-process {} is not simulated in the first version.", quoted(node)),
-                        });
-                    }
-                    match sub.kind {
-                        SubProcessKind::Embedded => {}
-                        SubProcessKind::AdHoc => {
+                        if owner.is_some() {
                             return Err(Error::Unsupported {
                                 element: node.id.clone(),
                                 message: format!(
-                                    "The ad-hoc sub-process {} is not simulated in the first version; only embedded sub-processes are.",
+                                    "The event sub-process {} is inside another sub-process; only top-level timer event sub-processes are simulated.",
                                     quoted(node)
                                 ),
                             });
                         }
-                        SubProcessKind::Transaction => {
-                            return Err(Error::Unsupported {
+                        let mut start_events: Vec<&bpmn::Event> = Vec::new();
+                        for item in &sub.content.items {
+                            if let FlowItem::Node(inner) = item {
+                                if let BpmnNodeKind::Event(event) = &inner.kind {
+                                    if event.position == EventPosition::Start {
+                                        start_events.push(event);
+                                    }
+                                }
+                            }
+                        }
+                        if start_events.len() != 1 {
+                            return Err(Error::InvalidModel {
                                 element: node.id.clone(),
                                 message: format!(
-                                    "The transaction sub-process {} is not simulated in the first version; only embedded sub-processes are.",
+                                    "The event sub-process {} needs exactly one start event to trigger it.",
                                     quoted(node)
                                 ),
                             });
                         }
+                        let start_event = start_events[0];
+                        let timer = start_event.definitions.iter().any(|definition| matches!(definition.kind, EventDefinitionKind::Timer { .. }));
+                        if !timer {
+                            return Err(Error::Unsupported {
+                                element: node.id.clone(),
+                                message: format!(
+                                    "Only timer event sub-processes are simulated; the event sub-process {} must start with a timer start event.",
+                                    quoted(node)
+                                ),
+                            });
+                        }
+                        let interrupting = start_event.is_interrupting.unwrap_or(true);
+                        sub_process = Some(sub);
+                        NodeKind::EventSubProcess { entry: Vec::new(), interrupting }
+                    } else {
+                        match sub.kind {
+                            SubProcessKind::Embedded => {}
+                            SubProcessKind::AdHoc => {
+                                return Err(Error::Unsupported {
+                                    element: node.id.clone(),
+                                    message: format!(
+                                        "The ad-hoc sub-process {} is not simulated in the first version; only embedded sub-processes are.",
+                                        quoted(node)
+                                    ),
+                                });
+                            }
+                            SubProcessKind::Transaction => {
+                                return Err(Error::Unsupported {
+                                    element: node.id.clone(),
+                                    message: format!(
+                                        "The transaction sub-process {} is not simulated in the first version; only embedded sub-processes are.",
+                                        quoted(node)
+                                    ),
+                                });
+                            }
+                        }
+                        let standard_loop = self.check_activity(node, &sub.activity)?;
+                        sub_process = Some(sub);
+                        NodeKind::Activity { kind: "subProcess", entry: Vec::new(), has_definition: false, standard_loop }
                     }
-                    self.check_activity(node, &sub.activity)?;
-                    sub_process = Some(sub);
-                    NodeKind::Activity { kind: "subProcess", entry: Vec::new(), has_definition: false }
                 }
                 BpmnNodeKind::CallActivity { activity, .. } => {
-                    self.check_activity(node, activity)?;
+                    let standard_loop = self.check_activity(node, activity)?;
                     self.notes.push(Note {
                         element: node.id.clone(),
                         message: format!("The call activity {} is simulated as an activity; the called process is not simulated.", quoted(node)),
                     });
-                    NodeKind::Activity { kind: "callActivity", entry: Vec::new(), has_definition: false }
+                    NodeKind::Activity { kind: "callActivity", entry: Vec::new(), has_definition: false, standard_loop }
                 }
                 BpmnNodeKind::Event(event) => match event.position {
-                    EventPosition::Start => NodeKind::Start,
-                    EventPosition::IntermediateCatch => {
-                        NodeKind::Activity { kind: "intermediateCatchEvent", entry: Vec::new(), has_definition: !event.definitions.is_empty() }
+                    EventPosition::Start => {
+                        let event_subprocess = owner.is_some_and(|owner| matches!(self.nodes[owner].kind, NodeKind::EventSubProcess { .. }));
+                        NodeKind::Start { event_subprocess }
                     }
-                    EventPosition::IntermediateThrow => {
-                        NodeKind::Activity { kind: "intermediateThrowEvent", entry: Vec::new(), has_definition: !event.definitions.is_empty() }
-                    }
+                    EventPosition::IntermediateCatch => { NodeKind::Activity { kind: "intermediateCatchEvent", entry: Vec::new(), has_definition: !event.definitions.is_empty(), standard_loop: false } }
+                    EventPosition::IntermediateThrow => { NodeKind::Activity { kind: "intermediateThrowEvent", entry: Vec::new(), has_definition: !event.definitions.is_empty(), standard_loop: false } }
                     EventPosition::End => {
                         if !event.definitions.is_empty() {
                             self.notes.push(Note {
@@ -362,7 +406,7 @@ impl Builder {
             self.nodes.push(Node { id: node.id.clone(), name: node.name.clone(), kind, incoming: Vec::new(), outgoing: Vec::new() });
             self.ids.insert(node.id.clone(), index);
             local.insert(node.id.clone(), index);
-            if matches!(self.nodes[index].kind, NodeKind::Start) {
+            if matches!(self.nodes[index].kind, NodeKind::Start { .. }) {
                 scope.starts.push(index);
             }
             if matches!(self.nodes[index].kind, NodeKind::End { .. }) {
@@ -372,20 +416,33 @@ impl Builder {
             if let Some(sub) = sub_process {
                 if sub.content.nodes().next().is_some() {
                     let inner = self.add_content(&sub.content, Some(index))?;
+                    let what = if matches!(self.nodes[index].kind, NodeKind::EventSubProcess { .. }) { "event sub-process" } else { "embedded sub-process" };
                     if inner.starts.is_empty() {
                         return Err(Error::InvalidModel {
                             element: node.id.clone(),
-                            message: format!("The embedded sub-process {} has content but no start event.", quoted(node)),
+                            message: format!("The {what} {} has content but no start event.", quoted(node)),
                         });
                     }
                     if inner.ends.is_empty() {
                         return Err(Error::InvalidModel {
                             element: node.id.clone(),
-                            message: format!("The embedded sub-process {} has content but no end event.", quoted(node)),
+                            message: format!("The {what} {} has content but no end event.", quoted(node)),
                         });
                     }
-                    if let NodeKind::Activity { entry, .. } = &mut self.nodes[index].kind {
-                        *entry = inner.starts;
+                    match &mut self.nodes[index].kind {
+                        NodeKind::Activity { entry, .. } | NodeKind::EventSubProcess { entry, .. } => *entry = inner.starts,
+                        _ => {}
+                    }
+                    if let NodeKind::Activity { standard_loop: true, entry, .. } = &self.nodes[index].kind {
+                        if !entry.is_empty() {
+                            return Err(Error::Unsupported {
+                                element: node.id.clone(),
+                                message: format!(
+                                    "A standard loop on the sub-process {} with content is not simulated yet; only tasks, call activities and empty sub-processes loop.",
+                                    quoted(node)
+                                ),
+                            });
+                        }
                     }
                 }
             }
@@ -450,6 +507,15 @@ impl Builder {
                     flow.id, flow.target_ref
                 ),
             })?;
+            if matches!(self.nodes[source].kind, NodeKind::EventSubProcess { .. }) || matches!(self.nodes[target].kind, NodeKind::EventSubProcess { .. }) {
+                return Err(Error::InvalidModel {
+                    element: flow.id.clone(),
+                    message: format!(
+                        "The sequence flow \"{}\" touches an event sub-process; an event sub-process has no incoming or outgoing sequence flows.",
+                        flow.id
+                    ),
+                });
+            }
             if flow.condition.is_some() && !matches!(self.nodes[source].kind, NodeKind::ExclusiveGateway { .. } | NodeKind::InclusiveGateway { .. }) {
                 return Err(Error::Unsupported {
                     element: flow.id.clone(),

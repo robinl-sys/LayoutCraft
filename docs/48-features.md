@@ -337,6 +337,24 @@ the rules, the supported and unsupported constructs and the result fields.
   event sub-process semantics and a standard-loop evaluation rule remain for the next SIM-23 slice; see
   [93](93-simulation-event-gateway-boundary.md).
 
+## Process simulation: event sub-process and standard loop (docs/94, SIM-23 third slice)
+
+2026-12-25. Third and final slice of SIM-23: top-level timer event sub-processes and `SIM_LoopCount` standard loops.
+
+- **Engine:** `layoutcraft-sim` simulates standard-loop activities using required `SIM_LoopCount` (whole number at least 1; Level 1 counts
+  executions, Level 2 sums independently sampled durations; loop condition not evaluated; refused on expanded sub-processes) and top-level
+  timer event sub-processes at Level 2 with one timer start event (`SIM_Duration` wait from run start; interrupting cancels other active
+  tokens and records elapsed active activity time, non-interrupting spawns a token, late timers after main flow do not fire). Multi-instance
+  markers, transaction/ad-hoc sub-processes, nested/non-timer/multi-start event sub-processes and flow-touching event sub-processes are
+  refused with plain messages. `Engine::simulate_page` reads the new `SIM_LoopCount` Shape Data row.
+- **Hosts:** no new MCP tools; tool count stays 135. The Process > Simulate window and MCP `simulate_page` use the rules through the same
+  engine call.
+- **Tests:** `layoutcraft-sim` Level 1/2 tests for standard loops and event sub-process interrupting/non-interrupting/cancelled/late cases;
+  `layoutcraft-engine/tests/simulation.rs` reads `SIM_LoopCount` and event sub-process start `SIM_Duration` from Shape Data.
+- **Limits:** event sub-process triggers are top-level timer waits only (message/error/signal/conditional starts wait for SIM-24); standard
+  loop condition/`loopMaximum` are not evaluated; SIM-23 is complete with documented refusals; see
+  [94](94-simulation-event-subprocess-loop.md).
+
 ## BPMN documentation and typed extended attributes (docs/80)
 
 2026-12-24. Process > Documentation (ribbon command **Documentation**, id `bpmnDocs`, Process > Verify) opens a window for the BPMN process

@@ -110,9 +110,60 @@ pub fn simulate_level1(process: &Process, parameters: &Parameters, options: &Lev
             message: "Timer boundary events are simulated in Time analysis (Level 2) only; Validation cannot place the timer.".to_string(),
         });
     }
+    if let Some(node) = graph.nodes.iter().find(|node| matches!(node.kind, NodeKind::EventSubProcess { .. })) {
+        return Err(Error::Unsupported {
+            element: node.id.clone(),
+            message: "Event sub-processes are simulated in Time analysis (Level 2) only; Validation has no time to trigger the timer.".to_string(),
+        });
+    }
     let weights = validate_and_compute_weights(&graph, parameters, true)?;
     validate_trigger_counts(&graph, parameters)?;
-    Runner::new(&graph, &weights, *options).run(parameters)
+    validate_loop_counts(&graph, parameters)?;
+    let loop_counts = loop_counts_for(&graph, parameters);
+    Runner::new(&graph, &weights, loop_counts, *options).run(parameters)
+}
+
+pub(crate) fn validate_loop_counts(graph: &ProcessGraph, parameters: &Parameters) -> Result<(), Error> {
+    for (id, &count) in &parameters.loop_counts {
+        let Some(node) = graph.nodes.iter().find(|node| &node.id == id) else {
+            return Err(Error::InvalidParameter {
+                element: id.clone(),
+                message: "A loop count was given for an element that is not in the process.".to_string(),
+            });
+        };
+        if !matches!(node.kind, NodeKind::Activity { standard_loop: true, .. }) {
+            return Err(Error::InvalidParameter {
+                element: id.clone(),
+                message: "A loop count is only used on an activity with a standard loop marker.".to_string(),
+            });
+        }
+        if count == 0 {
+            return Err(Error::InvalidParameter { element: id.clone(), message: "A loop count must be at least 1.".to_string() });
+        }
+    }
+    for node in &graph.nodes {
+        if matches!(node.kind, NodeKind::Activity { standard_loop: true, .. }) && !parameters.loop_counts.contains_key(&node.id) {
+            return Err(Error::InvalidParameter {
+                element: node.id.clone(),
+                message: "The standard loop activity has no loop count; set SIM_LoopCount.".to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn loop_counts_for(graph: &ProcessGraph, parameters: &Parameters) -> Vec<u64> {
+    graph
+        .nodes
+        .iter()
+        .map(|node| {
+            if matches!(node.kind, NodeKind::Activity { standard_loop: true, .. }) {
+                parameters.loop_counts.get(&node.id).copied().unwrap_or(1)
+            } else {
+                1
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn validate_trigger_counts(graph: &ProcessGraph, parameters: &Parameters) -> Result<(), Error> {
@@ -353,6 +404,7 @@ fn reaches(graph: &ProcessGraph, from: usize, to: usize) -> bool {
 struct Runner<'a> {
     graph: &'a ProcessGraph,
     weights: &'a [Option<Vec<(usize, f64)>>],
+    loop_counts: Vec<u64>,
     options: Level1Options,
     rng: Rng,
     queue: VecDeque<Token>,
@@ -369,7 +421,7 @@ struct Runner<'a> {
 }
 
 impl<'a> Runner<'a> {
-    fn new(graph: &'a ProcessGraph, weights: &'a [Option<Vec<(usize, f64)>>], options: Level1Options) -> Self {
+    fn new(graph: &'a ProcessGraph, weights: &'a [Option<Vec<(usize, f64)>>], loop_counts: Vec<u64>, options: Level1Options) -> Self {
         let pending =
             graph
                 .nodes
@@ -385,6 +437,7 @@ impl<'a> Runner<'a> {
         Self {
             graph,
             weights,
+            loop_counts,
             options,
             rng: Rng::seeded(options.seed),
             queue: VecDeque::new(),
@@ -558,14 +611,31 @@ impl<'a> Runner<'a> {
             let index = token.at;
             let kind = self.graph.nodes[index].kind.clone();
             match kind {
-                NodeKind::Start => self.emit_all(index, token)?,
-                NodeKind::Activity { entry, .. } => {
-                    self.visits[index] += 1;
+                NodeKind::Start { .. } => self.emit_all(index, token)?,
+                NodeKind::Activity { entry, standard_loop, .. } => {
+                    let loops = if standard_loop { self.loop_counts[index] } else { 1 };
+                    self.visits[index] += loops;
+                    if loops > 1 {
+                        token.steps = token.steps.saturating_add(loops - 1);
+                        if token.steps > self.options.max_steps {
+                            return Err(Error::LimitReached {
+                                element: self.graph.nodes[index].id.clone(),
+                                limit: self.options.max_steps,
+                                what: "steps for one token",
+                            });
+                        }
+                    }
                     if entry.is_empty() {
                         self.emit_all(index, token)?;
                     } else {
                         self.emit_entry(index, &entry, token)?;
                     }
+                }
+                NodeKind::EventSubProcess { .. } => {
+                    return Err(Error::Unsupported {
+                        element: self.graph.nodes[index].id.clone(),
+                        message: "Event sub-processes are simulated in Time analysis (Level 2) only; Validation has no time to trigger the timer.".to_string(),
+                    });
                 }
                 NodeKind::ExclusiveGateway { .. } => {
                     let chosen = {

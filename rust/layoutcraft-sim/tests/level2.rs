@@ -513,3 +513,111 @@ fn a_boundary_event_on_an_expanded_sub_process_is_refused_explicitly() {
     assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "be"), "{error}");
     assert!(error.to_string().contains("expanded sub-processes"), "{error}");
 }
+
+#[test]
+fn a_standard_loop_activity_sums_its_duration_over_the_loop_count() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="looped"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:standardLoopCharacteristics/></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="looped"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="looped" targetRef="end"/>"#;
+    let process = parse_process(body);
+    let parameters = Parameters::new().with_trigger_count("start", 1).with_duration("looped", constant(5.0)).with_loop_count("looped", 3);
+    let result = simulate_level2(&process, &parameters, &Level2Options::default()).expect("the standard loop should run");
+    assert_eq!(result.makespan, Some(15.0), "three iterations of a 5 minute task");
+    assert_eq!(result.finished_tokens, 1);
+    assert_eq!(flow(&result, "f1").tokens, 1);
+    let work = activity(&result, "looped");
+    assert_eq!(work.tokens, 1, "the token entered the activity once");
+    assert_eq!(stats(work.service.as_ref(), "looped service").mean, 15.0);
+    assert_eq!(stats(work.throughput.as_ref(), "looped throughput").mean, 15.0);
+    assert_eq!(stats(result.throughput.as_ref(), "process throughput").mean, 15.0);
+}
+
+fn event_subprocess_body(interrupting: Option<&str>) -> String {
+    let attr = interrupting.map(|value| format!(" isInterrupting=\"{value}\"")).unwrap_or_default();
+    format!(
+        r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="main"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:subProcess id="es" triggeredByEvent="true">
+      <bpmn:startEvent id="es_start"{attr}><bpmn:outgoing>fs</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:startEvent>
+      <bpmn:task id="es_task"><bpmn:incoming>fs</bpmn:incoming><bpmn:outgoing>fe</bpmn:outgoing></bpmn:task>
+      <bpmn:endEvent id="es_end"><bpmn:incoming>fe</bpmn:incoming></bpmn:endEvent>
+      <bpmn:sequenceFlow id="fs" sourceRef="es_start" targetRef="es_task"/>
+      <bpmn:sequenceFlow id="fe" sourceRef="es_task" targetRef="es_end"/>
+    </bpmn:subProcess>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="main"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="main" targetRef="end"/>"#
+    )
+}
+
+#[test]
+fn a_non_interrupting_timer_event_sub_process_runs_beside_the_main_flow() {
+    let process = parse_process(&event_subprocess_body(Some("false")));
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("main", constant(10.0))
+        .with_duration("es_start", constant(3.0))
+        .with_duration("es_task", constant(4.0));
+    let result = simulate_level2(&process, &parameters, &Level2Options::default()).expect("the event sub-process should run");
+    assert_eq!(result.makespan, Some(10.0), "the main task still finishes at minute 10");
+    assert_eq!(result.trigger_tokens, 1);
+    assert_eq!(result.tokens_created, 2, "the event sub-process token is created at minute 3");
+    assert_eq!(result.finished_tokens, 2);
+    assert_eq!(result.unfinished_tokens, 0);
+    assert!(result.all_finished);
+    assert_eq!(flow(&result, "f0").tokens, 1);
+    assert_eq!(flow(&result, "f1").tokens, 1);
+    assert_eq!(flow(&result, "fs").tokens, 1);
+    assert_eq!(flow(&result, "fe").tokens, 1);
+    assert_eq!(stats(activity(&result, "main").service.as_ref(), "main service").mean, 10.0);
+    assert_eq!(stats(activity(&result, "es_task").service.as_ref(), "event task service").mean, 4.0);
+    let throughput = stats(result.throughput.as_ref(), "process throughput");
+    assert_eq!((throughput.count, throughput.min, throughput.max, throughput.sum), (2, 4.0, 10.0, 14.0));
+}
+
+#[test]
+fn an_interrupting_timer_event_sub_process_cancels_the_main_flow_token() {
+    let process = parse_process(&event_subprocess_body(None));
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("main", constant(10.0))
+        .with_duration("es_start", constant(3.0))
+        .with_duration("es_task", constant(4.0));
+    let result = simulate_level2(&process, &parameters, &Level2Options::default()).expect("the event sub-process should run");
+    assert_eq!(result.makespan, Some(7.0), "the event sub-process starts at minute 3 and takes 4 minutes");
+    assert_eq!(result.trigger_tokens, 1);
+    assert_eq!(result.tokens_created, 2);
+    assert_eq!(result.finished_tokens, 1, "the main token was cancelled at minute 3");
+    assert_eq!(result.unfinished_tokens, 0);
+    assert!(result.all_finished);
+    assert_eq!(flow(&result, "f0").tokens, 1);
+    assert_eq!(flow(&result, "f1").tokens, 0, "the cancelled main task never leaves along its flow");
+    assert_eq!(flow(&result, "fs").tokens, 1);
+    assert_eq!(flow(&result, "fe").tokens, 1);
+    assert_eq!(stats(activity(&result, "main").service.as_ref(), "main service").mean, 3.0, "the cancelled task records elapsed time");
+    assert_eq!(stats(activity(&result, "es_task").service.as_ref(), "event task service").mean, 4.0);
+    let throughput = stats(result.throughput.as_ref(), "process throughput");
+    assert_eq!((throughput.count, throughput.min, throughput.max, throughput.sum), (1, 4.0, 4.0, 4.0));
+
+    let late = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("main", constant(2.0))
+        .with_duration("es_start", constant(10.0))
+        .with_duration("es_task", constant(1.0));
+    let result = simulate_level2(&process, &late, &Level2Options::default()).expect("the late event sub-process should not fire");
+    assert_eq!(result.makespan, Some(2.0));
+    assert_eq!(result.finished_tokens, 1);
+    assert_eq!(result.tokens_created, 1, "a timer after the main flow finished does not create a token");
+    assert_eq!(flow(&result, "fs").tokens, 0);
+    assert_eq!(activity(&result, "es_task").tokens, 0);
+
+    let missing = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("main", constant(10.0))
+        .with_duration("es_task", constant(4.0));
+    let error = simulate_level2(&process, &missing, &Level2Options::default()).expect_err("the event sub-process timer needs a duration");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "es_start"), "{error}");
+    assert!(error.to_string().contains("event sub-process start event has no waiting time"), "{error}");
+}

@@ -1,6 +1,6 @@
 # 79. Process simulation: scope and decisions
 
-Status: scope decision, Level 1 and Level 2 engine core, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)). Local note for the repository;
+Status: scope decision, Level 1 and Level 2 engine core, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)); event-based gateway and timer boundary slice added 2026-12-25 ([93](93-simulation-event-gateway-boundary.md)); event sub-process and standard-loop slice added 2026-12-25 ([94](94-simulation-event-subprocess-loop.md)), completing SIM-23. Local note for the repository;
 the analysis that led here is in the private analysis workspace (not part of this repository). This note states what is built, what is
 decided, what is not built and how the feature is named. Suggestions about later phases are marked as later; the built sections describe code
 that exists.
@@ -23,9 +23,10 @@ Built:
   catching-event route by probabilities (equal shares when unset).
 - **Level 2, time analysis** (`level2.rs`): a discrete-event queue over simulated minutes. Tokens arrive at the start events and at an interval;
   activities take a sampled service time, intermediate events take an optional timer/event delay, an event-based gateway chooses the catching
-  event with the shortest wait, and timer boundary events interrupt or run beside their host activity; inclusive joins wait for the slower
-  selected branch and parallel joins for the slower branch; the result reports throughput times, per-activity waiting, service and throughput
-  times, and the simulated time of the last finish.
+  event with the shortest wait, timer boundary events interrupt or run beside their host activity, a top-level timer event sub-process runs
+  beside or cancels the main flow, and standard loops sum their iterations; inclusive joins wait for the slower selected branch and parallel
+  joins for the slower branch; the result reports throughput times, per-activity waiting, service and throughput times, and the simulated
+  time of the last finish.
 - **A seeded generator** (`rng.rs`, xoshiro256** seeded with SplitMix64, owned here so no dependency is added) and **duration distributions**
   (`distribution.rs`: constant, uniform, normal clamped at zero, triangular, exponential, with a small text form and a parser).
 - **Engine glue** (`Engine::simulate_page`): reads the shown page as the BPMN model `export_bpmn` writes, reads the parameters from the `SIM_*`
@@ -37,12 +38,12 @@ Built:
 - **MCP tool** (`simulate_page` in `layoutcraft-mcp`): runs the same engine call for a page with the level, seed and limits as arguments and
   returns the run as JSON; an error finding is an `isError` result naming its rule and shape.
 - **Tests:** unit tests in `rng.rs` and `distribution.rs`, integration tests in `tests/level1.rs` and `tests/level2.rs` on hand-written BPMN
-  processes of our own, ten engine tests in `layoutcraft-engine/tests/simulation.rs` on hand-drawn and imported pages with Shape Data, an app
-  frame test in `layoutcraft-app` and an MCP test in `layoutcraft-mcp`.
+  processes of our own, eleven engine tests in `layoutcraft-engine/tests/simulation.rs` on hand-drawn and imported pages with Shape Data, an
+  app frame test in `layoutcraft-app` and an MCP test in `layoutcraft-mcp`.
 
 Not built yet: resources and cost (Level 3), calendars (Level 4), named scenarios and what-if comparison with saved scenarios, a seed field in
 the window, canvas animation, BPSim import or export, and translation of the engine's simulation messages (new messages show in English until
-added to the engine tables). SIM-23 is built in slices: the inclusive gateway and intermediate-event delay slice ([92](92-simulation-inclusive-gateway.md)) and the event-based gateway and timer boundary slice ([93](93-simulation-event-gateway-boundary.md)) are built; event sub-process semantics and a standard-loop evaluation rule remain for the next slice.
+added to the engine tables). SIM-23 is complete in three slices: inclusive gateway and intermediate-event delays ([92](92-simulation-inclusive-gateway.md)), event-based gateway and timer boundary events ([93](93-simulation-event-gateway-boundary.md)), and top-level timer event sub-processes and standard loops ([94](94-simulation-event-subprocess-loop.md)). Parallel event-based gateways, complex gateways, multi-instance markers, transaction and ad-hoc sub-processes, non-timer boundary events, boundaries on expanded sub-processes, event sub-processes inside embedded sub-processes and non-timer event sub-processes remain explicit refusals; message/signal/link matching starts SIM-24.
 
 ## Naming and wording
 
@@ -80,7 +81,8 @@ BPMN element id. `Engine::simulate_page` reads them from Shape Data rows on the 
 | `SIM_TriggerCount` | Top-level start event | Whole number, at least 1 | `Parameters::trigger_counts` | `triggerCount` |
 | `SIM_Probability` | Sequence flow out of an exclusive, inclusive or event-based gateway (Validation for event-based) | Percent, 0 to 100 (exclusive share, inclusive activation probability or Validation route share) | `Parameters::probabilities` | `probability` |
 | `SIM_InterArrival` | Top-level start event (Level 2) | Distribution text in minutes, or a bare number of minutes | `Parameters::inter_arrivals` | `interTriggerTimer` |
-| `SIM_Duration` | Task, call activity, empty embedded sub-process, intermediate event or timer boundary event (Level 2; optional on intermediate events, required on timer boundary events) | Distribution text in minutes | `Parameters::durations` | `processingTime` |
+| `SIM_Duration` | Task, call activity, empty embedded sub-process, intermediate event, timer boundary event or event sub-process start event (Level 2; optional on intermediate events, required on timer boundary events and event sub-process start events) | Distribution text in minutes | `Parameters::durations` | `processingTime` |
+| `SIM_LoopCount` | Activity with a standard loop marker (Levels 1 and 2; required) | Whole number, at least 1 | `Parameters::loop_counts` | (our product rule; no BPSim equivalent) |
 | `SIM_Resource`, `SIM_ResourceCount`, `SIM_ResourceCost` (Level 3) | Activity, resource definition | Text, whole number, cost | Later | `role`, `quantity`, `unitCost` |
 | `SIM_Calendar` (Level 4) | Resource definition | Availability text | Later | iCalendar in BPSim; our own text first |
 
@@ -155,10 +157,12 @@ the event queue (Level 2), so the same model, parameters and seed give identical
 - **Task, call activity, intermediate event.** The token is counted for the activity and leaves along every outgoing flow. A call activity is
   simulated as a plain activity (no content is looked inside) and a note names it. Intermediate catch and throw events are pass-through nodes
   at this level; their event definitions do not delay or wait for anything (their optional `SIM_Duration` applies only to Level 2). Tasks of
-  every type are treated the same at this level.
+  every type are treated the same at this level. A task, call activity or empty sub-process with a standard loop marker counts
+  `SIM_LoopCount` visits (executions) per token and leaves once along its outgoing flows; extra iterations count toward the step limit.
 - **Embedded sub-process.** Entering the sub-process counts it as an activity, then the token goes to each of its internal start events. When a
   token reaches an internal end event it is counted at that end event and leaves along the sub-process's outgoing flows. A sub-process with no
   content is a plain activity. An embedded sub-process that has content needs a start event and an end event; otherwise the model is refused.
+  Timer boundary events and event sub-processes are refused at Validation because there is no time to place or trigger their timers.
 - **Exclusive gateway.** One outgoing flow is chosen by the probability rules above; with no outgoing flow the token stops.
 - **Inclusive gateway.** A split takes every outgoing flow activated by its activation probabilities (at least one; the default flow when none
   is selected); each selected flow gets a token and the tokens share an activation group. With several incoming flows the gateway waits for
@@ -178,8 +182,8 @@ the event queue (Level 2), so the same model, parameters and seed give identical
   the run creates more than `max_tokens` tokens (default 1,000,000). Trigger tokens and tokens forked by splits and sub-process entries count
   toward the token limit.
 - **Cycle in the graph.** A back edge through a gateway is allowed; a loop that never leaves the cycle hits the step limit and stops with the
-  error. Multi-instance markers on activities are refused as unsupported. A standard loop marker is also refused: the manual does not define
-  how its loop condition is evaluated, so repetition is modelled with sequence flows instead of guessing a rule.
+  error. Multi-instance markers on activities are refused as unsupported. Standard loop markers repeat by `SIM_LoopCount` (required, at least 1;
+  the BPMN loop condition is not evaluated), and a standard loop on an expanded sub-process with content is refused.
 
 ## Level 2: what the run does
 
@@ -203,6 +207,18 @@ the event queue (Level 2), so the same model, parameters and seed give identical
   fires along its outgoing flows while the host continues and counts as a new token. A timer after host completion, or at the same simulated
   time (completion events are queued first), does not fire. Boundary events on expanded sub-processes and non-timer boundary events are
   refused; boundary events are not listed in the `activities` table.
+- **Standard loop activities.** A standard loop activity needs `SIM_LoopCount` (whole number at least 1); the BPMN loop condition is not
+  evaluated. Its `SIM_Duration` is sampled independently for each iteration and the activity's service time is their sum. The activity's
+  `tokens` is the number of token entries (one per token), and its `service` and `throughput` statistics are the total of all iterations.
+  A timer boundary on the same activity can interrupt the whole loop. A standard loop on an expanded sub-process with content is refused.
+- **Timer event sub-process.** A top-level sub-process with `triggeredByEvent="true"` needs exactly one timer start event; its start
+  event's `SIM_Duration` is the wait from the run start. A non-interrupting start (`isInterrupting="false"`) spawns an event sub-process
+  token at the trigger time while the main flow continues; an interrupting start (the default when absent) cancels the other active
+  tokens at the trigger time (active timed activities are recorded with elapsed time up to the cancellation, pending joins and timers
+  are discarded) and the event sub-process token runs instead. The event sub-process's internal end event finishes that token and counts
+  it in `tokens_created` and `finished_tokens`; its throughput time starts at the trigger time. A timer after the main flow has finished
+  (no live tokens) does not fire. Event sub-processes inside embedded sub-processes, non-timer start events, several start events and
+  sequence flows touching the event sub-process are refused; Validation refuses all event sub-processes.
 - **Capacity and waiting.** Activities have unlimited capacity at this level, so a token starts service as soon as it arrives: waiting time at an
   activity is zero. Waiting that does occur is a token held at a parallel join.
 - **Parallel gateway.** A join waits until one token has arrived on each incoming flow; when the last one arrives (the latest of their times) it
@@ -239,8 +255,9 @@ the event queue (Level 2), so the same model, parameters and seed give identical
 | Boundary event | Timer boundary events on timed activities at Level 2 (interrupting/non-interrupting, `SIM_Duration` wait); refused at Level 1; boundary on expanded sub-process and non-timer definitions refused |
 | Event-based gateway (exclusive) | Level 1 one catching-event route by probability/equal split; Level 2 target with shortest sampled `SIM_Duration` wait (missing 0, ties model order); targets must be catching events with a definition |
 | Parallel event-based gateway, complex gateway | Refused: unsupported |
-| Event sub-process (`triggeredByEvent`), ad-hoc sub-process, transaction sub-process | Refused: unsupported (event sub-process in the remaining SIM-23 slice; ad-hoc and transaction out) |
-| Standard loop marker on an activity | Refused: unsupported; the manual does not define how its loop condition is evaluated (product limit) |
+| Event sub-process (`triggeredByEvent`) | Top-level timer event sub-process at Level 2 with one timer start event (`SIM_Duration` wait); interrupting cancels other active tokens, non-interrupting spawns a token; refused at Validation; nested, non-timer, multi-start and flow-touching event sub-processes refused |
+| Ad-hoc sub-process, transaction sub-process | Refused: unsupported |
+| Standard loop marker on an activity | `SIM_LoopCount` repeats the activity (required, >=1): Level 1 counts executions, Level 2 sums independently sampled durations; loop condition not evaluated; refused on expanded sub-processes |
 | Multi-instance marker on an activity | Refused: unsupported |
 | Conditional sequence flow not out of an exclusive or inclusive gateway | Refused: unsupported |
 | Default flow on a task, sub-process or call activity | Refused: unsupported (use an exclusive or inclusive gateway) |
@@ -259,14 +276,14 @@ model. `Engine::simulate_page` wraps the chosen one in `SimulationResults::Valid
 | --- | --- |
 | `seed` | The seed used; the same seed gives the same result |
 | `trigger_tokens` | Tokens generated at the top-level start events |
-| `tokens_created` | Trigger tokens plus tokens forked by splits and sub-process entries |
+| `tokens_created` | Trigger tokens plus tokens forked by splits, sub-process entries, non-interrupting boundary timers and triggered event sub-processes |
 | `finished_tokens` | Tokens that reached a top-level end event |
 | `unfinished_tokens` | Tokens that stopped at a dead end or wait at a parallel join |
 | `all_finished` | `unfinished_tokens == 0` |
 | `flows` | Per sequence flow: id, name, source id, target id, `tokens` traversed. A flow is activated when `tokens > 0` |
 | `activities` (Level 1) | Per task, sub-process, call activity and intermediate event: id, name, BPMN element name (`kind`), `tokens` entered |
-| `activities` (Level 2) | Same rows plus `wait`, `service` and `throughput` statistics (count, min, max, mean, sum), each empty when no token entered. A sub-process container shows zero time; an intermediate event shows its optional delay (zero when no `SIM_Duration` row) |
-| `end_events` | Per end event (including sub-process end events): id, name, `tokens` reached |
+| `activities` (Level 2) | Same rows plus `wait`, `service` and `throughput` statistics (count, min, max, mean, sum), each empty when no token entered. A sub-process container shows zero time; an intermediate event shows its optional delay (zero when no `SIM_Duration` row); a standard-loop activity's service is the sum of its iterations; cancelled activities record elapsed time |
+| `end_events` | Per end event (including sub-process and event sub-process end events): id, name, `tokens` reached |
 | `stuck` | Only elements with unfinished tokens: id, name, `tokens`, `reason` (`no outgoing flow`, `waiting at a parallel join` or `waiting at an inclusive join`) |
 | `notes` | Things that were done in a plain way: a call activity treated as an activity, an end event with a definition treated as plain |
 | `throughput` (Level 2) | Statistics of finished tokens' throughput time; empty when no token finished |
@@ -348,28 +365,33 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 
 ## Tests and evidence
 
-- `cargo test -p layoutcraft-sim` runs 58 tests: 12 unit tests for the generator, the distribution text form and sampling; 31 integration tests
-  for Level 1 (`tests/level1.rs`) and 15 for Level 2 (`tests/level2.rs`) on hand-written BPMN processes of our own.
+- `cargo test -p layoutcraft-sim` runs 63 tests: 12 unit tests for the generator, the distribution text form and sampling; 33 integration tests
+  for Level 1 (`tests/level1.rs`) and 18 for Level 2 (`tests/level2.rs`) on hand-written BPMN processes of our own.
 - Level 1 fixtures are worked out by hand where the route is deterministic (single path, parallel split and join, inclusive split and join
   taking every activated flow, inclusive join not waiting for an unselected branch, inclusive default fallback and probability refusals,
   nested inclusive split refusal, event-based gateway equal split/forced route and invalid targets, parallel event-based refusal, timer
-  boundary refusal at Validation, embedded sub-process, dead end, waiting join, loops at the step limit, token limit, each invalid parameter
-  and each unsupported construct). Statistical results assert relations (both branches above zero, roughly the expected share, totals equal)
-  and repeatability for a seed, not chosen random values.
+  boundary refusal at Validation, standard loop count multiplying activity visits but not flows plus missing/zero/misplaced loop count and
+  expanded-sub-process loop refusals, timer event sub-process Validation refusal, embedded sub-process, dead end, waiting join, loops at the
+  step limit, token limit, each invalid parameter and each unsupported construct). Statistical results assert relations (both branches above
+  zero, roughly the expected share, totals equal) and repeatability for a seed, not chosen random values.
 - Level 2 fixtures are hand-calculated: a one-task constant duration gives exact minimum, maximum, mean and sum; two serial tasks sum their
   means; three spaced arrivals give a makespan of 25 minutes; a parallel split and join waits for the slower branch; an inclusive split and join
   waits for the slower activated branch (10 minutes) and passes an unselected branch by; an optional intermediate-event delay adds its
   minutes; an event-based gateway chooses the 3-minute catch over the 10-minute one (and the 2-minute one over 9), tie order, missing wait 0
   and probability refusal; an interrupting boundary timer cancels a 10-minute task at minute 2, a non-interrupting one spawns a token while
   the task finishes at minute 10, a late timer does not fire, a missing boundary duration is refused and a boundary on an expanded
-  sub-process is refused; a seeded distribution run repeats for the same seed and differs for another; missing and invalid durations and
-  inter-arrivals, the time limit, the token limit, the step limit, an embedded sub-process and an empty one, and intermediate and call
-  activities are each covered.
-- `cargo test -p layoutcraft-engine --test simulation` runs 10 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
+  sub-process is refused; a standard loop sums three 5-minute iterations to 15 minutes; a non-interrupting timer event sub-process at
+  minute 3 runs beside a 10-minute main task, an interrupting one cancels the main token, records its elapsed 3-minute service, leaves its
+  outgoing flow untaken and finishes at minute 7, a late event sub-process timer after the main flow does not create a token, and a missing
+  event sub-process timer duration is refused; a seeded distribution run repeats for the same seed and differs for another; missing and
+  invalid durations and inter-arrivals, the time limit, the token limit, the step limit, an embedded sub-process and an empty one, and
+  intermediate and call activities are each covered.
+- `cargo test -p layoutcraft-engine --test simulation` runs 11 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
   levels; Level 2 reads duration and inter-arrival text from Shape Data; inclusive gateway probabilities, intermediate-event delays,
-  event-based gateway catches and timer boundary waits are read from Shape Data; a missing row or a bad value is reported with the shape it
-  is about; a blank page gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one step; an imported BPMN
-  drawing reads its Shape Data; unknown or higher-level rows are notes, not errors.
+  event-based gateway catches, timer boundary waits, standard-loop `SIM_LoopCount` and event sub-process timer waits are read from Shape
+  Data; a missing row or a bad value is reported with the shape it is about; a blank page gets the plain no-BPMN message; a Shape Data edit
+  changes the result and undoes in one step; an imported BPMN drawing reads its Shape Data; unknown or higher-level rows are notes, not
+  errors.
 - The app frame test `process_simulate_window_runs_the_page_from_shape_data_and_selects_a_missing_shape` (in `layoutcraft-app/src/main.rs`)
   opens the window from the action, checks the plain no-BPMN message, loads a public fixture, checks the missing trigger count in words and
   selects the start shape through the named link, checks that Run shows the Level 1 summary and table, checks the CSV text, adds a duration,
@@ -395,7 +417,10 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   join token waiting (reported stuck) rather than guessing. See [92](92-simulation-inclusive-gateway.md).
 - Event-based gateway support is exclusive only (parallel event-based refused); its Validation probabilities are refused at Level 2 and
   Level 2 waits come from `SIM_Duration` on the catching events (missing = 0). Timer boundary events cover timed activities only; boundaries
-  on expanded sub-processes and non-timer boundary definitions wait for SIM-24 or a later slice. Event sub-process semantics and a
-  standard-loop evaluation rule remain for the next SIM-23 slice. See [93](93-simulation-event-gateway-boundary.md).
+  on expanded sub-processes and non-timer boundary definitions wait for SIM-24 or a later slice. See [93](93-simulation-event-gateway-boundary.md).
+- Event sub-process support is top-level timer event sub-processes only (one timer start event, wait from the run start; interrupting or
+  non-interrupting), with message/error/signal/conditional event sub-process starts waiting for SIM-24; event sub-processes inside
+  embedded sub-processes are refused. Standard loops repeat by `SIM_LoopCount`; the BPMN loop condition is not evaluated and an expanded
+  sub-process cannot loop. See [94](94-simulation-event-subprocess-loop.md).
 - The engine's simulation messages are not translated in the German and Spanish engine tables yet (the window's own labels are).
 - Nothing in this note claims BPMN or BPSim conformance, and results are estimates from a seeded sample.

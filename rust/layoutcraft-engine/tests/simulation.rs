@@ -368,3 +368,66 @@ fn event_based_gateway_and_timer_boundary_delays_are_read_from_shape_data() {
     assert_eq!(results.flows.iter().find(|flow| flow.id == "f_normal").map(|flow| flow.tokens), Some(0));
     assert_eq!(results.end_events.iter().find(|end| end.id == "end_boundary").map(|end| end.tokens), Some(1));
 }
+
+#[test]
+fn standard_loop_counts_and_event_subprocess_timers_are_read_from_shape_data() {
+    let mut engine = Engine::new();
+    let bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="looped"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:standardLoopCharacteristics/></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="looped"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="looped" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    engine.import_bpmn(bpmn, "Loop").expect("the loop BPMN should import");
+    let start = shape_by_bpmn_id(&engine, "start").visio_id.clone().expect("start id");
+    let looped = shape_by_bpmn_id(&engine, "looped").visio_id.clone().expect("looped id");
+    set_row(&mut engine, &start, "SIM_TriggerCount", "1");
+    set_row(&mut engine, &looped, "SIM_Duration", "4 min");
+    set_row(&mut engine, &looped, "SIM_LoopCount", "3");
+    let run = engine.simulate_page(0, &SimulationOptions::time()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Time(results)) = &run.results else { panic!("expected Level 2 results: {:?}", run.issues) };
+    assert_eq!(results.makespan, Some(12.0), "three 4-minute loop iterations");
+    assert_eq!(results.activities.iter().find(|activity| activity.id == "looped").and_then(|activity| activity.service.as_ref()).map(|stats| stats.mean), Some(12.0));
+
+    let mut sub_engine = Engine::new();
+    let sub_bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="main"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:subProcess id="es" triggeredByEvent="true">
+      <bpmn:startEvent id="es_start"><bpmn:outgoing>fs</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:startEvent>
+      <bpmn:task id="es_task"><bpmn:incoming>fs</bpmn:incoming><bpmn:outgoing>fe</bpmn:outgoing></bpmn:task>
+      <bpmn:endEvent id="es_end"><bpmn:incoming>fe</bpmn:incoming></bpmn:endEvent>
+      <bpmn:sequenceFlow id="fs" sourceRef="es_start" targetRef="es_task"/>
+      <bpmn:sequenceFlow id="fe" sourceRef="es_task" targetRef="es_end"/>
+    </bpmn:subProcess>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="main"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="main" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    sub_engine.import_bpmn(sub_bpmn, "Event sub").expect("the event sub-process BPMN should import");
+    let start = shape_by_bpmn_id(&sub_engine, "start").visio_id.clone().expect("start id");
+    let main = shape_by_bpmn_id(&sub_engine, "main").visio_id.clone().expect("main id");
+    let es_start = shape_by_bpmn_id(&sub_engine, "es_start").visio_id.clone().expect("es_start id");
+    let es_task = shape_by_bpmn_id(&sub_engine, "es_task").visio_id.clone().expect("es_task id");
+    set_row(&mut sub_engine, &start, "SIM_TriggerCount", "1");
+    set_row(&mut sub_engine, &main, "SIM_Duration", "10 min");
+    set_row(&mut sub_engine, &es_start, "SIM_Duration", "3 min");
+    set_row(&mut sub_engine, &es_task, "SIM_Duration", "4 min");
+    let run = sub_engine.simulate_page(0, &SimulationOptions::time()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Time(results)) = &run.results else { panic!("expected Level 2 results: {:?}", run.issues) };
+    assert_eq!(results.makespan, Some(7.0), "the interrupting event sub-process starts at minute 3 and takes 4 minutes");
+    assert_eq!(results.finished_tokens, 1);
+    assert_eq!(results.flows.iter().find(|flow| flow.id == "f1").map(|flow| flow.tokens), Some(0));
+    assert_eq!(results.flows.iter().find(|flow| flow.id == "fs").map(|flow| flow.tokens), Some(1));
+}

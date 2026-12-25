@@ -287,7 +287,7 @@ the rules, the supported and unsupported constructs and the result fields.
 - **Level 2, Time:** tokens arrive at sampled inter-arrival intervals, timed activities take sampled service times, and parallel joins wait
   for the slower branch. Results give throughput time (minimum, maximum, mean, sum) over finished tokens, waiting, service and throughput
   time per activity, and the time of the last finish. Activities have unlimited capacity at this level, so activity waiting time is zero;
-  Level 3 resource queues are built ([96](96-simulation-resources.md)); resource cost/configurable counts/multiple resources and Level 4 calendars are not built.
+  Level 3 resource queues, capacity/cost configuration and multiple resource requirements are built ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md)); remaining Level 3 statistics/tabs and Level 4 calendars are not built.
 - **Window:** level strip (1 Validation, 2 Time, 3 Resources), scenario name, Run, Export CSV..., result tables (resource table at Level 3), and findings with a link that selects
   the shape or connector they are about. The controls are named for assistive technology and work by keyboard. Opening, running, switching
   the level and exporting never change the drawing (no undo step); a parameter is edited as ordinary Shape Data and undoes in one step.
@@ -405,8 +405,33 @@ the rules, the supported and unsupported constructs and the result fields.
   the cost fields. No new MCP tools (135).
 - **Tests:** `layoutcraft-sim/tests/level3.rs` cost/capacity/refusal tests (74 sim tests total), engine simulation test with performer
   count/costs and `SIM_ActivityCost` (13 engine tests), MCP Level 3 cost assertions; app `cargo check` passed.
-- **Limits:** multiple resources per activity (AND/OR/quantity), standard deviation, bottleneck ranking and per-resource tabs remain the next
-  SIM-30 slice; one run in simulated minutes with no currency unit; see [97](97-simulation-resource-costs.md).
+- **Limits:** multiple resources per activity (AND/OR/quantity) were added in [98](98-simulation-resource-requirements.md); standard
+  deviation, bottleneck ranking and per-resource tabs remain the next SIM-30 slice; one run in simulated minutes with no currency unit; see
+  [97](97-simulation-resource-costs.md).
+
+## Process simulation: multiple resource requirements (docs/98, SIM-30 third slice)
+
+2026-12-25. Third Level 3 slice: several resources per activity, AND/OR requirement groups with backtracking option choice, quantities and
+all-or-nothing shared FIFO queueing.
+
+- **Engine:** `ResourceNeed { resource, quantity }` and requirement groups `Vec<Vec<ResourceNeed>>` on `Parameters::resource_assignments`
+  (`with_resource_groups`/`set_resource_groups`; the old list builder makes one required group per resource). Validation rejects empty
+  groups, undefined resources, quantity 0, quantity above capacity and requirement sets that can never fit together. A ready activity
+  chooses one option per group in listed order with backtracking, acquires the full set all-or-nothing and never holds part of it while
+  waiting; queued activities wait in one shared FIFO queue (strict head-of-line fairness) and start from the front when capacity frees.
+  Busy time adds `elapsed * quantity`, acquisitions count distinct resources, and resource wait adds one sample per acquisition; costs
+  scale with busy units. Interruptions release every held unit; an interrupting event sub-process clears queued requests.
+- **Hosts:** `SIM_Resource` on an activity shape supports `;` required groups, `|` alternatives and optional `Name x2` / `Name x 2` /
+  `Name *2` / `Name*2` quantities, resolving resource ids or case-insensitive performer names; `BPMN_Performers` stays required groups of
+  one unit. Undefined names, zero/non-number quantities and empty options are `invalid-parameter` findings naming the shape. Result types,
+  JSON, window, CSV and tool list are unchanged; MCP `simulate_page` level `resources` picks the syntax up. No new MCP tools (135).
+- **Tests:** `layoutcraft-sim/tests/level3.rs` 9 tests (77 sim tests total), engine `tests/simulation.rs` 14 tests including
+  `resource_requirement_syntax_supports_and_or_and_quantity` (2 performer tests), MCP Level 3 test extended with `Doctor | Nurse x2`;
+  no app source or locale change.
+- **Limits:** standard deviation, total waiting, bottleneck ranking and per-resource tabs remain the next SIM-30 slice; option choice is
+  listed-order first-fit with backtracking (no cost/load optimisation); strict FIFO can idle a free resource behind a blocked front
+  request; no parameter editor in the window; no currency unit; calendars are SIM-31; see
+  [98](98-simulation-resource-requirements.md).
 
 ## BPMN documentation and typed extended attributes (docs/80)
 
@@ -488,9 +513,10 @@ simulation defaults.
   with a note and `.bpm` performer import stays out.
 - **UI:** Process > Performers (ribbon command **Performers**, id `bpmnPerformers`); labels in
   English, German and Spanish. **MCP:** six tools (`get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`,
-  `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers`), 134 tools in all.
-- **Simulation:** the definitions are returned as `defaultResources` for the later simulation Level 3 (SIM-30); Level 3 itself is
-  not built. Limits: not checked by eye in a release build, not compared with Bizagi Modeler or Visio; see [84](84-bpmn-performers.md).
+  `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers`), 135 tools in all.
+- **Simulation:** the definitions are returned as `defaultResources` and consumed by simulation Level 3
+  ([96](96-simulation-resources.md), [97](97-simulation-resource-costs.md), [98](98-simulation-resource-requirements.md)). Limits: not
+  checked by eye in a release build, not compared with Bizagi Modeler or Visio; see [84](84-bpmn-performers.md).
 
 ## BPMN multi-page export and data/collaboration drawing (docs/85)
 

@@ -13,8 +13,9 @@ semantics or a conformance claim; results remain estimates from a seeded sample.
   slice; a resource without a performer definition cannot be used yet.
 - **Activity claims:** a timed activity (task, call activity or empty embedded sub-process, including a standard loop on one) claims one
   resource:
-  - `SIM_Resource` on the activity shape names it by resource id or (case-insensitive) performer name; several names separated by `;`
-    are parsed, but more than one resource on one activity is refused until the multiple-resource/OR/quantity slice.
+  - `SIM_Resource` on the activity shape names it by resource id or (case-insensitive) performer name; this first slice parsed `;`
+    separated names but refused more than one resource per activity. The syntax was extended to AND/OR groups and quantities in
+    [98](98-simulation-resource-requirements.md).
   - When `SIM_Resource` is absent or empty, the activity's `BPMN_Performers` assignment (performer ids from the Performers model) is the
     resource claim.
   - An activity with no claim runs with unlimited capacity as at Level 2 and has zero wait.
@@ -58,9 +59,9 @@ semantics or a conformance claim; results remain estimates from a seeded sample.
 
 ## Limits and what remains of SIM-30
 
-- Resource cost (fixed and per-unit/per-hour), configurable resource capacity (`SIM_ResourceCount`) and cost (`SIM_ResourceCost`), multiple
-  resources per activity (AND/OR selection and quantity), resource statistics such as standard deviation, activity fixed cost, bottleneck
-  ranking and per-resource result tabs are the next SIM-30 slice.
+- Resource cost and configurable capacity were added in [97](97-simulation-resource-costs.md); multiple resources per activity (AND/OR
+  selection and quantity) were added in [98](98-simulation-resource-requirements.md); standard deviation, bottleneck ranking and
+  per-resource result tabs remain the next SIM-30 slice.
 - Time units stay simulated minutes; there is no currency unit; calendars are SIM-31 (Level 4).
 - Resource definitions come from Performers metadata only; no dedicated resource shape or resource editor exists yet.
 - Not tried by hand in the app or compared with Bizagi Modeler; results are estimates from one seeded run.

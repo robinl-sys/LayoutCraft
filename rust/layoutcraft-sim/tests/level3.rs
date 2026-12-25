@@ -1,8 +1,13 @@
 //! Level 3 (resource analysis) hand-written BPMN fixtures (docs/79-simulation.md, docs/96-simulation-resources.md).
 use layoutcraft_bpmn::model::Process;
 use layoutcraft_sim::{
-    simulate_level2, simulate_level3, Distribution, Error, Level2Options, Level2Results, Level3Results, Parameters, ResourceResult, Stats,
+    simulate_level2, simulate_level3, Distribution, Error, Level2Options, Level2Results, Level3Results, Parameters, ResourceNeed, ResourceResult,
+    Stats,
 };
+
+fn need(resource: &str, quantity: u64) -> ResourceNeed {
+    ResourceNeed { resource: resource.to_string(), quantity }
+}
 
 fn document(body: &str) -> String {
     format!(
@@ -189,6 +194,102 @@ fn resource_counts_and_costs_are_charged_by_capacity_and_busy_time() {
 }
 
 #[test]
+fn an_activity_requiring_two_resources_waits_for_both_without_holding_one() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:parallelGateway id="split"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>fa</bpmn:outgoing><bpmn:outgoing>fb</bpmn:outgoing></bpmn:parallelGateway>
+    <bpmn:task id="task_a"><bpmn:incoming>fa</bpmn:incoming><bpmn:outgoing>f_an</bpmn:outgoing></bpmn:task>
+    <bpmn:task id="task_b"><bpmn:incoming>fb</bpmn:incoming><bpmn:outgoing>f_bn</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end_a"><bpmn:incoming>f_an</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_b"><bpmn:incoming>f_bn</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="split"/>
+    <bpmn:sequenceFlow id="fa" sourceRef="split" targetRef="task_a"/>
+    <bpmn:sequenceFlow id="fb" sourceRef="split" targetRef="task_b"/>
+    <bpmn:sequenceFlow id="f_an" sourceRef="task_a" targetRef="end_a"/>
+    <bpmn:sequenceFlow id="f_bn" sourceRef="task_b" targetRef="end_b"/>"#;
+    let process = parse_process(body);
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("task_a", constant(10.0))
+        .with_duration("task_b", constant(5.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource("room", "Room", 1)
+        .with_resource_requirement("task_a", vec!["doctor".to_string()])
+        .with_resource_requirement("task_b", vec!["doctor".to_string(), "room".to_string()]);
+    let result = simulate_level3(&process, &parameters, &Level2Options::default()).expect("the combined requirement should run");
+    assert_eq!(result.time.makespan, Some(15.0), "task_a holds the doctor 0-10; task_b needs doctor and room together at 10-15");
+    let task_b = result.time.activities.iter().find(|activity| activity.id == "task_b").expect("task_b");
+    assert_eq!(stats(task_b.wait.as_ref(), "task_b wait").mean, 10.0);
+    let doctor = resource(&result, "doctor");
+    assert_eq!((doctor.acquisitions, doctor.busy_time, doctor.idle_time), (2, 15.0, 0.0));
+    let doctor_wait = stats(doctor.wait.as_ref(), "doctor wait");
+    assert_eq!((doctor_wait.count, doctor_wait.min, doctor_wait.max, doctor_wait.sum), (2, 0.0, 10.0, 10.0));
+    let room = resource(&result, "room");
+    assert_eq!((room.acquisitions, room.busy_time, room.idle_time), (1, 5.0, 10.0), "the room is not held while task_b waits for the doctor");
+    assert_eq!(stats(room.wait.as_ref(), "room wait").mean, 10.0);
+}
+
+#[test]
+fn an_or_requirement_takes_the_first_free_alternative_and_backtracks_when_needed() {
+    let process = parse_process(one_task());
+    let alternatives = Parameters::new()
+        .with_trigger_count("start", 2)
+        .with_duration("work", constant(10.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource("nurse", "Nurse", 1)
+        .with_resource_groups("work", vec![vec![need("doctor", 1), need("nurse", 1)]]);
+    let result = simulate_level3(&process, &alternatives, &Level2Options::default()).expect("the alternative requirement should run");
+    assert_eq!(result.time.makespan, Some(10.0), "the first token takes the doctor and the second the free nurse");
+    let work = result.time.activities.iter().find(|activity| activity.id == "work").expect("the task");
+    assert_eq!(stats(work.wait.as_ref(), "work wait").max, 0.0);
+    for id in ["doctor", "nurse"] {
+        let resource = resource(&result, id);
+        assert_eq!((resource.acquisitions, resource.busy_time, resource.idle_time), (1, 10.0, 0.0), "{id}");
+        assert_eq!(stats(resource.wait.as_ref(), "{id} wait").max, 0.0);
+    }
+    let first = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("work", constant(5.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource("nurse", "Nurse", 1)
+        .with_resource_groups("work", vec![vec![need("doctor", 1), need("nurse", 1)]]);
+    let result = simulate_level3(&process, &first, &Level2Options::default()).expect("the first-listed alternative should run");
+    assert_eq!((resource(&result, "doctor").acquisitions, resource(&result, "nurse").acquisitions), (1, 0), "first listed alternative wins");
+
+    let combined = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_duration("work", constant(5.0))
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource("nurse", "Nurse", 1)
+        .with_resource_groups("work", vec![vec![need("doctor", 1), need("nurse", 1)], vec![need("doctor", 1)]]);
+    let result = simulate_level3(&process, &combined, &Level2Options::default()).expect("backtracking to a feasible set should run");
+    assert_eq!(result.time.makespan, Some(5.0));
+    assert_eq!((resource(&result, "doctor").acquisitions, resource(&result, "nurse").acquisitions), (1, 1));
+}
+
+#[test]
+fn a_quantity_holds_several_units_and_scales_busy_time_and_cost() {
+    let process = parse_process(one_task());
+    let parameters = Parameters::new()
+        .with_trigger_count("start", 2)
+        .with_duration("work", constant(10.0))
+        .with_resource_details("team", "Team", 3, 0.0, 60.0)
+        .with_resource_groups("work", vec![vec![need("team", 2)]]);
+    let result = simulate_level3(&process, &parameters, &Level2Options::default()).expect("the quantity requirement should run");
+    assert_eq!(result.time.makespan, Some(20.0), "each token needs two of three units, so the second waits for the first to finish");
+    let work = result.time.activities.iter().find(|activity| activity.id == "work").expect("the task");
+    assert_eq!(stats(work.wait.as_ref(), "work wait").mean, 5.0);
+    let team = resource(&result, "team");
+    assert_eq!((team.capacity, team.acquisitions), (3, 2));
+    assert_eq!(team.busy_time, 40.0, "two tokens for 10 minutes holding two units each");
+    assert_eq!(team.idle_time, 20.0);
+    assert!((team.utilization - 40.0 / 60.0 * 100.0).abs() < 1e-9, "{}", team.utilization);
+    assert_eq!(team.unit_cost, 40.0, "40 busy unit-minutes = 2/3 hour at 60 per hour");
+    assert_eq!(result.costs.total_cost, 40.0);
+    let team_wait = stats(team.wait.as_ref(), "team wait");
+    assert_eq!((team_wait.count, team_wait.min, team_wait.max, team_wait.sum), (2, 0.0, 10.0, 10.0));
+}
+
+#[test]
 fn missing_or_invalid_resource_data_is_reported_and_level_2_refuses_resources() {
     let process = parse_process(one_task());
     let base = Parameters::new().with_trigger_count("start", 1).with_duration("work", constant(5.0));
@@ -208,9 +309,43 @@ fn missing_or_invalid_resource_data_is_reported_and_level_2_refuses_resources() 
         .with_resource("doctor", "Doctor", 1)
         .with_resource("room", "Room", 1)
         .with_resource_requirement("work", vec!["doctor".to_string(), "room".to_string()]);
-    let error = simulate_level3(&process, &multiple, &Level2Options::default()).expect_err("multiple requirements are refused yet");
-    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "work"), "{error}");
-    assert!(error.to_string().contains("more than one resource"), "{error}");
+    let result = simulate_level3(&process, &multiple, &Level2Options::default()).expect("two resources required together now run");
+    assert_eq!(result.time.makespan, Some(5.0));
+    assert_eq!((resource(&result, "doctor").busy_time, resource(&result, "room").busy_time), (5.0, 5.0));
+
+    let over_capacity = base
+        .clone()
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource_groups("work", vec![vec![need("doctor", 2)]]);
+    let error = simulate_level3(&process, &over_capacity, &Level2Options::default()).expect_err("a quantity above capacity is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "work"), "{error}");
+    assert!(error.to_string().contains("more than its capacity"), "{error}");
+
+    let zero_quantity = base.clone().with_resource("doctor", "Doctor", 1).with_resource_groups("work", vec![vec![need("doctor", 0)]]);
+    let error = simulate_level3(&process, &zero_quantity, &Level2Options::default()).expect_err("a zero quantity is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "work"), "{error}");
+    assert!(error.to_string().contains("at least 1"), "{error}");
+
+    let empty_group = base.clone().with_resource("doctor", "Doctor", 1).with_resource_groups("work", vec![vec![]]);
+    let error = simulate_level3(&process, &empty_group, &Level2Options::default()).expect_err("an empty alternative group is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "work"), "{error}");
+    assert!(error.to_string().contains("at least one resource"), "{error}");
+
+    let undefined_alternative = base
+        .clone()
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource_groups("work", vec![vec![need("doctor", 1), need("nobody", 1)]]);
+    let error = simulate_level3(&process, &undefined_alternative, &Level2Options::default()).expect_err("an undefined alternative is refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "work"), "{error}");
+    assert!(error.to_string().contains("not defined"), "{error}");
+
+    let impossible = base
+        .clone()
+        .with_resource("doctor", "Doctor", 1)
+        .with_resource_groups("work", vec![vec![need("doctor", 1)], vec![need("doctor", 1)]]);
+    let error = simulate_level3(&process, &impossible, &Level2Options::default()).expect_err("requirements that can never fit together are refused");
+    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "work"), "{error}");
+    assert!(error.to_string().contains("cannot be met together"), "{error}");
 
     let zero = base.clone().with_resource("doctor", "Doctor", 0);
     let error = simulate_level3(&process, &zero, &Level2Options::default()).expect_err("capacity zero is refused");

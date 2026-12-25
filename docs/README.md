@@ -90,6 +90,7 @@ is intended to be read before changing the importer or writer.
 - [95 Simulation message, signal and link matching](95-simulation-message-signal-link.md) - SIM-24: all page processes simulated together, message flows counted, message/signal/link intermediate event matching by flow or key, missing-pair validation, tests and limits
 - [96 Simulation resources and queueing](96-simulation-resources.md) - SIM-30 first slice (Level 3): resources from Performers, one resource per timed activity, FIFO queueing, activity waiting and per-resource busy/idle/utilisation/wait results, interruptions, app/MCP level, tests and limits
 - [97 Simulation resource counts and cost](97-simulation-resource-costs.md) - SIM-30 second slice (Level 3): configurable resource count/fixed/hourly cost, activity fixed cost, per-resource and run cost totals, UI/CSV/MCP, tests and limits
+- [98 Simulation multiple resource requirements](98-simulation-resource-requirements.md) - SIM-30 third slice (Level 3): multiple resources per activity, AND/OR requirement groups with backtracking, quantities, all-or-nothing shared FIFO queueing, `SIM_Resource` `;`/`|`/`xN` syntax, tests and limits
 - [Feature names](feature-names.md) — naming checks and the labels to ship (naming policy record, not legal advice)
 
 ## Quick start

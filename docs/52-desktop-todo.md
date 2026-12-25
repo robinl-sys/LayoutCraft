@@ -180,7 +180,7 @@ Rows where all three hosts have the feature are left out.
 | Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
-| Process simulation (Levels 1, 2 and two Level 3 resource slices; SIM-23/SIM-24 complete, SIM-30 slices 1-2 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, resource/cost table and CSV; Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`; `define_bpmn_performer` resource settings (tool count stays 135) |
+| Process simulation (Levels 1, 2 and three Level 3 resource slices; SIM-23/SIM-24 complete, SIM-30 slices 1-3 2026-12-25: gateways, events, loops, message/signal/link matching, resource queues, counts and costs, AND/OR quantities) | `simulate_page` | Process > Simulate window with 1 Validation, 2 Time, 3 Resources, resource/cost table and CSV; Performers window resource settings (2026-12-24/2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` levels `validation`, `time`, `resources`; `define_bpmn_performer` resource settings (tool count stays 135) |
 | BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
@@ -563,6 +563,19 @@ there (over white paper) into the window, without changing the selection; Esc pu
 
 Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).
 
+## Process simulation: multiple resource requirements (docs/98, 2026-12-25)
+
+SIM-30 third slice: activities can require several resources with AND/OR groups and quantities. `Parameters::resource_assignments` holds
+`Vec<Vec<ResourceNeed>>` groups; the shared Level 3 runner acquires a first-feasible option per group with backtracking, all-or-nothing,
+through one strict FIFO queue, and scales busy time/time cost by units. `SIM_Resource` accepts `;` required groups, `|` alternatives and
+`Name x2`/`Name x 2`/`Name *2`/`Name*2` quantities. Result JSON, window, CSV, locales and MCP tool list are unchanged. No new MCP tools (135).
+
+- **Built:** `ResourceNeed`/`resource_groups` builders, requirement validation (empty group, undefined resource/alternative, quantity 0,
+  quantity above capacity, impossible combination), multi-resource planner and queue release, quantity busy/wait/acquisition accounting,
+  engine `SIM_Resource` parser, 9 Level 3 sim tests (77 sim tests total), 14 engine simulation tests, MCP `Doctor | Nurse x2` assertions.
+- **Not built:** standard deviation, total waiting, bottleneck ranking, per-resource tabs, parameter editor in the window, Levels 4.
+- **Not tried by hand** (no release build opened, not compared with another simulator); no app source or locale change this slice.
+
 ## Process simulation: resource counts and cost (docs/97, 2026-12-25)
 
 SIM-30 second slice: performer definitions gain optional `resourceCount`/`resourceFixedCost`/`resourceHourlyCost` (metadata, Performers
@@ -725,7 +738,7 @@ six MCP tools were added (134 tools in all).
   activity performer check boxes for the selected activity, Save performer and Save assignments (one undo step for process and
   activity together), default simulation resources line; performers in process documentation and an elements-table column when
   present; `.bpmn` resource roots and performer references; labels in English, German and Spanish.
-- **Not built:** `.bpm` performer/resource import; simulation Level 3 resource analysis (SIM-30); performer engine error messages are
+- **Not built:** `.bpm` performer/resource import; remaining SIM-30 resource statistics/tabs and later SIM-31/40/41/42/44 simulation slices (Level 3 resource analysis is built in slices, docs 96-98); performer engine error messages are
   not in the German/Spanish engine tables yet.
 - **Not tried by hand** (no release build opened); covered by app frame test
   `process_performers_window_defines_and_assigns_performers_in_one_undo_step`, engine test `tests/bpmn_performers.rs` and MCP tests.

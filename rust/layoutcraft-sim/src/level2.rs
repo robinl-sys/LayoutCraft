@@ -15,7 +15,7 @@ use crate::level1::{
     Activation, EndEventResult, FlowResult, GatewayWeights, Stuck, DEFAULT_MAX_STEPS, DEFAULT_MAX_TOKENS, DEFAULT_SEED,
 };
 use crate::rng::Rng;
-use crate::{Error, Note, Parameters};
+use crate::{Error, Note, Parameters, ResourceNeed};
 
 /// The default maximum simulated time, in minutes (about two years of continuous running).
 pub const DEFAULT_MAX_TIME: f64 = 1_000_000.0;
@@ -252,22 +252,67 @@ fn validate_resources(graph: &ProcessGraph, parameters: &Parameters) -> Result<(
                 message: "A resource requirement is only used on a timed activity (task, call activity or empty sub-process).".to_string(),
             });
         }
-        for resource_id in required {
-            if !parameters.resources.contains_key(resource_id) {
+        for group in required {
+            if group.is_empty() {
                 return Err(Error::InvalidParameter {
                     element: activity_id.clone(),
-                    message: format!("The resource \"{resource_id}\" is not defined."),
+                    message: "Each resource requirement group needs at least one resource.".to_string(),
                 });
             }
+            for need in group {
+                let Some(resource) = parameters.resources.get(&need.resource) else {
+                    return Err(Error::InvalidParameter {
+                        element: activity_id.clone(),
+                        message: format!("The resource \"{}\" is not defined.", need.resource),
+                    });
+                };
+                if need.quantity == 0 {
+                    return Err(Error::InvalidParameter {
+                        element: activity_id.clone(),
+                        message: "A resource quantity must be at least 1.".to_string(),
+                    });
+                }
+                if need.quantity > resource.capacity {
+                    return Err(Error::InvalidParameter {
+                        element: activity_id.clone(),
+                        message: format!(
+                            "The activity requires {} units of resource \"{}\", more than its capacity {}.",
+                            need.quantity, need.resource, resource.capacity
+                        ),
+                    });
+                }
+            }
         }
-        if required.len() > 1 {
-            return Err(Error::Unsupported {
+        if !groups_fit(parameters, required) {
+            return Err(Error::InvalidParameter {
                 element: activity_id.clone(),
-                message: "The activity requires more than one resource; multiple resource requirements are not simulated yet.".to_string(),
+                message: "The resource requirements cannot be met together within the resource capacities.".to_string(),
             });
         }
     }
     Ok(())
+}
+
+/// Whether some choice of one option per requirement group fits within every resource's capacity at the same time.
+fn groups_fit(parameters: &Parameters, groups: &[Vec<ResourceNeed>]) -> bool {
+    fn search(parameters: &Parameters, groups: &[Vec<ResourceNeed>], index: usize, chosen: &mut Vec<(String, u64)>) -> bool {
+        if index == groups.len() {
+            return true;
+        }
+        for need in &groups[index] {
+            let already: u64 = chosen.iter().filter(|(id, _)| *id == need.resource).map(|(_, quantity)| *quantity).sum();
+            let capacity = parameters.resources.get(&need.resource).map(|resource| resource.capacity).unwrap_or(0);
+            if already + need.quantity <= capacity {
+                chosen.push((need.resource.clone(), need.quantity));
+                if search(parameters, groups, index + 1, chosen) {
+                    return true;
+                }
+                chosen.pop();
+            }
+        }
+        false
+    }
+    search(parameters, groups, 0, &mut Vec::new())
 }
 
 /// Whether a node takes a required time of its own: a task, a call activity, an empty embedded sub-process or a timer boundary event. An
@@ -375,25 +420,28 @@ struct Event {
     purpose: Purpose,
 }
 
-/// A timed host activity that has timer boundary events scheduled or is using a resource.
+/// A timed host activity that has timer boundary events scheduled or is holding resources.
 #[derive(Clone, Debug)]
 struct HostInstance {
     host: usize,
     start_time: f64,
     wait: f64,
-    resource: Option<usize>,
+    /// Resources held while the activity runs: `(resource index, units)`.
+    holdings: Vec<(usize, u64)>,
 }
 
-/// An activity waiting in a resource's FIFO queue.
+/// An activity waiting in the shared FIFO queue for its resource requirements: one option from each group, all at once.
 #[derive(Clone, Debug)]
 struct PendingActivity {
     host: usize,
     token: Token,
     arrival_time: f64,
     service: f64,
+    /// Resolved requirement groups: all groups are needed and each group is a list of alternative `(resource index, units)`.
+    groups: Vec<Vec<(usize, u64)>>,
 }
 
-/// A Level 3 resource: capacity, FIFO queue and accumulated busy/wait statistics.
+/// A Level 3 resource: capacity in units and accumulated busy/wait statistics.
 #[derive(Clone, Debug)]
 struct ResourceRuntime {
     id: String,
@@ -405,7 +453,6 @@ struct ResourceRuntime {
     busy_time: f64,
     acquisitions: u64,
     wait: StatsAcc,
-    queue: VecDeque<PendingActivity>,
 }
 
 impl PartialEq for Event {
@@ -478,9 +525,12 @@ struct Runner<'a> {
     /// Active timed host activities that have boundary timers scheduled, by instance id.
     host_instances: HashMap<u64, HostInstance>,
     next_instance: u64,
-    /// Level 3 resources and the resource each node claims (one per activity in this slice).
+    /// Level 3 resources and the requirement groups each node claims.
     resources: Vec<ResourceRuntime>,
-    resource_for_node: Vec<Option<usize>>,
+    /// For each node with a resource requirement: groups that are all needed, each listing alternative `(resource index, units)`.
+    requirements_for_node: Vec<Option<Vec<Vec<(usize, u64)>>>>,
+    /// Activities waiting for their requirements; served strictly in arrival order (FIFO), all-or-nothing.
+    pending_activities: VecDeque<PendingActivity>,
     activity_fixed_costs: Vec<f64>,
     activity_fixed_total: f64,
     horizon: f64,
@@ -529,15 +579,21 @@ impl<'a> Runner<'a> {
                 busy_time: 0.0,
                 acquisitions: 0,
                 wait: StatsAcc::default(),
-                queue: VecDeque::new(),
             })
             .collect();
         let resource_by_id: HashMap<&str, usize> = resources.iter().enumerate().map(|(index, resource)| (resource.id.as_str(), index)).collect();
-        let mut resource_for_node = vec![None; count];
+        let mut requirements_for_node: Vec<Option<Vec<Vec<(usize, u64)>>>> = vec![None; count];
         for (activity, required) in &parameters.resource_assignments {
+            if required.is_empty() {
+                continue;
+            }
             let Some(node_index) = graph.nodes.iter().position(|node| &node.id == activity) else { continue };
-            if let Some(resource_index) = required.first().and_then(|id| resource_by_id.get(id.as_str())) {
-                resource_for_node[node_index] = Some(*resource_index);
+            let resolved: Option<Vec<Vec<(usize, u64)>>> = required
+                .iter()
+                .map(|group| group.iter().map(|need: &ResourceNeed| resource_by_id.get(need.resource.as_str()).map(|&index| (index, need.quantity))).collect())
+                .collect();
+            if let Some(resolved) = resolved {
+                requirements_for_node[node_index] = Some(resolved);
             }
         }
         let mut activity_fixed_costs = vec![0.0; count];
@@ -568,7 +624,8 @@ impl<'a> Runner<'a> {
             host_instances: HashMap::new(),
             next_instance: 0,
             resources,
-            resource_for_node,
+            requirements_for_node,
+            pending_activities: VecDeque::new(),
             activity_fixed_costs,
             activity_fixed_total: 0.0,
             horizon: 0.0,
@@ -852,14 +909,14 @@ impl<'a> Runner<'a> {
         self.schedule(target, next, time)
     }
 
-    fn start_timed_activity(&mut self, host: usize, token: Token, start_time: f64, wait: f64, service: f64, resource: Option<usize>) -> Result<(), Error> {
+    fn start_timed_activity(&mut self, host: usize, token: Token, start_time: f64, wait: f64, service: f64, holdings: Vec<(usize, u64)>) -> Result<(), Error> {
         self.activity_fixed_total += self.activity_fixed_costs[host];
         let element = self.graph.nodes[host].id.clone();
         let finish = start_time + service;
         self.check_time(&element, finish)?;
         self.next_instance += 1;
         let instance = self.next_instance;
-        self.host_instances.insert(instance, HostInstance { host, start_time, wait, resource });
+        self.host_instances.insert(instance, HostInstance { host, start_time, wait, holdings });
         self.schedule_with(host, token.clone(), finish, Purpose::ActivityFinish { instance })?;
         for boundary in self.boundary_hosts[host].clone() {
             let boundary_id = self.graph.nodes[boundary].id.clone();
@@ -883,46 +940,71 @@ impl<'a> Runner<'a> {
         Ok(())
     }
 
-    fn acquire_or_queue(&mut self, resource_index: usize, host: usize, token: Token, time: f64, service: f64) -> Result<(), Error> {
-        let start_now = {
-            let resource = &mut self.resources[resource_index];
-            if resource.busy < resource.capacity {
-                resource.busy += 1;
-                resource.acquisitions += 1;
-                resource.wait.add(0.0);
-                true
-            } else {
-                resource.queue.push_back(PendingActivity { host, token: token.clone(), arrival_time: time, service });
-                false
+    /// Chooses one option from each requirement group so that all chosen units fit together without exceeding any capacity. Options are
+    /// tried in their listed order; a later group's choice can make an earlier choice backtrack to its next alternative. Returns the
+    /// merged distinct `(resource index, units)` holdings.
+    fn plan_requirement(&self, groups: &[Vec<(usize, u64)>]) -> Option<Vec<(usize, u64)>> {
+        fn search(resources: &[ResourceRuntime], groups: &[Vec<(usize, u64)>], index: usize, chosen: &mut Vec<(usize, u64)>) -> bool {
+            if index == groups.len() {
+                return true;
             }
-        };
-        if start_now {
-            self.start_timed_activity(host, token, time, 0.0, service, Some(resource_index))?;
+            for &(resource, quantity) in &groups[index] {
+                let already: u64 = chosen.iter().filter(|(held, _)| *held == resource).map(|(_, units)| *units).sum();
+                if resources[resource].busy + already + quantity <= resources[resource].capacity {
+                    chosen.push((resource, quantity));
+                    if search(resources, groups, index + 1, chosen) {
+                        return true;
+                    }
+                    chosen.pop();
+                }
+            }
+            false
+        }
+        let mut chosen = Vec::new();
+        if !search(&self.resources, groups, 0, &mut chosen) {
+            return None;
+        }
+        let mut holdings: Vec<(usize, u64)> = Vec::new();
+        for (resource, quantity) in chosen {
+            match holdings.iter_mut().find(|(held, _)| *held == resource) {
+                Some(entry) => entry.1 += quantity,
+                None => holdings.push((resource, quantity)),
+            }
+        }
+        Some(holdings)
+    }
+
+    /// Queues an activity for its requirement groups and starts as many waiting activities as the free capacity allows, strictly in
+    /// arrival order. A waiting activity at the front blocks later ones while any of its required resources is short.
+    fn acquire_or_queue(&mut self, groups: Vec<Vec<(usize, u64)>>, host: usize, token: Token, time: f64, service: f64) -> Result<(), Error> {
+        self.pending_activities.push_back(PendingActivity { host, token, arrival_time: time, service, groups });
+        self.start_pending(time)
+    }
+
+    fn start_pending(&mut self, time: f64) -> Result<(), Error> {
+        loop {
+            let Some(front) = self.pending_activities.front() else { break };
+            let Some(holdings) = self.plan_requirement(&front.groups) else { break };
+            let request = self.pending_activities.pop_front().expect("the front activity exists");
+            let wait = (time - request.arrival_time).max(0.0);
+            for &(resource_index, quantity) in &holdings {
+                let resource = &mut self.resources[resource_index];
+                resource.busy += quantity;
+                resource.acquisitions += 1;
+                resource.wait.add(wait);
+            }
+            self.start_timed_activity(request.host, request.token, time, wait, request.service, holdings)?;
         }
         Ok(())
     }
 
-    fn release_resource(&mut self, resource_index: usize, time: f64) -> Result<(), Error> {
-        let next = {
+    /// Releases the held units at the end of a service, adding `elapsed` minutes of busy time for every unit held.
+    fn release_resources(&mut self, holdings: &[(usize, u64)], elapsed: f64) {
+        for &(resource_index, quantity) in holdings {
             let resource = &mut self.resources[resource_index];
-            resource.busy = resource.busy.saturating_sub(1);
-            if resource.busy < resource.capacity {
-                resource.queue.pop_front()
-            } else {
-                None
-            }
-        };
-        if let Some(request) = next {
-            let wait = (time - request.arrival_time).max(0.0);
-            {
-                let resource = &mut self.resources[resource_index];
-                resource.busy += 1;
-                resource.acquisitions += 1;
-                resource.wait.add(wait);
-            }
-            self.start_timed_activity(request.host, request.token, time, wait, request.service, Some(resource_index))?;
+            resource.busy = resource.busy.saturating_sub(quantity);
+            resource.busy_time += elapsed * quantity as f64;
         }
-        Ok(())
     }
 
     fn record_activity(&mut self, index: usize, wait: f64, service: f64) {
@@ -999,10 +1081,8 @@ impl<'a> Runner<'a> {
                         let elapsed = (time - state.start_time).max(0.0);
                         self.record_activity(state.host, state.wait, elapsed);
                         self.emit_all(state.host, token, time)?;
-                        if let Some(resource_index) = state.resource {
-                            self.resources[resource_index].busy_time += elapsed;
-                            self.release_resource(resource_index, time)?;
-                        }
+                        self.release_resources(&state.holdings, elapsed);
+                        self.start_pending(time)?;
                     }
                     continue;
                 }
@@ -1023,10 +1103,8 @@ impl<'a> Runner<'a> {
                         self.host_instances.remove(&instance);
                         let elapsed = (time - state.start_time).max(0.0);
                         self.record_activity(state.host, state.wait, elapsed);
-                        if let Some(resource_index) = state.resource {
-                            self.resources[resource_index].busy_time += elapsed;
-                            self.release_resource(resource_index, time)?;
-                        }
+                        self.release_resources(&state.holdings, elapsed);
+                        self.start_pending(time)?;
                     } else {
                         self.created += 1;
                         self.live_tokens += 1;
@@ -1055,14 +1133,14 @@ impl<'a> Runner<'a> {
                         for state in active {
                             let elapsed = (time - state.start_time).max(0.0);
                             self.record_activity(state.host, state.wait, elapsed);
-                            if let Some(resource_index) = state.resource {
-                                self.resources[resource_index].busy_time += elapsed;
+                            for &(resource_index, quantity) in &state.holdings {
+                                self.resources[resource_index].busy_time += elapsed * quantity as f64;
                             }
                         }
                         for resource in &mut self.resources {
                             resource.busy = 0;
-                            resource.queue.clear();
                         }
+                        self.pending_activities.clear();
                         for pending in &mut self.pending {
                             for queue in pending {
                                 queue.clear();
@@ -1155,10 +1233,10 @@ impl<'a> Runner<'a> {
                             }
                             total
                         };
-                        if let Some(resource_index) = self.resource_for_node[index] {
-                            self.acquire_or_queue(resource_index, index, token, time, service)?;
+                        if let Some(groups) = self.requirements_for_node[index].clone() {
+                            self.acquire_or_queue(groups, index, token, time, service)?;
                         } else {
-                            self.start_timed_activity(index, token, time, 0.0, service, None)?;
+                            self.start_timed_activity(index, token, time, 0.0, service, Vec::new())?;
                         }
                     }
                 }

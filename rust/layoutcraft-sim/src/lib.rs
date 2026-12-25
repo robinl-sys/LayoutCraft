@@ -17,6 +17,13 @@ pub mod rng;
 use std::collections::BTreeMap;
 use std::fmt;
 
+/// One resource option in an activity requirement: `quantity` units of `resource` (id in `Parameters::resources`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceNeed {
+    pub resource: String,
+    pub quantity: u64,
+}
+
 /// A resource definition for Level 3: a shared pool of `capacity` units used by activities that claim it, with optional fixed and hourly cost.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resource {
@@ -93,8 +100,9 @@ pub struct Parameters {
     pub loop_counts: BTreeMap<String, u64>,
     /// Resource definitions for Level 3, by resource id.
     pub resources: BTreeMap<String, Resource>,
-    /// Activity id to the resource ids it needs (one resource per activity in this slice).
-    pub resource_assignments: BTreeMap<String, Vec<String>>,
+    /// Activity id to its resource requirement groups: every group is required (AND), and one option in each group is chosen (OR).
+    /// A single group with one `ResourceNeed { resource, quantity: 1 }` is the simple one-resource claim.
+    pub resource_assignments: BTreeMap<String, Vec<Vec<ResourceNeed>>>,
     /// Fixed cost per activity start for Level 3, by activity id.
     pub activity_fixed_costs: BTreeMap<String, f64>,
 }
@@ -185,14 +193,25 @@ impl Parameters {
         self.activity_fixed_costs.insert(activity.into(), cost);
     }
 
-    /// Makes an activity claim the given resource ids (Level 3; one resource per activity in this slice).
+    /// Makes an activity require all of the given resource ids, one unit each (AND; each resource is its own one-option group).
     pub fn with_resource_requirement(mut self, activity: impl Into<String>, resources: Vec<String>) -> Self {
         self.set_resource_requirement(activity, resources);
         self
     }
 
     pub fn set_resource_requirement(&mut self, activity: impl Into<String>, resources: Vec<String>) {
-        self.resource_assignments.insert(activity.into(), resources);
+        let groups = resources.into_iter().map(|resource| vec![ResourceNeed { resource, quantity: 1 }]).collect();
+        self.resource_assignments.insert(activity.into(), groups);
+    }
+
+    /// Sets the requirement groups of an activity directly: every group is required and any one option in each group is chosen (OR).
+    pub fn with_resource_groups(mut self, activity: impl Into<String>, groups: Vec<Vec<ResourceNeed>>) -> Self {
+        self.set_resource_groups(activity, groups);
+        self
+    }
+
+    pub fn set_resource_groups(&mut self, activity: impl Into<String>, groups: Vec<Vec<ResourceNeed>>) {
+        self.resource_assignments.insert(activity.into(), groups);
     }
 }
 

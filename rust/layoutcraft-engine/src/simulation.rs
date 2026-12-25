@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use layoutcraft_bpmn::model::{FlowContent, FlowItem, MessageFlow, NodeKind as BpmnNodeKind, Process};
-use layoutcraft_sim::{CostSummary, Distribution, Error as SimError, Level1Options, Level2Options, Parameters};
+use layoutcraft_sim::{CostSummary, Distribution, Error as SimError, Level1Options, Level2Options, Parameters, ResourceNeed};
 use serde_json::{json, Value};
 
 pub use layoutcraft_sim::{
@@ -271,6 +271,46 @@ fn collect_elements(content: &FlowContent, nodes: &mut Vec<String>, flows: &mut 
     }
 }
 
+/// Parses one `SIM_Resource` option: a resource id or performer name with an optional quantity, written `Doctor`, `Doctor x2`,
+/// `Doctor x 2`, `Doctor *2` or `Doctor*2`.
+fn parse_resource_option(text: &str) -> Result<(String, u64), String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("the resource option is empty".to_string());
+    }
+    let mut name = text.to_string();
+    let mut quantity_text: Option<String> = None;
+    if let Some((before, after)) = text.rsplit_once('*') {
+        name = before.trim().to_string();
+        quantity_text = Some(after.trim().to_string());
+    } else {
+        let parts: Vec<&str> = text.split_whitespace().collect();
+        if parts.len() >= 2 {
+            let last = parts[parts.len() - 1];
+            if let Some(rest) = last.strip_prefix('x').or_else(|| last.strip_prefix('X')) {
+                if !rest.is_empty() {
+                    quantity_text = Some(rest.to_string());
+                    name = parts[..parts.len() - 1].join(" ");
+                }
+            } else if parts.len() >= 3 && (parts[parts.len() - 2] == "x" || parts[parts.len() - 2] == "X") {
+                quantity_text = Some(last.to_string());
+                name = parts[..parts.len() - 2].join(" ");
+            }
+        }
+    }
+    let mut quantity = 1;
+    if let Some(text) = quantity_text {
+        quantity = text.parse::<u64>().map_err(|_| format!("the quantity \"{text}\" is not a whole number"))?;
+        if quantity == 0 {
+            return Err("the quantity must be at least 1".to_string());
+        }
+    }
+    if name.is_empty() {
+        return Err("the resource option has no name".to_string());
+    }
+    Ok((name, quantity))
+}
+
 fn sim_error_parts(error: &SimError) -> (&'static str, String, String) {
     let (rule, element) = match error {
         SimError::InvalidParameter { element, .. } => ("invalid-parameter", element),
@@ -290,7 +330,8 @@ impl Engine {
     /// `SIM_TriggerCount` on start events, `SIM_Probability` on sequence flows out of exclusive, inclusive or event-based gateways,
     /// `SIM_LoopCount` on standard-loop activities, for Time/Resource analysis `SIM_Duration` on timed activities, catching events and timer
     /// boundary events and `SIM_InterArrival` on start events, and for Resource analysis `SIM_Resource` (or `BPMN_Performers`) with resource
-    /// definitions from the Performers metadata. The drawing is not changed. A reading or simulation error is returned in `issues` with the
+    /// definitions from the Performers metadata. `SIM_Resource` lists requirement groups separated by `;` (all required together), each
+    /// with alternatives separated by `|` and an optional quantity written `Name x2`, `Name x 2` or `Name*2`. The drawing is not changed. A reading or simulation error is returned in `issues` with the
     /// shape or connector it is about and `results` is then None; only a missing document or page is an `Err`.
     pub fn simulate_page(&self, page: usize, options: &SimulationOptions) -> Result<SimulationRun, String> {
         let document = self.document().ok_or("no document")?;
@@ -447,24 +488,46 @@ impl Engine {
                         )),
                     },
                     "SIM_Resource" if resources_level => {
-                        let mut resolved: Vec<String> = Vec::new();
-                        for part in value.split(';').map(str::trim).filter(|part| !part.is_empty()) {
-                            let found = if parameters.resources.contains_key(part) {
-                                Some(part.to_string())
-                            } else {
-                                resource_by_name.get(&part.to_ascii_lowercase()).cloned()
-                            };
-                            match found {
-                                Some(resource_id) => resolved.push(resource_id),
-                                None => parse_errors.push(issue_error(
-                                    "invalid-parameter",
-                                    Some(shape_id.clone()),
-                                    format!("The resource \"{part}\" is not defined in the Performers definitions."),
-                                )),
+                        let mut groups: Vec<Vec<ResourceNeed>> = Vec::new();
+                        let mut had_error = false;
+                        for group_text in value.split(';').map(str::trim).filter(|part| !part.is_empty()) {
+                            let mut group: Vec<ResourceNeed> = Vec::new();
+                            for option_text in group_text.split('|').map(str::trim).filter(|part| !part.is_empty()) {
+                                match parse_resource_option(option_text) {
+                                    Ok((name, quantity)) => {
+                                        let found = if parameters.resources.contains_key(&name) {
+                                            Some(name.clone())
+                                        } else {
+                                            resource_by_name.get(&name.to_ascii_lowercase()).cloned()
+                                        };
+                                        match found {
+                                            Some(resource) => group.push(ResourceNeed { resource, quantity }),
+                                            None => {
+                                                had_error = true;
+                                                parse_errors.push(issue_error(
+                                                    "invalid-parameter",
+                                                    Some(shape_id.clone()),
+                                                    format!("The resource \"{name}\" is not defined in the Performers definitions."),
+                                                ));
+                                            }
+                                        }
+                                    }
+                                    Err(message) => {
+                                        had_error = true;
+                                        parse_errors.push(issue_error(
+                                            "invalid-parameter",
+                                            Some(shape_id.clone()),
+                                            format!("The resource option \"{option_text}\" is not valid: {message}."),
+                                        ));
+                                    }
+                                }
+                            }
+                            if !group.is_empty() {
+                                groups.push(group);
                             }
                         }
-                        if !resolved.is_empty() {
-                            parameters.set_resource_requirement(id.clone(), resolved);
+                        if !groups.is_empty() && !had_error {
+                            parameters.set_resource_groups(id.clone(), groups);
                         }
                     }
                     "SIM_ActivityCost" if resources_level => match value.trim().parse::<f64>() {

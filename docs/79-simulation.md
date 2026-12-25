@@ -30,10 +30,11 @@ Built:
   joins for the slower branch; the result reports throughput times, per-activity waiting, service and throughput times, and the simulated
   time of the last finish.
 - **Level 3, resource analysis** (`level2.rs` shared runner): resource pools from the model's Performers definitions with configurable
-  capacity (`resourceCount`) and fixed/hourly costs (`resourceFixedCost`, `resourceHourlyCost`), one resource claim per timed activity
-  from `SIM_Resource` or its `BPMN_Performers` assignment, activity fixed cost (`SIM_ActivityCost`), FIFO queueing, activity waiting
-  statistics, per-resource busy time, idle time, utilisation, acquisitions, waiting and cost rows, and run cost totals. Multiple
-  resources per activity, standard deviation and bottleneck ranking remain the next slice.
+  capacity (`resourceCount`) and fixed/hourly costs (`resourceFixedCost`, `resourceHourlyCost`), activity requirement groups from
+  `SIM_Resource` (AND groups, OR alternatives, quantities) or the activity's `BPMN_Performers` assignment, activity fixed cost
+  (`SIM_ActivityCost`), shared FIFO queueing with all-or-nothing acquisition, activity waiting statistics, per-resource busy time, idle
+  time, utilisation, acquisitions, waiting and cost rows, and run cost totals. Standard deviation and bottleneck ranking remain the next
+  slice.
 - **A seeded generator** (`rng.rs`, xoshiro256** seeded with SplitMix64, owned here so no dependency is added) and **duration distributions**
   (`distribution.rs`: constant, uniform, normal clamped at zero, triangular, exponential, with a small text form and a parser).
 - **Engine glue** (`Engine::simulate_page`): reads the shown page as the BPMN model `export_bpmn` writes, reads the parameters from the `SIM_*`
@@ -99,7 +100,7 @@ BPMN element id. `Engine::simulate_page` reads them from Shape Data rows on the 
 | `SIM_InterArrival` | Top-level start event (Level 2) | Distribution text in minutes, or a bare number of minutes | `Parameters::inter_arrivals` | `interTriggerTimer` |
 | `SIM_Duration` | Task, call activity, empty embedded sub-process, timer/plain intermediate event, timer boundary event or event sub-process start event (Level 2; optional on timer/plain intermediate events, required on timer boundary events and event sub-process start events; refused on message/signal/link events) | Distribution text in minutes | `Parameters::durations` | `processingTime` |
 | `SIM_LoopCount` | Activity with a standard loop marker (Levels 1 and 2; required) | Whole number, at least 1 | `Parameters::loop_counts` | (our product rule; no BPSim equivalent) |
-| `SIM_Resource` | Timed activity (Level 3) | Resource id or performer name (case-insensitive), `;` separated; more than one is refused in this slice | `Parameters::resource_assignments` | resource role / selection |
+| `SIM_Resource` | Timed activity (Level 3) | Requirement groups separated by `;` (all required), alternatives inside a group separated by `|` (one chosen), optional quantity `Name x2`, `Name x 2`, `Name *2` or `Name*2`; names are resource ids or case-insensitive performer names | `Parameters::resource_assignments` (`Vec<Vec<ResourceNeed>>`) | resource role / selection |
 | `SIM_ActivityCost` | Timed activity (Level 3) | Fixed cost number 0 or more, charged once per activity service start | `Parameters::activity_fixed_costs` | `fixedCost` |
 | performer `resourceCount` | Performer definition in metadata (Level 3) | Whole number at least 1 (default 1) | `Resource::capacity` | `quantity` |
 | performer `resourceFixedCost`, `resourceHourlyCost` | Performer definition in metadata (Level 3) | Numbers 0 or more (default 0): fixed per capacity unit per run; cost per busy hour | `Resource::fixed_cost`, `Resource::hourly_cost` | `fixedCost`, `unitCost` |
@@ -271,18 +272,27 @@ the event queue (Level 2), so the same model, parameters and seed give identical
 - **Resources.** Every model-wide Performers definition (BP-79) is a resource with its id, name, capacity (`resourceCount`, default 1)
   and costs (`resourceFixedCost`, `resourceHourlyCost`, default 0). No performer definitions means no resources: a Level 3 run reports a
   missing-resource finding. A resource with capacity 0 or a negative/non-finite cost is refused.
-- **Claims.** A timed activity (task, call activity, empty embedded sub-process, including standard loops on one) claims one resource
-  from `SIM_Resource` (resource id or case-insensitive performer name; `;` names more than one is refused in this slice). When
-  `SIM_Resource` is absent or empty, the activity's `BPMN_Performers` assignment is used. Activities without a claim run with unlimited
-  capacity and zero wait. An undefined resource, a claim on a non-timed element or a Level 2 run with resources is refused with a finding
-  naming the shape; `SIM_Resource` in Levels 1/2 is an unused-parameter note.
-- **Queueing.** If the resource has a free unit the activity acquires it at arrival and starts service at once; otherwise the activity
-  joins that resource's FIFO queue. When a unit is released the first waiting activity starts at that time. Service time is sampled at
-  arrival; timer boundary waits are sampled when service starts. Activity `wait` stats are arrival-to-acquisition and `service`/`throughput`
-  start at acquisition.
-- **Interruptions.** An interrupting boundary timer or interrupting event sub-process releases the host's unit at that time (and for a
-  boundary the next queued activity starts immediately), counting elapsed busy time; a non-interrupting boundary keeps the host holding
-  the unit until it finishes.
+- **Claims.** A timed activity (task, call activity, empty embedded sub-process, including standard loops on one) claims a resource
+  requirement from `SIM_Resource`: groups separated by `;` are all required together (AND), alternatives inside a group separated by `|`
+  choose one option (OR), and an option is a resource id or case-insensitive performer name with an optional quantity written `Name x2`,
+  `Name x 2`, `Name *2` or `Name*2` (default 1 unit). For example `Doctor ; Room` needs both, `Doctor | Nurse` needs either and
+  `Doctor | Nurse x2 ; Room` needs Room and either Doctor or two units of Nurse. When `SIM_Resource` is absent or empty, the activity's
+  `BPMN_Performers` assignment is used as required groups of one unit each. Activities without a claim run with unlimited capacity and
+  zero wait. An undefined resource or alternative, a quantity of 0 or not a whole number, a quantity above capacity, an empty group, a
+  requirement set that can never fit together within the capacities, a claim on a non-timed element or a Level 2 run with resources is
+  refused with a finding naming the shape; `SIM_Resource` in Levels 1/2 is an unused-parameter note.
+- **Queueing.** A ready activity asks for all groups at once: for each group the first option that fits free capacity is chosen, with
+  backtracking to an earlier group's next alternative when a later group cannot fit. The full combination is acquired all-or-nothing (no
+  resource is held while waiting for another); a resource chosen by two groups is held as the summed quantity. If the combination fits
+  free capacity the activity starts service at once; otherwise it joins one shared FIFO queue. When capacity is released, waiting
+  activities start from the front of the queue while their full requirement fits; a front activity still waiting for one resource blocks
+  later ones (strict FIFO fairness). Service time is sampled at arrival; timer boundary waits are sampled when service starts. Activity
+  `wait` stats are arrival-to-acquisition and `service`/`throughput` start at acquisition. Acquiring a quantity adds those units to the
+  resource's busy units; acquisitions count one per distinct resource acquired, resource wait statistics add one sample per acquisition,
+  and busy time adds `elapsed * quantity` for each held resource.
+- **Interruptions.** An interrupting boundary timer or interrupting event sub-process releases the host's held units at that time (and for
+  a boundary waiting activities start immediately), counting elapsed busy time per held unit; a non-interrupting boundary keeps the host's
+  holdings until it finishes. An interrupting event sub-process also clears queued requests without acquisitions or wait samples.
 - **Cost.** Activity fixed cost from `SIM_ActivityCost` is charged once each time a timed activity starts service for a token (after
   resource wait; once per token entry for a standard loop), including activities later interrupted; an activity cancelled while queued is
   not charged. Resource fixed cost is `capacity * resourceFixedCost` for every defined resource in the run (even if never acquired);
@@ -294,9 +304,10 @@ the event queue (Level 2), so the same model, parameters and seed give identical
   statistics (count, min, max, mean, sum over acquisitions) and the fixed/hourly/unit/total cost fields; `Level3Results.costs` holds the
   run cost totals. The horizon is the latest simulated event time. Time statistics are the Level 2 results with meaningful activity wait
   under resource queues.
-- **Not yet in Level 3.** Multiple resources per activity (AND/OR selection and quantity), standard deviation, bottleneck ranking and
-  per-resource tabs remain the next SIM-30 slice; time units remain minutes (60-minute hours) and there is no currency unit. Resource
-  settings live on the Performer definition, not in `SIM_ResourceCount`/`SIM_ResourceCost` Shape Data rows.
+- **Not yet in Level 3.** Standard deviation, bottleneck ranking and per-resource tabs remain the next SIM-30 slice; time units remain
+  minutes (60-minute hours) and there is no currency unit. Resource settings live on the Performer definition, not in
+  `SIM_ResourceCount`/`SIM_ResourceCost` Shape Data rows. Requirement groups and quantities are set through `SIM_Resource` Shape Data (the
+  window has no parameter editor yet); see [98](98-simulation-resource-requirements.md).
 
 ## Supported and unsupported BPMN constructs (first version)
 
@@ -370,8 +381,9 @@ Whether everything finished is `all_finished`, which is true only when no token 
 - `SimulationOptions` has the level (`Validation`, `Time` or `Resources`), the seed, `max_steps`, `max_tokens` and `max_time`;
   `SimulationOptions::validation()`, `SimulationOptions::time()` and `SimulationOptions::resources()` give the defaults, and `Default` is
   Validation. Level `resources` is Level 3: it reads durations/inter-arrivals like Time, resource definitions (count, fixed and hourly cost)
-  from the Performers metadata, activity claims from `SIM_Resource` / `BPMN_Performers` and activity fixed costs from `SIM_ActivityCost`, and
-  returns `SimulationResults::Resources(Level3Results)`; JSON level is `"resources"` with the Time fields plus `resources` and `cost` objects.
+  from the Performers metadata, activity requirement groups from `SIM_Resource` (`;` groups, `|` alternatives, `Name xN` quantity) or
+  `BPMN_Performers` and activity fixed costs from `SIM_ActivityCost`, and returns `SimulationResults::Resources(Level3Results)`; JSON
+  level is `"resources"` with the Time fields plus `resources` and `cost` objects.
 - `SimulationRun` has the level, the seed, `results` (`None` when an error finding stopped the run) and `issues`: findings with `severity`
   (`error` or `note`), a short `rule`, a `message` and the `shape` (shape or connector id on the page) when there is one. Error rules:
   `no-process`, `invalid-parameter`, `unsupported`, `invalid-model`, `limit`. Note rules: `export`, `process-chosen` (several processes),
@@ -414,8 +426,9 @@ scenario between sessions yet.
 (simulated minutes) and the usual `expectedRevision`. It calls `Engine::simulate_page` on the open drawing and changes nothing. When the run has
 results it returns `SimulationRun::to_json` as pretty JSON; when an error finding stopped the run (a missing or invalid parameter, an
 unsupported element, an invalid model or a limit) it returns an `isError` result with the rule, the message and the shape or connector id. A
-page that does not exist, an unknown level or an out-of-range option is an error too. The tool is in `tests/oracle/tools-list.json` (134 tools
-in all) and in `docs/32-mcp.md`.
+page that does not exist, an unknown level or an out-of-range option is an error too. At level `resources`, `SIM_Resource` Shape Data written
+through `set_shape_data` supports the `;` group / `|` alternative / `Name xN` quantity syntax. The tool is in
+`tests/oracle/tools-list.json` (135 tools in all) and in `docs/32-mcp.md`.
 
 ## Durations
 
@@ -434,8 +447,8 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 
 ## Tests and evidence
 
-- `cargo test -p layoutcraft-sim` runs 74 tests: 12 unit tests for the generator, the distribution text form and sampling; 5 event-matching
-  tests (`tests/events.rs`), 33 for Level 1 (`tests/level1.rs`), 18 for Level 2 (`tests/level2.rs`) and 6 for Level 3 (`tests/level3.rs`) on
+- `cargo test -p layoutcraft-sim` runs 77 tests: 12 unit tests for the generator, the distribution text form and sampling; 5 event-matching
+  tests (`tests/events.rs`), 33 for Level 1 (`tests/level1.rs`), 18 for Level 2 (`tests/level2.rs`) and 9 for Level 3 (`tests/level3.rs`) on
   hand-written BPMN processes of our own.
 - Level 1 fixtures are worked out by hand where the route is deterministic (single path, parallel split and join, inclusive split and join
   taking every activated flow, inclusive join not waiting for an unselected branch, inclusive default fallback and probability refusals,
@@ -466,18 +479,22 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
   (makespan 10, 100% over capacity); arrivals 0 and 5 give waits 0 and 5 and busy 20; an interrupting boundary timer at minute 3 frees the
   resource so the next activity runs 3-13 (busy 13, wait max 3, interrupted flow untaken); capacity 2 at fixed 100 and hourly 60 with two
   simultaneous 10-minute tokens and activity fixed cost 5 gives resource fixed 200, time 20, resource total 220, activity fixed 10, run
-  total 230; a single-server queue at fixed 50 and hourly 120 gives resource total 90; undefined resource, requirement on a start event,
-  multiple resources, capacity 0, negative/non-finite resource costs, activity fixed cost on a start event or negative activity fixed cost
-  and Level 2 with resources/costs are refused.
-- `cargo test -p layoutcraft-engine --test simulation` runs 13 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
+  total 230; a single-server queue at fixed 50 and hourly 120 gives resource total 90; two resources required together wait all-or-nothing
+  (Room not held while waiting for Doctor); OR alternatives (`Doctor | Nurse`) start two tokens side by side, pick the first listed option
+  when free and backtrack to a feasible combination; a two-unit quantity on a three-unit pool queues the second token for 10 minutes, busy
+  40, idle 20, utilisation 40/60*100 and time cost 40; undefined resource or alternative, requirement on a start event, quantity above
+  capacity, quantity 0, empty group, impossible requirement combination, capacity 0, negative/non-finite resource costs, activity fixed cost
+  on a start event or negative activity fixed cost and Level 2 with resources/costs are refused.
+- `cargo test -p layoutcraft-engine --test simulation` runs 14 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
   levels; Level 2 reads duration and inter-arrival text from Shape Data; inclusive gateway probabilities, intermediate-event delays,
   event-based gateway catches, timer boundary waits, standard-loop `SIM_LoopCount` and event sub-process timer waits are read from Shape
   Data; a two-pool collaboration with a message flow simulates both processes together with the message flow counted, and a missing message
   pair is reported as an `invalid-model` finding with the catch shape; a Performers definition plus `SIM_Resource` (and the
   `BPMN_Performers` fallback) queues two tokens to a 20-minute makespan with resource busy 20 and wait mean 5, and an undefined resource is
   an `invalid-parameter` finding with the activity shape; performer `resourceCount: 2`, fixed 100 and hourly 60 plus `SIM_ActivityCost: 5`
-  give a 10-minute two-server makespan, resource total 220 and run total 230 in typed results and JSON; a missing row or a bad value is
-  reported with the shape it is about; a blank page gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one
+  give a 10-minute two-server makespan, resource total 220 and run total 230 in typed results and JSON; `SIM_Resource` `Doctor ; Nurse`,
+  `Doctor | Nurse`, `Team x2`/`Team*2` run as AND groups, OR alternatives and quantities, and a zero quantity or undefined alternative is
+  an `invalid-parameter` finding with the activity shape; a missing row or a bad value is reported with the shape it is about; a blank page gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one
   step; an imported BPMN drawing reads its Shape Data; unknown or higher-level rows are notes, not errors.
 - The app frame test `process_simulate_window_runs_the_page_from_shape_data_and_selects_a_missing_shape` (in `layoutcraft-app/src/main.rs`)
   opens the window from the action, checks the plain no-BPMN message, loads a public fixture, checks the missing trigger count in words and
@@ -487,22 +504,25 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 - The MCP test `simulate_page_runs_from_shape_data_and_changes_nothing` imports a BPMN file, checks the error result naming the start shape when
   the trigger count is missing, sets Shape Data through the tool, checks the Level 1 and Level 2 JSON, defines a performer and sets
   `SIM_Resource` to run Level 3 (`level: "resources"`) with queued makespan 15, busy 15, utilisation 100%, acquisitions 3 and wait max 10,
-  defines resource count/fixed/hourly costs and `SIM_ActivityCost: 2`, checks resource total 25 and run cost total 31 in JSON, checks the
-  revision staying the same, and the refused arguments and pages. The full app test suite passed after the Level 3 cost window/CSV and
-  Performers window changes; there is no dedicated Level 3 frame test yet.
+  defines resource count/fixed/hourly costs and `SIM_ActivityCost: 2`, checks resource total 25 and run cost total 31 in JSON, defines a
+  two-unit Nurse pool and sets `SIM_Resource` to `Doctor | Nurse x2` to check makespan 10 and the Doctor/Nurse acquisitions and busy time
+  in JSON, checks the revision staying the same, and the refused arguments and pages. The full app test suite passed after the Level 3
+  cost window/CSV and Performers window changes (no app code changed for multiple requirements); there is no dedicated Level 3 frame test yet.
 - Not run: the app was not looked at by hand (no release build was opened), and the Export CSV dialog was not clicked in a test (its CSV text
   is checked directly). Nothing was compared with Bizagi Modeler or any other simulator. The distribution tests are unit tests with fixed seeds;
   no timing of the machine is asserted.
 
 ## Limits of this step
 
-- Levels 1, 2 and the first two Level 3 resource slices (queueing and cost/counts) only; multiple resources per activity
-  (AND/OR/quantity), standard deviation, bottleneck ranking, Level 4 calendars, named scenarios, animation and BPSim interchange are later
-  phases and are described here only as the ladder they will follow.
+- Levels 1, 2 and the first three Level 3 resource slices (queueing/cost/counts and multiple resource requirements) only; standard
+  deviation, bottleneck ranking, Level 4 calendars, named scenarios, animation and BPSim interchange are later phases and are described
+  here only as the ladder they will follow.
 - The window has no parameter editor, no seed field, no saved scenarios and no Level 4 yet; MCP has the one `simulate_page` tool.
-- Level 3 resources come from Performers metadata with configurable count and fixed/hourly costs; one resource per timed activity; activity
-  fixed cost via `SIM_ActivityCost`; no currency unit; `SIM_ResourceCount`/`SIM_ResourceCost` Shape Data rows are not read. See
-  [96](96-simulation-resources.md) and [97](97-simulation-resource-costs.md).
+- Level 3 resources come from Performers metadata with configurable count and fixed/hourly costs; timed activities claim AND/OR
+  requirement groups with quantities via `SIM_Resource` (or `BPMN_Performers`); activity fixed cost via `SIM_ActivityCost`; no currency
+  unit; `SIM_ResourceCount`/`SIM_ResourceCost` Shape Data rows are not read. Shared FIFO waiting is strict head-of-line (a front request
+  blocked on one resource holds back later ones). See [96](96-simulation-resources.md),
+  [97](97-simulation-resource-costs.md) and [98](98-simulation-resource-requirements.md).
 - All page processes with content are simulated together; a page with several unrelated processes now needs a trigger count on every start
   event. Message, signal and link matching covers intermediate events and message flows between message throw and catch events; message
   start/end events, send/receive tasks, message boundary events and message/signal event sub-process starts are not matched yet. Signal

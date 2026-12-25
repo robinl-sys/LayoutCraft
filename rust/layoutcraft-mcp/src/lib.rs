@@ -2561,6 +2561,22 @@ mod tests {
         assert_eq!(out["results"]["cost"]["total"], 31.0);
         assert_eq!(revision(&mut s), before_resource_run, "resource analysis changes nothing");
 
+        // SIM_Resource `|` alternatives and `xN` quantity: Doctor or two units of a two-unit Nurse pool
+        let (err, made) = call(&mut s, "define_bpmn_performer", json!({"name": "Nurse", "kind": "role", "resourceCount": 2}));
+        assert!(!err, "{made}");
+        assert!(!call(&mut s, "set_shape_data", json!({"id":task,"name":"SIM_Resource","value":"Doctor | Nurse x2"})).0);
+        let before_or_run = revision(&mut s);
+        let (err, out) = call(&mut s, "simulate_page", json!({"level":"resources","seed":7}));
+        assert!(!err, "{out}");
+        let out: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(out["results"]["makespan"], 10.0, "one token takes Doctor and one two-unit Nurse; the third waits for Doctor");
+        let resources = out["results"]["resources"].as_array().unwrap();
+        let doctor = resources.iter().find(|resource| resource["name"] == "Doctor").expect("Doctor");
+        assert_eq!((doctor["acquisitions"].as_u64(), doctor["busyTime"].as_f64()), (Some(2), Some(10.0)));
+        let nurse = resources.iter().find(|resource| resource["name"] == "Nurse").expect("Nurse");
+        assert_eq!((nurse["capacity"].as_u64(), nurse["acquisitions"].as_u64(), nurse["busyTime"].as_f64()), (Some(2), Some(1), Some(10.0)));
+        assert_eq!(revision(&mut s), before_or_run, "resource analysis changes nothing");
+
         assert!(call(&mut s, "simulate_page", json!({"level":"speed"})).0, "an unknown level is refused");
         assert!(call(&mut s, "simulate_page", json!({"maxSteps":0})).0, "maxSteps must be at least 1");
         assert!(call(&mut s, "simulate_page", json!({"maxTokens":-1})).0, "maxTokens must be a whole number");

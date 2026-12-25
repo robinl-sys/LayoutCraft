@@ -588,3 +588,78 @@ fn resource_analysis_reads_performers_and_resource_rows_and_queues_tokens() {
     assert_eq!(error.shape.as_deref(), Some(work.as_str()), "{error:?}");
     assert!(error.message.contains("not defined"), "{}", error.message);
 }
+
+#[test]
+fn resource_requirement_syntax_supports_and_or_and_quantity() {
+    let mut engine = Engine::new();
+    let bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:task id="work"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:task>
+    <bpmn:endEvent id="end"><bpmn:incoming>f1</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="work"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="work" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    engine.import_bpmn(bpmn, "Resource requirements").expect("the BPMN should import");
+    for (name, count) in [("Doctor", 1), ("Nurse", 1), ("Team", 3)] {
+        engine
+            .define_bpmn_performer(&serde_json::json!({"name": name, "kind": "role", "resourceCount": count}))
+            .expect("the performer should be defined");
+    }
+    let start = shape_by_bpmn_id(&engine, "start").visio_id.clone().expect("start id");
+    let work = shape_by_bpmn_id(&engine, "work").visio_id.clone().expect("work id");
+    set_row(&mut engine, &start, "SIM_TriggerCount", "2");
+    set_row(&mut engine, &work, "SIM_Duration", "10 min");
+
+    // `;` requires every group together: both tokens need Doctor and Nurse.
+    set_row(&mut engine, &work, "SIM_Resource", "Doctor ; Nurse");
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Resources(results)) = &run.results else { panic!("expected Level 3 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(20.0));
+    for name in ["Doctor", "Nurse"] {
+        let resource = results.resources.iter().find(|resource| resource.name == name).expect("a resource");
+        assert_eq!((resource.acquisitions, resource.busy_time), (2, 20.0), "{name}");
+        assert_eq!(resource.wait.as_ref().map(|stats| stats.max), Some(10.0), "{name}");
+    }
+
+    // `|` chooses one alternative per group: one token takes Doctor and the other the free Nurse.
+    set_row(&mut engine, &work, "SIM_Resource", "Doctor | Nurse");
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Resources(results)) = &run.results else { panic!("expected Level 3 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(10.0));
+    for name in ["Doctor", "Nurse"] {
+        let resource = results.resources.iter().find(|resource| resource.name == name).expect("a resource");
+        assert_eq!((resource.acquisitions, resource.busy_time), (1, 10.0), "{name}");
+    }
+
+    // A quantity holds several units and multiplies busy time.
+    set_row(&mut engine, &work, "SIM_Resource", "Team x2");
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Resources(results)) = &run.results else { panic!("expected Level 3 results: {:?}", run.issues) };
+    assert_eq!(results.time.makespan, Some(20.0), "two tokens need two of the three Team units each");
+    let team = results.resources.iter().find(|resource| resource.name == "Team").expect("the Team resource");
+    assert_eq!((team.capacity, team.acquisitions, team.busy_time, team.idle_time), (3, 2, 40.0, 20.0));
+    set_row(&mut engine, &work, "SIM_Resource", "Team*2");
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+
+    set_row(&mut engine, &work, "SIM_Resource", "Team x0");
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should be read");
+    assert!(run.results.is_none());
+    let error = run.error().expect("a zero quantity is an error finding");
+    assert_eq!(error.rule, "invalid-parameter");
+    assert_eq!(error.shape.as_deref(), Some(work.as_str()), "{error:?}");
+    assert!(error.message.contains("at least 1"), "{}", error.message);
+
+    set_row(&mut engine, &work, "SIM_Resource", "Doctor | Nobody");
+    let run = engine.simulate_page(0, &SimulationOptions::resources()).expect("the page should be read");
+    assert!(run.results.is_none());
+    let error = run.error().expect("an undefined alternative is an error finding");
+    assert!(error.message.contains("not defined"), "{}", error.message);
+}

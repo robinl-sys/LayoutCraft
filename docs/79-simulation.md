@@ -1,6 +1,6 @@
 # 79. Process simulation: scope and decisions
 
-Status: scope decision, Level 1 and Level 2 engine core, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24. Local note for the repository;
+Status: scope decision, Level 1 and Level 2 engine core, engine glue, the desktop Simulation window and the MCP `simulate_page` tool. Date: 2026-12-24; inclusive gateway and intermediate-event delay slice of SIM-23 added 2026-12-25 ([92](92-simulation-inclusive-gateway.md)). Local note for the repository;
 the analysis that led here is in the private analysis workspace (not part of this repository). This note states what is built, what is
 decided, what is not built and how the feature is named. Suggestions about later phases are marked as later; the built sections describe code
 that exists.
@@ -18,10 +18,12 @@ Built:
   constructs are simulated and refuses the others with a plain error naming the element.
 - **Level 1, process validation** (`level1.rs`): tokens generated at the top-level start events travel through tasks, gateways and events; the
   result counts what passed through every sequence flow, activity and end event, how many tokens finished and where tokens stopped. Routing at
-  an exclusive gateway uses the seeded generator and the probabilities of its outgoing flows.
+  an exclusive gateway uses the seeded generator and the probabilities of its outgoing flows; an inclusive gateway selects one or more ways out
+  by activation probability and its join waits for the selected branches of the same activation group.
 - **Level 2, time analysis** (`level2.rs`): a discrete-event queue over simulated minutes. Tokens arrive at the start events and at an interval;
-  activities take a sampled service time; parallel joins wait for the slower branch; the result reports throughput times, per-activity waiting,
-  service and throughput times, and the simulated time of the last finish.
+  activities take a sampled service time, and intermediate events take an optional timer/event delay; inclusive joins wait for the slower
+  selected branch and parallel joins for the slower branch; the result reports throughput times, per-activity waiting, service and throughput
+  times, and the simulated time of the last finish.
 - **A seeded generator** (`rng.rs`, xoshiro256** seeded with SplitMix64, owned here so no dependency is added) and **duration distributions**
   (`distribution.rs`: constant, uniform, normal clamped at zero, triangular, exponential, with a small text form and a parser).
 - **Engine glue** (`Engine::simulate_page`): reads the shown page as the BPMN model `export_bpmn` writes, reads the parameters from the `SIM_*`
@@ -33,12 +35,12 @@ Built:
 - **MCP tool** (`simulate_page` in `layoutcraft-mcp`): runs the same engine call for a page with the level, seed and limits as arguments and
   returns the run as JSON; an error finding is an `isError` result naming its rule and shape.
 - **Tests:** unit tests in `rng.rs` and `distribution.rs`, integration tests in `tests/level1.rs` and `tests/level2.rs` on hand-written BPMN
-  processes of our own, eight engine tests in `layoutcraft-engine/tests/simulation.rs` on hand-drawn and imported pages with Shape Data, an app
+  processes of our own, nine engine tests in `layoutcraft-engine/tests/simulation.rs` on hand-drawn and imported pages with Shape Data, an app
   frame test in `layoutcraft-app` and an MCP test in `layoutcraft-mcp`.
 
 Not built yet: resources and cost (Level 3), calendars (Level 4), named scenarios and what-if comparison with saved scenarios, a seed field in
 the window, canvas animation, BPSim import or export, and translation of the engine's simulation messages (new messages show in English until
-added to the engine tables).
+added to the engine tables). SIM-23 is built in slices: the inclusive gateway and intermediate-event delay slice is built ([92](92-simulation-inclusive-gateway.md)); event-based gateway, boundary events, event sub-process semantics and a standard-loop evaluation rule remain for the next slice.
 
 ## Naming and wording
 
@@ -74,9 +76,9 @@ BPMN element id. `Engine::simulate_page` reads them from Shape Data rows on the 
 | Shape Data row | On | Value | Simulation parameter | BPSim name |
 | --- | --- | --- | --- | --- |
 | `SIM_TriggerCount` | Top-level start event | Whole number, at least 1 | `Parameters::trigger_counts` | `triggerCount` |
-| `SIM_Probability` | Sequence flow out of an exclusive gateway | Percent, 0 to 100 | `Parameters::probabilities` | `probability` |
+| `SIM_Probability` | Sequence flow out of an exclusive or inclusive gateway | Percent, 0 to 100 (exclusive share or inclusive activation probability) | `Parameters::probabilities` | `probability` |
 | `SIM_InterArrival` | Top-level start event (Level 2) | Distribution text in minutes, or a bare number of minutes | `Parameters::inter_arrivals` | `interTriggerTimer` |
-| `SIM_Duration` | Task, call activity or empty embedded sub-process (Level 2) | Distribution text in minutes | `Parameters::durations` | `processingTime` |
+| `SIM_Duration` | Task, call activity, empty embedded sub-process or intermediate event (Level 2; optional on intermediate events) | Distribution text in minutes | `Parameters::durations` | `processingTime` |
 | `SIM_Resource`, `SIM_ResourceCount`, `SIM_ResourceCost` (Level 3) | Activity, resource definition | Text, whole number, cost | Later | `role`, `quantity`, `unitCost` |
 | `SIM_Calendar` (Level 4) | Resource definition | Availability text | Later | iCalendar in BPSim; our own text first |
 
@@ -95,17 +97,38 @@ shape (`Shape_<shape id>`) or connector (`Flow_<connector id>`). What `Engine::s
 Editing a parameter is an ordinary Shape Data edit on the drawing and undoes in one step like any other Shape Data change; `simulate_page` itself
 never changes the drawing.
 
-### Probability rules at an exclusive gateway
+### Probability and activation rules
+
+At an exclusive gateway:
 
 1. A value on an outgoing flow is a percentage from 0 to 100. Values on the outgoing flows of one gateway may not add up to more than 100.
 2. A flow marked as the gateway's default flow takes what remains; it must not also carry a probability (that is an error).
 3. Explicit values are used as given. Whatever remains (100 minus the explicit values) is divided equally among the outgoing flows without a
    value. The default flow is one of them when it has no value. With no values at all, every outgoing flow gets the same share.
 4. If every outgoing flow has a value, they must add up to 100 (within 0.000001). If no outgoing flow has a positive value, the run is refused.
-5. A condition expression (`BPMN_Condition`) on a flow out of an exclusive gateway is **not evaluated**: the simulation routes by the
-   probabilities above. A conditional flow out of anything else (a task, a start event, a parallel gateway) is refused as unsupported.
-6. The draw is made from the seeded generator, one draw per token arrival. The order of tokens is the order of the queue (Level 1) or of the
-   event queue (Level 2), so the same model, parameters and seed give identical results.
+
+At an inclusive gateway:
+
+1. `SIM_Probability` on an outgoing flow is its activation probability from 0 to 100. Each outgoing flow is activated independently, so
+   several flows can carry 100 and all be taken; their values need not add up to 100.
+2. A flow marked as the gateway's default flow takes the remaining activation share; it must not also carry a probability (that is an error).
+3. Explicit values are used as given. Whatever remains (100 minus the explicit values, not below 0) is divided equally among the outgoing flows
+   without a value, including the default flow when it has no value. With no values at all, every outgoing flow gets the same share.
+4. A split draws each positive flow independently (100 is always selected, 0 never). When no flow is selected, the default flow is taken if
+   there is one; otherwise one flow is drawn by weight. If no outgoing flow has a positive activation probability, the run is refused.
+5. The selected flows each get a token (one token reused, the others forked) and share one activation group. An inclusive gateway with several
+   incoming flows waits for the tokens of the group whose selected flow can reach that gateway in the graph (at least one); it does not wait
+   for branches that were not selected. When they have arrived, one token continues and the group is consumed. An inclusive gateway with no
+   activation group passes arriving tokens through one at a time. If it has several outgoing flows, the firing splits again by these rules.
+6. A token with an activation group that reaches an inclusive split with more than one outgoing flow is refused as a nested inclusive split
+   (checked on the graph before any token moves). Tokens waiting at an inclusive join when the run ends are reported as unfinished with
+   reason `waiting at an inclusive join`.
+7. Condition expressions on inclusive-gateway flows are **not evaluated** either: the simulation routes by activation probabilities.
+
+At either gateway, a condition expression (`BPMN_Condition`) on its outgoing flows is **not evaluated**; a conditional flow out of anything
+else (a task, a start event, a parallel gateway) is refused as unsupported. The draw is made from the seeded generator, one draw per token
+arrival (or per outgoing flow for an inclusive split). The order of tokens is the order of the queue (Level 1) or of the event queue
+(Level 2), so the same model, parameters and seed give identical results.
 
 ## Level 1: what the run does
 
@@ -115,12 +138,17 @@ never changes the drawing.
   When it leaves along one flow the same token continues at the target; when a split sends it along several ways, the token is reused for the
   first flow and forked for the others.
 - **Task, call activity, intermediate event.** The token is counted for the activity and leaves along every outgoing flow. A call activity is
-  simulated as a plain activity (no content is looked inside) and a note names it. Intermediate catch and throw events are plain pass-through
-  nodes at this level; their event definitions do not delay or wait for anything. Tasks of every type are treated the same at this level.
+  simulated as a plain activity (no content is looked inside) and a note names it. Intermediate catch and throw events are pass-through nodes
+  at this level; their event definitions do not delay or wait for anything (their optional `SIM_Duration` applies only to Level 2). Tasks of
+  every type are treated the same at this level.
 - **Embedded sub-process.** Entering the sub-process counts it as an activity, then the token goes to each of its internal start events. When a
   token reaches an internal end event it is counted at that end event and leaves along the sub-process's outgoing flows. A sub-process with no
   content is a plain activity. An embedded sub-process that has content needs a start event and an end event; otherwise the model is refused.
 - **Exclusive gateway.** One outgoing flow is chosen by the probability rules above; with no outgoing flow the token stops.
+- **Inclusive gateway.** A split takes every outgoing flow activated by its activation probabilities (at least one; the default flow when none
+  is selected); each selected flow gets a token and the tokens share an activation group. With several incoming flows the gateway waits for
+  the selected branches of that group that can reach it, consumes them into one token and splits again if it has several outgoing flows. An
+  unselected branch is not awaited; tokens from no group pass through. Nested inclusive splits are refused.
 - **Parallel gateway.** Arriving along one incoming flow (or with a single incoming flow) a token leaves along every outgoing flow. With several
   incoming flows the gateway waits until one token has arrived on each incoming flow, then consumes one from each and fires one token along
   every outgoing flow. Tokens waiting for the other ways in are not lost; when the run ends they are reported as unfinished at the gateway.
@@ -132,7 +160,8 @@ never changes the drawing.
   the run creates more than `max_tokens` tokens (default 1,000,000). Trigger tokens and tokens forked by splits and sub-process entries count
   toward the token limit.
 - **Cycle in the graph.** A back edge through a gateway is allowed; a loop that never leaves the cycle hits the step limit and stops with the
-  error. Loop and multi-instance markers on activities are refused as unsupported in this version.
+  error. Multi-instance markers on activities are refused as unsupported. A standard loop marker is also refused: the manual does not define
+  how its loop condition is evaluated, so repetition is modelled with sequence flows instead of guessing a rule.
 
 ## Level 2: what the run does
 
@@ -142,9 +171,10 @@ never changes the drawing.
 - **Event queue.** Events are processed in simulated-time order with a deterministic tie-break (the event created earlier goes first). The
   machine clock is never read. A token that reaches an element counts a visit and one step, against the same step and token limits as Level 1.
 - **Service time.** A task, a call activity or an embedded sub-process with no content needs a `SIM_Duration`; each time a token enters, one
-  duration is sampled and the token leaves along every outgoing flow at arrival time plus that duration. Intermediate catch and throw events,
-  and an embedded sub-process with content, take no time of their own: the sub-process is timed by its internal activities, and a duration row on
-  the sub-process container or on an intermediate event is an error.
+  duration is sampled and the token leaves along every outgoing flow at arrival time plus that duration. An intermediate catch or throw event
+  takes an optional `SIM_Duration` (a timer wait or event processing time in the manual); without the row it takes no time. An embedded
+  sub-process with content takes no time of its own: it is timed by its internal activities, and a duration row on the sub-process container is
+  an error.
 - **Capacity and waiting.** Activities have unlimited capacity at this level, so a token starts service as soon as it arrives: waiting time at an
   activity is zero. Waiting that does occur is a token held at a parallel join.
 - **Parallel gateway.** A join waits until one token has arrived on each incoming flow; when the last one arrives (the latest of their times) it
@@ -152,7 +182,9 @@ never changes the drawing.
   joined, so its throughput time covers the whole instance. Tokens still waiting at a join when the run ends are unfinished, as in Level 1.
 - **End events, dead ends, sub-processes, gateways.** The rules of Level 1 hold, with times: an internal end event of an embedded sub-process
   leaves at the same time along the sub-process's outgoing flows; a top-level end event records a finish at the token's time; a dead end leaves
-  the token unfinished at that moment; exclusive gateways draw a way out by the same probability rules.
+  the token unfinished at that moment; exclusive and inclusive gateways draw a way out by the same probability and activation rules. An
+  inclusive join fires at the latest arrival time of its selected branches and keeps the earliest top-level start time among them; tokens still
+  waiting at an inclusive join when the run ends are unfinished, as in Level 1.
 - **Throughput time.** For each finished top-level token, throughput time is its finish time minus its arrival time at its start event. For an
   activity, throughput time is waiting time plus service time of that visit. Each set is reported as count, minimum, maximum, mean and sum.
   `makespan` is the simulated time of the last finish at a top-level end event.
@@ -169,18 +201,20 @@ never changes the drawing.
 | Call activity | Plain activity, with a note that the called process is not simulated; duration required at Level 2 |
 | Embedded sub-process (with content) | Simulated in its parent; no time of its own at Level 2 |
 | Embedded sub-process (empty) | Plain activity; duration required at Level 2 |
-| Intermediate catch and throw events | Plain pass-through activity; definitions do not delay; no time at Level 2 |
+| Intermediate catch and throw events | Pass-through activity; optional `SIM_Duration` delay at Level 2 (timer wait or event processing time); event definitions do not match messages/signals yet |
 | End events (any definition) | Token finishes; a definition is noted and treated as plain |
 | Exclusive gateway | One way out by probability and default flow |
+| Inclusive gateway | Split takes one or more ways out by activation probability (default fallback); join waits for the selected branches of the same activation group and passes unselected branches by; nested inclusive splits refused |
 | Parallel gateway | Split on every way out; join waits for one token on every way in |
 | Sequence flow | Traversed and counted |
 | Data objects, data store references, text annotations, associations, groups, lanes | Ignored: no effect on the token flow |
-| Boundary event | Refused: unsupported |
-| Inclusive, event-based, complex gateway | Refused: unsupported |
-| Event sub-process (`triggeredByEvent`), ad-hoc sub-process, transaction sub-process | Refused: unsupported |
-| Loop or multi-instance marker on an activity | Refused: unsupported |
-| Conditional sequence flow not out of an exclusive gateway | Refused: unsupported |
-| Default flow on a task, sub-process or call activity | Refused: unsupported (use an exclusive gateway) |
+| Boundary event | Refused: unsupported (remaining SIM-23 slice) |
+| Event-based, complex gateway | Refused: unsupported (event-based in the remaining SIM-23 slice, complex out) |
+| Event sub-process (`triggeredByEvent`), ad-hoc sub-process, transaction sub-process | Refused: unsupported (event sub-process in the remaining SIM-23 slice; ad-hoc and transaction out) |
+| Standard loop marker on an activity | Refused: unsupported; the manual does not define how its loop condition is evaluated (product limit) |
+| Multi-instance marker on an activity | Refused: unsupported |
+| Conditional sequence flow not out of an exclusive or inclusive gateway | Refused: unsupported |
+| Default flow on a task, sub-process or call activity | Refused: unsupported (use an exclusive or inclusive gateway) |
 | Flow element the BPMN model does not read | Refused: unsupported |
 | Process without a start event or an end event, a flow that starts or ends outside its scope, a duplicate id | Refused: invalid model |
 
@@ -202,9 +236,9 @@ model. `Engine::simulate_page` wraps the chosen one in `SimulationResults::Valid
 | `all_finished` | `unfinished_tokens == 0` |
 | `flows` | Per sequence flow: id, name, source id, target id, `tokens` traversed. A flow is activated when `tokens > 0` |
 | `activities` (Level 1) | Per task, sub-process, call activity and intermediate event: id, name, BPMN element name (`kind`), `tokens` entered |
-| `activities` (Level 2) | Same rows plus `wait`, `service` and `throughput` statistics (count, min, max, mean, sum), each empty when no token entered. A sub-process container and an intermediate event show zero time |
+| `activities` (Level 2) | Same rows plus `wait`, `service` and `throughput` statistics (count, min, max, mean, sum), each empty when no token entered. A sub-process container shows zero time; an intermediate event shows its optional delay (zero when no `SIM_Duration` row) |
 | `end_events` | Per end event (including sub-process end events): id, name, `tokens` reached |
-| `stuck` | Only elements with unfinished tokens: id, name, `tokens`, `reason` (`no outgoing flow` or `waiting at a parallel join`) |
+| `stuck` | Only elements with unfinished tokens: id, name, `tokens`, `reason` (`no outgoing flow`, `waiting at a parallel join` or `waiting at an inclusive join`) |
 | `notes` | Things that were done in a plain way: a call activity treated as an activity, an end event with a definition treated as plain |
 | `throughput` (Level 2) | Statistics of finished tokens' throughput time; empty when no token finished |
 | `makespan` (Level 2) | Simulated minutes at the last finish at a top-level end event; empty when no token finished |
@@ -285,19 +319,23 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 
 ## Tests and evidence
 
-- `cargo test -p layoutcraft-sim` runs 46 tests: 12 unit tests for the generator, the distribution text form and sampling; 23 integration tests
-  for Level 1 (`tests/level1.rs`) and 11 for Level 2 (`tests/level2.rs`) on hand-written BPMN processes of our own.
-- Level 1 fixtures are worked out by hand where the route is deterministic (single path, parallel split and join, embedded sub-process, dead end,
-  waiting join, loops at the step limit, token limit, each invalid parameter and each unsupported construct). Statistical results assert
-  relations (both branches above zero, roughly the expected share, totals equal) and repeatability for a seed, not chosen random values.
+- `cargo test -p layoutcraft-sim` runs 52 tests: 12 unit tests for the generator, the distribution text form and sampling; 28 integration tests
+  for Level 1 (`tests/level1.rs`) and 12 for Level 2 (`tests/level2.rs`) on hand-written BPMN processes of our own.
+- Level 1 fixtures are worked out by hand where the route is deterministic (single path, parallel split and join, inclusive split and join
+  taking every activated flow, inclusive join not waiting for an unselected branch, inclusive default fallback and probability refusals,
+  nested inclusive split refusal, embedded sub-process, dead end, waiting join, loops at the step limit, token limit, each invalid parameter and
+  each unsupported construct). Statistical results assert relations (both branches above zero, roughly the expected share, totals equal) and
+  repeatability for a seed, not chosen random values.
 - Level 2 fixtures are hand-calculated: a one-task constant duration gives exact minimum, maximum, mean and sum; two serial tasks sum their
-  means; three spaced arrivals give a makespan of 25 minutes; a parallel split and join waits for the slower branch; a seeded distribution run
-  repeats for the same seed and differs for another; missing and invalid durations and inter-arrivals, the time limit, the token limit, the step
-  limit, an embedded sub-process and an empty one, and intermediate and call activities are each covered.
-- `cargo test -p layoutcraft-engine --test simulation` runs 8 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
-  levels; Level 2 reads duration and inter-arrival text from Shape Data; a missing row or a bad value is reported with the shape it is about; a
-  blank page gets the plain no-BPMN message; a Shape Data edit changes the result and undoes in one step; an imported BPMN drawing reads its
-  Shape Data; unknown or higher-level rows are notes, not errors.
+  means; three spaced arrivals give a makespan of 25 minutes; a parallel split and join waits for the slower branch; an inclusive split and join
+  waits for the slower activated branch (10 minutes) and passes an unselected branch by; an optional intermediate-event delay adds its
+  minutes; a seeded distribution run repeats for the same seed and differs for another; missing and invalid durations and inter-arrivals, the
+  time limit, the token limit, the step limit, an embedded sub-process and an empty one, and intermediate and call activities are each covered.
+- `cargo test -p layoutcraft-engine --test simulation` runs 9 tests: a hand-drawn page with Shape Data simulates without a file on disk at both
+  levels; Level 2 reads duration and inter-arrival text from Shape Data; inclusive gateway probabilities and intermediate-event delays are read
+  from Shape Data; a missing row or a bad value is reported with the shape it is about; a blank page gets the plain no-BPMN message; a Shape
+  Data edit changes the result and undoes in one step; an imported BPMN drawing reads its Shape Data; unknown or higher-level rows are notes,
+  not errors.
 - The app frame test `process_simulate_window_runs_the_page_from_shape_data_and_selects_a_missing_shape` (in `layoutcraft-app/src/main.rs`)
   opens the window from the action, checks the plain no-BPMN message, loads a public fixture, checks the missing trigger count in words and
   selects the start shape through the named link, checks that Run shows the Level 1 summary and table, checks the CSV text, adds a duration,
@@ -318,5 +356,8 @@ samples. Level 2 calls these for service times and arrival intervals; Level 1 do
 - One process (the first with content) is simulated per page; message flows between pools and other processes are not simulated.
 - The probability, joining and timing rules above are LayoutCraft's own product definition, not BPMN execution semantics. Level 2 assumes
   unlimited activity capacity, so waiting time at an activity is zero until resources arrive in Level 3.
+- Inclusive join synchronization tracks one activation group per token and counts selected flows that can reach the join in the graph; nested
+  inclusive splits are refused, and a selected branch that can statically reach the join but is routed away or ends elsewhere can leave the
+  join token waiting (reported stuck) rather than guessing. See [92](92-simulation-inclusive-gateway.md).
 - The engine's simulation messages are not translated in the German and Spanish engine tables yet (the window's own labels are).
 - Nothing in this note claims BPMN or BPSim conformance, and results are estimates from a seeded sample.

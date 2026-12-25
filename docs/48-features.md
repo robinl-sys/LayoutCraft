@@ -277,9 +277,9 @@ Not built: speaker notes, editable shapes on the slides, a choice of pages, hype
 2026-12-24. Process > Simulate (ribbon command **Simulate**, id `simulateProcess`, Process > Verify) opens the Process Simulation window for the
 shown page, and the MCP tool `simulate_page` runs the same analysis for an assistant. Engine: `Engine::simulate_page`
 (`layoutcraft-engine/src/simulation.rs`); core crate `rust/layoutcraft-sim`. Parameters come from Shape Data rows on the BPMN shapes and
-connectors: `SIM_TriggerCount` on start events, `SIM_Probability` on sequence flows out of exclusive gateways, and for Time analysis
-`SIM_Duration` on timed activities and `SIM_InterArrival` on start events. `docs/79-simulation.md` has the rules, the supported and
-unsupported constructs and the result fields.
+connectors: `SIM_TriggerCount` on start events, `SIM_Probability` on sequence flows out of exclusive or inclusive gateways, and for Time
+analysis `SIM_Duration` on timed activities and intermediate events and `SIM_InterArrival` on start events. `docs/79-simulation.md` has
+the rules, the supported and unsupported constructs and the result fields.
 
 - **Level 1, Validation:** a trigger count of tokens per top-level start event travels through tasks, gateways and events; the result counts
   tokens through each sequence flow, activity and end event, shows which flows were activated, and reports tokens that did not finish and
@@ -300,6 +300,24 @@ unsupported constructs and the result fields.
   saved scenarios, a parameter editor in the window, a seed field, canvas animation, BPSim import or export and translation of the engine's
   simulation messages are not built. Tested by engine, app frame and MCP tests; the window was not tried by hand and results were not
   compared with another simulator.
+
+## Process simulation: inclusive gateway and event delays (docs/92, SIM-23 first slice)
+
+2026-12-25. First slice of SIM-23: inclusive gateways and optional intermediate-event delays in Levels 1 and 2.
+
+- **Engine:** `layoutcraft-sim` supports `NodeKind::InclusiveGateway` with activation probabilities (`SIM_Probability`, independent per
+  outgoing flow, default fallback; equal split when unset), activation groups and inclusive joins that wait only for selected branches that
+  can reach the join (`waiting at an inclusive join` when unfinished), and refuses nested inclusive splits on the graph. Intermediate
+  catch/throw events take an optional `SIM_Duration` at Level 2 (zero when absent). Standard loops get a specific refusal because the manual
+  does not define the loop condition rule; multi-instance, boundary, event-based/complex gateways, event sub-processes and ad-hoc/transaction
+  sub-processes remain refused.
+- **Hosts:** no new Shape Data rows or MCP tools; `Engine::simulate_page`, the Process > Simulate window and MCP `simulate_page` pick the new
+  rules up from the page; the tool count stays 135.
+- **Tests:** `layoutcraft-sim` tests for inclusive split/join, activation probabilities, default flow, nested split refusal and Level 2
+  timing; `layoutcraft-engine/tests/simulation.rs` checks inclusive gateway probabilities and intermediate-event delays read from Shape Data.
+- **Limits:** only one activation group per token (nested inclusive splits refused); branches that statically reach a join but are routed
+  away can leave tokens waiting and stuck; event-based gateway, boundary events, event sub-process semantics and standard-loop evaluation
+  remain for the next SIM-23 slice; see [92](92-simulation-inclusive-gateway.md).
 
 ## BPMN documentation and typed extended attributes (docs/80)
 

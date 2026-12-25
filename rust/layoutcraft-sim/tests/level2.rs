@@ -305,7 +305,7 @@ fn an_embedded_sub_process_is_timed_by_its_internal_activities_and_an_empty_one_
 }
 
 #[test]
-fn intermediate_events_and_call_activities_follow_the_level_2_rules() {
+fn intermediate_events_take_an_optional_delay_and_call_activities_require_one() {
     let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
     <bpmn:intermediateCatchEvent id="wait_one"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:intermediateCatchEvent>
     <bpmn:callActivity id="call" name="Call"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:callActivity>
@@ -315,8 +315,11 @@ fn intermediate_events_and_call_activities_follow_the_level_2_rules() {
     <bpmn:sequenceFlow id="f2" sourceRef="call" targetRef="end"/>"#;
     let process = parse_process(body);
     let parameters = Parameters::new().with_trigger_count("start", 1).with_duration("call", constant(6.0)).with_duration("wait_one", constant(2.0));
-    let error = simulate_level2(&process, &parameters, &Level2Options::default()).expect_err("an intermediate event takes no time of its own");
-    assert!(matches!(error, Error::InvalidParameter { ref element, .. } if element == "wait_one"), "{error}");
+    let result = simulate_level2(&process, &parameters, &Level2Options::default()).expect("an intermediate event takes an optional delay");
+    assert_eq!(result.makespan, Some(8.0), "the timer wait of 2 minutes comes before the 6 minute call activity");
+    assert_eq!(stats(activity(&result, "wait_one").service.as_ref(), "event service").mean, 2.0);
+    assert_eq!(stats(activity(&result, "wait_one").throughput.as_ref(), "event throughput").mean, 2.0);
+    assert_eq!(stats(activity(&result, "call").service.as_ref(), "call service").mean, 6.0);
 
     let parameters = Parameters::new().with_trigger_count("start", 1).with_duration("call", constant(6.0));
     let result = simulate_level2(&process, &parameters, &Level2Options::default()).expect("the process should run");
@@ -324,4 +327,45 @@ fn intermediate_events_and_call_activities_follow_the_level_2_rules() {
     assert_eq!(stats(activity(&result, "wait_one").service.as_ref(), "event service").mean, 0.0);
     assert_eq!(stats(activity(&result, "call").service.as_ref(), "call service").mean, 6.0);
     assert!(result.notes.iter().any(|note| note.element == "call"), "the call activity is noted");
+}
+
+#[test]
+fn an_inclusive_join_waits_for_the_slower_activated_branch() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:inclusiveGateway id="split"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>fa</bpmn:outgoing><bpmn:outgoing>fb</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:task id="task_a"><bpmn:incoming>fa</bpmn:incoming><bpmn:outgoing>f_aj</bpmn:outgoing></bpmn:task>
+    <bpmn:task id="task_b"><bpmn:incoming>fb</bpmn:incoming><bpmn:outgoing>f_bj</bpmn:outgoing></bpmn:task>
+    <bpmn:inclusiveGateway id="join"><bpmn:incoming>f_aj</bpmn:incoming><bpmn:incoming>f_bj</bpmn:incoming><bpmn:outgoing>f_out</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:endEvent id="end"><bpmn:incoming>f_out</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="split"/>
+    <bpmn:sequenceFlow id="fa" sourceRef="split" targetRef="task_a"/>
+    <bpmn:sequenceFlow id="fb" sourceRef="split" targetRef="task_b"/>
+    <bpmn:sequenceFlow id="f_aj" sourceRef="task_a" targetRef="join"/>
+    <bpmn:sequenceFlow id="f_bj" sourceRef="task_b" targetRef="join"/>
+    <bpmn:sequenceFlow id="f_out" sourceRef="join" targetRef="end"/>"#;
+    let process = parse_process(body);
+    let both = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_probability("fa", 100.0)
+        .with_probability("fb", 100.0)
+        .with_duration("task_a", constant(10.0))
+        .with_duration("task_b", constant(4.0));
+    let result = simulate_level2(&process, &both, &Level2Options::default()).expect("both inclusive branches should run");
+    assert_eq!(result.makespan, Some(10.0), "the inclusive join waits for the 10 minute branch");
+    assert_eq!(stats(result.throughput.as_ref(), "process throughput").mean, 10.0);
+    assert_eq!(flow(&result, "f_out").tokens, 1);
+    assert_eq!(result.finished_tokens, 1);
+    assert!(result.all_finished);
+
+    let only_a = Parameters::new()
+        .with_trigger_count("start", 1)
+        .with_probability("fa", 100.0)
+        .with_probability("fb", 0.0)
+        .with_duration("task_a", constant(10.0))
+        .with_duration("task_b", constant(4.0));
+    let result = simulate_level2(&process, &only_a, &Level2Options::default()).expect("one inclusive branch should run");
+    assert_eq!(result.makespan, Some(10.0));
+    assert_eq!(flow(&result, "fb").tokens, 0);
+    assert_eq!(flow(&result, "f_out").tokens, 1);
+    assert!(result.all_finished);
 }

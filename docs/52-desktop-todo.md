@@ -180,7 +180,7 @@ Rows where all three hosts have the feature are left out.
 | Assign a background page | `page_op` 12–14 | yes | yes (same app) | `background_pages`, `set_background_page`, `make_background_page`, `make_foreground_page` (2026-12-21) |
 | PNG export, copy as image | render to PNG | Export PNG (current page, twice screen size); Copy as Picture (selection) | yes (same app; downloads) | `export` format `png`, scale 0.1–8 |
 | DXF and old binary formats opened | `dxf_import`, legacy import | yes | yes (same app) | yes |
-| Process simulation (Levels 1 and 2) | `simulate_page` | Process > Simulate window (2026-12-24) | same app (not tried; Export CSV downloads) | `simulate_page` (2026-12-24) |
+| Process simulation (Levels 1 and 2; inclusive gateway + event delay slice 2026-12-25) | `simulate_page` | Process > Simulate window (2026-12-24; inclusive gateways and intermediate-event delays 2026-12-25) | same app (not tried; Export CSV downloads) | `simulate_page` (2026-12-24; tool count stays 135) |
 | BPMN documentation and extended attributes | `bpmn_docs_json`, `apply_bpmn_docs_edits`, attribute methods | Process > Documentation window, two tabs (2026-12-24) | same app (not tried; attribute export downloads, import is desktop only) | `get_bpmn_docs`, `set_bpmn_documentation`, `define_bpmn_attribute`, `delete_bpmn_attribute`, `move_bpmn_attribute`, `set_bpmn_attribute_value`, `export_bpmn_attributes`, `import_bpmn_attributes` (2026-12-24) |
 | BPMN properties and transforms | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` | Process > BPMN Properties window and context menu entry (2026-12-24) | same app (not tried) | `get_bpmn_properties`, `set_bpmn_properties`, `transform_bpmn_element` (2026-12-24) |
 | BPMN connection rules and drawing advice | `bpmn_connection_guide` | Legal-target outlines and refusal while pulling a connector or moving an end (2026-12-24) | same app (not tried) | through `check_bpmn` (2026-12-24) |
@@ -563,11 +563,25 @@ there (over white paper) into the window, without changing the selection; Esc pu
 
 Limits: AutoRecover copies only the shown tab (a parked dirty tab has no recovery copy until it is shown again); the file-changed-on-disk check watches the shown tab and checks a tab again after switching to it; there is no tiling/cascading, moving a tab to its own window, or Ctrl+W, and the window title names the shown drawing only. Opening a file with the ordinary Open... still replaces the shown tab (asking first when it has unsaved changes).
 
+## Process simulation: inclusive gateway and event delays (docs/92, 2026-12-25)
+
+SIM-23 first slice: `layoutcraft-sim` supports inclusive gateways (independent activation probabilities and default fallback, activation
+groups, inclusive joins waiting for selected branches that can reach them, nested inclusive split refusal) and optional `SIM_Duration`
+delays on intermediate catch/throw events at Level 2. Engine glue, the app window and MCP `simulate_page` need no new rows or tools;
+tool count stays 135.
+
+- **Built:** inclusive split/join semantics and tests at Levels 1 and 2, intermediate-event delay tests, engine simulation tests for Shape
+  Data probabilities and durations, a specific standard-loop refusal, updated supported/unsupported table and docs.
+- **Not built:** event-based gateway, boundary events, event sub-process semantics and a standard-loop evaluation rule (remaining SIM-23
+  slice); nested inclusive splits; Levels 3-4; message flows between pools.
+- **Not tried by hand** (no release build opened, not compared with another simulator); covered by `tests/level1.rs`, `tests/level2.rs` and
+  `layoutcraft-engine/tests/simulation.rs`.
+
 ## Process simulation (docs/79, 2026-12-24)
 
 Process > Simulate (ribbon command **Simulate**, id `simulateProcess`, Process > Verify) opens the Process Simulation window for the shown
 page; the engine call is `Engine::simulate_page` (`layoutcraft-engine/src/simulation.rs`) over the crate `rust/layoutcraft-sim`, and the MCP
-server has `simulate_page` (134 tools in all).
+server has `simulate_page` (135 tools in all).
 
 - **Built:** Level 1 Validation and Level 2 Time from the `SIM_*` Shape Data rows (`SIM_TriggerCount`, `SIM_Probability`, `SIM_Duration`,
   `SIM_InterArrival`); the level strip, scenario name field, Run, Export CSV..., result tables, and findings with a link that selects the

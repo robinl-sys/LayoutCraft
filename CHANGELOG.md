@@ -9,6 +9,7 @@ the GitHub releases page.
 
 ## Not released yet
 
+- Process simulation SIM-23 first slice: inclusive gateways split by independent `SIM_Probability` activation probabilities (with default fallback) and join only for the selected branches of an activation group, and intermediate catch/throw events accept an optional `SIM_Duration` delay at Level 2; nested inclusive splits and standard loops are refused with plain messages. Existing Process > Simulate and MCP `simulate_page` pick the rules up without new rows or tools.
 - Visio BPMN-stencil mapping: opening a `.vsdx` drawn with the Visio BPMN stencil maps its shapes to LayoutCraft BPMN stencil masters and `BPMN_*` Shape Data rows (`Engine::map_visio_bpmn`, `map_visio_bpmn_all`), automatically in the app and MCP `open`; unknown or invalid combinations are left untouched and reported, and BPMN export now writes `isCollection="true"` for data object collections.
 - On-premise collaboration design note (`docs/90-on-prem-collaboration-design.md`): proposed shared folder bundle, per-page lock/lease and local profiles, sync/conflict phases and tests; design only, no collaboration feature yet.
 - XPDL 2.2 export: File > Export adds `XPDL 2.2` and MCP `export` adds format `xpdl`; one page is written as an XPDL 2.2 package (pools, lanes, processes, activities, events, gateways, sub-processes, transitions with conditions/defaults, message flows, data, artifacts, documentation, extended attributes, graphics) with notes for what the mapping cannot carry.

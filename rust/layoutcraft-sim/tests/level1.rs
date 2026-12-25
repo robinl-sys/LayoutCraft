@@ -386,9 +386,127 @@ fn invalid_probabilities_are_plain_errors() {
     assert!(matches!(all_zero, Error::InvalidParameter { ref element, .. } if element == "g"), "{all_zero}");
 }
 
+fn inclusive_split_join() -> &'static str {
+    r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:inclusiveGateway id="split" name="Split"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>fa</bpmn:outgoing><bpmn:outgoing>fb</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:task id="task_a" name="A"><bpmn:incoming>fa</bpmn:incoming><bpmn:outgoing>f_aj</bpmn:outgoing></bpmn:task>
+    <bpmn:task id="task_b" name="B"><bpmn:incoming>fb</bpmn:incoming><bpmn:outgoing>f_bj</bpmn:outgoing></bpmn:task>
+    <bpmn:inclusiveGateway id="join" name="Join"><bpmn:incoming>f_aj</bpmn:incoming><bpmn:incoming>f_bj</bpmn:incoming><bpmn:outgoing>f_out</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:endEvent id="end"><bpmn:incoming>f_out</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="split"/>
+    <bpmn:sequenceFlow id="fa" sourceRef="split" targetRef="task_a"/>
+    <bpmn:sequenceFlow id="fb" sourceRef="split" targetRef="task_b"/>
+    <bpmn:sequenceFlow id="f_aj" sourceRef="task_a" targetRef="join"/>
+    <bpmn:sequenceFlow id="f_bj" sourceRef="task_b" targetRef="join"/>
+    <bpmn:sequenceFlow id="f_out" sourceRef="join" targetRef="end"/>"#
+}
+
+#[test]
+fn an_inclusive_split_takes_every_activated_flow_and_its_join_waits_for_them() {
+    let process = parse_process(inclusive_split_join());
+    let parameters = Parameters::new().with_trigger_count("start", 3).with_probability("fa", 100.0).with_probability("fb", 100.0);
+    let result = simulate_level1(&process, &parameters, &Level1Options::default()).expect("both inclusive branches should run");
+
+    assert_eq!(result.trigger_tokens, 3);
+    assert_eq!(result.tokens_created, 6, "each trigger forks one token for the second activated branch");
+    assert_eq!(result.finished_tokens, 3);
+    assert_eq!(result.unfinished_tokens, 0);
+    assert!(result.all_finished);
+    for id in ["f0", "fa", "fb", "f_aj", "f_bj", "f_out"] {
+        assert_eq!(flow(&result, id).tokens, 3, "{id}");
+    }
+    assert_eq!(activity(&result, "task_a").tokens, 3);
+    assert_eq!(activity(&result, "task_b").tokens, 3);
+    assert_eq!(end_event(&result, "end").tokens, 3);
+    assert!(result.stuck.is_empty());
+}
+
+#[test]
+fn an_inclusive_join_does_not_wait_for_an_unselected_branch() {
+    let process = parse_process(inclusive_split_join());
+    let parameters = Parameters::new().with_trigger_count("start", 2).with_probability("fa", 100.0).with_probability("fb", 0.0);
+    let result = simulate_level1(&process, &parameters, &Level1Options::default()).expect("one inclusive branch should run");
+
+    assert_eq!(result.trigger_tokens, 2);
+    assert_eq!(result.tokens_created, 2);
+    assert_eq!(result.finished_tokens, 2);
+    assert!(result.all_finished);
+    assert_eq!(flow(&result, "fa").tokens, 2);
+    assert_eq!(flow(&result, "fb").tokens, 0);
+    assert_eq!(flow(&result, "f_aj").tokens, 2);
+    assert_eq!(flow(&result, "f_bj").tokens, 0);
+    assert_eq!(flow(&result, "f_out").tokens, 2);
+    assert_eq!(activity(&result, "task_b").tokens, 0);
+    assert!(result.stuck.is_empty());
+}
+
+#[test]
+fn inclusive_activation_probabilities_are_independent_and_equal_split_when_unset() {
+    let process = parse_process(inclusive_split_join());
+    let parameters = Parameters::new().with_trigger_count("start", 1_000);
+    let result = simulate_level1(&process, &parameters, &Level1Options::default()).expect("the inclusive split should run");
+
+    let a = flow(&result, "fa").tokens;
+    let b = flow(&result, "fb").tokens;
+    assert!(a > 0 && b > 0, "both branches should be activated at least once: {a} and {b}");
+    assert!(a < 1_000 && b < 1_000, "independent activation should leave some tokens on one branch only: {a} and {b}");
+    assert_eq!(a + b, result.tokens_created, "every selected branch carries one token");
+    assert_eq!(flow(&result, "f_out").tokens, 1_000);
+    assert_eq!(result.finished_tokens, 1_000);
+    assert!(result.all_finished);
+    assert!(result.stuck.is_empty());
+}
+
+#[test]
+fn an_inclusive_default_flow_takes_the_rest_and_cannot_have_a_probability() {
+    let process = parse_process(inclusive_split_join());
+    let parameters = Parameters::new().with_trigger_count("start", 500).with_probability("fa", 40.0);
+    let result = simulate_level1(&process, &parameters, &Level1Options::default()).expect("the inclusive split should run");
+    let a = flow(&result, "fa").tokens;
+    let b = flow(&result, "fb").tokens;
+    assert!(a > 0 && b > 0, "both branches should activate: {a} and {b}");
+    assert_eq!(result.finished_tokens, 500);
+    assert!(result.all_finished);
+
+    let body = inclusive_split_join().replace(r#"id="split" name="Split""#, r#"id="split" name="Split" default="fb""#);
+    let default_process = parse_process(&body);
+    let refused = simulate_level1(
+        &default_process,
+        &Parameters::new().with_trigger_count("start", 1).with_probability("fb", 50.0),
+        &Level1Options::default(),
+    )
+    .expect_err("the default flow cannot also have an activation probability");
+    assert!(matches!(refused, Error::InvalidParameter { ref element, .. } if element == "fb"), "{refused}");
+
+    let all_zero = simulate_level1(
+        &process,
+        &Parameters::new().with_trigger_count("start", 1).with_probability("fa", 0.0).with_probability("fb", 0.0),
+        &Level1Options::default(),
+    )
+    .expect_err("no positive activation probability is refused");
+    assert!(matches!(all_zero, Error::InvalidParameter { ref element, .. } if element == "split"), "{all_zero}");
+}
+
+#[test]
+fn nested_inclusive_splits_are_refused_explicitly() {
+    let body = r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:inclusiveGateway id="outer"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f_a</bpmn:outgoing><bpmn:outgoing>f_b</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:inclusiveGateway id="inner"><bpmn:incoming>f_a</bpmn:incoming><bpmn:outgoing>f_c</bpmn:outgoing><bpmn:outgoing>f_d</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:endEvent id="end_a"><bpmn:incoming>f_c</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="end_b"><bpmn:incoming>f_d</bpmn:incoming><bpmn:incoming>f_b</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="outer"/>
+    <bpmn:sequenceFlow id="f_a" sourceRef="outer" targetRef="inner"/>
+    <bpmn:sequenceFlow id="f_b" sourceRef="outer" targetRef="end_b"/>
+    <bpmn:sequenceFlow id="f_c" sourceRef="inner" targetRef="end_a"/>
+    <bpmn:sequenceFlow id="f_d" sourceRef="inner" targetRef="end_b"/>"#;
+    let error = simulate_level1(&parse_process(body), &Parameters::new().with_trigger_count("start", 1), &Level1Options::default())
+        .expect_err("a nested inclusive split is refused");
+    assert!(matches!(error, Error::Unsupported { ref element, .. } if element == "inner"), "{error}");
+}
+
 #[test]
 fn unsupported_gateways_are_refused_with_the_element_id() {
-    for (tag, id) in [("inclusiveGateway", "g_inc"), ("eventBasedGateway", "g_event"), ("complexGateway", "g_complex")] {
+    for (tag, id) in [("eventBasedGateway", "g_event"), ("complexGateway", "g_complex")] {
         let body = format!(
             r#"    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
     <bpmn:{tag} id="{id}"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>f1</bpmn:outgoing></bpmn:{tag}>

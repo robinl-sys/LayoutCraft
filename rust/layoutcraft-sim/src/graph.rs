@@ -5,7 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use layoutcraft_bpmn::model::{
-    self as bpmn, Activity, EventPosition, FlowContent, FlowItem, FlowNode, GatewayKind, NodeKind as BpmnNodeKind, SequenceFlow, SubProcessKind,
+    self as bpmn, Activity, EventPosition, FlowContent, FlowItem, FlowNode, GatewayKind, LoopKind, NodeKind as BpmnNodeKind, SequenceFlow,
+    SubProcessKind,
 };
 
 use crate::{Error, Note};
@@ -21,6 +22,9 @@ pub enum NodeKind {
     Activity { kind: &'static str, entry: Vec<usize> },
     /// An exclusive gateway: the token leaves along one outgoing flow, chosen by probability (index into `ProcessGraph::flows`).
     ExclusiveGateway { default_flow: Option<usize> },
+    /// An inclusive gateway: a split takes one or more outgoing flows by activation probability; a join waits for the selected branches of the
+    /// same activation group and then splits again.
+    InclusiveGateway { default_flow: Option<usize> },
     /// A parallel gateway: every arrival leaves along every outgoing flow; with several incoming flows it waits for one token on each.
     ParallelGateway,
     /// An end event. `owner` is `None` at the top level (the token finishes); inside an embedded sub-process it is the sub-process node, and
@@ -100,6 +104,7 @@ impl ProcessGraph {
                 message: format!("The process \"{}\" has no end event, so tokens cannot finish.", process.id),
             });
         }
+        check_nested_inclusive_splits(&builder.nodes, &builder.flows)?;
         Ok(ProcessGraph {
             process_id: process.id.clone(),
             process_name: process.name.clone(),
@@ -111,13 +116,78 @@ impl ProcessGraph {
     }
 }
 
+/// Refuses an inclusive split that can be reached from another inclusive split before a synchronising inclusive join consumes the group.
+/// A single active inclusive activation group per token keeps the join rule small and deterministic; nested groups are refused, not guessed.
+fn check_nested_inclusive_splits(nodes: &[Node], flows: &[Flow]) -> Result<(), Error> {
+    let mut stack: Vec<usize> = Vec::new();
+    let mut seen: HashSet<usize> = HashSet::new();
+    for (index, node) in nodes.iter().enumerate() {
+        if !matches!(node.kind, NodeKind::InclusiveGateway { .. }) || node.outgoing.len() <= 1 {
+            continue;
+        }
+        stack.clear();
+        seen.clear();
+        for &flow_index in &node.outgoing {
+            stack.push(flows[flow_index].target);
+        }
+        while let Some(at) = stack.pop() {
+            if at == index || !seen.insert(at) {
+                continue;
+            }
+            let next = &nodes[at];
+            match &next.kind {
+                NodeKind::InclusiveGateway { .. } => {
+                    if next.incoming.len() > 1 {
+                        // An inclusive join consumes the activation group; a split after it starts a new group.
+                        continue;
+                    }
+                    if next.outgoing.len() > 1 {
+                        return Err(Error::Unsupported {
+                            element: next.id.clone(),
+                            message: format!(
+                                "The inclusive gateway {} splits inside another inclusive split; nested inclusive splits are not simulated yet.",
+                                quoted_node(next)
+                            ),
+                        });
+                    }
+                }
+                NodeKind::End { owner: Some(owner) } => {
+                    for &flow_index in &nodes[*owner].outgoing {
+                        stack.push(flows[flow_index].target);
+                    }
+                    continue;
+                }
+                NodeKind::End { owner: None } => continue,
+                _ => {}
+            }
+            for &flow_index in &next.outgoing {
+                stack.push(flows[flow_index].target);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn quoted_node(node: &Node) -> String {
+    match node.name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => format!("\"{name}\""),
+        None => format!("\"{}\"", node.id),
+    }
+}
+
 impl Builder {
     fn check_activity(&mut self, node: &FlowNode, activity: &Activity) -> Result<(), Error> {
-        if activity.loop_characteristics.is_some() {
-            return Err(Error::Unsupported {
-                element: node.id.clone(),
-                message: format!("A loop or multi-instance marker on {} is not simulated in the first version.", quoted(node)),
-            });
+        if let Some(loop_marker) = &activity.loop_characteristics {
+            let message = match loop_marker.kind {
+                LoopKind::Standard => format!(
+                    "A standard loop on {} is not simulated: the manual does not define how its loop condition is evaluated; model the repetition with sequence flows.",
+                    quoted(node)
+                ),
+                LoopKind::MultiInstanceParallel | LoopKind::MultiInstanceSequential => {
+                    format!("A multi-instance marker on {} is not simulated.", quoted(node))
+                }
+            };
+            return Err(Error::Unsupported { element: node.id.clone(), message });
         }
         if activity.default_flow.is_some() {
             return Err(Error::Unsupported {
@@ -231,12 +301,18 @@ impl Builder {
                         }
                         NodeKind::ExclusiveGateway { default_flow: None }
                     }
+                    GatewayKind::Inclusive => {
+                        if let Some(default_id) = &gateway.default_flow {
+                            pending_defaults.push((index, default_id.clone()));
+                        }
+                        NodeKind::InclusiveGateway { default_flow: None }
+                    }
                     GatewayKind::Parallel => NodeKind::ParallelGateway,
                     other => {
                         return Err(Error::Unsupported {
                             element: node.id.clone(),
                             message: format!(
-                                "The gateway {} is of type \"{}\"; only exclusive and parallel gateways are simulated in the first version.",
+                                "The gateway {} is of type \"{}\"; only exclusive, inclusive and parallel gateways are simulated.",
                                 quoted(node),
                                 other.xml_name()
                             ),
@@ -302,11 +378,11 @@ impl Builder {
                     flow.id, flow.target_ref
                 ),
             })?;
-            if flow.condition.is_some() && !matches!(self.nodes[source].kind, NodeKind::ExclusiveGateway { .. }) {
+            if flow.condition.is_some() && !matches!(self.nodes[source].kind, NodeKind::ExclusiveGateway { .. } | NodeKind::InclusiveGateway { .. }) {
                 return Err(Error::Unsupported {
                     element: flow.id.clone(),
                     message: format!(
-                        "The conditional sequence flow \"{}\" is not simulated in the first version; only exclusive gateways route tokens by probability.",
+                        "The conditional sequence flow \"{}\" is not simulated; only exclusive and inclusive gateways route tokens by probability.",
                         flow.id
                     ),
                 });
@@ -322,8 +398,9 @@ impl Builder {
             let element = self.nodes[node_index].id.clone();
             match found {
                 Some(flow_index) => {
-                    if let NodeKind::ExclusiveGateway { default_flow } = &mut self.nodes[node_index].kind {
-                        *default_flow = Some(flow_index);
+                    match &mut self.nodes[node_index].kind {
+                        NodeKind::ExclusiveGateway { default_flow } | NodeKind::InclusiveGateway { default_flow } => *default_flow = Some(flow_index),
+                        _ => {}
                     }
                 }
                 None => {

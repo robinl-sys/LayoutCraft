@@ -5,14 +5,14 @@
 //! unlimited capacity at this level, so a token starts its service as soon as it arrives (waiting time at an activity is zero); waiting that
 //! does occur is a token held at a parallel join. Resources and their queues come with Level 3.
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 
 use layoutcraft_bpmn::model::Process;
 
 use crate::graph::{NodeKind, ProcessGraph};
 use crate::level1::{
-    pick_flow, validate_and_compute_weights, validate_trigger_counts, EndEventResult, FlowResult, GatewayWeights, Stuck, DEFAULT_MAX_STEPS,
-    DEFAULT_MAX_TOKENS, DEFAULT_SEED,
+    expected_arrivals, pick_flow, pick_inclusive_flows, validate_and_compute_weights, validate_trigger_counts, Activation, EndEventResult, FlowResult,
+    GatewayWeights, Stuck, DEFAULT_MAX_STEPS, DEFAULT_MAX_TOKENS, DEFAULT_SEED,
 };
 use crate::rng::Rng;
 use crate::{Error, Note, Parameters};
@@ -108,13 +108,26 @@ pub fn simulate_level2(process: &Process, parameters: &Parameters, options: &Lev
     Runner::new(&graph, &weights, parameters, *options).run()
 }
 
-/// Whether an activity node takes a service time of its own: a task, a call activity or an empty embedded sub-process. An embedded
-/// sub-process with content is timed by its internal activities and an intermediate event takes no time at this level.
+/// Whether an activity node takes a required service time of its own: a task, a call activity or an empty embedded sub-process. An
+/// embedded sub-process with content is timed by its internal activities.
 fn needs_duration(kind: &NodeKind) -> bool {
     match kind {
-        NodeKind::Activity { kind, entry } => entry.is_empty() && !matches!(*kind, "intermediateCatchEvent" | "intermediateThrowEvent"),
+        NodeKind::Activity { kind, entry } => entry.is_empty() && !is_intermediate_event(kind),
         _ => false,
     }
+}
+
+/// Whether an activity node may take an optional delay of its own: an intermediate catch or throw event (a timer wait or event processing
+/// time in the manual). An intermediate event without a duration takes no time.
+fn allows_duration(kind: &NodeKind) -> bool {
+    match kind {
+        NodeKind::Activity { kind, entry } => entry.is_empty() && is_intermediate_event(kind),
+        _ => false,
+    }
+}
+
+fn is_intermediate_event(kind: &str) -> bool {
+    matches!(kind, "intermediateCatchEvent" | "intermediateThrowEvent")
 }
 
 fn validate_durations(graph: &ProcessGraph, parameters: &Parameters) -> Result<(), Error> {
@@ -125,10 +138,10 @@ fn validate_durations(graph: &ProcessGraph, parameters: &Parameters) -> Result<(
                 message: "A duration was given for an element that is not an activity of the process.".to_string(),
             });
         };
-        if !needs_duration(&node.kind) {
+        if !needs_duration(&node.kind) && !allows_duration(&node.kind) {
             return Err(Error::InvalidParameter {
                 element: id.clone(),
-                message: "A duration was given for an element that has no service time of its own; only tasks, call activities and empty sub-processes take a duration.".to_string(),
+                message: "A duration was given for an element that has no service time of its own; only tasks, call activities, empty sub-processes and intermediate events take a duration.".to_string(),
             });
         }
         duration
@@ -161,16 +174,17 @@ fn validate_inter_arrivals(graph: &ProcessGraph, parameters: &Parameters) -> Res
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Token {
     at: usize,
     via: Option<usize>,
     steps: u64,
     /// The simulated time at which this token arrived at its top-level start event; forked and joined tokens keep the earliest one.
     start_time: f64,
+    activation: Option<Activation>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Event {
     time: f64,
     seq: u64,
@@ -239,6 +253,9 @@ struct Runner<'a> {
     stuck_reason: Vec<Option<&'static str>>,
     /// At a parallel gateway with several incoming flows: for each incoming flow, the start times of the tokens waiting on it.
     pending: Vec<Vec<VecDeque<f64>>>,
+    /// Tokens waiting at an inclusive join, by activation group.
+    inclusive_pending: Vec<HashMap<u64, Vec<Token>>>,
+    next_group: u64,
     created: u64,
     finished: u64,
     process_throughput: StatsAcc,
@@ -275,6 +292,8 @@ impl<'a> Runner<'a> {
             stuck: vec![0; count],
             stuck_reason: vec![None; count],
             pending,
+            inclusive_pending: (0..count).map(|_| HashMap::new()).collect(),
+            next_group: 0,
             created: 0,
             finished: 0,
             process_throughput: StatsAcc::default(),
@@ -308,7 +327,9 @@ impl<'a> Runner<'a> {
         self.check_time(&element, time)?;
         let seq = self.seq;
         self.seq += 1;
-        self.heap.push(Event { time, seq, token: Token { at: node, ..token } });
+        let mut next = token.clone();
+        next.at = node;
+        self.heap.push(Event { time, seq, token: next });
         Ok(())
     }
 
@@ -316,7 +337,28 @@ impl<'a> Runner<'a> {
     fn send_along(&mut self, flow_index: usize, token: Token, time: f64) -> Result<(), Error> {
         self.flow_counts[flow_index] += 1;
         let target = self.graph.flows[flow_index].target;
-        self.schedule(target, Token { via: Some(flow_index), ..token }, time)
+        let mut next = token;
+        next.via = Some(flow_index);
+        self.schedule(target, next, time)
+    }
+
+    /// Sends `token` along the chosen outgoing flows of an inclusive split at `time` (the token is reused for the first flow).
+    fn emit_selected(&mut self, source: usize, selected: &[usize], token: Token, time: f64) -> Result<(), Error> {
+        if selected.is_empty() {
+            self.mark_stuck(source, "no outgoing flow");
+            return Ok(());
+        }
+        let mut flows = selected.iter().copied();
+        if let Some(first) = flows.next() {
+            self.send_along(first, token.clone(), time)?;
+        }
+        for flow_index in flows {
+            self.created += 1;
+            let element = self.graph.nodes[source].id.clone();
+            self.check_token_limit(&element)?;
+            self.send_along(flow_index, token.clone(), time)?;
+        }
+        Ok(())
     }
 
     /// Sends `token` along every outgoing flow of `source` at `time` (the token is reused for the first flow; the others are forked).
@@ -328,13 +370,13 @@ impl<'a> Runner<'a> {
         }
         let mut flows = outgoing.into_iter();
         if let Some(first) = flows.next() {
-            self.send_along(first, token, time)?;
+            self.send_along(first, token.clone(), time)?;
         }
         for flow_index in flows {
             self.created += 1;
             let element = self.graph.nodes[source].id.clone();
             self.check_token_limit(&element)?;
-            self.send_along(flow_index, token, time)?;
+            self.send_along(flow_index, token.clone(), time)?;
         }
         Ok(())
     }
@@ -343,16 +385,81 @@ impl<'a> Runner<'a> {
     fn emit_entry(&mut self, source: usize, entry: &[usize], token: Token, time: f64) -> Result<(), Error> {
         let mut targets = entry.iter();
         if let Some(&first) = targets.next() {
-            let next = Token { via: None, ..token };
+            let mut next = token.clone();
+            next.via = None;
             self.schedule(first, next, time)?;
         }
         for &target in targets {
             self.created += 1;
             let element = self.graph.nodes[source].id.clone();
             self.check_token_limit(&element)?;
-            self.schedule(target, Token { via: None, ..token }, time)?;
+            let mut next = token.clone();
+            next.via = None;
+            self.schedule(target, next, time)?;
         }
         Ok(())
+    }
+
+    fn inclusive_gateway(&mut self, index: usize, default_flow: Option<usize>, mut token: Token, time: f64) -> Result<(), Error> {
+        let incoming = self.graph.nodes[index].incoming.len();
+        let outgoing = self.graph.nodes[index].outgoing.clone();
+        if incoming > 1 {
+            if let Some(activation) = token.activation.clone() {
+                let expected = expected_arrivals(self.graph, &activation, index);
+                if expected > 1 {
+                    let group = activation.group;
+                    let entry = self.inclusive_pending[index].entry(group).or_default();
+                    entry.push(token);
+                    if entry.len() < expected {
+                        return Ok(());
+                    }
+                    let waiting = self.inclusive_pending[index].remove(&group).unwrap_or_default();
+                    let start_time = waiting.iter().map(|item| item.start_time).fold(f64::INFINITY, f64::min);
+                    let steps = waiting.iter().map(|item| item.steps).max().unwrap_or(0);
+                    let mut released = waiting.into_iter().next().unwrap();
+                    released.start_time = start_time;
+                    released.steps = steps;
+                    released.activation = None;
+                    token = released;
+                } else {
+                    token.activation = None;
+                }
+            }
+        }
+        if outgoing.is_empty() {
+            self.mark_stuck(index, "no outgoing flow");
+            return Ok(());
+        }
+        if token.activation.is_some() {
+            if outgoing.len() > 1 {
+                return Err(Error::Unsupported {
+                    element: self.graph.nodes[index].id.clone(),
+                    message: format!(
+                        "The inclusive gateway \"{}\" splits inside another inclusive split; nested inclusive splits are not simulated yet.",
+                        self.graph.nodes[index].id
+                    ),
+                });
+            }
+            self.send_along(outgoing[0], token, time)?;
+            return Ok(());
+        }
+        let selected = {
+            let weights = self.weights[index].as_deref().unwrap_or(&[]);
+            if weights.is_empty() {
+                Vec::new()
+            } else {
+                pick_inclusive_flows(weights, default_flow, &mut self.rng)
+            }
+        };
+        if selected.is_empty() {
+            self.mark_stuck(index, "no outgoing flow");
+            return Ok(());
+        }
+        if selected.len() > 1 {
+            self.next_group += 1;
+            token.activation = Some(Activation { group: self.next_group, selected: selected.clone() });
+        }
+        self.emit_selected(index, &selected, token, time)
     }
 
     fn record_activity(&mut self, index: usize, wait: f64, service: f64) {
@@ -377,7 +484,7 @@ impl<'a> Runner<'a> {
                 self.created += 1;
                 self.check_token_limit(&id)?;
                 self.check_time(&id, arrival)?;
-                self.schedule(start, Token { at: start, via: None, steps: 0, start_time: arrival }, arrival)?;
+                self.schedule(start, Token { at: start, via: None, steps: 0, start_time: arrival, activation: None }, arrival)?;
             }
         }
         let trigger_tokens = self.created;
@@ -402,16 +509,20 @@ impl<'a> Runner<'a> {
                     if !entry.is_empty() {
                         self.record_activity(index, 0.0, 0.0);
                         self.emit_entry(index, &entry, token, time)?;
-                    } else if matches!(kind, "intermediateCatchEvent" | "intermediateThrowEvent") {
-                        self.record_activity(index, 0.0, 0.0);
-                        self.emit_all(index, token, time)?;
                     } else {
                         let element = self.graph.nodes[index].id.clone();
-                        let duration = self.parameters.durations.get(&element).ok_or_else(|| Error::InvalidParameter {
-                            element: element.clone(),
-                            message: "The activity has no service time; set its duration.".to_string(),
-                        })?;
-                        let service = duration.sample(&mut self.rng);
+                        let service = if is_intermediate_event(kind) {
+                            match self.parameters.durations.get(&element) {
+                                Some(duration) => duration.sample(&mut self.rng),
+                                None => 0.0,
+                            }
+                        } else {
+                            let duration = self.parameters.durations.get(&element).ok_or_else(|| Error::InvalidParameter {
+                                element: element.clone(),
+                                message: "The activity has no service time; set its duration.".to_string(),
+                            })?;
+                            duration.sample(&mut self.rng)
+                        };
                         let wait = 0.0;
                         self.record_activity(index, wait, service);
                         let finish = time + service;
@@ -433,6 +544,7 @@ impl<'a> Runner<'a> {
                         None => self.mark_stuck(index, "no outgoing flow"),
                     }
                 }
+                NodeKind::InclusiveGateway { default_flow } => self.inclusive_gateway(index, default_flow, token, time)?,
                 NodeKind::ParallelGateway => {
                     let incoming = self.graph.nodes[index].incoming.clone();
                     if incoming.len() <= 1 {
@@ -480,6 +592,15 @@ impl<'a> Runner<'a> {
                 self.stuck[index] += waiting;
                 if self.stuck_reason[index].is_none() {
                     self.stuck_reason[index] = Some("waiting at a parallel join");
+                }
+            }
+        }
+        for (index, pending) in self.inclusive_pending.iter().enumerate() {
+            let waiting: u64 = pending.values().map(|tokens| tokens.len() as u64).sum();
+            if waiting > 0 {
+                self.stuck[index] += waiting;
+                if self.stuck_reason[index].is_none() {
+                    self.stuck_reason[index] = Some("waiting at an inclusive join");
                 }
             }
         }

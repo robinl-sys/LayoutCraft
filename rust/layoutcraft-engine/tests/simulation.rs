@@ -195,6 +195,83 @@ fn an_imported_bpmn_drawing_reads_its_shape_data_rows() {
     assert_eq!(results.activities[0].tokens, 3);
 }
 
+fn connector_by_bpmn_id(engine: &Engine, id: &str) -> String {
+    let list: serde_json::Value = serde_json::from_str(&engine.connectors_json(0).expect("the connectors")).expect("connector JSON");
+    for item in list.as_array().into_iter().flatten() {
+        let Some(visio) = item["id"].as_str() else { continue };
+        let Ok(text) = engine.shape_sheet_json(0, visio) else { continue };
+        let Ok(sheet) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        for section in sheet["sections"].as_array().into_iter().flatten() {
+            if section["name"] != "Property" {
+                continue;
+            }
+            for row in section["rows"].as_array().into_iter().flatten() {
+                let value = row["cells"].as_array().and_then(|cells| cells.iter().find(|cell| cell["name"] == "Value")).and_then(|cell| cell["value"].as_str());
+                if row["name"] == "BPMN_Id" && value == Some(id) {
+                    return visio.to_string();
+                }
+            }
+        }
+    }
+    panic!("no connector for BPMN id {id}");
+}
+
+#[test]
+fn inclusive_gateway_probabilities_and_event_delays_are_read_from_shape_data() {
+    let mut engine = Engine::new();
+    let bpmn = br#"<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="defs" targetNamespace="http://example.test/sim">
+  <bpmn:process id="p1" isExecutable="false">
+    <bpmn:startEvent id="start"><bpmn:outgoing>f0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:inclusiveGateway id="split"><bpmn:incoming>f0</bpmn:incoming><bpmn:outgoing>fa</bpmn:outgoing><bpmn:outgoing>fb</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:task id="task_a"><bpmn:incoming>fa</bpmn:incoming><bpmn:outgoing>f_aj</bpmn:outgoing></bpmn:task>
+    <bpmn:task id="task_b"><bpmn:incoming>fb</bpmn:incoming><bpmn:outgoing>f_bj</bpmn:outgoing></bpmn:task>
+    <bpmn:inclusiveGateway id="join"><bpmn:incoming>f_aj</bpmn:incoming><bpmn:incoming>f_bj</bpmn:incoming><bpmn:outgoing>f_wait</bpmn:outgoing></bpmn:inclusiveGateway>
+    <bpmn:intermediateCatchEvent id="wait"><bpmn:incoming>f_wait</bpmn:incoming><bpmn:outgoing>f_out</bpmn:outgoing><bpmn:timerEventDefinition/></bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="end"><bpmn:incoming>f_out</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="f0" sourceRef="start" targetRef="split"/>
+    <bpmn:sequenceFlow id="fa" sourceRef="split" targetRef="task_a"/>
+    <bpmn:sequenceFlow id="fb" sourceRef="split" targetRef="task_b"/>
+    <bpmn:sequenceFlow id="f_aj" sourceRef="task_a" targetRef="join"/>
+    <bpmn:sequenceFlow id="f_bj" sourceRef="task_b" targetRef="join"/>
+    <bpmn:sequenceFlow id="f_wait" sourceRef="join" targetRef="wait"/>
+    <bpmn:sequenceFlow id="f_out" sourceRef="wait" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+"#;
+    engine.import_bpmn(bpmn, "Inclusive").expect("the inline BPMN should import");
+    let start = shape_by_bpmn_id(&engine, "start").visio_id.clone().expect("start id");
+    let task_a = shape_by_bpmn_id(&engine, "task_a").visio_id.clone().expect("task_a id");
+    let task_b = shape_by_bpmn_id(&engine, "task_b").visio_id.clone().expect("task_b id");
+    let wait = shape_by_bpmn_id(&engine, "wait").visio_id.clone().expect("wait id");
+    let fa = connector_by_bpmn_id(&engine, "fa");
+    let fb = connector_by_bpmn_id(&engine, "fb");
+    set_row(&mut engine, &start, "SIM_TriggerCount", "2");
+    set_row(&mut engine, &fa, "SIM_Probability", "100");
+    set_row(&mut engine, &fb, "SIM_Probability", "100");
+    set_row(&mut engine, &task_a, "SIM_Duration", "3 min");
+    set_row(&mut engine, &task_b, "SIM_Duration", "5 min");
+    set_row(&mut engine, &wait, "SIM_Duration", "2 min");
+
+    let run = engine.simulate_page(0, &SimulationOptions::validation()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Validation(results)) = &run.results else { panic!("expected Level 1 results: {:?}", run.issues) };
+    assert_eq!(results.trigger_tokens, 2);
+    assert_eq!(results.finished_tokens, 2);
+    assert!(results.all_finished);
+    assert_eq!(results.flows.iter().find(|flow| flow.id == "fa").map(|flow| flow.tokens), Some(2));
+    assert_eq!(results.flows.iter().find(|flow| flow.id == "fb").map(|flow| flow.tokens), Some(2));
+    assert_eq!(results.flows.iter().find(|flow| flow.id == "f_wait").map(|flow| flow.tokens), Some(2));
+
+    let run = engine.simulate_page(0, &SimulationOptions::time()).expect("the page should simulate");
+    assert!(run.error().is_none(), "{:?}", run.issues);
+    let Some(SimulationResults::Time(results)) = &run.results else { panic!("expected Level 2 results: {:?}", run.issues) };
+    assert_eq!(results.makespan, Some(7.0), "the 5 minute inclusive branch plus the 2 minute timer wait");
+    let wait_result = results.activities.iter().find(|activity| activity.id == "wait").expect("the timer event");
+    assert_eq!(wait_result.service.as_ref().map(|stats| stats.mean), Some(2.0));
+    assert_eq!(results.throughput.as_ref().map(|stats| stats.mean), Some(7.0));
+}
+
 #[test]
 fn unused_simulation_rows_are_notes_not_errors() {
     let (mut engine, start, task, _end, _to_task, _to_end) = drawn_three_shapes();

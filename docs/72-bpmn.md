@@ -164,5 +164,6 @@ mapping as the `.bpm` reader (pools, lanes, tasks, events, gateways, sub-process
 `ExtendedAttributes` become Shape Data, attachment paths are reduced to their file name (the source path is never stored or shown), and
 XPDL-only workflow parts (performers, deadlines, simulation information, applications, type declarations, external packages,
 participants, `RuntimeProperties`) are reported as not imported. The app open filters, MCP `import_bpmn` and `--publish-doc` accept
-`.xpdl`. Details and limits: [docs/87-xpdl.md](87-xpdl.md).
+`.xpdl`. Details and limits: [docs/87-xpdl.md](87-xpdl.md). Exporting a page as XPDL 2.2 is the writer slice:
+[docs/89-xpdl-export.md](89-xpdl-export.md).
 

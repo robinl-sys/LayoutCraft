@@ -187,6 +187,7 @@ Rows where all three hosts have the feature are left out.
 | BPMN performers and resources | `bpmn_performers_page`, definition/assignment methods | Process > Performers window (2026-12-24) | same app (not tried) | `get_bpmn_performers`, `define_bpmn_performer`, `delete_bpmn_performer`, `move_bpmn_performer`, `set_bpmn_process_performers`, `set_bpmn_element_performers` (2026-12-24) |
 | BPMN multi-page export and data/collaboration drawing | `export_bpmn` per-page source merge, data I/O drawing | per-page export keeps other pages' elements in the model (2026-12-24) | same app (not tried) | through `export_bpmn`/`check_bpmn` (2026-12-24) |
 | Comment categories | `comment_categories_json`, `add/rename/delete_comment_category`, `set_comment_category`, `edit_comment_with_category` | Comments pane `Filter by`, `Categories...` editor and per-comment category (2026-12-25) | same app (not tried by hand) | `comment_categories`; `edit_comment` `category`; `list_comments` shows `category` (2026-12-25; 135 tools) |
+| XPDL 2.2 export | `layoutcraft_bpmn::xpdl::write_xpdl`, `Engine::export_xpdl`, `desktop_export` `xpdl` | File > Export lists `XPDL 2.2` (2026-12-25) | same app (not tried by hand) | `export` format `xpdl` (2026-12-25; 135 tools) |
 | Plain XPDL 2.2 import (read-only) | `layoutcraft_bpmn::xpdl::read_xpdl`, `Engine::import_xpdl`, `import_bpmn` content detection | app open/drop `.xpdl` (2026-12-25) | same app (not tried by hand) | through `import_bpmn` `.xpdl` and `--publish-doc` `.xpdl` (2026-12-25) |
 | Model-wide BPMN documentation (six slices) | `bpmn_model_documentation`, `bpmn_model_documentation_docx`, `bpmn_model_documentation_pdf`, `*_with_style`, `*_with_options`, `bpmn_model_documentation_elements`, `bpmn_model_documentation_export`, `BpmnModelDocStyle::parse_json` | File > Export: model documentation HTML/Word/PDF and model elements CSV/Excel, `Pages and title...` wizard (title, built-in or loaded style file, ordered pages, per-page element checklist), and `--publish-doc` batch CLI (`--style-file`) (2026-12-24) | same app (not tried by hand; style file chooser not tried) | through `export` formats `bpmn-model-doc`, `bpmn-model-csv`, `bpmn-model-xlsx`, `bpmn-model-docx`, `bpmn-model-pdf` with `pages`, `title`, `style` (name or object), `styleFile`, `elements` (2026-12-24) |
 
@@ -654,6 +655,19 @@ counts raw kept element ids. See [85](85-bpmn-multipage.md) and the MIWG table i
 - **Not built:** a model-wide multi-diagram `.bpmn` export command; linked import files missing beside the file stay unread.
 - **Not tried by hand** (no release build opened); covered by engine tests `tests/bpmn_multipage.rs`, the strict MIWG test when
   `.cache/miwg-bpmn` exists, and existing BPMN/documentation/MCP/app suites.
+
+## XPDL 2.2 export (docs/89, 2026-12-25)
+
+BP-62 writer slice: `layoutcraft_bpmn::xpdl::write_xpdl` and `Engine::export_xpdl(page)` write pools, lanes, workflow processes,
+ActivitySets, tasks, events, gateways, transitions with conditions/defaults, message flows, data objects/store references, artifacts,
+associations, descriptions, inline extended attributes and graphics; notes list what the mapping cannot carry. App Export pane adds
+`XPDL 2.2` and MCP `export` adds format `xpdl`; tool count stays 135.
+
+- **Built:** writer with notes, engine page export (shared page model with `export_bpmn`), round-trip tests in `tests/xpdl.rs` and
+  `tests/xpdl_export.rs`, app frame test and MCP test.
+- **Not built:** XSD validation, third-party XPDL tool check, activity data I/O/associations, data object references, loop conditions/counts,
+  event interrupting flags, BPMN extension elements, multi-diagram `Pages`.
+- **Not tried by hand** (no release build opened, not opened in Bizagi/Cameo); covered by engine/BPMN/app/MCP tests.
 
 ## Comment categories (docs/88, 2026-12-25)
 

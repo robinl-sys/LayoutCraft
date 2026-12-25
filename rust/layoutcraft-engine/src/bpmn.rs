@@ -2410,6 +2410,21 @@ impl Engine {
     /// The drawing on `page` as a BPMN 2.0 file: what the page shows (shapes of the BPMN stencil, glued connectors) written as the elements and
     /// the diagram they stand for. What a drawing cannot say (the message a flow carries, a condition) is not invented.
     pub fn export_bpmn(&self, page: usize) -> Result<BpmnExport, String> {
+        let (defs, notes) = self.export_bpmn_model(page)?;
+        Ok(BpmnExport { text: layoutcraft_bpmn::write(&defs), notes })
+    }
+
+    /// The drawing on `page` as a plain XPDL 2.2 file (`Package` in `http://www.wfmc.org/2009/XPDL2.2`): the same page model as
+    /// `export_bpmn` written as pools, lanes, processes, activities, events, gateways, sub-processes, transitions, message flows,
+    /// data, artifacts, documentation and diagram graphics. What the XPDL mapping cannot say is returned in `notes`; changes nothing.
+    pub fn export_xpdl(&self, page: usize) -> Result<BpmnExport, String> {
+        let (defs, mut notes) = self.export_bpmn_model(page)?;
+        let (text, mut xpdl_notes) = layoutcraft_bpmn::xpdl::write_xpdl(&defs).map_err(|error| error.to_string())?;
+        notes.append(&mut xpdl_notes);
+        Ok(BpmnExport { text, notes })
+    }
+
+    fn export_bpmn_model(&self, page: usize) -> Result<(Definitions, Vec<String>), String> {
         let document = self.document().ok_or("no document")?;
         let page_data = document.pages.get(page).ok_or("no such page")?;
         let size: Value = serde_json::from_str(&self.page_size_json(page)?).map_err(|e| e.to_string())?;
@@ -2858,7 +2873,7 @@ impl Engine {
         }
         let root_element = defs.collaborations().next().map(|c| c.id.clone()).or_else(|| defs.processes().next().map(|p| p.id.clone()));
         defs.diagrams.push(Diagram { id: Some("Diagram_1".into()), name: None, plane: Plane { id: Some("Plane_1".into()), bpmn_element: root_element, items, common: Common::default() }, label_styles: Vec::new(), common: Common::default() });
-        Ok(BpmnExport { text: layoutcraft_bpmn::write(&defs), notes })
+        Ok((defs, notes))
     }
 }
 

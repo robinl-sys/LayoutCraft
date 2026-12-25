@@ -625,6 +625,7 @@ impl Server {
                     "mermaid-classes" => self.engine.export_mermaid_classes(p)?.text,
                     "dot" => self.engine.export_dot(p)?.text,
                     "graphml" => self.engine.export_graphml(p)?.text,
+                    "xpdl" => self.engine.export_xpdl(p)?.text,
                     "bpmn-doc" => self.engine.bpmn_documentation(p)?.html,
                     "bpmn-csv" => self.engine.bpmn_documentation(p)?.csv,
                     "bpmn-model-doc" => {
@@ -635,7 +636,7 @@ impl Server {
                         let options = model_args()?;
                         self.engine.bpmn_model_documentation_with_options(&options)?.csv
                     }
-                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, mermaid-sequence, mermaid-classes, dot, graphml, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx, bpmn-model-doc, bpmn-model-csv, bpmn-model-xlsx, bpmn-model-docx, bpmn-model-pdf or share".into()),
+                    _ => return Err("format must be svg, png, pptx, dxf, drawio, excalidraw, mermaid, mermaid-sequence, mermaid-classes, dot, graphml, xpdl, bpmn-doc, bpmn-csv, bpmn-xlsx, bpmn-docx, bpmn-model-doc, bpmn-model-csv, bpmn-model-xlsx, bpmn-model-docx, bpmn-model-pdf or share".into()),
                 };
                 let Some(shown) = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Ok(text) };
                 let full = self.inside(Some(&json!(shown)))?;
@@ -2536,6 +2537,11 @@ mod tests {
         assert!(!err, "{saved}");
         let written = std::fs::read_to_string(dir.join("out/model.bpmn")).unwrap();
         assert!(written.contains("<bpmn:definitions") && written.contains("Do the work"), "{}", &written[..written.len().min(400)]);
+        let (err, xpdl) = call(&mut s, "export", json!({"format":"xpdl"}));
+        assert!(!err && xpdl.starts_with("<?xml version=\"1.0\"") && xpdl.contains("http://www.wfmc.org/2009/XPDL2.2") && xpdl.contains("Do the work") && xpdl.contains("<Pool "), "{xpdl:.400}");
+        let (err, out) = call(&mut s, "export", json!({"format":"xpdl","path":"out/model.xpdl"}));
+        assert!(!err && std::fs::read_to_string(dir.join("out/model.xpdl")).unwrap().contains("<WorkflowProcess "), "{out}");
+        assert!(call(&mut s, "export", json!({"format":"xpdl","path":"../model.xpdl"})).0, "outside the root is refused");
         std::fs::remove_dir_all(&dir).ok();
     }
 

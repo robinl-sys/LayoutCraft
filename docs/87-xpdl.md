@@ -1,11 +1,11 @@
 # 87. Plain XPDL 2.2 import (read-only)
 
-Status: read-only import of plain XPDL 2.2 files built 2026-12-25 in the BPMN implementation loop (BP-62 slice):
+Status: read-only import of plain XPDL 2.2 files built 2026-12-25 in the BPMN implementation loop (BP-62 import slice):
 `rust/layoutcraft-bpmn/src/xpdl.rs` (public reader) and the shared XPDL mapping in `rust/layoutcraft-bpmn/src/bizagi.rs`,
 `Engine::import_xpdl` (and `import_bpmn` by content), the desktop app, MCP `import_bpmn` and the `--publish-doc` batch CLI.
-**No writer:** nothing writes `.xpdl`; after import the drawing is an ordinary LayoutCraft drawing saved or exported as `.vsdx`,
-`.layoutcraft.json` or `.bpmn`. **No conformance claim:** the wording is "reads XPDL 2.2 files"; never "XPDL compliant", "certified" or
-"conformant" (docs/72-bpmn.md, docs/74-bizagi-bpm.md and section 4 of the private XPDL note).
+The export writer is the next slice in [89-xpdl-export.md](89-xpdl-export.md). **No conformance claim:** the wording is "reads XPDL
+2.2 files" / "writes XPDL 2.2"; never "XPDL compliant", "certified" or "conformant" (docs/72-bpmn.md, docs/74-bizagi-bpm.md and
+section 4 of the private XPDL note).
 
 ## Scope and sources
 
@@ -68,7 +68,8 @@ Every repair, skipped part and unresolved reference is in the returned `Report` 
 
 ## Limits
 
-- **Read-only:** no `.xpdl` writer, no round trip.
+- **Import slice:** this note describes the read side; the export writer is [89-xpdl-export.md](89-xpdl-export.md), so a round trip
+  is now possible through our own writer and reader.
 - Only XPDL 2.2 (the namespace Bizagi's export and the public spec use); XPDL 1.0/2.0/2.1 are refused, not converted.
 - Workflow runtime detail (performers, deadlines, simulation information, applications, type declarations, external packages,
   participants) is reported as not imported; it is not turned into Shape Data.

@@ -71,6 +71,37 @@ fn xpdl_reader_refuses_other_formats_and_hostile_input_in_words() {
 }
 
 #[test]
+fn the_xpdl_writer_writes_a_package_that_reads_back_with_pools_lanes_activities_conditions_and_graphics() {
+    let bytes = fixture();
+    let (defs, _) = xpdl::read_xpdl(&bytes).unwrap();
+    let (text, notes) = xpdl::write_xpdl(&defs).expect("the model writes as XPDL");
+    assert!(text.starts_with("<?xml version=\"1.0\"") && text.contains("<Package ") && text.contains("xmlns=\"http://www.wfmc.org/2009/XPDL2.2\""), "{}", &text[..text.len().min(400)]);
+    assert!(text.contains("<XPDLVersion>2.2</XPDLVersion>") && text.contains("<Pool ") && text.contains("<Lane ") && text.contains("<Transition "), "{}", &text[..text.len().min(800)]);
+    assert!(text.contains("View=\"COLLAPSED\"") || text.contains("<Activity "), "activities are written");
+    assert!(notes.is_empty(), "{notes:?}");
+    let (again, report) = xpdl::read_xpdl(text.as_bytes()).expect("the written XPDL reads back");
+    assert_eq!(again.diagrams.len(), 1);
+    assert_eq!(again.processes().count(), defs.processes().count());
+    let visible = again.processes().find(|p| p.content.nodes().next().is_some()).unwrap();
+    let names: Vec<&str> = visible.content.nodes().filter_map(|n| n.name.as_deref()).collect();
+    assert!(names.contains(&"Do the work") && names.contains(&"Done"), "{names:?}");
+    assert_eq!(visible.content.flows().count(), 2);
+    let flow = visible.content.flows().find(|flow| flow.condition.is_some()).expect("the condition survives");
+    assert_eq!(flow.condition.as_ref().map(|condition| condition.text.as_str()), Some("x > 0"));
+    assert!(visible.content.lane_sets.iter().any(|set| set.lanes.iter().any(|lane| lane.name.as_deref() == Some("Lane A"))), "the lane survives");
+    let task = visible.content.nodes().find(|n| n.name.as_deref() == Some("Do the work")).unwrap();
+    assert!(task.common.documentation.iter().any(|doc| doc.text.contains("Fixture ü task in plain XPDL")), "{:?}", task.common.documentation);
+    assert!(task.common.properties.iter().any(|(name, value)| name == "Owner" && value == "Team & Co"), "{:?}", task.common.properties);
+    assert!(task.common.properties.iter().any(|(name, value)| name == "Anhang" && value == "report.pdf"), "{:?}", task.common.properties);
+    let shapes = again.diagrams[0].plane.items.iter().filter(|item| matches!(item, DiItem::Shape(_))).count();
+    let edges = again.diagrams[0].plane.items.iter().filter(|item| matches!(item, DiItem::Edge(_))).count();
+    assert!(shapes >= 5 && edges >= 2, "{shapes} shapes, {edges} edges");
+    assert_eq!(report.count(FindingKind::Dangling), 0);
+    assert_eq!(report.count(FindingKind::Repaired), 0);
+    assert!(xpdl::write_xpdl(&Definitions::default()).is_err(), "a model without a process is refused");
+}
+
+#[test]
 fn an_xpdl_version_note_is_reported_when_the_package_header_disagrees_with_the_namespace() {
     let legacy = br#"<Package xmlns="http://www.wfmc.org/2009/XPDL2.2" Id="P" Name="Version note"><PackageHeader><XPDLVersion>2.1</XPDLVersion></PackageHeader></Package>"#;
     let (_, report) = xpdl::read_xpdl(legacy).expect("the 2.2 namespace is read");

@@ -401,6 +401,21 @@ simulation defaults.
 - **Limits:** per-page export does not reflect edits on other pages of an opened file; linked import files must be beside the opened
   file; remaining partial loss notes stay; nothing was compared with Bizagi Modeler or Visio; see [85](85-bpmn-multipage.md).
 
+## XPDL 2.2 export (docs/89, BP-62 writer slice)
+
+2026-12-25. Writing the shown page as a plain XPDL 2.2 `Package`, the reverse of the read-only import.
+
+- **Engine:** `layoutcraft_bpmn::xpdl::write_xpdl(&Definitions)` and `Engine::export_xpdl(page)` map the page's BPMN model and diagram to
+  XPDL 2.2: pools/lanes, workflow processes and activity sets, tasks/call activities/events/gateways/loops, transitions with
+  `CONDITION`/`OTHERWISE`, message flows, data objects/store references, annotation/group artifacts and associations, descriptions,
+  inline extended attributes and Node/Connector graphics; the result is returned with notes for what the mapping cannot carry.
+- **Hosts:** File > Export lists `XPDL 2.2 (the current page as an XPDL process file, from the shapes of the BPMN stencil)`; MCP `export`
+  accepts `xpdl` (text or `path` below the root); tool count stays 135.
+- **Tests:** `layoutcraft-bpmn/tests/xpdl.rs` writer round trip; `layoutcraft-engine/tests/xpdl_export.rs` imports an order-process
+  fixture, exports, re-imports and compares elements/flows/pools/message flows/kinds/graphics; app frame test and MCP test.
+- **Limits:** no XSD validation or third-party tool check; activity data I/O/associations, data object references, loop conditions/counts,
+  event interrupting flags and BPMN extension elements are not carried; one page per file; see [89](89-xpdl-export.md).
+
 ## Comment categories (docs/88, BP-83 slice)
 
 2026-12-25. User-defined categories for the drawing's comments, tagging, filtering and editing them in the Comments pane, and MCP

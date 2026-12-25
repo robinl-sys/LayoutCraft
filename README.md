@@ -119,7 +119,7 @@ The downloads are not code-signed yet, so your system will warn you:
 | Stencils: `.vssx`, and older `.vss` / `.vsx` (converted) | In the Shapes pane | `.vssx` |
 | draw.io (`.drawio`), Excalidraw (`.excalidraw`) | Yes | Yes |
 | SVG (`.svg`) | As a picture or as editable shapes | Yes |
-| BPMN 2.0 process diagrams (`.bpmn`, `.bpm`, `.xpdl`) | Yes (`.bpm` and `.xpdl` read-only) | `.bpmn` |
+| BPMN 2.0 process diagrams (`.bpmn`, `.bpm`, `.xpdl`) | Yes (`.bpm` read-only; `.xpdl` import and export) | `.bpmn`, `.xpdl` |
 | Mermaid (`.mmd`, `.mermaid`), Graphviz DOT (`.dot`, `.gv`) and GraphML (`.graphml`) | Yes (as a new drawing) | |
 | PDF, DXF, web page (`.html`), presentation (`.pptx`, one slide per page, pictures) | | Yes |
 

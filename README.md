@@ -23,6 +23,25 @@ saves Visio-compatible `.vsdx`, and works with draw.io, Excalidraw and SVG.
 > **Early preview.** LayoutCraft is young. Some drawings will not look or behave exactly as they did in the program that made
 > them, so keep a copy of important files. See [known gaps](docs/07-known-gaps.md).
 
+## Quick start
+
+1. **Download** the build for your system from the [Releases page](https://github.com/taron-sys/LayoutCraft/releases) — open
+   **Assets** under the newest version:
+   - Windows: `windows-x64.msi` (or `windows-x64-portable.zip` to run without installing)
+   - macOS: `macos-universal.dmg`
+   - Linux: `linux-x86_64.deb`, `linux-x86_64.rpm` or `x86_64.AppImage`
+
+   The builds are not code-signed yet, so your system will warn on first start — see [The first start](#the-first-start) for
+   the one click each system needs. On Linux, make the AppImage executable with `chmod +x` first.
+
+2. **Open a drawing.** Start LayoutCraft and choose **File > Open** for a `.vsdx`, older `.vsd`/`.vdx`, `.drawio`,
+   `.excalidraw`, `.svg`, `.dxf` or `.bpmn` file. Or start a new blank drawing and drag shapes from the **Shapes** pane
+   onto the page.
+
+3. **Edit and save.** Drag shapes, connect them with lines that stay attached, and add text. **File > Save** writes a
+   Visio-compatible `.vsdx`; **File > Export** makes a PDF, PNG, SVG, DXF, draw.io, Excalidraw or web page. That is your
+   first result — open the saved file in Visio or here again and it is all there.
+
 ## Why LayoutCraft
 
 - **Visio compatibility, as close as the formats allow.** Open current Visio drawings and templates, and older `.vsd` and
